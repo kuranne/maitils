@@ -6,5 +6,5 @@ mod model;
 pub use engine::{ClipboardChangeFlags, ClipboardEngine};
 pub use model::{
     ClipboardAction, ClipboardConfig, ClipboardEntry, ClipboardEntryView, ClipboardItemKind,
-    ClipboardStatus, HotkeyBinding,
+    ClipboardStatus, HotkeyBinding, SequentialMode,
 };

@@ -102,7 +102,7 @@ private struct FeatureModuleCard: View {
         if !isEnabled {
             return .secondary
         }
-        return (statusText == "Running" || statusText.hasPrefix("FIFO:")) ? .green : .orange
+        return (statusText == "Running" || statusText.hasPrefix("FIFO:") || statusText.hasPrefix("LIFO:")) ? .green : .orange
     }
 
     var body: some View {

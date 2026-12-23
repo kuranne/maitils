@@ -63,7 +63,13 @@ struct ClipboardView: View {
                     .foregroundStyle(.secondary)
             }
 
-            LabeledContent("FIFO Queue") {
+            Picker("Sequential Order", selection: $controller.sequentialMode) {
+                Text("FIFO (Oldest First)").tag("fifo")
+                Text("LIFO (Newest First)").tag("lifo")
+            }
+            .pickerStyle(.segmented)
+
+            LabeledContent("\(controller.sequentialModeLabel) Queue") {
                 statusPill(
                     text: controller.fifoCount > 0 ? "\(controller.fifoCount) queued" : "Empty",
                     color: controller.fifoCount > 0 ? .accentColor : .secondary
@@ -80,11 +86,11 @@ struct ClipboardView: View {
 
             HStack(spacing: 8) {
                 Button("Open Popup", action: onOpenPopup)
-                Button("Paste Next FIFO") {
+                Button("Paste Next \(controller.sequentialModeLabel)") {
                     controller.pasteNextFIFO()
                 }
                 .disabled(controller.fifoCount == 0)
-                Button("Clear FIFO") {
+                Button("Clear Queue") {
                     controller.clearFIFO()
                 }
                 .disabled(controller.fifoCount == 0)

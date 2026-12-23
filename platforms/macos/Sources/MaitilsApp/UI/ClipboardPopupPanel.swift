@@ -9,6 +9,9 @@ final class ClipboardPopupController: ObservableObject {
     @Published var items: [ClipboardEntryViewDTO] = []
     @Published var selectedIndex: Int = 0
     @Published var focusTrigger: UInt64 = 0
+    @Published var isCommandHeld: Bool = false
+    @Published var cmdPickedIDs: [UInt64] = []
+    @Published var draggingItemID: UInt64? = nil
 
     let clipboard: ClipboardController
 
@@ -86,6 +89,9 @@ final class ClipboardPopupController: ObservableObject {
         searchQuery = ""
         refreshItems()
         selectedIndex = 0
+        isCommandHeld = false
+        cmdPickedIDs.removeAll()
+        draggingItemID = nil
 
         let panel = ensurePanel()
         positionPanel(panel)
@@ -98,6 +104,9 @@ final class ClipboardPopupController: ObservableObject {
     /// Closes the floating panel, removes temporary monitors, and restores focus to `previousApp` when pasting.
     func hide(restoreFocus: Bool = false) {
         removeMonitors()
+        isCommandHeld = false
+        cmdPickedIDs.removeAll()
+        draggingItemID = nil
         if let panel, panel.isVisible {
             panel.orderOut(nil)
         }
@@ -138,6 +147,48 @@ final class ClipboardPopupController: ObservableObject {
         guard items.indices.contains(selectedIndex) else { return }
         clipboard.deleteEntry(id: items[selectedIndex].id)
         refreshItems()
+    }
+
+    /// Switches sequential paste order between FIFO and LIFO immediately.
+    func toggleSequentialMode() {
+        clipboard.toggleSequentialMode()
+        refreshItems()
+    }
+
+    /// Moves the currently selected row up (`-1`) or down (`+1`) in both history and paste queue.
+    func moveSelected(by delta: Int) {
+        let nextIndex = selectedIndex + delta
+        guard items.indices.contains(selectedIndex), items.indices.contains(nextIndex) else { return }
+        if clipboard.moveEntry(sourceID: items[selectedIndex].id, targetID: items[nextIndex].id) {
+            refreshItems()
+            selectedIndex = nextIndex
+        }
+    }
+
+    /// Moves `sourceID` to `targetID`'s slot during `⌘+Drag` reordering.
+    func moveItem(sourceID: UInt64, targetID: UInt64) {
+        if clipboard.moveEntry(sourceID: sourceID, targetID: targetID) {
+            refreshItems()
+            if let newIndex = items.firstIndex(where: { $0.id == sourceID }) {
+                selectedIndex = newIndex
+            }
+        }
+    }
+
+    /// Picks/unpicks rows while holding `⌘` to assign custom `#1, #2, ...` order.
+    func commandClickItem(id: UInt64) {
+        if let existingIdx = cmdPickedIDs.firstIndex(of: id) {
+            cmdPickedIDs.remove(at: existingIdx)
+        } else {
+            cmdPickedIDs.append(id)
+        }
+        if !cmdPickedIDs.isEmpty {
+            clipboard.setCustomOrder(ids: cmdPickedIDs)
+            refreshItems()
+            if let newIndex = items.firstIndex(where: { $0.id == id }) {
+                selectedIndex = newIndex
+            }
+        }
     }
 
     /// Lazily constructs the non-activating floating `NSPanel`.
@@ -187,12 +238,26 @@ final class ClipboardPopupController: ObservableObject {
         panel.setFrameOrigin(NSPoint(x: originX, y: originY))
     }
 
-    /// Intercepts navigation shortcuts and outside clicks while the popup is visible.
+    /// Intercepts navigation shortcuts, `⌘` hold state, and outside clicks while the popup is visible.
     private func installMonitors() {
         removeMonitors()
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             guard let self, self.panel?.isVisible == true else { return event }
-            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+            if event.type == .flagsChanged {
+                let cmdDown = event.modifierFlags.contains(.command)
+                if self.isCommandHeld != cmdDown {
+                    self.isCommandHeld = cmdDown
+                    if !cmdDown {
+                        self.cmdPickedIDs.removeAll()
+                        self.draggingItemID = nil
+                    }
+                }
+                return event
+            }
+
+            // Mask out .numericPad and .function flags automatically added to arrow keys on macOS.
+            let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
 
             // Esc dismisses immediately.
             if event.keyCode == 53 {
@@ -204,14 +269,28 @@ final class ClipboardPopupController: ObservableObject {
                 self.pasteItem()
                 return nil
             }
+            // Cmd+Up / Cmd+Down reorders the selected row in both history and paste queue.
+            if mods == .command && event.keyCode == 126 {
+                self.moveSelected(by: -1)
+                return nil
+            }
+            if mods == .command && event.keyCode == 125 {
+                self.moveSelected(by: 1)
+                return nil
+            }
+            // Cmd+M toggles FIFO <-> LIFO sequential mode.
+            if mods == .command && event.keyCode == 46 {
+                self.toggleSequentialMode()
+                return nil
+            }
             // Up / Down arrows move selection.
-            if event.keyCode == 126 {
+            if mods.isEmpty && event.keyCode == 126 {
                 if !self.items.isEmpty {
                     self.selectedIndex = max(0, self.selectedIndex - 1)
                 }
                 return nil
             }
-            if event.keyCode == 125 {
+            if mods.isEmpty && event.keyCode == 125 {
                 if !self.items.isEmpty {
                     self.selectedIndex = min(self.items.count - 1, self.selectedIndex + 1)
                 }
@@ -271,15 +350,25 @@ private final class KeyableFloatingPanel: NSPanel {
     }
 }
 
+/// Tracks row bounding frames in the popup list coordinate space for `⌘+Drag` reordering.
+private struct RowFramePreferenceKey: PreferenceKey {
+    nonisolated(unsafe) static var defaultValue: [UInt64: CGRect] = [:]
+
+    static func reduce(value: inout [UInt64: CGRect], nextValue: () -> [UInt64: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
 /// Keyboard-first Maccy-style SwiftUI content inside the floating panel.
 private struct ClipboardPopupView: View {
     @ObservedObject var popup: ClipboardPopupController
     @ObservedObject var clipboard: ClipboardController
     @FocusState private var searchFocused: Bool
+    @State private var rowFrames: [UInt64: CGRect] = [:]
 
     var body: some View {
         VStack(spacing: 0) {
-            // Search & FIFO header
+            // Search & FIFO/LIFO mode header
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
@@ -292,16 +381,17 @@ private struct ClipboardPopupView: View {
                         popup.refreshItems()
                     }
 
-                if clipboard.fifoCount > 0 {
+                HStack(spacing: 4) {
                     Button {
-                        clipboard.clearFIFO()
-                        popup.refreshItems()
+                        popup.toggleSequentialMode()
                     } label: {
                         HStack(spacing: 4) {
-                            Text("FIFO \(clipboard.fifoCount)")
-                                .font(.caption2.weight(.semibold))
-                            Image(systemName: "xmark")
+                            Image(systemName: "arrow.up.arrow.down")
                                 .font(.system(size: 8, weight: .bold))
+                            Text(clipboard.fifoCount > 0
+                                 ? "\(clipboard.sequentialModeLabel) \(clipboard.fifoCount)"
+                                 : clipboard.sequentialModeLabel)
+                                .font(.caption2.weight(.semibold))
                         }
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
@@ -310,7 +400,23 @@ private struct ClipboardPopupView: View {
                         .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .help("Clear FIFO queue")
+                    .help("Click or press ⌘M to switch FIFO / LIFO")
+
+                    if clipboard.fifoCount > 0 {
+                        Button {
+                            clipboard.clearFIFO()
+                            popup.refreshItems()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .padding(4)
+                                .background(Color.secondary.opacity(0.16))
+                                .foregroundStyle(.secondary)
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Clear \(clipboard.sequentialModeLabel) queue")
+                    }
                 }
             }
             .padding(.horizontal, 12)
@@ -340,7 +446,16 @@ private struct ClipboardPopupView: View {
                                     item: item,
                                     shortcutNumber: index < 9 ? index + 1 : nil,
                                     isSelected: index == popup.selectedIndex,
-                                    onTap: { popup.pasteItem(at: index) },
+                                    isCommandHeld: popup.isCommandHeld,
+                                    isCmdPicked: popup.cmdPickedIDs.contains(item.id),
+                                    isDragging: popup.draggingItemID == item.id,
+                                    onTap: {
+                                        if popup.isCommandHeld || NSEvent.modifierFlags.contains(.command) {
+                                            popup.commandClickItem(id: item.id)
+                                        } else {
+                                            popup.pasteItem(at: index)
+                                        }
+                                    },
                                     onPin: {
                                         clipboard.togglePin(id: item.id)
                                         popup.refreshItems()
@@ -350,10 +465,37 @@ private struct ClipboardPopupView: View {
                                         popup.refreshItems()
                                     }
                                 )
+                                .background(
+                                    GeometryReader { geo in
+                                        Color.clear.preference(
+                                            key: RowFramePreferenceKey.self,
+                                            value: [item.id: geo.frame(in: .named("clipboardList"))]
+                                        )
+                                    }
+                                )
+                                .highPriorityGesture(
+                                    DragGesture(minimumDistance: 6, coordinateSpace: .named("clipboardList"))
+                                        .onChanged { value in
+                                            popup.draggingItemID = item.id
+                                            let y = value.location.y
+                                            if let hit = rowFrames.first(where: { $0.value.minY...$0.value.maxY ~= y }),
+                                               hit.key != item.id {
+                                                popup.moveItem(sourceID: item.id, targetID: hit.key)
+                                            }
+                                        }
+                                        .onEnded { _ in
+                                            popup.draggingItemID = nil
+                                        },
+                                    including: popup.isCommandHeld ? .all : .none
+                                )
                                 .id(item.id)
                             }
                         }
                         .padding(6)
+                        .coordinateSpace(name: "clipboardList")
+                        .onPreferenceChange(RowFramePreferenceKey.self) { frames in
+                            rowFrames = frames
+                        }
                     }
                     .onChange(of: popup.selectedIndex) { _, newIndex in
                         if popup.items.indices.contains(newIndex) {
@@ -365,15 +507,21 @@ private struct ClipboardPopupView: View {
 
             Divider()
 
-            // Compact shortcut footer
+            // Compact shortcut footer (adapts when holding Command)
             HStack(spacing: 12) {
-                Text("↵ Paste")
-                Text("⌘1-9 Quick")
-                Text("⌘P Pin")
-                Text("⌘⌫ Delete")
-                Spacer()
-                Text("\(clipboard.fifoPasteHotkey.display) FIFO Next")
-                    .foregroundStyle(Color.accentColor)
+                if popup.isCommandHeld {
+                    Text("⌘ Reorder — Drag or ⌘↑↓ to move • Click to pick #1, #2… • ⌘M FIFO/LIFO")
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(1)
+                    Spacer()
+                } else {
+                    Text("↵ Paste")
+                    Text("Hold ⌘ Reorder")
+                    Text("⌘M FIFO/LIFO")
+                    Spacer()
+                    Text("\(clipboard.fifoPasteHotkey.display) \(clipboard.sequentialModeLabel)")
+                        .foregroundStyle(Color.accentColor)
+                }
             }
             .font(.caption2)
             .foregroundStyle(.secondary)
@@ -405,12 +553,22 @@ private struct ClipboardPopupRow: View {
     let item: ClipboardEntryViewDTO
     let shortcutNumber: Int?
     let isSelected: Bool
+    let isCommandHeld: Bool
+    let isCmdPicked: Bool
+    let isDragging: Bool
     let onTap: () -> Void
     let onPin: () -> Void
     let onDelete: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
+            if isCommandHeld {
+                Image(systemName: "line.3.horizontal")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 12)
+            }
+
             rowIcon
 
             VStack(alignment: .leading, spacing: 2) {
@@ -466,7 +624,13 @@ private struct ClipboardPopupRow: View {
         .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.22) : Color.clear)
+                .fill(isDragging
+                      ? Color.accentColor.opacity(0.3)
+                      : (isSelected ? Color.accentColor.opacity(0.22) : Color.clear))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke((isCmdPicked || isDragging) ? Color.accentColor : Color.clear, lineWidth: 1)
         )
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)

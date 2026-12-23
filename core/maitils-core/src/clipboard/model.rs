@@ -22,6 +22,27 @@ pub const DEFAULT_IGNORED_APPS: &[&str] = &[
     "org.keepassxc.keepassxc",
 ];
 
+/// Dequeue order for Always-on Sequential Paste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SequentialMode {
+    /// First-In, First-Out: oldest queued item pastes first (`#1`).
+    #[default]
+    Fifo,
+    /// Last-In, First-Out: newest queued item pastes first (`#1`).
+    Lifo,
+}
+
+impl SequentialMode {
+    /// Returns the short uppercase label (`"FIFO"` or `"LIFO"`).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fifo => "FIFO",
+            Self::Lifo => "LIFO",
+        }
+    }
+}
+
 /// Configurable global hotkey binding using Maitils modifier bitmasks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -80,6 +101,8 @@ impl HotkeyBinding {
 pub struct ClipboardConfig {
     /// Whether clipboard monitoring and hotkeys are active.
     pub enabled: bool,
+    /// Dequeue order (`fifo` or `lifo`) for Always-on Sequential Paste.
+    pub sequential_mode: SequentialMode,
     /// Maximum number of unpinned history items retained (`10..=2000`).
     pub max_history: usize,
     /// Maximum UTF-8 byte length stored inline for text entries (`1024..=10_485_760`).
@@ -106,6 +129,7 @@ impl Default for ClipboardConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            sequential_mode: SequentialMode::Fifo,
             max_history: 200,
             max_text_bytes: 262_144,
             max_image_bytes: 5_242_880,
@@ -222,6 +246,8 @@ pub struct ClipboardEntryView {
 pub struct ClipboardStatus {
     /// Whether the module is enabled.
     pub enabled: bool,
+    /// Active sequential paste mode (`fifo` or `lifo`).
+    pub sequential_mode: SequentialMode,
     /// Total entries stored in history.
     pub item_count: usize,
     /// Number of pinned entries.

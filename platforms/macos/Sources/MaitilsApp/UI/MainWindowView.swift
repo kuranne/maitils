@@ -132,7 +132,7 @@ struct MainWindowView: View {
             return .secondary.opacity(0.45)
         }
         let text = statusText(for: id)
-        if text == "Running" || text.hasPrefix("FIFO:") {
+        if text == "Running" || text.hasPrefix("FIFO:") || text.hasPrefix("LIFO:") {
             return .green
         }
         return .orange

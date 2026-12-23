@@ -146,6 +146,19 @@ char *maitils_clipboard_fifo_next_json(MaitilsRuntime *runtime);
 /** Clears the pending FIFO queue without deleting clipboard history. */
 char *maitils_clipboard_clear_fifo(MaitilsRuntime *runtime);
 
+/** Moves `source_id` to `target_id`'s slot in both history order and sequential paste queue. */
+char *maitils_clipboard_move_entry(
+    MaitilsRuntime *runtime,
+    uint64_t source_id,
+    uint64_t target_id
+);
+
+/** Promotes `ordered_ids_json` (JSON array of IDs) to `#1, #2, ...` in queue and top of history. */
+char *maitils_clipboard_set_custom_order_json(
+    MaitilsRuntime *runtime,
+    const char *ordered_ids_json
+);
+
 /** Returns a JSON `ClipboardAction` for pasting a specific history entry by ID. */
 char *maitils_clipboard_get_entry_json(MaitilsRuntime *runtime, uint64_t entry_id);
 

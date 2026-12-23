@@ -10,7 +10,7 @@ use crate::config::{clipboard_blobs_directory, clipboard_history_path};
 
 use super::model::{
     ClipboardAction, ClipboardConfig, ClipboardEntry, ClipboardEntryView, ClipboardItemKind,
-    ClipboardStatus,
+    ClipboardStatus, SequentialMode,
 };
 
 /// Side-effect flags returned when updating `ClipboardEngine`'s active configuration.
@@ -79,6 +79,7 @@ impl ClipboardEngine {
         let pinned_count = self.entries.iter().filter(|e| e.pinned).count();
         ClipboardStatus {
             enabled: self.config.enabled,
+            sequential_mode: self.config.sequential_mode,
             item_count: self.entries.len(),
             pinned_count,
             fifo_count: self.fifo_queue.len(),
@@ -90,18 +91,26 @@ impl ClipboardEngine {
     pub fn update_config(&mut self, config: ClipboardConfig) -> ClipboardChangeFlags {
         let sanitized = config.sanitized();
         let enabled_changed = self.config.enabled != sanitized.enabled;
+        let mode_changed = self.config.sequential_mode != sanitized.sequential_mode;
         let hotkeys_changed = self.config.popup_hotkey != sanitized.popup_hotkey
             || self.config.fifo_paste_hotkey != sanitized.fifo_paste_hotkey
             || self.config.fifo_clear_hotkey != sanitized.fifo_clear_hotkey;
         let poll_interval_changed = self.config.poll_interval_ms != sanitized.poll_interval_ms;
 
         self.config = sanitized;
+        if mode_changed {
+            // Reverse queued order so FIFO <-> LIFO immediately flips #1..#N paste order.
+            self.fifo_queue = self.fifo_queue.iter().rev().copied().collect();
+            self.dirty = true;
+        }
         if enabled_changed {
             self.last_event_note = if self.config.enabled {
                 "Monitoring clipboard".to_string()
             } else {
                 "Module disabled".to_string()
             };
+        } else if mode_changed {
+            self.last_event_note = format!("Sequential mode: {}", self.config.sequential_mode.label());
         }
         self.evict_overflow();
 
@@ -224,16 +233,17 @@ impl ClipboardEngine {
         true
     }
 
-    /// Pops and returns the oldest queued unpasted item (Always-on FIFO).
+    /// Pops and returns the next queued unpasted item (respecting FIFO or LIFO order).
     pub fn dequeue_fifo_next(&mut self) -> ClipboardAction {
+        let mode = self.config.sequential_mode.label();
         while let Some(id) = self.fifo_queue.pop_front() {
             if let Some(entry) = self.entries.iter().find(|e| e.id == id).cloned() {
                 self.dirty = true;
                 let remaining = self.fifo_queue.len();
                 let note = if remaining == 0 {
-                    "FIFO pasted last item".to_string()
+                    format!("{mode} pasted last item")
                 } else {
-                    format!("FIFO pasted ({remaining} left)")
+                    format!("{mode} pasted ({remaining} left)")
                 };
                 self.last_event_note = note.clone();
                 let resolved_image_path = self.resolve_image_path(&entry.payload);
@@ -245,18 +255,97 @@ impl ClipboardEngine {
             }
         }
 
-        let note = "FIFO queue empty".to_string();
+        let note = format!("{mode} queue empty");
         self.last_event_note = note.clone();
         ClipboardAction::Empty { note }
     }
 
-    /// Clears all pending items from the FIFO queue without deleting clipboard history.
+    /// Clears all pending items from the sequential paste queue without deleting clipboard history.
     pub fn clear_fifo_queue(&mut self) {
         if !self.fifo_queue.is_empty() {
             self.fifo_queue.clear();
             self.dirty = true;
         }
-        self.last_event_note = "FIFO queue cleared".to_string();
+        self.last_event_note = format!("{} queue cleared", self.config.sequential_mode.label());
+    }
+
+    /// Moves `source_id` to `target_id`'s slot in both history order and the sequential paste queue.
+    /// Rejects moves across the pinned/unpinned boundary so pin grouping stays consistent.
+    pub fn move_entry(&mut self, source_id: u64, target_id: u64) -> bool {
+        if source_id == target_id {
+            return false;
+        }
+        let Some(src_idx) = self.entries.iter().position(|e| e.id == source_id) else {
+            return false;
+        };
+        let Some(dst_idx) = self.entries.iter().position(|e| e.id == target_id) else {
+            return false;
+        };
+        if self.entries[src_idx].pinned != self.entries[dst_idx].pinned {
+            return false;
+        }
+
+        let moved = self.entries.remove(src_idx);
+        self.entries.insert(dst_idx, moved);
+
+        if let Some(q_dst) = self.fifo_queue.iter().position(|&id| id == target_id) {
+            if let Some(q_src) = self.fifo_queue.iter().position(|&id| id == source_id) {
+                self.fifo_queue.remove(q_src);
+                self.fifo_queue.insert(q_dst, source_id);
+            } else {
+                self.fifo_queue.insert(q_dst, source_id);
+            }
+        }
+
+        self.last_event_note = "Reordered clipboard queue".to_string();
+        self.dirty = true;
+        true
+    }
+
+    /// Promotes `ordered_ids` to `#1, #2, ...` in the sequential paste queue and to the top of history.
+    pub fn set_custom_order(&mut self, ordered_ids: &[u64]) -> bool {
+        let valid_ids: HashSet<u64> = self.entries.iter().map(|e| e.id).collect();
+        let mut seen = HashSet::new();
+        let mut picked = Vec::new();
+        for &id in ordered_ids {
+            if valid_ids.contains(&id) && seen.insert(id) {
+                picked.push(id);
+            }
+        }
+        if picked.is_empty() {
+            return false;
+        }
+
+        let mut new_queue: VecDeque<u64> = picked.iter().copied().collect();
+        for id in &self.fifo_queue {
+            if !seen.contains(id) {
+                new_queue.push_back(*id);
+            }
+        }
+        self.fifo_queue = new_queue;
+
+        let mut remaining: Vec<ClipboardEntry> = Vec::with_capacity(self.entries.len());
+        let mut promoted: Vec<ClipboardEntry> = Vec::with_capacity(picked.len());
+        let old_entries = std::mem::take(&mut self.entries);
+        let mut by_id = std::collections::HashMap::with_capacity(old_entries.len());
+        for entry in old_entries {
+            if seen.contains(&entry.id) {
+                by_id.insert(entry.id, entry);
+            } else {
+                remaining.push(entry);
+            }
+        }
+        for id in &picked {
+            if let Some(entry) = by_id.remove(id) {
+                promoted.push(entry);
+            }
+        }
+        promoted.extend(remaining);
+        self.entries = promoted;
+
+        self.last_event_note = format!("Custom order set ({} items)", picked.len());
+        self.dirty = true;
+        true
     }
 
     /// Looks up a single entry by ID to restore onto the pasteboard (leaving FIFO order intact).
@@ -419,9 +508,12 @@ impl ClipboardEngine {
             }
             let id = existing.id;
             self.entries.insert(0, existing);
-            // Move re-copied entry to the tail of the FIFO queue so sequence reflects latest copy order.
+            // Move re-copied entry into the queue according to active FIFO/LIFO mode.
             self.fifo_queue.retain(|&queued| queued != id);
-            self.fifo_queue.push_back(id);
+            match self.config.sequential_mode {
+                SequentialMode::Fifo => self.fifo_queue.push_back(id),
+                SequentialMode::Lifo => self.fifo_queue.push_front(id),
+            }
             self.last_event_note = format!("Re-queued: {preview}");
         } else {
             let id = self.next_id;
@@ -436,7 +528,10 @@ impl ClipboardEngine {
                 payload,
             };
             self.entries.insert(0, entry);
-            self.fifo_queue.push_back(id);
+            match self.config.sequential_mode {
+                SequentialMode::Fifo => self.fifo_queue.push_back(id),
+                SequentialMode::Lifo => self.fifo_queue.push_front(id),
+            }
             self.last_event_note = format!("Copied: {preview}");
             self.evict_overflow();
         }
@@ -720,5 +815,100 @@ mod tests {
         let encoded = original.to_toml_string().expect("serialize");
         let decoded = ClipboardConfig::from_toml_str(&encoded).expect("parse");
         assert_eq!(decoded, original);
+    }
+
+    #[test]
+    fn lifo_mode_reverses_queue_and_prepends_new_copies() {
+        let dir = temp_data_dir("lifo");
+        let mut engine = ClipboardEngine::new(ClipboardConfig::default(), dir.clone());
+
+        engine.record_text("A", None, 1);
+        engine.record_text("B", None, 2);
+        engine.record_text("C", None, 3);
+
+        // Switch FIFO [A, B, C] -> LIFO [C, B, A].
+        let mut cfg = engine.config().clone();
+        cfg.sequential_mode = SequentialMode::Lifo;
+        engine.update_config(cfg);
+
+        assert_eq!(engine.status().sequential_mode, SequentialMode::Lifo);
+        let view = engine.search("");
+        assert_eq!(view[0].preview, "C");
+        assert_eq!(view[0].fifo_position, Some(1));
+        assert_eq!(view[2].preview, "A");
+        assert_eq!(view[2].fifo_position, Some(3));
+
+        // New copy D is prepended to #1 in LIFO mode.
+        engine.record_text("D", None, 4);
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("D"));
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("C"));
+
+        // Switching back to FIFO flips remaining [B, A] -> [A, B].
+        let mut cfg = engine.config().clone();
+        cfg.sequential_mode = SequentialMode::Fifo;
+        engine.update_config(cfg);
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("A"));
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("B"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn move_entry_reorders_both_history_and_queue() {
+        let dir = temp_data_dir("move");
+        let mut engine = ClipboardEngine::new(ClipboardConfig::default(), dir.clone());
+
+        engine.record_text("A", None, 1);
+        engine.record_text("B", None, 2);
+        engine.record_text("C", None, 3);
+
+        let before = engine.search("");
+        let id_c = before[0].id;
+        let id_a = before[2].id;
+
+        // Move C down to A's slot in history and FIFO queue.
+        assert!(engine.move_entry(id_c, id_a));
+        let after = engine.search("");
+        assert_eq!(after.iter().map(|e| e.preview.as_str()).collect::<Vec<_>>(), vec!["B", "A", "C"]);
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("C"));
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("A"));
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("B"));
+
+        // Reject moves across pinned/unpinned boundary.
+        engine.record_text("P", None, 4);
+        let id_p = engine.search("P")[0].id;
+        engine.toggle_pin(id_p);
+        assert!(!engine.move_entry(id_p, id_a));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn set_custom_order_promotes_picked_items_in_history_and_queue() {
+        let dir = temp_data_dir("custom-order");
+        let mut engine = ClipboardEngine::new(ClipboardConfig::default(), dir.clone());
+
+        engine.record_text("A", None, 1);
+        engine.record_text("B", None, 2);
+        engine.record_text("C", None, 3);
+
+        let view = engine.search("");
+        let id_c = view[0].id;
+        let id_b = view[1].id;
+        let id_a = view[2].id;
+
+        assert!(engine.set_custom_order(&[id_b, id_c, id_b]));
+        let reordered = engine.search("");
+        assert_eq!(reordered.iter().map(|e| e.preview.as_str()).collect::<Vec<_>>(), vec!["B", "C", "A"]);
+        assert_eq!(reordered[0].fifo_position, Some(1));
+        assert_eq!(reordered[1].fifo_position, Some(2));
+        assert_eq!(reordered[2].fifo_position, Some(3));
+
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("B"));
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("C"));
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("A"));
+        assert_eq!(id_a, reordered[2].id);
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

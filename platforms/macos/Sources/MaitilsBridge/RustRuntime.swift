@@ -225,6 +225,9 @@ public struct ClipboardConfigDTO: Codable, Equatable, Sendable {
     /// Whether clipboard monitoring and hotkeys are active.
     public var enabled: Bool
 
+    /// Sequential paste dequeue order (`"fifo"` or `"lifo"`).
+    public var sequentialMode: String
+
     /// Maximum unpinned entries kept in history.
     public var maxHistory: Int
 
@@ -257,6 +260,7 @@ public struct ClipboardConfigDTO: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case enabled
+        case sequentialMode = "sequential_mode"
         case maxHistory = "max_history"
         case maxTextBytes = "max_text_bytes"
         case maxImageBytes = "max_image_bytes"
@@ -272,6 +276,7 @@ public struct ClipboardConfigDTO: Codable, Equatable, Sendable {
     /// Creates a `ClipboardConfigDTO`.
     public init(
         enabled: Bool,
+        sequentialMode: String = "fifo",
         maxHistory: Int,
         maxTextBytes: Int,
         maxImageBytes: Int,
@@ -284,6 +289,7 @@ public struct ClipboardConfigDTO: Codable, Equatable, Sendable {
         fifoClearHotkey: HotkeyBindingDTO
     ) {
         self.enabled = enabled
+        self.sequentialMode = sequentialMode
         self.maxHistory = maxHistory
         self.maxTextBytes = maxTextBytes
         self.maxImageBytes = maxImageBytes
@@ -302,6 +308,9 @@ public struct ClipboardStatusDTO: Codable, Equatable, Sendable {
     /// Whether the module is enabled.
     public let enabled: Bool
 
+    /// Active sequential paste mode (`"fifo"` or `"lifo"`).
+    public let sequentialMode: String
+
     /// Total history entry count.
     public let itemCount: Int
 
@@ -316,11 +325,21 @@ public struct ClipboardStatusDTO: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case enabled
+        case sequentialMode = "sequential_mode"
         case itemCount = "item_count"
         case pinnedCount = "pinned_count"
         case fifoCount = "fifo_count"
         case lastEventNote = "last_event_note"
     }
+}
+
+/// Result envelope returned by clipboard reordering calls.
+public struct ClipboardReorderResultDTO: Codable, Equatable, Sendable {
+    /// True when history or queue order changed.
+    public let changed: Bool
+
+    /// Updated status counters.
+    public let status: ClipboardStatusDTO
 }
 
 /// Lightweight record envelope returned by clipboard write calls.
@@ -879,6 +898,22 @@ public final class RustRuntime: @unchecked Sendable {
     /// Clears the pending Always-on FIFO queue without deleting history.
     public func clearClipboardFIFO() -> ClipboardStatusDTO? {
         decodeJSON(maitils_clipboard_clear_fifo(handle), as: ClipboardStatusDTO.self)
+    }
+
+    /// Moves `sourceID` to `targetID`'s slot in both history order and sequential paste queue.
+    public func moveClipboardEntry(sourceID: UInt64, targetID: UInt64) -> ClipboardReorderResultDTO? {
+        decodeJSON(maitils_clipboard_move_entry(handle, sourceID, targetID), as: ClipboardReorderResultDTO.self)
+    }
+
+    /// Promotes `ids` to `#1, #2, ...` in the sequential paste queue and to the top of history.
+    public func setClipboardCustomOrder(ids: [UInt64]) -> ClipboardReorderResultDTO? {
+        guard let data = try? encoder.encode(ids),
+              let json = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return json.withCString { ptr in
+            decodeJSON(maitils_clipboard_set_custom_order_json(handle, ptr), as: ClipboardReorderResultDTO.self)
+        }
     }
 
     /// Looks up a single clipboard entry by ID for pasting.

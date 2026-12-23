@@ -169,6 +169,35 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         // Clear FIFO queue.
         let fifoCleared = try XCTUnwrap(runtime.clearClipboardFIFO())
         XCTAssertEqual(fifoCleared.fifoCount, 0)
+
+        // Verify LIFO toggle, moveClipboardEntry, and setClipboardCustomOrder across the C ABI.
+        _ = runtime.clearClipboardHistory(keepPinned: false)
+        _ = runtime.recordClipboardText(text: "one", sourceApp: nil, nowMs: 10)
+        _ = runtime.recordClipboardText(text: "two", sourceApp: nil, nowMs: 11)
+        _ = runtime.recordClipboardText(text: "three", sourceApp: nil, nowMs: 12)
+
+        var lifoCfg = try XCTUnwrap(runtime.getState()).clipboardConfig
+        lifoCfg.sequentialMode = "lifo"
+        let lifoSaved = try XCTUnwrap(runtime.saveClipboardConfig(lifoCfg))
+        XCTAssertEqual(lifoSaved.state.clipboardStatus.sequentialMode, "lifo")
+        XCTAssertEqual(runtime.searchClipboard(query: "").first?.fifoPosition, 1)
+
+        let items = runtime.searchClipboard(query: "")
+        let idOne = items[2].id
+        let idTwo = items[1].id
+        let idThree = items[0].id
+
+        let moved = try XCTUnwrap(runtime.moveClipboardEntry(sourceID: idThree, targetID: idOne))
+        XCTAssertTrue(moved.changed)
+        XCTAssertEqual(runtime.searchClipboard(query: "").map(\.preview), ["two", "one", "three"])
+
+        let custom = try XCTUnwrap(runtime.setClipboardCustomOrder(ids: [idOne, idThree]))
+        XCTAssertTrue(custom.changed)
+        XCTAssertEqual(runtime.searchClipboard(query: "").map(\.preview), ["one", "three", "two"])
+        if case .paste(let entry, _, _) = runtime.fifoPasteNext() {
+            XCTAssertEqual(entry.preview, "one")
+        } else { XCTFail("Expected one") }
+        _ = idTwo
     }
 
     /// Verifies `ConfigFileWatcher` + `MuactlnController` detects external edits automatically.

@@ -812,12 +812,53 @@ pub extern "C" fn maitils_clipboard_fifo_next_json(runtime: *mut MaitilsRuntime)
     })
 }
 
+/// Result returned by clipboard reordering calls.
+#[derive(Serialize)]
+struct ClipboardReorderResult {
+    changed: bool,
+    status: ClipboardStatus,
+}
+
 /// Clears the pending Always-on FIFO queue without deleting clipboard history.
 #[no_mangle]
 pub extern "C" fn maitils_clipboard_clear_fifo(runtime: *mut MaitilsRuntime) -> *mut c_char {
     with_runtime(runtime, |inner| {
         inner.clipboard.clear_fifo_queue();
         to_json(&inner.clipboard.status())
+    })
+}
+
+/// Moves `source_id` to `target_id`'s slot in both history order and sequential paste queue.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_move_entry(
+    runtime: *mut MaitilsRuntime,
+    source_id: u64,
+    target_id: u64,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let changed = inner.clipboard.move_entry(source_id, target_id);
+        to_json(&ClipboardReorderResult {
+            changed,
+            status: inner.clipboard.status(),
+        })
+    })
+}
+
+/// Promotes `ordered_ids_json` (JSON array of entry IDs) to `#1, #2, ...` in queue and top of history.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_set_custom_order_json(
+    runtime: *mut MaitilsRuntime,
+    ordered_ids_json: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let ids: Vec<u64> = read_optional_str(ordered_ids_json)
+            .and_then(|raw| serde_json::from_str::<Vec<u64>>(&raw).ok())
+            .unwrap_or_default();
+        let changed = inner.clipboard.set_custom_order(&ids);
+        to_json(&ClipboardReorderResult {
+            changed,
+            status: inner.clipboard.status(),
+        })
     })
 }
 

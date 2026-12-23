@@ -34,6 +34,19 @@ public final class ClipboardController: ObservableObject {
         }
     }
 
+    /// Active sequential paste mode (`"fifo"` or `"lifo"`).
+    @Published public var sequentialMode: String = "fifo" {
+        didSet {
+            guard !suppressUpdates, oldValue != sequentialMode else { return }
+            persistNow(reconfigureHooks: false)
+        }
+    }
+
+    /// Short uppercase label for the active sequential paste order (`"FIFO"` or `"LIFO"`).
+    public var sequentialModeLabel: String {
+        sequentialMode == "lifo" ? "LIFO" : "FIFO"
+    }
+
     /// Maximum unpinned history entries retained.
     @Published public var maxHistory: Int = 200 {
         didSet {
@@ -164,7 +177,7 @@ public final class ClipboardController: ObservableObject {
         if enableSystemHooks && !hasAccessibilityPermission {
             return "Needs Permission"
         }
-        return fifoCount > 0 ? "FIFO: \(fifoCount)" : "Running"
+        return fifoCount > 0 ? "\(sequentialModeLabel): \(fifoCount)" : "Running"
     }
 
     private let enableSystemHooks: Bool
@@ -283,12 +296,43 @@ public final class ClipboardController: ObservableObject {
         handlePasteAction(action)
     }
 
-    /// Clears the pending Always-on FIFO queue without deleting history.
+    /// Clears the pending Always-on FIFO/LIFO queue without deleting history.
     public func clearFIFO() {
         if let status = runtime.clearClipboardFIFO() {
             applyStatus(status)
             scheduleDebouncedFlush()
         }
+    }
+
+    /// Flips sequential paste mode between `"fifo"` and `"lifo"` and persists immediately.
+    public func toggleSequentialMode() {
+        sequentialMode = (sequentialMode == "lifo") ? "fifo" : "lifo"
+    }
+
+    /// Moves `sourceID` to `targetID`'s slot in both history order and sequential paste queue.
+    @discardableResult
+    public func moveEntry(sourceID: UInt64, targetID: UInt64) -> Bool {
+        guard let result = runtime.moveClipboardEntry(sourceID: sourceID, targetID: targetID) else {
+            return false
+        }
+        if result.changed {
+            applyStatus(result.status)
+            scheduleDebouncedFlush()
+        }
+        return result.changed
+    }
+
+    /// Promotes `ids` to `#1, #2, ...` in the sequential paste queue and to the top of history.
+    @discardableResult
+    public func setCustomOrder(ids: [UInt64]) -> Bool {
+        guard let result = runtime.setClipboardCustomOrder(ids: ids) else {
+            return false
+        }
+        if result.changed {
+            applyStatus(result.status)
+            scheduleDebouncedFlush()
+        }
+        return result.changed
     }
 
     /// Toggles pin state for `id`.
@@ -361,6 +405,7 @@ public final class ClipboardController: ObservableObject {
 
         let cfg = snapshot.clipboardConfig
         isEnabled = cfg.enabled
+        sequentialMode = cfg.sequentialMode
         maxHistory = cfg.maxHistory
         maxTextKB = max(1, cfg.maxTextBytes / 1024)
         maxImageMB = cfg.maxImageBytes / (1024 * 1024)
@@ -378,6 +423,11 @@ public final class ClipboardController: ObservableObject {
 
     /// Applies updated live counts and bumps `historyRevision` for open popups.
     private func applyStatus(_ status: ClipboardStatusDTO) {
+        if sequentialMode != status.sequentialMode {
+            suppressUpdates = true
+            sequentialMode = status.sequentialMode
+            suppressUpdates = false
+        }
         itemCount = status.itemCount
         pinnedCount = status.pinnedCount
         fifoCount = status.fifoCount
@@ -400,6 +450,7 @@ public final class ClipboardController: ObservableObject {
     private func persistNow(reconfigureHooks: Bool) {
         let dto = ClipboardConfigDTO(
             enabled: isEnabled,
+            sequentialMode: sequentialMode,
             maxHistory: maxHistory,
             maxTextBytes: maxTextKB * 1024,
             maxImageBytes: maxImageMB * 1024 * 1024,
