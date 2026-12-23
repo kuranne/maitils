@@ -1,0 +1,58 @@
+//! Data transfer types produced and consumed by `MuactlnEngine`.
+
+use serde::{Deserialize, Serialize};
+
+/// Normalized media state event extracted from a platform media listener payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaEvent {
+    /// True when the platform reported no active media session.
+    pub is_empty: bool,
+    /// Primary application bundle identifier or executable name.
+    pub bundle_id: String,
+    /// Parent application bundle identifier when playback originates in a helper process.
+    pub parent_bundle_id: String,
+    /// Whether playback is currently active.
+    pub is_playing: bool,
+}
+
+/// Live runtime status snapshot exposed to the native UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MuactlnStatus {
+    /// Whether the module is enabled.
+    pub enabled: bool,
+    /// Display label of the most recent active or matched media source.
+    pub current_source_label: String,
+    /// Whether playback is currently active.
+    pub is_playing_now: bool,
+    /// Human-readable description of the most recent decision or event.
+    pub last_action_note: String,
+}
+
+/// Action returned by `MuactlnEngine` for the native OS shell to execute.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MuactlnDecision {
+    /// No OS action is needed (for example, the target link is already active).
+    NoOp,
+    /// Cancel any pending delayed trigger and display `note`.
+    Cancel {
+        /// Status message explaining why pending work was cancelled.
+        note: String,
+    },
+    /// Schedule opening `url` after `delay_ms` milliseconds.
+    Schedule {
+        /// Normalized target URL ready for the OS shell to open.
+        url: String,
+        /// Delay in milliseconds before opening `url`.
+        delay_ms: u64,
+        /// Status label recorded when the trigger succeeds.
+        label: String,
+        /// Optional app bundle identifier that must already be running before opening `url`.
+        requires_running_bundle_id: Option<String>,
+    },
+    /// Report an invalid configuration or trigger error without opening any link.
+    Error {
+        /// Human-readable error message.
+        note: String,
+    },
+}

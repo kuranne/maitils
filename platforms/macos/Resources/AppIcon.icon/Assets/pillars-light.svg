@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="pillar-light" x1="512" y1="228" x2="512" y2="796" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+  </defs>
+  <rect x="204" y="228" width="148" height="568" rx="74" ry="74" fill="url(#pillar-light)"/>
+  <rect x="672" y="228" width="148" height="568" rx="74" ry="74" fill="url(#pillar-light)"/>
+</svg>

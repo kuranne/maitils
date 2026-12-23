@@ -1,0 +1,44 @@
+# ==============================================================================
+# Maitils Task Runner Configuration (run-cli / run MCP)
+# ==============================================================================
+
+[core]
+exclude_files = []
+exclude_dirs = ["target", "dist", ".build", ".swiftpm"]
+exclude_extensions = [".md", ".txt", ".json", ".yaml", ".toml", ".bak", ".h", ".c"]
+
+[tasks.lint-macos]
+cmd = "plutil -lint platforms/macos/Resources/Info.plist && bash -n platforms/macos/scripts/build-app.sh"
+description = "Lint macOS Info.plist and check build script shell syntax"
+
+[tasks.test-rust]
+cmd = "cargo test"
+description = "Run Rust unit tests for maitils-core and maitils-ffi"
+
+[tasks.build-rust]
+cmd = "cargo build --release -p maitils-ffi"
+description = "Build release static library target/release/libmaitils_ffi.a"
+
+[tasks.test-macos]
+cmd = "swift test --package-path platforms/macos"
+description = "Run Swift FFI bridge and live config watcher tests"
+
+[tasks.build-macos]
+cmd = "./platforms/macos/scripts/build-app.sh release"
+description = "Build and ad-hoc sign dist/Maitils.app"
+
+[tasks.verify-app]
+cmd = "codesign --verify --deep --strict dist/Maitils.app && test -f dist/Maitils.app/Contents/Resources/Assets.car && test -f dist/Maitils.app/Contents/Resources/AppIcon.icns && otool -L dist/Maitils.app/Contents/MacOS/Maitils && sh -c '! grep -rnE --exclude-dir=.build \"MenuBarExtra|LSUIElement\" core platforms'"
+description = "Verify app bundle signature, compiled Liquid Glass icon, static linkage, and absence of menu bar UI"
+
+[tasks.test]
+cmd = "cargo test && cargo build --release -p maitils-ffi && swift test --package-path platforms/macos"
+description = "Run all Rust and macOS Swift tests"
+
+[tasks.build]
+cmd = "./platforms/macos/scripts/build-app.sh release && codesign --verify --deep --strict dist/Maitils.app"
+description = "Build and verify dist/Maitils.app"
+
+[tasks.check]
+cmd = "plutil -lint platforms/macos/Resources/Info.plist && bash -n platforms/macos/scripts/build-app.sh && cargo test && cargo build --release -p maitils-ffi && swift test --package-path platforms/macos && ./platforms/macos/scripts/build-app.sh release && codesign --verify --deep --strict dist/Maitils.app"
+description = "Run lint, tests, release build, and bundle verification"

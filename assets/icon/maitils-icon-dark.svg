@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <title>Maitils App Icon — Dark Mode Liquid Glass</title>
+  <defs>
+    <!-- Deep outer grounding shadow -->
+    <filter id="plate-shadow" x="-10%" y="-8%" width="120%" height="122%">
+      <feDropShadow dx="0" dy="20" stdDeviation="28" flood-color="#020617" flood-opacity="0.58"/>
+    </filter>
+    <!-- Pillar contact shadow on obsidian glass -->
+    <filter id="pillar-shadow" x="-20%" y="-15%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#020617" flood-opacity="0.62"/>
+    </filter>
+    <!-- Luminous refraction shadow beneath Liquid Glass chevron -->
+    <filter id="chevron-shadow" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#020617" flood-opacity="0.65"/>
+      <feDropShadow dx="0" dy="8" stdDeviation="18" flood-color="#38BDF8" flood-opacity="0.34"/>
+    </filter>
+
+    <!-- Obsidian graphite glass plate -->
+    <linearGradient id="bg-dark" x1="160" y1="64" x2="864" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1A2233"/>
+      <stop offset="48%" stop-color="#0F1420"/>
+      <stop offset="100%" stop-color="#080B12"/>
+    </linearGradient>
+    <radialGradient id="bg-top-spec" cx="50%" cy="6%" r="60%">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.18"/>
+      <stop offset="55%" stop-color="#6366F1" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0F1420" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bg-bottom-bounce" cx="50%" cy="94%" r="55%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.18"/>
+      <stop offset="65%" stop-color="#4F46E5" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#080B12" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="plate-rim" x1="512" y1="64" x2="512" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E2E8F0" stop-opacity="0.46"/>
+      <stop offset="35%" stop-color="#94A3B8" stop-opacity="0.16"/>
+      <stop offset="78%" stop-color="#334155" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.34"/>
+    </linearGradient>
+
+    <!-- Mid-plane cool ice-silver glass pillars -->
+    <linearGradient id="pillar-grad" x1="278" y1="228" x2="278" y2="796" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E8F0FC"/>
+      <stop offset="52%" stop-color="#C2D2EA"/>
+      <stop offset="100%" stop-color="#8CA2C4"/>
+    </linearGradient>
+    <linearGradient id="pillar-rim" x1="512" y1="228" x2="512" y2="796" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/>
+      <stop offset="35%" stop-color="#E2E8F0" stop-opacity="0.40"/>
+      <stop offset="100%" stop-color="#BAE6FD" stop-opacity="0.22"/>
+    </linearGradient>
+
+    <!-- Front-plane electric cyan-indigo Liquid Glass V-chevron -->
+    <linearGradient id="chevron-grad" x1="222" y1="238" x2="802" y2="632" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DD3FC"/>
+      <stop offset="38%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+    <linearGradient id="chevron-sheen" x1="512" y1="228" x2="512" y2="610" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.56"/>
+      <stop offset="42%" stop-color="#E0F2FE" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="chevron-rim" x1="512" y1="228" x2="512" y2="648" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="45%" stop-color="#BAE6FD" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#A5B4FC" stop-opacity="0.42"/>
+    </linearGradient>
+
+    <clipPath id="squircle-clip">
+      <rect x="64" y="64" width="896" height="896" rx="200" ry="200"/>
+    </clipPath>
+  </defs>
+
+  <!-- Obsidian container plate -->
+  <g filter="url(#plate-shadow)">
+    <rect x="64" y="64" width="896" height="896" rx="200" ry="200" fill="url(#bg-dark)"/>
+  </g>
+  <g clip-path="url(#squircle-clip)">
+    <rect x="64" y="64" width="896" height="896" fill="url(#bg-top-spec)"/>
+    <rect x="64" y="64" width="896" height="896" fill="url(#bg-bottom-bounce)"/>
+    <rect x="66" y="66" width="892" height="892" rx="198" ry="198" stroke="url(#plate-rim)" stroke-width="4"/>
+  </g>
+
+  <!-- Mid-plane ice-silver pillars -->
+  <g filter="url(#pillar-shadow)">
+    <rect x="204" y="228" width="148" height="568" rx="74" ry="74" fill="url(#pillar-grad)" fill-opacity="0.92"/>
+    <rect x="672" y="228" width="148" height="568" rx="74" ry="74" fill="url(#pillar-grad)" fill-opacity="0.92"/>
+    <rect x="206" y="230" width="144" height="564" rx="72" ry="72" stroke="url(#pillar-rim)" stroke-width="3"/>
+    <rect x="674" y="230" width="144" height="564" rx="72" ry="72" stroke="url(#pillar-rim)" stroke-width="3"/>
+  </g>
+
+  <!-- Front-plane electric cyan-indigo Liquid Glass V-chevron -->
+  <g filter="url(#chevron-shadow)">
+    <path d="M 334.10 253.74 L 502.87 449.92 Q 512 460.53 521.13 449.92 L 689.90 253.74 A 74 74 0 0 1 802.10 350.26 L 568.10 622.26 A 74 74 0 0 1 455.90 622.26 L 221.90 350.26 A 74 74 0 0 1 334.10 253.74 Z" fill="url(#chevron-grad)" fill-opacity="0.94"/>
+    <path d="M 334.10 253.74 L 502.87 449.92 Q 512 460.53 521.13 449.92 L 689.90 253.74 A 74 74 0 0 1 802.10 350.26 L 568.10 622.26 A 74 74 0 0 1 455.90 622.26 L 221.90 350.26 A 74 74 0 0 1 334.10 253.74 Z" fill="url(#chevron-sheen)"/>
+    <path d="M 334.10 253.74 L 502.87 449.92 Q 512 460.53 521.13 449.92 L 689.90 253.74 A 74 74 0 0 1 802.10 350.26 L 568.10 622.26 A 74 74 0 0 1 455.90 622.26 L 221.90 350.26 A 74 74 0 0 1 334.10 253.74 Z" stroke="url(#chevron-rim)" stroke-width="3.5"/>
+  </g>
+</svg>

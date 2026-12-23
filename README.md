@@ -1,0 +1,89 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icon/maitils-icon-dark.svg">
+    <img alt="Maitils icon" src="assets/icon/maitils-icon-light.svg" width="128" height="128">
+  </picture>
+</p>
+
+# Maitils
+
+A cross-platform modular utility host with a **Rust core** (`serde` + `toml` + `serde_json`) and **native OS shells**. macOS is implemented first with a Vorssaint-inspired single-window SwiftUI interface (no menu bar extra or `LSUIElement` agent).
+
+## App Icon
+
+Source SVGs and the Apple Icon Composer bundle live at:
+
+- Standalone SVGs: [assets/icon/maitils-icon-light.svg](assets/icon/maitils-icon-light.svg) and [assets/icon/maitils-icon-dark.svg](assets/icon/maitils-icon-dark.svg)
+- Flat 1024×1024 Liquid Glass layers: `assets/icon/layers/`
+- Icon Composer bundle: [platforms/macos/Resources/AppIcon.icon](platforms/macos/Resources/AppIcon.icon) (compiled into `Assets.car` + fallback `AppIcon.icns` via `xcrun actool` during `./platforms/macos/scripts/build-app.sh`)
+
+## Architecture
+
+```text
+utils/
+├── Cargo.toml                  # Rust workspace
+├── core/
+│   ├── maitils-core/           # Pure Rust core: per-module XDG TOML config, registry, Muactln state machine
+│   └── maitils-ffi/            # C ABI (staticlib/cdylib) + include/maitils.h for Swift / C# .NET shells
+└── platforms/
+    └── macos/                  # Native SwiftUI shell + live file watcher + MediaRemoteAdapter / AppKit adapters
+```
+
+- **Windows (planned)**: C# .NET shell linking `maitils_ffi.dll`.
+- **Linux (planned)**: Native Rust shell using `maitils-core` directly.
+- **macOS (implemented)**: Native SwiftUI shell linking `libmaitils_ffi.a` statically.
+
+## Muactln (*Music activate link*)
+
+`Muactln` replaces the standalone `WallpaperMachineHook` menu bar utility. It listens for media playback state changes via `MediaRemoteAdapter` (event-driven, zero polling, stopped immediately when disabled) and opens configurable links when whitelisted apps or browser tabs play or pause.
+
+- Accepts **any valid URL scheme** (e.g. `shortcuts://...`, `https://...`, `wallpapermachine://...`) as well as bare numeric WallpaperMachine IDs.
+- Links using `wallpapermachine://` automatically check whether `WallpaperMachine.app` is already running before firing so it will not launch unexpectedly.
+- Supports app whitelists (bundle ID, localized name, or app picker) and browser website whitelists (Safari, Safari TP, Chrome, Chrome Canary, Arc, Brave, Edge, Vivaldi, Opera).
+
+## Per-Module Configuration (Live Reload)
+
+Each module keeps its own TOML file under `$XDG_CONFIG_HOME/maitils` (default `~/.config/maitils`):
+
+```text
+~/.config/maitils/
+├── general.toml
+└── modules/
+    └── muactln.toml
+```
+
+- Changes made in the GUI or saved directly to any `.toml` file on disk are watched with `DispatchSource` (zero polling, atomic-rename safe) and **take effect immediately** by re-evaluating the current media state with `0ms` delay.
+- Changing `adapter_script` or `adapter_framework` automatically restarts the media stream subprocess.
+- Upgrading from an earlier single-file `config.toml` automatically imports `[modules.muactln]` into `modules/muactln.toml` without deleting the legacy file.
+
+## Task Runner (`run-cli` & `/run-workflow`)
+
+Build, lint, test, and verification tasks are declared in [Run.toml](Run.toml):
+
+```bash
+# List declared tasks
+run --list --json
+
+# Run combined tasks
+run test --json
+run build --json
+run check --json
+```
+
+For orchestrated multi-stage execution (parallel Rust tests + macOS lint, Rust core build, then sequential Swift test/build/bundle verification via `run --json`), use [scripts/build_test_workflow.py](scripts/build_test_workflow.py) with `/run-workflow`:
+
+- `mode`: `"check"` (default), `"test"`, or `"build"`
+
+## Build & Test
+
+```bash
+# Rust core & FFI tests
+cargo test
+
+# Build release Rust static library
+cargo build --release -p maitils-ffi
+
+# macOS Swift FFI bridge + live watcher tests & release app bundle (dist/Maitils.app)
+swift test --package-path platforms/macos
+./platforms/macos/scripts/build-app.sh release
+```

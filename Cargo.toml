@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = [
+    "core/maitils-core",
+    "core/maitils-ffi",
+]
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1

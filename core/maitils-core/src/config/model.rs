@@ -1,0 +1,173 @@
+//! Typed configuration structs persisted as per-module XDG TOML files.
+
+use serde::{Deserialize, Serialize};
+
+/// Header comments prepended when writing `general.toml`.
+pub const GENERAL_HEADER_COMMENTS: &str =
+    "# Maitils general configuration (XDG TOML).\n# Changes saved to this file take effect immediately.\n\n";
+
+/// Header comments prepended when writing `modules/muactln.toml`.
+pub const MUACTLN_HEADER_COMMENTS: &str =
+    "# Muactln (Music activate link) module configuration.\n# Changes saved to this file take effect immediately.\n\n";
+
+/// Default play trigger link for `Muactln`.
+pub const DEFAULT_PLAY_URL: &str = "wallpapermachine://apply?id=3837239839";
+
+/// Default pause trigger link for `Muactln`.
+pub const DEFAULT_PAUSE_URL: &str = "wallpapermachine://apply?id=2718086334";
+
+/// Default debounce delay in seconds before firing trigger links.
+pub const DEFAULT_DELAY_SECS: f64 = 3.0;
+
+/// Default media application whitelist for `Muactln`.
+pub const DEFAULT_APP_WHITELIST: &[&str] = &["com.spotify.client"];
+
+/// Default macOS path to MediaRemoteAdapter's perl entry point.
+pub const DEFAULT_ADAPTER_SCRIPT: &str =
+    "/Applications/WallpaperMachine.app/Contents/Resources/mediaremote-adapter.pl";
+
+/// Default macOS path to MediaRemoteAdapter.framework.
+pub const DEFAULT_ADAPTER_FRAMEWORK: &str =
+    "/Applications/WallpaperMachine.app/Contents/Frameworks/MediaRemoteAdapter.framework";
+
+/// Global application settings stored in `general.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GeneralConfig {}
+
+impl GeneralConfig {
+    /// Serializes global settings to formatted TOML with header comments.
+    pub fn to_toml_string(&self) -> Result<String, toml::ser::Error> {
+        let body = toml::to_string_pretty(self)?;
+        Ok(format!("{GENERAL_HEADER_COMMENTS}{body}"))
+    }
+
+    /// Parses global settings from `general.toml` text.
+    pub fn from_toml_str(input: &str) -> Result<Self, toml::de::Error> {
+        toml::from_str(input)
+    }
+}
+
+/// Configuration for the `Muactln` (*Music activate link*) module stored in `modules/muactln.toml`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MuactlnConfig {
+    /// Whether `Muactln` actively listens for media events and fires trigger links.
+    pub enabled: bool,
+    /// Link URL (or bare WallpaperMachine numeric ID) opened when playback starts.
+    pub play_url: String,
+    /// Link URL (or bare WallpaperMachine numeric ID) opened when playback pauses or stops.
+    pub pause_url: String,
+    /// Delay in seconds before firing `play_url`.
+    pub play_delay: f64,
+    /// Delay in seconds before firing `pause_url`.
+    pub pause_delay: f64,
+    /// Application bundle identifiers or localized names allowed to trigger links.
+    pub app_whitelist: Vec<String>,
+    /// Lowercased browser domain substrings allowed to trigger links.
+    pub website_whitelist: Vec<String>,
+    /// Path to `mediaremote-adapter.pl` on macOS.
+    pub adapter_script: String,
+    /// Path to `MediaRemoteAdapter.framework` on macOS.
+    pub adapter_framework: String,
+}
+
+impl Default for MuactlnConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            play_url: DEFAULT_PLAY_URL.to_string(),
+            pause_url: DEFAULT_PAUSE_URL.to_string(),
+            play_delay: DEFAULT_DELAY_SECS,
+            pause_delay: DEFAULT_DELAY_SECS,
+            app_whitelist: DEFAULT_APP_WHITELIST
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            website_whitelist: Vec::new(),
+            adapter_script: DEFAULT_ADAPTER_SCRIPT.to_string(),
+            adapter_framework: DEFAULT_ADAPTER_FRAMEWORK.to_string(),
+        }
+    }
+}
+
+impl MuactlnConfig {
+    /// Clamps negative, NaN, or infinite delay values to `0.0`.
+    pub fn sanitized(mut self) -> Self {
+        self.play_delay = sanitize_delay(self.play_delay);
+        self.pause_delay = sanitize_delay(self.pause_delay);
+        self
+    }
+
+    /// Serializes `MuactlnConfig` as flat top-level keys in `modules/muactln.toml`.
+    pub fn to_toml_string(&self) -> Result<String, toml::ser::Error> {
+        let body = toml::to_string_pretty(self)?;
+        Ok(format!("{MUACTLN_HEADER_COMMENTS}{body}"))
+    }
+
+    /// Parses and sanitizes `MuactlnConfig` from `modules/muactln.toml` text.
+    pub fn from_toml_str(input: &str) -> Result<Self, toml::de::Error> {
+        let parsed: Self = toml::from_str(input)?;
+        Ok(parsed.sanitized())
+    }
+}
+
+/// Legacy single-file wrapper used exclusively for migrating `[modules.muactln]` from `config.toml`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct LegacyConfigFile {
+    pub(crate) modules: LegacyModulesTable,
+}
+
+/// Nested `[modules]` table in the legacy single-file `config.toml`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct LegacyModulesTable {
+    pub(crate) muactln: Option<MuactlnConfig>,
+}
+
+/// Ensures delay seconds are finite and non-negative.
+fn sanitize_delay(value: f64) -> f64 {
+    if value.is_finite() && value > 0.0 {
+        value
+    } else {
+        0.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_flat_muactln_toml_and_sanitizes_delays() {
+        let original = MuactlnConfig {
+            enabled: false,
+            play_url: "shortcuts://run-shortcut?name=Play".to_string(),
+            pause_url: "wallpapermachine://apply?id=222".to_string(),
+            play_delay: -1.5,
+            pause_delay: f64::NAN,
+            app_whitelist: vec!["com.spotify.client".to_string(), "IINA".to_string()],
+            website_whitelist: vec!["youtube.com".to_string()],
+            adapter_script: "/custom/adapter.pl".to_string(),
+            adapter_framework: "/custom/Adapter.framework".to_string(),
+        };
+
+        let encoded = original.to_toml_string().expect("serialize TOML");
+        assert!(!encoded.contains("[modules.muactln]"));
+        assert!(encoded.contains("play_url = \"shortcuts://run-shortcut?name=Play\""));
+
+        let decoded = MuactlnConfig::from_toml_str(&encoded).expect("parse TOML");
+        assert_eq!(decoded.play_delay, 0.0);
+        assert_eq!(decoded.pause_delay, 0.0);
+        assert!(!decoded.enabled);
+        assert_eq!(decoded.website_whitelist, vec!["youtube.com".to_string()]);
+    }
+
+    #[test]
+    fn parses_general_toml() {
+        let encoded = GeneralConfig::default().to_toml_string().expect("serialize");
+        let decoded = GeneralConfig::from_toml_str(&encoded).expect("parse");
+        assert_eq!(decoded, GeneralConfig::default());
+    }
+}

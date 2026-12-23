@@ -1,0 +1,331 @@
+//! Atomic per-module TOML file store backed by an XDG configuration directory.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::modules::ModuleId;
+
+use super::model::{GeneralConfig, LegacyConfigFile, MuactlnConfig};
+use super::xdg::{general_config_path, legacy_config_path, module_config_path};
+
+/// Manages independent TOML files (`general.toml`, `modules/<id>.toml`) with atomic writes.
+#[derive(Debug, Clone)]
+pub struct ConfigStore {
+    config_dir: PathBuf,
+    general_path: PathBuf,
+    muactln_path: PathBuf,
+    general: GeneralConfig,
+    muactln: MuactlnConfig,
+    last_error: Option<String>,
+    last_saved_unix_ms: Option<u64>,
+}
+
+impl ConfigStore {
+    /// Opens a per-module store rooted at `config_dir`, migrating legacy `config.toml` when present.
+    pub fn open(config_dir: PathBuf) -> Self {
+        let general_path = general_config_path(&config_dir);
+        let muactln_path = module_config_path(&config_dir, ModuleId::Muactln);
+        let mut store = Self {
+            config_dir,
+            general_path,
+            muactln_path,
+            general: GeneralConfig::default(),
+            muactln: MuactlnConfig::default(),
+            last_error: None,
+            last_saved_unix_ms: None,
+        };
+
+        store.bootstrap_general();
+        store.bootstrap_muactln();
+        store
+    }
+
+    /// Returns the root Maitils XDG configuration directory.
+    pub fn config_dir(&self) -> &Path {
+        &self.config_dir
+    }
+
+    /// Returns the filesystem path to `general.toml`.
+    pub fn general_path(&self) -> &Path {
+        &self.general_path
+    }
+
+    /// Returns the filesystem path to `modules/muactln.toml`.
+    pub fn muactln_path(&self) -> &Path {
+        &self.muactln_path
+    }
+
+    /// Returns the active global configuration snapshot.
+    pub fn general(&self) -> &GeneralConfig {
+        &self.general
+    }
+
+    /// Returns the active `Muactln` configuration snapshot.
+    pub fn muactln(&self) -> &MuactlnConfig {
+        &self.muactln
+    }
+
+    /// Returns the most recent load or save error message, if any.
+    pub fn last_error(&self) -> Option<&str> {
+        self.last_error.as_deref()
+    }
+
+    /// Returns the Unix timestamp in milliseconds of the last successful write.
+    pub fn last_saved_unix_ms(&self) -> Option<u64> {
+        self.last_saved_unix_ms
+    }
+
+    /// Reloads both `general.toml` and `modules/muactln.toml`, returning `Ok(true)` if either changed.
+    pub fn reload_all(&mut self) -> Result<bool, String> {
+        let mut errors = Vec::new();
+        let mut changed = false;
+
+        if self.general_path.exists() {
+            match read_and_parse(&self.general_path, GeneralConfig::from_toml_str) {
+                Ok(parsed) => {
+                    if parsed != self.general {
+                        self.general = parsed;
+                        changed = true;
+                    }
+                }
+                Err(err) => errors.push(err),
+            }
+        }
+
+        if self.muactln_path.exists() {
+            match read_and_parse(&self.muactln_path, MuactlnConfig::from_toml_str) {
+                Ok(parsed) => {
+                    if parsed != self.muactln {
+                        self.muactln = parsed;
+                        changed = true;
+                    }
+                }
+                Err(err) => errors.push(err),
+            }
+        }
+
+        if errors.is_empty() {
+            self.last_error = None;
+            Ok(changed)
+        } else {
+            let combined = errors.join("\n");
+            self.last_error = Some(combined.clone());
+            Err(combined)
+        }
+    }
+
+    /// Sanitizes and atomically writes `general.toml`.
+    pub fn save_general(&mut self, config: GeneralConfig) -> Result<(), String> {
+        let serialized = config
+            .to_toml_string()
+            .map_err(|err| format!("Failed to serialize general.toml: {err}"))?;
+        if let Err(err) = atomic_write(&self.general_path, &serialized) {
+            self.last_error = Some(err.clone());
+            return Err(err);
+        }
+        self.general = config;
+        self.last_error = None;
+        self.last_saved_unix_ms = current_unix_ms();
+        Ok(())
+    }
+
+    /// Sanitizes and atomically writes `modules/muactln.toml` without touching `general.toml`.
+    pub fn save_muactln(&mut self, config: MuactlnConfig) -> Result<(), String> {
+        let sanitized = config.sanitized();
+        let serialized = sanitized
+            .to_toml_string()
+            .map_err(|err| format!("Failed to serialize muactln.toml: {err}"))?;
+        if let Err(err) = atomic_write(&self.muactln_path, &serialized) {
+            self.last_error = Some(err.clone());
+            return Err(err);
+        }
+        self.muactln = sanitized;
+        self.last_error = None;
+        self.last_saved_unix_ms = current_unix_ms();
+        Ok(())
+    }
+
+    /// Loads `general.toml` when present or bootstraps a default file.
+    fn bootstrap_general(&mut self) {
+        if self.general_path.exists() {
+            match read_and_parse(&self.general_path, GeneralConfig::from_toml_str) {
+                Ok(parsed) => self.general = parsed,
+                Err(err) => self.record_error(err),
+            }
+            return;
+        }
+        if let Err(err) = self.save_general(GeneralConfig::default()) {
+            self.record_error(err);
+        }
+    }
+
+    /// Loads `modules/muactln.toml`, migrates from legacy `config.toml` if available, or writes defaults.
+    fn bootstrap_muactln(&mut self) {
+        if self.muactln_path.exists() {
+            match read_and_parse(&self.muactln_path, MuactlnConfig::from_toml_str) {
+                Ok(parsed) => self.muactln = parsed,
+                Err(err) => self.record_error(err),
+            }
+            return;
+        }
+
+        // Preserve user settings when upgrading from the earlier single-file config.toml layout.
+        let legacy_path = legacy_config_path(&self.config_dir);
+        let initial = if legacy_path.exists() {
+            read_legacy_muactln(&legacy_path).unwrap_or_default()
+        } else {
+            MuactlnConfig::default()
+        };
+
+        if let Err(err) = self.save_muactln(initial) {
+            self.record_error(err);
+        }
+    }
+
+    /// Appends a startup error without discarding earlier messages from another file.
+    fn record_error(&mut self, message: String) {
+        match &mut self.last_error {
+            Some(existing) => {
+                existing.push('\n');
+                existing.push_str(&message);
+            }
+            None => self.last_error = Some(message),
+        }
+    }
+}
+
+/// Reads UTF-8 text from `path` and parses it via `parse`, keeping the file intact on failure.
+fn read_and_parse<T, E, F>(path: &Path, parse: F) -> Result<T, String>
+where
+    E: std::fmt::Display,
+    F: FnOnce(&str) -> Result<T, E>,
+{
+    let raw = fs::read_to_string(path)
+        .map_err(|err| format!("Failed to read {}: {err}", path.display()))?;
+    parse(&raw).map_err(|err| format!("Invalid TOML in {}: {err}", path.display()))
+}
+
+/// Attempts to import `[modules.muactln]` from a legacy single-file `config.toml`.
+fn read_legacy_muactln(path: &Path) -> Option<MuactlnConfig> {
+    let raw = fs::read_to_string(path).ok()?;
+    let legacy: LegacyConfigFile = toml::from_str(&raw).ok()?;
+    legacy.modules.muactln.map(MuactlnConfig::sanitized)
+}
+
+/// Writes `content` to a sibling temp file and atomically renames it over `target`.
+fn atomic_write(target: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|err| format!("Failed to create config directory {}: {err}", parent.display()))?;
+    }
+
+    let tmp_name = format!(
+        ".{}.tmp.{}",
+        target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("config.toml"),
+        std::process::id()
+    );
+    let tmp_path = target.with_file_name(tmp_name);
+
+    fs::write(&tmp_path, content.as_bytes())
+        .map_err(|err| format!("Failed to write temp config {}: {err}", tmp_path.display()))?;
+
+    if let Err(err) = fs::rename(&tmp_path, target) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Failed to replace {}: {err}", target.display()));
+    }
+    Ok(())
+}
+
+/// Returns the current wall-clock time as Unix epoch milliseconds.
+fn current_unix_ms() -> Option<u64> {
+    let duration = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(duration.as_millis()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        std::env::temp_dir().join(format!("maitils-store-{tag}-{}-{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn bootstraps_separate_files_and_detects_reload_changes() {
+        let dir = temp_dir("bootstrap");
+        let mut store = ConfigStore::open(dir.clone());
+        assert!(store.general_path().exists());
+        assert!(store.muactln_path().exists());
+        assert!(store.last_error().is_none());
+
+        assert_eq!(store.reload_all().expect("unchanged reload"), false);
+
+        let mut next = store.muactln().clone();
+        next.play_url = "https://example.com/play".to_string();
+        next.play_delay = -3.0;
+        store.save_muactln(next).expect("save muactln");
+        assert_eq!(store.muactln().play_delay, 0.0);
+
+        let disk_text = fs::read_to_string(store.muactln_path()).expect("read");
+        assert!(disk_text.contains("play_url = \"https://example.com/play\""));
+
+        // External edit triggers `changed == true` on reload.
+        let edited = disk_text.replace("play_url = \"https://example.com/play\"", "play_url = \"https://example.com/live\"");
+        fs::write(store.muactln_path(), edited).expect("write external edit");
+        assert_eq!(store.reload_all().expect("changed reload"), true);
+        assert_eq!(store.muactln().play_url, "https://example.com/live");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn migrates_legacy_config_toml_without_deleting_it() {
+        let dir = temp_dir("migrate");
+        fs::create_dir_all(&dir).expect("mkdir");
+        let legacy_path = legacy_config_path(&dir);
+        let legacy_content = r#"
+[general]
+
+[modules.muactln]
+enabled = false
+play_url = "shortcuts://run-shortcut?name=Migrated"
+pause_delay = 7.5
+app_whitelist = ["com.apple.Music"]
+website_whitelist = ["youtube.com"]
+"#;
+        fs::write(&legacy_path, legacy_content).expect("write legacy");
+
+        let store = ConfigStore::open(dir.clone());
+        assert!(store.muactln_path().exists());
+        assert!(legacy_path.exists());
+        assert!(!store.muactln().enabled);
+        assert_eq!(store.muactln().play_url, "shortcuts://run-shortcut?name=Migrated");
+        assert_eq!(store.muactln().pause_delay, 7.5);
+        assert_eq!(store.muactln().app_whitelist, vec!["com.apple.Music"]);
+        assert_eq!(store.muactln().website_whitelist, vec!["youtube.com"]);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn preserves_broken_module_toml_on_reload() {
+        let dir = temp_dir("broken");
+        let mut store = ConfigStore::open(dir.clone());
+        let broken = "play_delay = not_a_number\n";
+        fs::write(store.muactln_path(), broken).expect("write broken");
+
+        assert!(store.reload_all().is_err());
+        assert!(store.last_error().is_some());
+        assert_eq!(fs::read_to_string(store.muactln_path()).expect("read"), broken);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+}

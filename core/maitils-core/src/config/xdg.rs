@@ -1,0 +1,104 @@
+//! XDG Base Directory resolution for Maitils's per-module configuration files.
+
+use std::path::{Path, PathBuf};
+
+use crate::modules::ModuleId;
+
+/// Subdirectory name created beneath `$XDG_CONFIG_HOME` or `~/.config`.
+pub const APP_DIR_NAME: &str = "maitils";
+
+/// Subdirectory holding individual module TOML configuration files.
+pub const MODULES_DIR_NAME: &str = "modules";
+
+/// File name for application-wide settings.
+pub const GENERAL_CONFIG_FILE_NAME: &str = "general.toml";
+
+/// Legacy single-file configuration name kept only for automatic one-time migration.
+pub const LEGACY_CONFIG_FILE_NAME: &str = "config.toml";
+
+/// Resolves the Maitils configuration directory using optional XDG override and home directory.
+pub fn config_directory(xdg_config_home: Option<&str>, home_dir: &Path) -> PathBuf {
+    let base = match xdg_config_home.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => expand_tilde(raw, home_dir),
+        None => home_dir.join(".config"),
+    };
+    base.join(APP_DIR_NAME)
+}
+
+/// Resolves the default Maitils configuration directory from the current process environment.
+pub fn default_config_directory() -> PathBuf {
+    let xdg = std::env::var("XDG_CONFIG_HOME").ok();
+    let home = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    config_directory(xdg.as_deref(), &home)
+}
+
+/// Returns the path to `general.toml` inside `config_dir`.
+pub fn general_config_path(config_dir: &Path) -> PathBuf {
+    config_dir.join(GENERAL_CONFIG_FILE_NAME)
+}
+
+/// Returns the path to the `modules/` subdirectory inside `config_dir`.
+pub fn modules_directory(config_dir: &Path) -> PathBuf {
+    config_dir.join(MODULES_DIR_NAME)
+}
+
+/// Returns the path to an individual module's TOML file (`<config_dir>/modules/<id>.toml`).
+pub fn module_config_path(config_dir: &Path, id: ModuleId) -> PathBuf {
+    modules_directory(config_dir).join(format!("{}.toml", id.as_str()))
+}
+
+/// Returns the legacy single-file config path (`<config_dir>/config.toml`).
+pub fn legacy_config_path(config_dir: &Path) -> PathBuf {
+    config_dir.join(LEGACY_CONFIG_FILE_NAME)
+}
+
+/// Expands a leading `~` or `~/` prefix relative to `home_dir`.
+fn expand_tilde(raw: &str, home_dir: &Path) -> PathBuf {
+    if raw == "~" {
+        return home_dir.to_path_buf();
+    }
+    if let Some(rest) = raw.strip_prefix("~/") {
+        return home_dir.join(rest);
+    }
+    PathBuf::from(raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_per_module_xdg_paths() {
+        let home = Path::new("/Users/tester");
+
+        let default_dir = config_directory(None, home);
+        assert_eq!(default_dir, PathBuf::from("/Users/tester/.config/maitils"));
+        assert_eq!(
+            general_config_path(&default_dir),
+            PathBuf::from("/Users/tester/.config/maitils/general.toml")
+        );
+        assert_eq!(
+            modules_directory(&default_dir),
+            PathBuf::from("/Users/tester/.config/maitils/modules")
+        );
+        assert_eq!(
+            module_config_path(&default_dir, ModuleId::Muactln),
+            PathBuf::from("/Users/tester/.config/maitils/modules/muactln.toml")
+        );
+        assert_eq!(
+            legacy_config_path(&default_dir),
+            PathBuf::from("/Users/tester/.config/maitils/config.toml")
+        );
+
+        assert_eq!(
+            config_directory(Some("/tmp/xdg-root"), home),
+            PathBuf::from("/tmp/xdg-root/maitils")
+        );
+        assert_eq!(
+            config_directory(Some("~/custom-config"), home),
+            PathBuf::from("/Users/tester/custom-config/maitils")
+        );
+    }
+}

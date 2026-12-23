@@ -1,0 +1,89 @@
+#ifndef MAITILS_H
+#define MAITILS_H
+
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Opaque handle owning Maitils's thread-safe Rust core runtime. */
+typedef struct MaitilsRuntime MaitilsRuntime;
+
+/**
+ * Creates a new runtime rooted at `config_dir` (or the default XDG directory when NULL).
+ * If a path ending in `.toml` is supplied, its parent directory is used.
+ */
+MaitilsRuntime *maitils_runtime_new(const char *config_dir);
+
+/** Destroys a runtime previously returned by `maitils_runtime_new`. */
+void maitils_runtime_free(MaitilsRuntime *runtime);
+
+/** Frees a UTF-8 string previously returned by any `maitils_*` function. */
+void maitils_string_free(char *ptr);
+
+/** Returns a JSON snapshot of config paths, errors, module descriptors, and Muactln state. */
+char *maitils_get_state_json(MaitilsRuntime *runtime);
+
+/** Reloads all per-module TOML files from disk and returns a JSON `OperationResult`. */
+char *maitils_reload_config(MaitilsRuntime *runtime);
+
+/** Replaces and saves `MuactlnConfig` from JSON, returning an immediate `OperationResult`. */
+char *maitils_save_muactln_config_json(MaitilsRuntime *runtime, const char *config_json);
+
+/** Adds an app entry to `Muactln`'s whitelist and saves `modules/muactln.toml`. */
+char *maitils_muactln_add_app(MaitilsRuntime *runtime, const char *entry);
+
+/** Removes an app entry from `Muactln`'s whitelist and saves `modules/muactln.toml`. */
+char *maitils_muactln_remove_app(MaitilsRuntime *runtime, const char *entry);
+
+/** Normalizes and adds a website entry to `Muactln`'s whitelist and saves `modules/muactln.toml`. */
+char *maitils_muactln_add_website(MaitilsRuntime *runtime, const char *entry);
+
+/** Removes a website entry from `Muactln`'s whitelist and saves `modules/muactln.toml`. */
+char *maitils_muactln_remove_website(MaitilsRuntime *runtime, const char *entry);
+
+/** Restores default `Muactln` settings (preserving `enabled`) and saves `modules/muactln.toml`. */
+char *maitils_muactln_reset_defaults(MaitilsRuntime *runtime);
+
+/** Returns a JSON `MuactlnDecision` for an immediate manual play/pause trigger test. */
+char *maitils_muactln_prepare_manual_trigger(MaitilsRuntime *runtime, bool is_play);
+
+/** Checks whether the OS shell must query the active browser tab URL before evaluation. */
+char *maitils_muactln_check_browser_lookup(
+    MaitilsRuntime *runtime,
+    const char *raw_media_json,
+    const char *localized_names_json
+);
+
+/** Evaluates a raw JSON media line and returns a JSON `MuactlnDecision`. */
+char *maitils_muactln_process_media_line(
+    MaitilsRuntime *runtime,
+    const char *raw_media_json,
+    const char *localized_names_json,
+    const char *browser_tab_url
+);
+
+/** Re-evaluates the cached media event using a freshly queried active browser tab URL. */
+char *maitils_muactln_reevaluate_with_browser_tab(
+    MaitilsRuntime *runtime,
+    const char *browser_tab_url
+);
+
+/** Records the outcome of executing a scheduled trigger link in the native OS shell. */
+void maitils_muactln_record_trigger_outcome(
+    MaitilsRuntime *runtime,
+    const char *url,
+    const char *label,
+    const char *error_message,
+    bool skipped_not_running
+);
+
+/** Returns a JSON array of module descriptors matching `query`. */
+char *maitils_search_modules_json(MaitilsRuntime *runtime, const char *query);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
