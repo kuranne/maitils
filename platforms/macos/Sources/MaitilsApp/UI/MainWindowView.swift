@@ -1,7 +1,7 @@
 import MaitilsBridge
 import SwiftUI
 
-/// Primary split-view window hosting the sidebar, Feature Hub, module panes, and general settings.
+/// Primary split-view window modeled after Apple System Settings with modal feature `.sheet` popups.
 struct MainWindowView: View {
     @ObservedObject var appModel: AppModel
     @ObservedObject var router: SettingsRouter
@@ -13,18 +13,27 @@ struct MainWindowView: View {
         !router.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var sidebarModules: [ModuleDescriptorDTO] {
-        muactln.searchModules(query: router.searchText).filter { descriptor in
-            isSearching || isModuleEnabled(descriptor.id)
-        }
+    private var matchingModules: [ModuleDescriptorDTO] {
+        guard isSearching else { return [] }
+        return muactln.searchModules(query: router.searchText)
     }
 
-    private var showFeatureHubRow: Bool {
+    private var showFeaturesRow: Bool {
         guard isSearching else { return true }
         let query = router.searchText
-        return "Feature Hub".localizedCaseInsensitiveContains(query)
+        return "Features".localizedCaseInsensitiveContains(query)
             || "modules".localizedCaseInsensitiveContains(query)
-            || "overview".localizedCaseInsensitiveContains(query)
+            || "plugins".localizedCaseInsensitiveContains(query)
+    }
+
+    private var showShortcutsRow: Bool {
+        guard isSearching else { return true }
+        let query = router.searchText
+        return "Keyboard Shortcuts".localizedCaseInsensitiveContains(query)
+            || "hotkey".localizedCaseInsensitiveContains(query)
+            || "shortcut".localizedCaseInsensitiveContains(query)
+            || "fifo".localizedCaseInsensitiveContains(query)
+            || "lifo".localizedCaseInsensitiveContains(query)
     }
 
     private var showGeneralRow: Bool {
@@ -35,106 +44,121 @@ struct MainWindowView: View {
             || "config".localizedCaseInsensitiveContains(query)
             || "toml".localizedCaseInsensitiveContains(query)
             || "login".localizedCaseInsensitiveContains(query)
+            || "permission".localizedCaseInsensitiveContains(query)
+            || "accessibility".localizedCaseInsensitiveContains(query)
     }
 
     var body: some View {
         NavigationSplitView {
             List(selection: $router.selection) {
-                if showFeatureHubRow {
-                    Section("Overview") {
-                        Label("Feature Hub", systemImage: "square.grid.2x2")
-                            .tag(SidebarDestination.featureHub)
-                    }
+                if showFeaturesRow {
+                    sidebarRow("Features", systemImage: "square.grid.2x2.fill", tint: .blue)
+                        .tag(SidebarDestination.features)
                 }
 
-                if !sidebarModules.isEmpty {
-                    Section("Modules") {
-                        ForEach(sidebarModules) { descriptor in
-                            moduleSidebarRow(descriptor)
-                                .tag(SidebarDestination.module(descriptor.id))
-                        }
-                    }
+                if showShortcutsRow {
+                    sidebarRow("Keyboard Shortcuts", systemImage: "keyboard.fill", tint: .indigo)
+                        .tag(SidebarDestination.shortcuts)
                 }
 
                 if showGeneralRow {
-                    Section("Application") {
-                        Label("General", systemImage: "gearshape")
-                            .tag(SidebarDestination.general)
+                    sidebarRow("General", systemImage: "gearshape.fill", tint: .gray)
+                        .tag(SidebarDestination.general)
+                }
+
+                if !matchingModules.isEmpty {
+                    Section("Matching Features") {
+                        ForEach(matchingModules) { descriptor in
+                            Button {
+                                router.navigate(to: .features)
+                                router.openFeatureSheet(descriptor.id)
+                            } label: {
+                                sidebarRow(
+                                    descriptor.name,
+                                    systemImage: descriptor.systemImage,
+                                    tint: accentColor(for: descriptor.id)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 210, ideal: 230, max: 280)
+            .navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 270)
             .searchable(
                 text: $router.searchText,
                 placement: .sidebar,
-                prompt: "Search modules & settings"
+                prompt: "Search"
             )
         } detail: {
             detailView
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 760, minHeight: 540)
-    }
-
-    @ViewBuilder
-    private func moduleSidebarRow(_ descriptor: ModuleDescriptorDTO) -> some View {
-        HStack(spacing: 8) {
-            Label(descriptor.name, systemImage: descriptor.systemImage)
-            Spacer(minLength: 4)
-            Circle()
-                .fill(statusColor(for: descriptor.id))
-                .frame(width: 7, height: 7)
-                .help(statusText(for: descriptor.id))
+        .sheet(item: $router.activeFeatureSheet) { item in
+            featureSheetView(for: item.id)
         }
     }
 
+    /// Renders a single System Settings sidebar item with a dark-glass squircle icon.
+    private func sidebarRow(_ title: String, systemImage: String, tint: Color) -> some View {
+        HStack(spacing: 8) {
+            SettingsIconBadge(systemImage: systemImage, tint: tint, size: 22)
+            Text(title)
+        }
+    }
+
+    /// Detail pane matching the selected sidebar item.
     @ViewBuilder
     private var detailView: some View {
-        switch router.selection ?? .featureHub {
-        case .featureHub:
-            FeatureHubView(muactln: muactln, superKey: superKey, clipboard: clipboard, router: router)
-        case .module("muactln"):
-            MuactlnView(controller: muactln)
-        case .module("superkey"):
-            SuperKeyView(controller: superKey)
-        case .module("clipboard"):
-            ClipboardView(controller: clipboard) {
-                appModel.clipboardPopup.toggle(preferExternalApp: true)
-            }
+        switch router.selection ?? .features {
+        case .features:
+            FeatureHubView(
+                muactln: muactln,
+                superKey: superKey,
+                clipboard: clipboard,
+                router: router
+            )
+        case .shortcuts:
+            KeyboardShortcutsView(
+                clipboard: clipboard,
+                superKey: superKey,
+                router: router
+            )
         case .general:
-            GeneralSettingsView(appModel: appModel, muactln: muactln)
+            GeneralSettingsView(
+                appModel: appModel,
+                muactln: muactln,
+                superKey: superKey,
+                clipboard: clipboard
+            )
+        }
+    }
+
+    /// Modal configuration popup shown when the user clicks `ⓘ` on a feature row.
+    @ViewBuilder
+    private func featureSheetView(for id: String) -> some View {
+        switch id {
+        case "muactln":
+            MuactlnView(controller: muactln)
+        case "superkey":
+            SuperKeyView(controller: superKey)
+        case "clipboard":
+            ClipboardView(controller: clipboard) {
+                appModel.clipboardPopup.show(preferExternalApp: true)
+            }
         default:
-            FeatureHubView(muactln: muactln, superKey: superKey, clipboard: clipboard, router: router)
+            EmptyView()
         }
     }
 
-    private func isModuleEnabled(_ id: String) -> Bool {
+    private func accentColor(for id: String) -> Color {
         switch id {
-        case "muactln": return muactln.isEnabled
-        case "superkey": return superKey.isEnabled
-        case "clipboard": return clipboard.isEnabled
-        default: return false
+        case "muactln": return .orange
+        case "superkey": return .indigo
+        case "clipboard": return .cyan
+        default: return .accentColor
         }
-    }
-
-    private func statusText(for id: String) -> String {
-        switch id {
-        case "muactln": return muactln.statusBadgeText
-        case "superkey": return superKey.statusBadgeText
-        case "clipboard": return clipboard.statusBadgeText
-        default: return "Disabled"
-        }
-    }
-
-    private func statusColor(for id: String) -> Color {
-        if !isModuleEnabled(id) {
-            return .secondary.opacity(0.45)
-        }
-        let text = statusText(for: id)
-        if text == "Running" || text.hasPrefix("FIFO:") || text.hasPrefix("LIFO:") {
-            return .green
-        }
-        return .orange
     }
 }

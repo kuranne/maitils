@@ -1,9 +1,10 @@
 import MaitilsBridge
 import SwiftUI
 
-/// Grouped configuration view for the `Super Key` module.
+/// Modal System Settings-style configuration sheet for the `Super Key` module.
 struct SuperKeyView: View {
     @ObservedObject var controller: SuperKeyController
+    @Environment(\.dismiss) private var dismiss
 
     private static let timeoutFormatter: NumberFormatter = {
         let formatter = NumberFormatter()
@@ -18,26 +19,32 @@ struct SuperKeyView: View {
     }
 
     var body: some View {
-        Form {
+        SettingsSheetContainer(
+            title: "Super Key",
+            subtitle: "Turns one physical key into a modifier chord (⌃⌥⌘) when held and an optional quick-tap key.",
+            systemImage: "command",
+            tint: .indigo,
+            helpText: "Right Option keeps Caps Lock free for EN/TH switching. Leaving Shift off lets you combine Super+Shift+<key> shortcuts such as sequential paste.",
+            isEnabled: $controller.isEnabled,
+            onResetDefaults: { controller.resetDefaults() },
+            onDone: {
+                controller.commitPendingEditsImmediately()
+                dismiss()
+            }
+        ) {
             statusSection
             keyMappingSection
-            configFileSection
-            actionsSection
+            configSection
         }
-        .formStyle(.grouped)
-        .navigationTitle("Super Key")
         .onAppear {
             controller.refreshPermissionStatus()
         }
     }
 
-    /// Module enable switch, Accessibility permission controls, and live event tap status.
     private var statusSection: some View {
         Section("Status & Permissions") {
-            Toggle("Enable Super Key", isOn: $controller.isEnabled)
-
             LabeledContent("Event Tap") {
-                statusPill(
+                SettingsStatusPill(
                     text: controller.statusBadgeText,
                     color: statusColor
                 )
@@ -45,18 +52,14 @@ struct SuperKeyView: View {
 
             LabeledContent("Accessibility") {
                 if controller.hasAccessibilityPermission {
-                    statusPill(text: "Granted", color: .green)
+                    SettingsStatusPill(text: "Granted", color: .green)
                 } else {
-                    HStack(spacing: 8) {
-                        statusPill(text: "Required", color: .orange)
-                        Button("Grant…") {
-                            controller.requestAccessibilityPermission()
-                        }
-                        .controlSize(.small)
-                        Button("Open Settings") {
-                            controller.openAccessibilitySettings()
-                        }
-                        .controlSize(.small)
+                    HStack(spacing: 6) {
+                        SettingsStatusPill(text: "Required", color: .orange)
+                        Button("Grant…") { controller.requestAccessibilityPermission() }
+                            .controlSize(.small)
+                        Button("Settings") { controller.openAccessibilitySettings() }
+                            .controlSize(.small)
                     }
                 }
             }
@@ -65,20 +68,12 @@ struct SuperKeyView: View {
                 Text(controller.lastEventNote)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.trailing)
-            }
-
-            HStack {
-                Spacer()
-                Button("Refresh Status") {
-                    controller.refreshPermissionStatus()
-                }
-                .controlSize(.small)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
         }
     }
 
-    /// Trigger key, modifier chord, quick-tap action, and press threshold settings.
     private var keyMappingSection: some View {
         Section {
             Picker("Trigger Key", selection: $controller.triggerKey) {
@@ -86,14 +81,14 @@ struct SuperKeyView: View {
                 Text("Right Command (⌘)").tag("right_command")
                 Text("Right Control (⌃)").tag("right_control")
                 Text("Left Control (⌃)").tag("left_control")
-                Text("Caps Lock (via hidutil → F18)").tag("caps_lock")
+                Text("Caps Lock (hidutil → F18)").tag("caps_lock")
             }
 
             Toggle("Include Shift (Hyper ⌃⌥⇧⌘)", isOn: $controller.includeShift)
 
             LabeledContent("Active Chord") {
                 Text(modifierPreview)
-                    .font(.system(.body, design: .monospaced).weight(.semibold))
+                    .font(.system(.callout, design: .monospaced).weight(.semibold))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 3)
                     .background(Color.accentColor.opacity(0.14))
@@ -110,86 +105,40 @@ struct SuperKeyView: View {
             LabeledContent("Tap Threshold (ms)") {
                 TextField("250", value: $controller.tapTimeoutMs, formatter: Self.timeoutFormatter)
                     .multilineTextAlignment(.trailing)
-                    .frame(width: 90)
-                    .onSubmit {
-                        controller.commitPendingEditsImmediately()
-                    }
+                    .frame(width: 80)
+                    .onSubmit { controller.commitPendingEditsImmediately() }
             }
         } header: {
-            Text("Key Mapping")
-        } footer: {
-            Text("Right Option keeps Caps Lock free for EN/TH input switching. Leaving Shift off lets you combine Super+Shift+<key> (for example, FIFO paste).")
+            SettingsSectionHeader(
+                title: "Key Mapping",
+                infoText: "Hold the trigger key with another key to send the active chord, or tap and release within Tap Threshold to send the quick-tap action."
+            )
         }
     }
 
-    /// Per-module TOML config path and quick-open actions with live auto-reload note.
-    private var configFileSection: some View {
-        Section {
-            Text(controller.configPath)
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+    private var configSection: some View {
+        Section("Configuration") {
+            SettingsCompactDetailRows(
+                title: "superkey.toml",
+                value: controller.configPath,
+                caption: "Edits on disk reload automatically.",
+                secondaryButtonTitle: "Reveal",
+                onSecondaryAction: { controller.revealConfigInFinder() },
+                primaryButtonTitle: "Open…",
+                onPrimaryAction: { controller.openConfigFile() }
+            )
 
-            if let error = controller.lastConfigError,
-               error.contains("superkey.toml") {
+            if let error = controller.lastConfigError, error.contains("superkey.toml") {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
-            HStack(spacing: 8) {
-                Button("Open superkey.toml") {
-                    controller.openConfigFile()
-                }
-                Button("Reveal in Finder") {
-                    controller.revealConfigInFinder()
-                }
-            }
-            .controlSize(.small)
-        } header: {
-            Text("Configuration File")
-        } footer: {
-            Text("Changes saved to this file take effect immediately.")
-        }
-    }
-
-    /// Utility reset controls for restoring module defaults.
-    private var actionsSection: some View {
-        Section {
-            HStack {
-                Text("Restore default trigger key, modifiers, and tap action for Super Key.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Reset to Defaults") {
-                    controller.resetDefaults()
-                }
-                .controlSize(.small)
-            }
         }
     }
 
     private var statusColor: Color {
-        if !controller.isEnabled {
-            return .secondary
-        }
+        if !controller.isEnabled { return .secondary }
         return controller.statusBadgeText == "Running" ? .green : .orange
-    }
-
-    /// Renders a compact capsule badge for live status values.
-    private func statusPill(text: String, color: Color) -> some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-            Text(text)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(color)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(color.opacity(0.12))
-        .clipShape(Capsule())
     }
 }
