@@ -4,11 +4,16 @@ import SwiftUI
 /// Vorssaint-inspired overview grid allowing users to toggle and configure built-in modules.
 struct FeatureHubView: View {
     @ObservedObject var muactln: MuactlnController
+    @ObservedObject var superKey: SuperKeyController
     @ObservedObject var router: SettingsRouter
 
     private let columns = [
         GridItem(.adaptive(minimum: 290, maximum: 420), spacing: 16),
     ]
+
+    private var enabledCount: Int {
+        muactln.descriptors.filter { isEnabled(for: $0.id) }.count
+    }
 
     var body: some View {
         ScrollView {
@@ -19,12 +24,10 @@ struct FeatureHubView: View {
                     ForEach(muactln.descriptors) { descriptor in
                         FeatureModuleCard(
                             descriptor: descriptor,
-                            isEnabled: muactln.isEnabled,
-                            statusText: muactln.statusBadgeText,
+                            isEnabled: isEnabled(for: descriptor.id),
+                            statusText: statusText(for: descriptor.id),
                             onToggle: { enabled in
-                                if descriptor.id == "muactln" {
-                                    muactln.isEnabled = enabled
-                                }
+                                setEnabled(enabled, for: descriptor.id)
                             },
                             onConfigure: {
                                 router.navigate(to: .module(descriptor.id))
@@ -49,13 +52,40 @@ struct FeatureHubView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Text("\(muactln.enabledModuleCount) of \(muactln.descriptors.count) Enabled")
+            Text("\(enabledCount) of \(muactln.descriptors.count) Enabled")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(Color.secondary.opacity(0.12))
                 .clipShape(Capsule())
+        }
+    }
+
+    /// Returns whether the module identified by `id` is currently enabled.
+    private func isEnabled(for id: String) -> Bool {
+        switch id {
+        case "muactln": return muactln.isEnabled
+        case "superkey": return superKey.isEnabled
+        default: return false
+        }
+    }
+
+    /// Returns the runtime status badge text for the module identified by `id`.
+    private func statusText(for id: String) -> String {
+        switch id {
+        case "muactln": return muactln.statusBadgeText
+        case "superkey": return superKey.statusBadgeText
+        default: return "Disabled"
+        }
+    }
+
+    /// Updates the enabled state of the module identified by `id`.
+    private func setEnabled(_ enabled: Bool, for id: String) {
+        switch id {
+        case "muactln": muactln.isEnabled = enabled
+        case "superkey": superKey.isEnabled = enabled
+        default: break
         }
     }
 }

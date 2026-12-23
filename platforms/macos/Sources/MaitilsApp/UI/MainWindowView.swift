@@ -6,6 +6,7 @@ struct MainWindowView: View {
     @ObservedObject var appModel: AppModel
     @ObservedObject var router: SettingsRouter
     @ObservedObject var muactln: MuactlnController
+    @ObservedObject var superKey: SuperKeyController
 
     private var isSearching: Bool {
         !router.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -73,7 +74,7 @@ struct MainWindowView: View {
             detailView
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 740, minHeight: 500)
+        .frame(minWidth: 760, minHeight: 520)
     }
 
     /// Renders a sidebar entry for a module along with its live status dot.
@@ -94,31 +95,45 @@ struct MainWindowView: View {
     private var detailView: some View {
         switch router.selection ?? .featureHub {
         case .featureHub:
-            FeatureHubView(muactln: muactln, router: router)
+            FeatureHubView(muactln: muactln, superKey: superKey, router: router)
         case .module("muactln"):
             MuactlnView(controller: muactln)
+        case .module("superkey"):
+            SuperKeyView(controller: superKey)
         case .general:
             GeneralSettingsView(appModel: appModel, muactln: muactln)
         default:
-            FeatureHubView(muactln: muactln, router: router)
+            FeatureHubView(muactln: muactln, superKey: superKey, router: router)
         }
     }
 
     /// Returns whether the module identified by `id` is currently enabled.
     private func isModuleEnabled(_ id: String) -> Bool {
-        id == "muactln" ? muactln.isEnabled : false
+        switch id {
+        case "muactln": return muactln.isEnabled
+        case "superkey": return superKey.isEnabled
+        default: return false
+        }
     }
 
     /// Returns the runtime status badge label for `id`.
     private func statusText(for id: String) -> String {
-        id == "muactln" ? muactln.statusBadgeText : "Disabled"
+        switch id {
+        case "muactln": return muactln.statusBadgeText
+        case "superkey": return superKey.statusBadgeText
+        default: return "Disabled"
+        }
     }
 
-    /// Maps the module's runtime state to its sidebar dot color.
+    /// Maps a module's runtime state to its sidebar dot color.
     private func statusColor(for id: String) -> Color {
         if !isModuleEnabled(id) {
             return .secondary.opacity(0.45)
         }
-        return statusText(for: id) == "Running" ? .green : .orange
+        let text = statusText(for: id)
+        if text == "Running" {
+            return .green
+        }
+        return .orange
     }
 }

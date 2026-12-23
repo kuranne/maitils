@@ -3,3 +3,4 @@
 pub mod config;
 pub mod modules;
 pub mod muactln;
+pub mod superkey;

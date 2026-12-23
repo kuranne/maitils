@@ -4,7 +4,7 @@ import MaitilsBridge
 import ServiceManagement
 import SwiftUI
 
-/// Owns the shared Rust runtime, macOS module controller, router, and launch-at-login state.
+/// Owns the shared Rust runtime, module controllers, unified file watcher, router, and login state.
 @MainActor
 final class AppModel: ObservableObject {
     /// Thread-safe handle to the Rust core runtime.
@@ -12,6 +12,9 @@ final class AppModel: ObservableObject {
 
     /// macOS controller for the `Muactln` (*Music activate link*) module.
     let muactln: MuactlnController
+
+    /// macOS controller for the `Super Key` module.
+    let superKey: SuperKeyController
 
     /// Router controlling sidebar selection and search state.
     let router: SettingsRouter
@@ -22,15 +25,41 @@ final class AppModel: ObservableObject {
     /// Most recent error returned by `SMAppService`, if any.
     @Published var launchAtLoginError: String?
 
-    /// Creates the application graph backed by the Rust runtime core.
+    private var configWatcher: ConfigFileWatcher?
+
+    /// Creates the application graph backed by the Rust runtime core and a shared config watcher.
     init() {
         guard let rustRuntime = RustRuntime() else {
             fatalError("Failed to initialize Maitils Rust runtime core")
         }
         self.runtime = rustRuntime
-        self.muactln = MuactlnController(runtime: rustRuntime)
+        self.muactln = MuactlnController(runtime: rustRuntime, watchConfigFiles: false)
+        self.superKey = SuperKeyController(runtime: rustRuntime)
         self.router = SettingsRouter()
+
+        if let state = rustRuntime.getState() {
+            let watcher = ConfigFileWatcher(
+                configDir: state.configDir,
+                filePaths: [
+                    state.generalConfigPath,
+                    state.muactlnConfigPath,
+                    state.superKeyConfigPath,
+                ]
+            ) { [weak self] in
+                self?.reloadAllConfigs()
+            }
+            watcher.start()
+            self.configWatcher = watcher
+        }
+
         refreshLoginItemStatus()
+    }
+
+    /// Reloads all per-module TOML files from disk and fans out updates to every controller.
+    func reloadAllConfigs() {
+        guard let result = runtime.reloadConfig() else { return }
+        muactln.applyExternalReload(result)
+        superKey.applyExternalReload(result)
     }
 
     /// Reads the current launch-at-login registration state from `SMAppService`.
@@ -53,9 +82,12 @@ final class AppModel: ObservableObject {
         refreshLoginItemStatus()
     }
 
-    /// Flushes pending config saves and stops background subprocesses.
+    /// Stops watchers, flushes pending config saves, and cleans up every module hook/subprocess.
     func shutdown() {
+        configWatcher?.stop()
+        configWatcher = nil
         muactln.shutdown()
+        superKey.shutdown()
     }
 }
 
@@ -82,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// Flushes pending writes and stops module subprocesses on application exit.
+    /// Flushes pending writes and stops module hooks/subprocesses on application exit.
     func applicationWillTerminate(_ notification: Notification) {
         appModel?.shutdown()
     }
@@ -100,7 +132,8 @@ struct MaitilsApp: App {
             MainWindowView(
                 appModel: appModel,
                 router: appModel.router,
-                muactln: appModel.muactln
+                muactln: appModel.muactln,
+                superKey: appModel.superKey
             )
             .onAppear {
                 appDelegate.appModel = appModel
@@ -109,7 +142,7 @@ struct MaitilsApp: App {
                 }
             }
         }
-        .defaultSize(width: 860, height: 600)
+        .defaultSize(width: 880, height: 620)
         .windowResizability(.contentMinSize)
         .commands {
             // Single-window host app: disable Cmd+N so duplicate windows cannot be spawned.

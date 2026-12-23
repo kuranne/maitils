@@ -97,7 +97,7 @@ struct GeneralSettingsView: View {
                     muactln.revealGeneralConfigInFinder()
                 }
                 Button("Reload All Configs") {
-                    muactln.reloadFromDisk()
+                    appModel.reloadAllConfigs()
                 }
             }
             .controlSize(.small)

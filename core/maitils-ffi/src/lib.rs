@@ -10,12 +10,37 @@ use std::sync::Mutex;
 use maitils_core::config::{default_config_directory, ConfigStore, MuactlnConfig};
 use maitils_core::modules::{builtin_descriptors, ModuleDescriptor};
 use maitils_core::muactln::{parse_media_event, MuactlnDecision, MuactlnEngine, MuactlnStatus};
+use maitils_core::superkey::{
+    SuperKeyActionKind, SuperKeyConfig, SuperKeyEngine, SuperKeyEventKind, SuperKeyStatus,
+};
 use serde::Serialize;
+
+/// C-ABI representation of a zero-allocation `Super Key` decision.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaitilsSuperKeyAction {
+    /// Action discriminant matching `SuperKeyActionKind`.
+    pub kind: u8,
+    /// Modifier bitmask (`CTRL=1, ALT=2, CMD=4, SHIFT=8`).
+    pub modifier_mask: u8,
+    /// Virtual key code to emit when `kind == EmitTapKey`.
+    pub tap_key_code: u16,
+}
+
+impl MaitilsSuperKeyAction {
+    /// Default pass-through action returned on null pointers or invalid event kinds.
+    const PASS_THROUGH: Self = Self {
+        kind: SuperKeyActionKind::PassThrough as u8,
+        modifier_mask: 0,
+        tap_key_code: 0,
+    };
+}
 
 /// Inner mutable runtime state protected by a mutex for thread-safe FFI calls.
 struct RuntimeInner {
     store: ConfigStore,
     muactln: MuactlnEngine,
+    superkey: SuperKeyEngine,
 }
 
 /// Opaque handle exported across the C ABI.
@@ -29,11 +54,14 @@ struct RuntimeStateSnapshot {
     config_dir: String,
     general_config_path: String,
     muactln_config_path: String,
+    superkey_config_path: String,
     last_config_error: Option<String>,
     last_saved_unix_ms: Option<u64>,
     descriptors: Vec<ModuleDescriptor>,
     muactln_config: MuactlnConfig,
     muactln_status: MuactlnStatus,
+    superkey_config: SuperKeyConfig,
+    superkey_status: SuperKeyStatus,
 }
 
 /// Result envelope returned by mutating and reload FFI operations.
@@ -43,6 +71,7 @@ struct OperationResult {
     changed: bool,
     error: Option<String>,
     adapter_restart_needed: bool,
+    superkey_reconfigure_needed: bool,
     browser_lookup_bundle_id: Option<String>,
     decision: Option<MuactlnDecision>,
     state: RuntimeStateSnapshot,
@@ -55,17 +84,20 @@ struct BrowserLookupResult {
 }
 
 impl RuntimeInner {
-    /// Builds a JSON snapshot of the per-module config store and `Muactln` engine state.
+    /// Builds a JSON snapshot of the per-module config store and all module engines.
     fn snapshot(&self) -> RuntimeStateSnapshot {
         RuntimeStateSnapshot {
             config_dir: self.store.config_dir().to_string_lossy().into_owned(),
             general_config_path: self.store.general_path().to_string_lossy().into_owned(),
             muactln_config_path: self.store.muactln_path().to_string_lossy().into_owned(),
+            superkey_config_path: self.store.superkey_path().to_string_lossy().into_owned(),
             last_config_error: self.store.last_error().map(String::from),
             last_saved_unix_ms: self.store.last_saved_unix_ms(),
             descriptors: builtin_descriptors(),
             muactln_config: self.muactln.config().clone(),
             muactln_status: self.muactln.status(),
+            superkey_config: self.superkey.config().clone(),
+            superkey_status: self.superkey.status(),
         }
     }
 
@@ -75,12 +107,19 @@ impl RuntimeInner {
         self.store.save_muactln(next)
     }
 
-    /// Evaluates immediate runtime side effects after any `Muactln` configuration mutation.
+    /// Saves the engine's current `SuperKeyConfig` back to `modules/superkey.toml`.
+    fn persist_superkey(&mut self) -> Result<(), String> {
+        let next = self.superkey.config().clone();
+        self.store.save_superkey(next)
+    }
+
+    /// Evaluates immediate runtime side effects after any configuration mutation.
     fn evaluate_after_config_change(
         &mut self,
         changed: bool,
         save_result: Result<(), String>,
         adapter_changed: bool,
+        superkey_reconfigure_needed: bool,
     ) -> String {
         let (ok, error) = match save_result {
             Ok(()) => (true, None),
@@ -102,6 +141,7 @@ impl RuntimeInner {
             changed,
             error,
             adapter_restart_needed: changed && adapter_changed,
+            superkey_reconfigure_needed: changed && superkey_reconfigure_needed,
             browser_lookup_bundle_id,
             decision,
             state: self.snapshot(),
@@ -131,8 +171,13 @@ pub extern "C" fn maitils_runtime_new(config_dir: *const c_char) -> *mut Maitils
 
         let store = ConfigStore::open(dir);
         let muactln = MuactlnEngine::new(store.muactln().clone());
+        let superkey = SuperKeyEngine::new(store.superkey().clone());
         Box::into_raw(Box::new(MaitilsRuntime {
-            inner: Mutex::new(RuntimeInner { store, muactln }),
+            inner: Mutex::new(RuntimeInner {
+                store,
+                muactln,
+                superkey,
+            }),
         }))
     });
 
@@ -173,13 +218,46 @@ pub extern "C" fn maitils_reload_config(runtime: *mut MaitilsRuntime) -> *mut c_
     with_runtime(runtime, |inner| match inner.store.reload_all() {
         Ok(changed) => {
             if !changed {
-                return inner.evaluate_after_config_change(false, Ok(()), false);
+                return inner.evaluate_after_config_change(false, Ok(()), false, false);
             }
-            let loaded = inner.store.muactln().clone();
-            let flags = inner.muactln.update_config(loaded);
-            inner.evaluate_after_config_change(true, Ok(()), flags.adapter_changed)
+            let muactln_changed = inner.muactln.config() != inner.store.muactln();
+            let muactln_flags = if muactln_changed {
+                let loaded = inner.store.muactln().clone();
+                inner.muactln.update_config(loaded)
+            } else {
+                maitils_core::muactln::ConfigChangeFlags {
+                    enabled_changed: false,
+                    adapter_changed: false,
+                }
+            };
+            let sk_loaded = inner.store.superkey().clone();
+            let sk_flags = inner.superkey.update_config(sk_loaded);
+            let sk_reconf = sk_flags.enabled_changed || sk_flags.trigger_key_changed;
+
+            // Only re-evaluate Muactln media state when Muactln's own config changed.
+            let (ok, error) = (true, None);
+            let (browser_lookup_bundle_id, decision) = if muactln_changed {
+                if let Some(browser_id) = inner.muactln.needs_browser_tab_lookup_for_last_event() {
+                    (Some(browser_id), None)
+                } else {
+                    (None, Some(inner.muactln.reevaluate_current_state(None)))
+                }
+            } else {
+                (None, None)
+            };
+
+            to_json(&OperationResult {
+                ok,
+                changed: true,
+                error,
+                adapter_restart_needed: muactln_flags.adapter_changed,
+                superkey_reconfigure_needed: sk_reconf,
+                browser_lookup_bundle_id,
+                decision,
+                state: inner.snapshot(),
+            })
         }
-        Err(message) => inner.evaluate_after_config_change(false, Err(message), false),
+        Err(message) => inner.evaluate_after_config_change(false, Err(message), false, false),
     })
 }
 
@@ -196,6 +274,7 @@ pub extern "C" fn maitils_save_muactln_config_json(
                 false,
                 Err("Missing config JSON".to_string()),
                 false,
+                false,
             );
         };
         let parsed: MuactlnConfig = match serde_json::from_str::<MuactlnConfig>(&raw) {
@@ -205,13 +284,14 @@ pub extern "C" fn maitils_save_muactln_config_json(
                     false,
                     Err(format!("Invalid Muactln config JSON: {err}")),
                     false,
+                    false,
                 );
             }
         };
         let changed = inner.muactln.config() != &parsed;
         let flags = inner.muactln.update_config(parsed);
         let save_result = inner.persist_muactln();
-        inner.evaluate_after_config_change(changed, save_result, flags.adapter_changed)
+        inner.evaluate_after_config_change(changed, save_result, flags.adapter_changed, false)
     })
 }
 
@@ -229,7 +309,7 @@ pub extern "C" fn maitils_muactln_add_app(
         } else {
             Ok(())
         };
-        inner.evaluate_after_config_change(changed, save_result, false)
+        inner.evaluate_after_config_change(changed, save_result, false, false)
     })
 }
 
@@ -247,7 +327,7 @@ pub extern "C" fn maitils_muactln_remove_app(
         } else {
             Ok(())
         };
-        inner.evaluate_after_config_change(changed, save_result, false)
+        inner.evaluate_after_config_change(changed, save_result, false, false)
     })
 }
 
@@ -265,7 +345,7 @@ pub extern "C" fn maitils_muactln_add_website(
         } else {
             Ok(())
         };
-        inner.evaluate_after_config_change(changed, save_result, false)
+        inner.evaluate_after_config_change(changed, save_result, false, false)
     })
 }
 
@@ -283,7 +363,7 @@ pub extern "C" fn maitils_muactln_remove_website(
         } else {
             Ok(())
         };
-        inner.evaluate_after_config_change(changed, save_result, false)
+        inner.evaluate_after_config_change(changed, save_result, false, false)
     })
 }
 
@@ -293,7 +373,7 @@ pub extern "C" fn maitils_muactln_reset_defaults(runtime: *mut MaitilsRuntime) -
     with_runtime(runtime, |inner| {
         let flags = inner.muactln.reset_defaults();
         let save_result = inner.persist_muactln();
-        inner.evaluate_after_config_change(true, save_result, flags.adapter_changed)
+        inner.evaluate_after_config_change(true, save_result, flags.adapter_changed, false)
     })
 }
 
@@ -399,6 +479,118 @@ pub extern "C" fn maitils_muactln_record_trigger_outcome(
     }));
 }
 
+/// Handles one Super Key event synchronously with zero heap allocation.
+#[no_mangle]
+pub extern "C" fn maitils_superkey_handle_key(
+    runtime: *mut MaitilsRuntime,
+    event_kind: u8,
+    timestamp_ms: u64,
+) -> MaitilsSuperKeyAction {
+    if runtime.is_null() {
+        return MaitilsSuperKeyAction::PASS_THROUGH;
+    }
+    let Some(kind) = SuperKeyEventKind::from_u8(event_kind) else {
+        return MaitilsSuperKeyAction::PASS_THROUGH;
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let handle = unsafe { &*runtime };
+        let mut inner = handle.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let action = inner.superkey.handle_event(kind, timestamp_ms);
+        MaitilsSuperKeyAction {
+            kind: action.kind as u8,
+            modifier_mask: action.modifier_mask,
+            tap_key_code: action.tap_key_code,
+        }
+    }));
+    result.unwrap_or(MaitilsSuperKeyAction::PASS_THROUGH)
+}
+
+/// Resets any stuck Super Key press/chord state back to Idle.
+#[no_mangle]
+pub extern "C" fn maitils_superkey_reset_state(runtime: *mut MaitilsRuntime) {
+    if runtime.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let handle = unsafe { &*runtime };
+        let mut inner = handle.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.superkey.reset_state();
+    }));
+}
+
+/// Parses a `SuperKeyConfig` JSON object, updates the engine, and persists `modules/superkey.toml`.
+#[no_mangle]
+pub extern "C" fn maitils_save_superkey_config_json(
+    runtime: *mut MaitilsRuntime,
+    config_json: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(raw) = read_optional_str(config_json) else {
+            return inner.evaluate_after_config_change(
+                false,
+                Err("Missing Super Key config JSON".to_string()),
+                false,
+                false,
+            );
+        };
+        let parsed: SuperKeyConfig = match serde_json::from_str::<SuperKeyConfig>(&raw) {
+            Ok(cfg) => cfg.sanitized(),
+            Err(err) => {
+                return inner.evaluate_after_config_change(
+                    false,
+                    Err(format!("Invalid Super Key config JSON: {err}")),
+                    false,
+                    false,
+                );
+            }
+        };
+        let changed = inner.superkey.config() != &parsed;
+        let flags = inner.superkey.update_config(parsed);
+        let save_result = inner.persist_superkey();
+        let reconf = flags.enabled_changed || flags.trigger_key_changed;
+
+        let (ok, error) = match save_result {
+            Ok(()) => (true, None),
+            Err(message) => (false, Some(message)),
+        };
+        to_json(&OperationResult {
+            ok,
+            changed,
+            error,
+            adapter_restart_needed: false,
+            superkey_reconfigure_needed: changed && reconf,
+            browser_lookup_bundle_id: None,
+            decision: None,
+            state: inner.snapshot(),
+        })
+    })
+}
+
+/// Resets `Super Key` settings to defaults (preserving `enabled`) and saves `modules/superkey.toml`.
+#[no_mangle]
+pub extern "C" fn maitils_superkey_reset_defaults(runtime: *mut MaitilsRuntime) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let flags = inner.superkey.reset_defaults();
+        let save_result = inner.persist_superkey();
+        let reconf = flags.enabled_changed || flags.trigger_key_changed;
+
+        let (ok, error) = match save_result {
+            Ok(()) => (true, None),
+            Err(message) => (false, Some(message)),
+        };
+        to_json(&OperationResult {
+            ok,
+            changed: true,
+            error,
+            adapter_restart_needed: false,
+            superkey_reconfigure_needed: reconf,
+            browser_lookup_bundle_id: None,
+            decision: None,
+            state: inner.snapshot(),
+        })
+    })
+}
+
 /// Returns a JSON array of built-in module descriptors matching `query`.
 #[no_mangle]
 pub extern "C" fn maitils_search_modules_json(
@@ -492,8 +684,10 @@ mod tests {
 
         let general_path = dir.join("general.toml");
         let muactln_path = dir.join("modules/muactln.toml");
+        let superkey_path = dir.join("modules/superkey.toml");
         assert!(general_path.exists());
         assert!(muactln_path.exists());
+        assert!(superkey_path.exists());
 
         unsafe {
             let media = CString::new(
@@ -521,9 +715,22 @@ mod tests {
             assert!(reloaded.contains("\"delay_ms\":0"));
             assert!(reloaded.contains("https://example.com/live-now"));
 
-            let query = CString::new("music").unwrap();
+            // Zero-allocation Super Key hot path: tap -> Escape, hold+key -> Ctrl+Opt+Cmd.
+            let down = maitils_superkey_handle_key(runtime, SuperKeyEventKind::TriggerDown as u8, 100);
+            assert_eq!(down.kind, SuperKeyActionKind::Suppress as u8);
+            let tap = maitils_superkey_handle_key(runtime, SuperKeyEventKind::TriggerUp as u8, 180);
+            assert_eq!(tap.kind, SuperKeyActionKind::EmitTapKey as u8);
+            assert_eq!(tap.tap_key_code, 53);
+
+            maitils_superkey_handle_key(runtime, SuperKeyEventKind::TriggerDown as u8, 500);
+            let chord = maitils_superkey_handle_key(runtime, SuperKeyEventKind::OtherKeyDown as u8, 550);
+            assert_eq!(chord.kind, SuperKeyActionKind::InjectModifiers as u8);
+            assert_eq!(chord.modifier_mask, 0b0111);
+            maitils_superkey_reset_state(runtime);
+
+            let query = CString::new("hyper").unwrap();
             let search_json = take_string(maitils_search_modules_json(runtime, query.as_ptr()));
-            assert!(search_json.contains("Muactln"));
+            assert!(search_json.contains("Super Key"));
         }
 
         maitils_runtime_free(runtime);

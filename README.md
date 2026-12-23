@@ -33,13 +33,22 @@ utils/
 - **Linux (planned)**: Native Rust shell using `maitils-core` directly.
 - **macOS (implemented)**: Native SwiftUI shell linking `libmaitils_ffi.a` statically.
 
-## Muactln (*Music activate link*)
+## Modules
+
+### Muactln (*Music activate link*)
 
 `Muactln` replaces the standalone `WallpaperMachineHook` menu bar utility. It listens for media playback state changes via `MediaRemoteAdapter` (event-driven, zero polling, stopped immediately when disabled) and opens configurable links when whitelisted apps or browser tabs play or pause.
 
 - Accepts **any valid URL scheme** (e.g. `shortcuts://...`, `https://...`, `wallpapermachine://...`) as well as bare numeric WallpaperMachine IDs.
 - Links using `wallpapermachine://` automatically check whether `WallpaperMachine.app` is already running before firing so it will not launch unexpectedly.
 - Supports app whitelists (bundle ID, localized name, or app picker) and browser website whitelists (Safari, Safari TP, Chrome, Chrome Canary, Arc, Brave, Edge, Vivaldi, Opera).
+
+### Super Key
+
+`Super Key` turns a single physical key into a multi-modifier chord when held, or a quick-tap key when released rapidly (zero-allocation Rust state machine behind a macOS `CGEventTap`).
+
+- Defaults: **Right Option (`⌥`)** trigger (keeping Caps Lock free for EN/TH switching), **`⌃⌥⌘` Super** chord (`include_shift = false` so `Super+Shift+<key>` works for upcoming FIFO paste), and **Escape** on quick tap (`250ms`).
+- Optional **Caps Lock** trigger automatically remaps Caps Lock → F18 via `hidutil` while active and restores the default mapping on disable or exit.
 
 ## Per-Module Configuration (Live Reload)
 
@@ -49,7 +58,8 @@ Each module keeps its own TOML file under `$XDG_CONFIG_HOME/maitils` (default `~
 ~/.config/maitils/
 ├── general.toml
 └── modules/
-    └── muactln.toml
+    ├── muactln.toml
+    └── superkey.toml
 ```
 
 - Changes made in the GUI or saved directly to any `.toml` file on disk are watched with `DispatchSource` (zero polling, atomic-rename safe) and **take effect immediately** by re-evaluating the current media state with `0ms` delay.

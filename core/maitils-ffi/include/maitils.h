@@ -2,6 +2,7 @@
 #define MAITILS_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -9,6 +10,13 @@ extern "C" {
 
 /** Opaque handle owning Maitils's thread-safe Rust core runtime. */
 typedef struct MaitilsRuntime MaitilsRuntime;
+
+/** Zero-allocation action returned synchronously from the Super Key event tap hot path. */
+typedef struct MaitilsSuperKeyAction {
+    uint8_t kind;
+    uint8_t modifier_mask;
+    uint16_t tap_key_code;
+} MaitilsSuperKeyAction;
 
 /**
  * Creates a new runtime rooted at `config_dir` (or the default XDG directory when NULL).
@@ -22,7 +30,7 @@ void maitils_runtime_free(MaitilsRuntime *runtime);
 /** Frees a UTF-8 string previously returned by any `maitils_*` function. */
 void maitils_string_free(char *ptr);
 
-/** Returns a JSON snapshot of config paths, errors, module descriptors, and Muactln state. */
+/** Returns a JSON snapshot of config paths, errors, module descriptors, Muactln, and Super Key state. */
 char *maitils_get_state_json(MaitilsRuntime *runtime);
 
 /** Reloads all per-module TOML files from disk and returns a JSON `OperationResult`. */
@@ -78,6 +86,22 @@ void maitils_muactln_record_trigger_outcome(
     const char *error_message,
     bool skipped_not_running
 );
+
+/** Processes one Super Key event synchronously with zero heap allocation. */
+MaitilsSuperKeyAction maitils_superkey_handle_key(
+    MaitilsRuntime *runtime,
+    uint8_t event_kind,
+    uint64_t timestamp_ms
+);
+
+/** Clears any stuck Super Key press/chord state back to Idle. */
+void maitils_superkey_reset_state(MaitilsRuntime *runtime);
+
+/** Replaces and saves `SuperKeyConfig` from JSON, returning an `OperationResult`. */
+char *maitils_save_superkey_config_json(MaitilsRuntime *runtime, const char *config_json);
+
+/** Restores default `Super Key` settings (preserving `enabled`) and saves `modules/superkey.toml`. */
+char *maitils_superkey_reset_defaults(MaitilsRuntime *runtime);
 
 /** Returns a JSON array of module descriptors matching `query`. */
 char *maitils_search_modules_json(MaitilsRuntime *runtime, const char *query);
