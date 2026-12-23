@@ -31,13 +31,16 @@ public final class GlobalHotkeyManager {
     }
 
     /// Replaces all registered global hotkeys with the supplied list of `(id, binding, handler)`.
-    public func replaceBindings(_ items: [(id: UInt32, binding: HotkeyBindingDTO, handler: Handler)]) {
+    /// Returns a map of binding IDs to `OSStatus` codes for any hotkeys that failed to register.
+    @discardableResult
+    public func replaceBindings(_ items: [(id: UInt32, binding: HotkeyBindingDTO, handler: Handler)]) -> [UInt32: OSStatus] {
         unregisterAll()
-        let active = items.filter { $0.binding.enabled && $0.binding.keyCode > 0 || ($0.binding.enabled && $0.binding.modifiers != 0) }
-        guard !active.isEmpty else { return }
+        let active = items.filter { $0.binding.enabled && $0.binding.modifiers != 0 }
+        guard !active.isEmpty else { return [:] }
 
         installEventHandlerIfNeeded()
 
+        var failed: [UInt32: OSStatus] = [:]
         for item in active {
             var hotKeyRef: EventHotKeyRef?
             let hotKeyID = EventHotKeyID(signature: Self.signature, id: item.id)
@@ -57,8 +60,11 @@ public final class GlobalHotkeyManager {
                         mainHandler()
                     }
                 }
+            } else {
+                failed[item.id] = status
             }
         }
+        return failed
     }
 
     /// Unregisters every active global hotkey without tearing down the shared handler.

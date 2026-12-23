@@ -100,7 +100,7 @@ struct MainWindowView: View {
             SuperKeyView(controller: superKey)
         case .module("clipboard"):
             ClipboardView(controller: clipboard) {
-                appModel.clipboardPopup.toggle()
+                appModel.clipboardPopup.toggle(preferExternalApp: true)
             }
         case .general:
             GeneralSettingsView(appModel: appModel, muactln: muactln)

@@ -8,49 +8,105 @@ final class ClipboardPopupController: ObservableObject {
     @Published var searchQuery: String = ""
     @Published var items: [ClipboardEntryViewDTO] = []
     @Published var selectedIndex: Int = 0
+    @Published var focusTrigger: UInt64 = 0
 
     let clipboard: ClipboardController
 
     private var panel: KeyableFloatingPanel?
     private var keyMonitor: Any?
+    private var globalClickMonitor: Any?
+    private var previousApp: NSRunningApplication?
+    private var lastExternalApp: NSRunningApplication?
+    private nonisolated(unsafe) var workspaceObserver: NSObjectProtocol?
 
     /// Creates a popup controller attached to `clipboard`.
     init(clipboard: ClipboardController) {
         self.clipboard = clipboard
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.bundleIdentifier != Bundle.main.bundleIdentifier {
+            self.lastExternalApp = front
+        }
+
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            Task { @MainActor [weak self] in
+                guard let self, let app else { return }
+                if app.bundleIdentifier != Bundle.main.bundleIdentifier {
+                    self.lastExternalApp = app
+                    if self.panel?.isVisible == true {
+                        self.hide(restoreFocus: false)
+                    }
+                }
+            }
+        }
+
         clipboard.onTogglePopup = { [weak self] in
             self?.toggle()
         }
         clipboard.onBeforePaste = { [weak self] in
-            self?.hide()
+            self?.hide(restoreFocus: true)
+        }
+    }
+
+    deinit {
+        if let workspaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
         }
     }
 
     /// Shows the popup if hidden, or dismisses it if visible.
-    func toggle() {
+    func toggle(preferExternalApp: Bool = false) {
         if panel?.isVisible == true {
-            hide()
+            hide(restoreFocus: false)
         } else {
-            show()
+            show(preferExternalApp: preferExternalApp)
         }
     }
 
-    /// Opens the floating panel centered near the upper middle of the screen containing the pointer.
-    func show() {
+    /// Opens the floating panel centered near the upper middle of the screen containing the pointer
+    /// without activating Maitils's main application window.
+    func show(preferExternalApp: Bool = false) {
+        clipboard.syncPasteboardNow()
+
+        let front = NSWorkspace.shared.frontmostApplication
+        if front?.bundleIdentifier != Bundle.main.bundleIdentifier {
+            previousApp = front
+            lastExternalApp = front
+        } else if preferExternalApp || !(NSApp.keyWindow?.firstResponder is NSTextView) {
+            previousApp = lastExternalApp
+        } else {
+            // Preserve focus when triggered while actively typing inside a Maitils text field.
+            previousApp = nil
+        }
+
         searchQuery = ""
         refreshItems()
         selectedIndex = 0
 
         let panel = ensurePanel()
         positionPanel(panel)
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: false)
-        installKeyMonitor()
+        panel.orderFrontRegardless()
+        panel.makeKey()
+        focusTrigger &+= 1
+        installMonitors()
     }
 
-    /// Closes the floating panel and removes the temporary keyboard navigation monitor.
-    func hide() {
-        removeKeyMonitor()
-        panel?.orderOut(nil)
+    /// Closes the floating panel, removes temporary monitors, and restores focus to `previousApp` when pasting.
+    func hide(restoreFocus: Bool = false) {
+        removeMonitors()
+        if let panel, panel.isVisible {
+            panel.orderOut(nil)
+        }
+        if restoreFocus,
+           let target = previousApp,
+           target.bundleIdentifier != Bundle.main.bundleIdentifier,
+           (NSApp.isActive || NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier) {
+            target.activate()
+        }
     }
 
     /// Refreshes visible entries from Rust matching the current search query.
@@ -99,15 +155,19 @@ final class ClipboardPopupController: ObservableObject {
         )
         created.isFloatingPanel = true
         created.level = .floating
-        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         created.titleVisibility = .hidden
         created.titlebarAppearsTransparent = true
         created.isMovableByWindowBackground = true
+        created.standardWindowButton(.closeButton)?.isHidden = true
+        created.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        created.standardWindowButton(.zoomButton)?.isHidden = true
         created.backgroundColor = .clear
         created.hasShadow = true
-        created.hidesOnDeactivate = true
+        // Must stay false on a non-activating panel so it does not vanish immediately while NSApp is inactive.
+        created.hidesOnDeactivate = false
         created.onResignKey = { [weak self] in
-            self?.hide()
+            self?.hide(restoreFocus: false)
         }
 
         let rootView = ClipboardPopupView(popup: self, clipboard: clipboard)
@@ -127,16 +187,16 @@ final class ClipboardPopupController: ObservableObject {
         panel.setFrameOrigin(NSPoint(x: originX, y: originY))
     }
 
-    /// Intercepts navigation shortcuts (`↑/↓`, `Enter`, `Esc`, `⌘1..9`, `⌘P`, `⌘⌫`) while open.
-    private func installKeyMonitor() {
-        removeKeyMonitor()
+    /// Intercepts navigation shortcuts and outside clicks while the popup is visible.
+    private func installMonitors() {
+        removeMonitors()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.panel?.isVisible == true else { return event }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
             // Esc dismisses immediately.
             if event.keyCode == 53 {
-                self.hide()
+                self.hide(restoreFocus: false)
                 return nil
             }
             // Return / Enter pastes the highlighted row.
@@ -174,13 +234,26 @@ final class ClipboardPopupController: ObservableObject {
             }
             return event
         }
+
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let panel = self.panel, panel.isVisible else { return }
+                if !panel.frame.contains(NSEvent.mouseLocation) {
+                    self.hide(restoreFocus: false)
+                }
+            }
+        }
     }
 
-    /// Removes the local key event monitor when the panel closes.
-    private func removeKeyMonitor() {
+    /// Removes temporary key and global click monitors when the panel closes.
+    private func removeMonitors() {
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
+        }
+        if let globalClickMonitor {
+            NSEvent.removeMonitor(globalClickMonitor)
+            self.globalClickMonitor = nil
         }
     }
 }
@@ -315,6 +388,11 @@ private struct ClipboardPopupView: View {
         )
         .onAppear {
             searchFocused = true
+        }
+        .onChange(of: popup.focusTrigger) { _, _ in
+            DispatchQueue.main.async {
+                searchFocused = true
+            }
         }
         .onChange(of: clipboard.historyRevision) { _, _ in
             popup.refreshItems()

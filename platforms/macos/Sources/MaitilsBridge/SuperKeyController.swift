@@ -4,11 +4,15 @@ import Combine
 import CoreGraphics
 import Foundation
 
+/// Shared CoreGraphics event tag marking keystrokes synthesized by Maitils modules.
+public enum MaitilsSyntheticEvent {
+    /// Magic user-data value so `SuperKeyController`'s `CGEventTap` passes Maitils's own
+    /// synthetic keystrokes (quick-tap Escape/CapsLock and Clipboard `⌘V`) through untouched.
+    public static let tag: Int64 = 0x4D41_4954_494C_5301
+}
+
 /// Hot-path context passed into the `CGEventTap` C callback without actor hops or allocations.
 private final class SuperKeyTapContext: @unchecked Sendable {
-    /// Magic user-data tag marking synthetic tap keys so our tap passes them through untouched.
-    static let syntheticTag: Int64 = 0x4D41_4954_494C_5301
-
     /// Device-dependent modifier flag bitmasks for side-specific macOS keys.
     static let rightOptionMask: UInt64 = 0x0000_0040
     static let rightCommandMask: UInt64 = 0x0000_0010
@@ -36,8 +40,8 @@ private final class SuperKeyTapContext: @unchecked Sendable {
             return Unmanaged.passUnretained(event)
         }
 
-        // Let our own synthesized Escape / CapsLock keystrokes bypass the tap.
-        if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticTag {
+        // Let our own synthesized Escape / CapsLock / Cmd+V keystrokes bypass the tap.
+        if event.getIntegerValueField(.eventSourceUserData) == MaitilsSyntheticEvent.tag {
             return Unmanaged.passUnretained(event)
         }
 
@@ -136,8 +140,8 @@ private final class SuperKeyTapContext: @unchecked Sendable {
         let source = CGEventSource(stateID: .hidSystemState)
         if let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
            let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) {
-            down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticTag)
-            up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticTag)
+            down.setIntegerValueField(.eventSourceUserData, value: MaitilsSyntheticEvent.tag)
+            up.setIntegerValueField(.eventSourceUserData, value: MaitilsSyntheticEvent.tag)
             down.post(tap: .cgSessionEventTap)
             up.post(tap: .cgSessionEventTap)
         }

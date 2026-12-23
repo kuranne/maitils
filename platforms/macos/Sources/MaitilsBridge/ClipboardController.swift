@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Combine
 import CoreGraphics
 import Foundation
@@ -143,6 +144,12 @@ public final class ClipboardController: ObservableObject {
     /// Incrementing revision counter so open popups refresh immediately on any change.
     @Published public private(set) var historyRevision: UInt64 = 0
 
+    /// Whether macOS Accessibility permission has been granted for synthetic `⌘V` auto-paste.
+    @Published public private(set) var hasAccessibilityPermission: Bool = false
+
+    /// Human-readable error message when one or more global hotkeys fail to register.
+    @Published public private(set) var hotkeyRegistrationError: String?
+
     /// Callback invoked when the global popup hotkey is pressed.
     public var onTogglePopup: (@MainActor () -> Void)?
 
@@ -153,6 +160,9 @@ public final class ClipboardController: ObservableObject {
     public var statusBadgeText: String {
         if !isEnabled {
             return "Disabled"
+        }
+        if enableSystemHooks && !hasAccessibilityPermission {
+            return "Needs Permission"
         }
         return fifoCount > 0 ? "FIFO: \(fifoCount)" : "Running"
     }
@@ -165,6 +175,7 @@ public final class ClipboardController: ObservableObject {
     private var pollTimer: Timer?
     private var lastObservedChangeCount: Int = NSPasteboard.general.changeCount
     private var lastSelfWriteChangeCount: Int = -1
+    private nonisolated(unsafe) var activeObserver: NSObjectProtocol?
 
     /// Creates a `ClipboardController` synchronized with `runtime`.
     public init(runtime: RustRuntime, enableSystemHooks: Bool = true) {
@@ -176,8 +187,44 @@ public final class ClipboardController: ObservableObject {
         }
 
         if enableSystemHooks {
+            refreshPermissionStatus()
+            observeAppActivation()
             reconfigureSystemHooks()
         }
+    }
+
+    deinit {
+        if let activeObserver {
+            NotificationCenter.default.removeObserver(activeObserver)
+        }
+    }
+
+    /// Refreshes cached macOS Accessibility trust state for synthetic `⌘V` auto-paste.
+    public func refreshPermissionStatus() {
+        guard enableSystemHooks else { return }
+        hasAccessibilityPermission = AXIsProcessTrusted()
+    }
+
+    /// Prompts macOS for Accessibility permission via the system dialog.
+    public func requestAccessibilityPermission() {
+        guard enableSystemHooks else { return }
+        // Use the literal key to avoid Swift 6 concurrency warnings on the C global symbol.
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        refreshPermissionStatus()
+    }
+
+    /// Opens macOS System Settings directly to Privacy & Security → Accessibility.
+    public func openAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Checks `NSPasteboard.general` immediately so copies made within `< pollIntervalMs` are captured.
+    public func syncPasteboardNow() {
+        guard enableSystemHooks, isEnabled else { return }
+        checkPasteboard()
     }
 
     /// Applies an external reload result dispatched by the shared `ConfigFileWatcher`.
@@ -225,6 +272,7 @@ public final class ClipboardController: ObservableObject {
 
     /// Pops and pastes the oldest unpasted item in FIFO order.
     public func pasteNextFIFO() {
+        syncPasteboardNow()
         guard let action = runtime.fifoPasteNext() else { return }
         handlePasteAction(action)
     }
@@ -298,6 +346,10 @@ public final class ClipboardController: ObservableObject {
         pendingFlushTask = nil
         stopMonitoring()
         hotkeyManager.unregisterAll()
+        if let activeObserver {
+            NotificationCenter.default.removeObserver(activeObserver)
+            self.activeObserver = nil
+        }
         runtime.flushClipboard()
     }
 
@@ -371,6 +423,7 @@ public final class ClipboardController: ObservableObject {
     private func reconfigureSystemHooks() {
         stopMonitoring()
         hotkeyManager.unregisterAll()
+        hotkeyRegistrationError = nil
         guard isEnabled else {
             lastEventNote = "Module disabled"
             return
@@ -378,13 +431,15 @@ public final class ClipboardController: ObservableObject {
 
         lastObservedChangeCount = NSPasteboard.general.changeCount
         let interval = Double(pollIntervalMs) / 1000.0
-        pollTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.checkPasteboard()
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
 
-        hotkeyManager.replaceBindings([
+        let failed = hotkeyManager.replaceBindings([
             (id: Self.hotkeyIDPopup, binding: popupHotkey, handler: { @MainActor @Sendable [weak self] in
                 self?.onTogglePopup?()
             }),
@@ -395,6 +450,19 @@ public final class ClipboardController: ObservableObject {
                 self?.clearFIFO()
             }),
         ])
+        if !failed.isEmpty {
+            let labels = failed.keys.sorted().map { id -> String in
+                switch id {
+                case Self.hotkeyIDPopup: return "History Popup (\(popupHotkey.display))"
+                case Self.hotkeyIDFIFOPaste: return "FIFO Paste (\(fifoPasteHotkey.display))"
+                case Self.hotkeyIDFIFOClear: return "Clear FIFO (\(fifoClearHotkey.display))"
+                default: return "Shortcut #\(id)"
+                }
+            }
+            let message = "Could not register \(labels.joined(separator: ", ")) — shortcut may be in use by another app"
+            hotkeyRegistrationError = message
+            lastEventNote = message
+        }
     }
 
     /// Stops the pasteboard change-count timer immediately.
@@ -486,14 +554,34 @@ public final class ClipboardController: ObservableObject {
                 lastEventNote = "Failed to restore clipboard item"
                 return
             }
-            lastEventNote = note
             refreshStatusOnly()
+            lastEventNote = note
             scheduleDebouncedFlush()
 
+            // Keep headless unit tests deterministic without touching Accessibility or global input.
+            guard enableSystemHooks else {
+                onBeforePaste?()
+                return
+            }
+
+            let trusted = AXIsProcessTrusted()
+            hasAccessibilityPermission = trusted
+            let wasAppActive = NSApp.isActive
+                || NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier
+
             onBeforePaste?()
-            // Wait briefly so focus returns to the target application before posting Cmd+V.
-            Task {
-                try? await Task.sleep(nanoseconds: 50_000_000)
+
+            if !trusted {
+                lastEventNote = "Copied — grant Accessibility permission for auto-paste"
+                return
+            }
+
+            // Wait briefly for focus to return and physical hotkey modifiers to clear before posting Cmd+V.
+            Task { @MainActor [weak self] in
+                let focusDelayNs: UInt64 = wasAppActive ? 140_000_000 : 40_000_000
+                try? await Task.sleep(nanoseconds: focusDelayNs)
+                guard let self else { return }
+                await self.waitForTriggerModifiersRelease(timeoutMs: 180)
                 self.postCommandV()
             }
         }
@@ -527,18 +615,50 @@ public final class ClipboardController: ObservableObject {
         return ok
     }
 
-    /// Posts a synthetic `⌘V` keystroke into the frontmost application.
+    /// Polls physical modifier state briefly so `⌥`/`⇧`/`⌃` from a hotkey do not bleed into `⌘V`.
+    private func waitForTriggerModifiersRelease(timeoutMs: Int) async {
+        let bleedMask: CGEventFlags = [.maskAlternate, .maskShift, .maskControl]
+        let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(timeoutMs) * 1_000_000
+        while DispatchTime.now().uptimeNanoseconds < deadline {
+            let flags = CGEventSource.flagsState(.hidSystemState)
+            if flags.intersection(bleedMask).isEmpty {
+                return
+            }
+            try? await Task.sleep(nanoseconds: 15_000_000)
+        }
+    }
+
+    /// Posts a tagged synthetic `⌘V` keystroke into the frontmost application using Maccy's event pattern.
     private func postCommandV() {
-        let source = CGEventSource(stateID: .hidSystemState)
+        let source = CGEventSource(stateID: .combinedSessionState)
+        source?.setLocalEventsFilterDuringSuppressionState(
+            [.permitLocalMouseEvents, .permitSystemDefinedEvents],
+            state: .eventSuppressionStateSuppressionInterval
+        )
         let keyV: CGKeyCode = 9
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyV, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: keyV, keyDown: false) else {
             return
         }
+        down.setIntegerValueField(.eventSourceUserData, value: MaitilsSyntheticEvent.tag)
+        up.setIntegerValueField(.eventSourceUserData, value: MaitilsSyntheticEvent.tag)
         down.flags = .maskCommand
         up.flags = .maskCommand
-        down.post(tap: .cgSessionEventTap)
-        up.post(tap: .cgSessionEventTap)
+        down.post(tap: .cgAnnotatedSessionEventTap)
+        up.post(tap: .cgAnnotatedSessionEventTap)
+    }
+
+    /// Re-checks Accessibility permission whenever the user returns to Maitils from System Settings.
+    private func observeAppActivation() {
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshPermissionStatus()
+            }
+        }
     }
 
     /// Refreshes status counters from Rust after FIFO or paste operations.

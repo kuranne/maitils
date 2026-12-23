@@ -26,12 +26,37 @@ struct ClipboardView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Clipboard")
+        .onAppear {
+            controller.refreshPermissionStatus()
+        }
     }
 
-    /// Module toggle, live history/FIFO counters, and quick queue actions.
+    /// Module toggle, Accessibility permission row, live history/FIFO counters, and quick queue actions.
     private var statusAndQueueSection: some View {
         Section("Status & Always-on FIFO") {
             Toggle("Enable Clipboard", isOn: $controller.isEnabled)
+
+            LabeledContent("Accessibility") {
+                if controller.hasAccessibilityPermission {
+                    statusPill(text: "Granted", color: .green)
+                } else {
+                    HStack(spacing: 8) {
+                        statusPill(text: "Required", color: .orange)
+                        Button("Grant…") {
+                            controller.requestAccessibilityPermission()
+                        }
+                        .controlSize(.small)
+                        Button("Open Settings") {
+                            controller.openAccessibilitySettings()
+                        }
+                        .controlSize(.small)
+                        Button("Refresh") {
+                            controller.refreshPermissionStatus()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
 
             LabeledContent("History") {
                 Text("\(controller.itemCount) items (\(controller.pinnedCount) pinned)")
@@ -88,10 +113,17 @@ struct ClipboardView: View {
                 title: "Clear FIFO Queue",
                 binding: $controller.fifoClearHotkey
             )
+
+            if let error = controller.hotkeyRegistrationError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         } header: {
             Text("Keyboard Shortcuts")
         } footer: {
-            Text("Click a shortcut button and press any key combination (works with Option, Command, Control, Shift, or Super Key ⌃⌥⌘). Press Esc to cancel.")
+            Text("Click a shortcut button and press any key combination (works with Option, Command, Control, Shift, or Super Key ⌃⌥⌘). When Super Key uses Right Option (⌥), use Left Option (⌥) for Option-based shortcuts, or re-record them with Super Key. Press Esc to cancel.")
         }
     }
 
