@@ -152,6 +152,7 @@ struct MaitilsApp: App {
         }
         .defaultSize(width: 900, height: 640)
         .windowResizability(.contentMinSize)
+        .windowToolbarStyle(.unified)
         .commands {
             // Single-window host app: disable Cmd+N so duplicate windows cannot be spawned.
             CommandGroup(replacing: .newItem) {}

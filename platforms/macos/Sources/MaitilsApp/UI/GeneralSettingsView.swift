@@ -2,10 +2,12 @@ import AppKit
 import MaitilsBridge
 import SwiftUI
 
-/// Application-wide settings pane covering launch behavior, XDG TOML config management, and quitting.
+/// Application-wide settings pane modeled after Apple System Settings → General.
 struct GeneralSettingsView: View {
     @ObservedObject var appModel: AppModel
     @ObservedObject var muactln: MuactlnController
+    @ObservedObject var superKey: SuperKeyController
+    @ObservedObject var clipboard: ClipboardController
 
     private var versionString: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
@@ -13,22 +15,30 @@ struct GeneralSettingsView: View {
         return "\(short) (\(build))"
     }
 
+    private var hasAccessibility: Bool {
+        superKey.hasAccessibilityPermission || clipboard.hasAccessibilityPermission
+    }
+
     var body: some View {
         Form {
             startupSection
+            permissionsSection
             configurationSection
             applicationSection
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(SettingsCanvasBackground())
         .navigationTitle("General")
         .onAppear {
             appModel.refreshLoginItemStatus()
+            superKey.refreshPermissionStatus()
+            clipboard.refreshPermissionStatus()
         }
     }
 
-    /// Launch-at-login switch and window-close behavior note.
     private var startupSection: some View {
-        Section {
+        Section("Startup") {
             Toggle(
                 "Launch at Login",
                 isOn: Binding(
@@ -37,78 +47,71 @@ struct GeneralSettingsView: View {
                 )
             )
 
+            Text("Closing the window keeps Maitils running in the background. Click the Dock icon to reopen, or press ⌘Q to quit.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
             if let error = appModel.launchAtLoginError {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        } header: {
-            Text("Startup & Background")
-        } footer: {
-            Text("Closing the window keeps Maitils running in the background. Click the Dock icon to reopen, or press ⌘Q to quit.")
         }
     }
 
-    /// Per-module XDG TOML config directory display, error banner, and open/reveal/reload controls.
-    private var configurationSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Config Directory")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(muactln.configDir)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+    private var permissionsSection: some View {
+        Section("Permissions") {
+            HStack(spacing: 8) {
+                Text("Accessibility")
+                HoverInfoButton(
+                    text: "Required for Super Key event interception and Clipboard auto-paste (⌘V).",
+                    arrowEdge: .trailing,
+                    iconSize: 13
+                )
+                Spacer()
+                if hasAccessibility {
+                    SettingsStatusPill(text: "Granted", color: .green)
+                } else {
+                    HStack(spacing: 6) {
+                        SettingsStatusPill(text: "Required", color: .orange)
+                        Button("Grant…") {
+                            superKey.requestAccessibilityPermission()
+                            clipboard.refreshPermissionStatus()
+                        }
+                        .controlSize(.small)
+                        Button("Open Settings") {
+                            superKey.openAccessibilitySettings()
+                        }
+                        .controlSize(.small)
+                    }
+                }
             }
+        }
+    }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("General Config")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(muactln.generalConfigPath)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    private var configurationSection: some View {
+        Section("Configuration") {
+            SettingsCompactDetailRows(
+                title: "Config directory",
+                value: muactln.configDir,
+                caption: "Each module stores its own TOML file and reloads automatically when edited.",
+                secondaryButtonTitle: "Reload",
+                onSecondaryAction: { appModel.reloadAllConfigs() },
+                primaryButtonTitle: "Open…",
+                onPrimaryAction: { muactln.openConfigDirectory() }
+            )
 
             if let error = muactln.lastConfigError {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if let savedAt = muactln.lastSavedDate {
-                LabeledContent("Last Saved") {
-                    Text(savedAt.formatted(date: .omitted, time: .standard))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
             }
-
-            HStack(spacing: 8) {
-                Button("Open Config Folder") {
-                    muactln.openConfigDirectory()
-                }
-                Button("Open general.toml") {
-                    muactln.openGeneralConfigFile()
-                }
-                Button("Reveal in Finder") {
-                    muactln.revealGeneralConfigInFinder()
-                }
-                Button("Reload All Configs") {
-                    appModel.reloadAllConfigs()
-                }
-            }
-            .controlSize(.small)
-        } header: {
-            Text("Configuration (Per-Module XDG TOML)")
-        } footer: {
-            Text("Each module stores its own TOML file under modules/. Edits on disk are watched and applied immediately.")
         }
     }
 
-    /// Application version readout and explicit quit control.
     private var applicationSection: some View {
         Section("Application") {
             LabeledContent("Version") {

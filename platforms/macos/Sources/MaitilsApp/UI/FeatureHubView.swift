@@ -1,180 +1,58 @@
 import MaitilsBridge
 import SwiftUI
 
-/// Vorssaint-inspired overview grid allowing users to toggle and configure built-in modules.
+/// Grouped System Settings-style list of built-in features with inline toggles and `ⓘ` popups.
 struct FeatureHubView: View {
     @ObservedObject var muactln: MuactlnController
     @ObservedObject var superKey: SuperKeyController
     @ObservedObject var clipboard: ClipboardController
     @ObservedObject var router: SettingsRouter
 
-    private let columns = [
-        GridItem(.adaptive(minimum: 290, maximum: 420), spacing: 16),
-    ]
-
-    private var enabledCount: Int {
-        muactln.descriptors.filter { isEnabled(for: $0.id) }.count
-    }
-
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header
-
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
-                    ForEach(muactln.descriptors) { descriptor in
-                        FeatureModuleCard(
-                            descriptor: descriptor,
-                            isEnabled: isEnabled(for: descriptor.id),
-                            statusText: statusText(for: descriptor.id),
-                            onToggle: { enabled in
-                                setEnabled(enabled, for: descriptor.id)
-                            },
-                            onConfigure: {
-                                router.navigate(to: .module(descriptor.id))
-                            }
-                        )
-                    }
-                }
+        Form {
+            Section("Media & Automation") {
+                SettingsFeatureRow(
+                    title: "Muactln",
+                    systemImage: "music.note",
+                    tint: .orange,
+                    isEnabled: $muactln.isEnabled,
+                    onInspect: { router.openFeatureSheet("muactln") }
+                )
             }
-            .padding(24)
-        }
-        .navigationTitle("Feature Hub")
-    }
 
-    private var header: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Feature Hub")
-                    .font(.title2.weight(.semibold))
-                Text("Toggle built-in utilities on or off. Disabled modules stop all background work immediately.")
-                    .font(.subheadline)
+            Section {
+                SettingsFeatureRow(
+                    title: "Super Key",
+                    systemImage: "command",
+                    tint: .indigo,
+                    needsAttention: superKey.isEnabled && !superKey.hasAccessibilityPermission,
+                    isEnabled: $superKey.isEnabled,
+                    onInspect: { router.openFeatureSheet("superkey") }
+                )
+
+                SettingsFeatureRow(
+                    title: "Clipboard",
+                    systemImage: "doc.on.clipboard",
+                    tint: .cyan,
+                    needsAttention: clipboard.isEnabled && !clipboard.hasAccessibilityPermission,
+                    isEnabled: $clipboard.isEnabled,
+                    onInspect: { router.openFeatureSheet("clipboard") }
+                )
+            } header: {
+                Text("Input & Productivity")
+            } footer: {
+                Text("Click ⓘ on any feature to configure its settings.")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Spacer()
-            Text("\(enabledCount) of \(muactln.descriptors.count) Enabled")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.secondary.opacity(0.12))
-                .clipShape(Capsule())
         }
-    }
-
-    private func isEnabled(for id: String) -> Bool {
-        switch id {
-        case "muactln": return muactln.isEnabled
-        case "superkey": return superKey.isEnabled
-        case "clipboard": return clipboard.isEnabled
-        default: return false
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(SettingsCanvasBackground())
+        .navigationTitle("Features")
+        .onAppear {
+            superKey.refreshPermissionStatus()
+            clipboard.refreshPermissionStatus()
         }
-    }
-
-    private func statusText(for id: String) -> String {
-        switch id {
-        case "muactln": return muactln.statusBadgeText
-        case "superkey": return superKey.statusBadgeText
-        case "clipboard": return clipboard.statusBadgeText
-        default: return "Disabled"
-        }
-    }
-
-    private func setEnabled(_ enabled: Bool, for id: String) {
-        switch id {
-        case "muactln": muactln.isEnabled = enabled
-        case "superkey": superKey.isEnabled = enabled
-        case "clipboard": clipboard.isEnabled = enabled
-        default: break
-        }
-    }
-}
-
-/// Card representing one utility module inside the Feature Hub.
-private struct FeatureModuleCard: View {
-    let descriptor: ModuleDescriptorDTO
-    let isEnabled: Bool
-    let statusText: String
-    let onToggle: @MainActor (Bool) -> Void
-    let onConfigure: @MainActor () -> Void
-
-    private var badgeColor: Color {
-        if !isEnabled {
-            return .secondary
-        }
-        return (statusText == "Running" || statusText.hasPrefix("FIFO:") || statusText.hasPrefix("LIFO:")) ? .green : .orange
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: descriptor.systemImage)
-                    .font(.title3)
-                    .foregroundStyle(isEnabled ? Color.accentColor : Color.secondary)
-                    .frame(width: 36, height: 36)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(isEnabled ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.12))
-                    )
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(descriptor.name)
-                        .font(.headline)
-                    Text(descriptor.category)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                Toggle(
-                    "Enable \(descriptor.name)",
-                    isOn: Binding(
-                        get: { isEnabled },
-                        set: { enabled in onToggle(enabled) }
-                    )
-                )
-                .labelsHidden()
-                .toggleStyle(.switch)
-            }
-
-            Text(descriptor.summary)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Divider()
-
-            HStack {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(badgeColor)
-                        .frame(width: 7, height: 7)
-                    Text(statusText)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(badgeColor)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(badgeColor.opacity(0.12))
-                .clipShape(Capsule())
-
-                Spacer()
-
-                Button("Configure") {
-                    onConfigure()
-                }
-                .controlSize(.small)
-            }
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-        )
     }
 }
