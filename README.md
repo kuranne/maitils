@@ -87,3 +87,7 @@ cargo build --release -p maitils-ffi
 swift test --package-path platforms/macos
 ./platforms/macos/scripts/build-app.sh release
 ```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the `feat/** -> squash pr -> dev -> release -> main -> dev` git workflow, commit conventions, and verification steps.
