@@ -7,6 +7,7 @@ struct MainWindowView: View {
     @ObservedObject var router: SettingsRouter
     @ObservedObject var muactln: MuactlnController
     @ObservedObject var superKey: SuperKeyController
+    @ObservedObject var clipboard: ClipboardController
 
     private var isSearching: Bool {
         !router.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -14,7 +15,6 @@ struct MainWindowView: View {
 
     private var sidebarModules: [ModuleDescriptorDTO] {
         muactln.searchModules(query: router.searchText).filter { descriptor in
-            // Disabled modules stay tucked inside Feature Hub unless explicitly searched for.
             isSearching || isModuleEnabled(descriptor.id)
         }
     }
@@ -74,10 +74,9 @@ struct MainWindowView: View {
             detailView
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 760, minHeight: 520)
+        .frame(minWidth: 760, minHeight: 540)
     }
 
-    /// Renders a sidebar entry for a module along with its live status dot.
     @ViewBuilder
     private func moduleSidebarRow(_ descriptor: ModuleDescriptorDTO) -> some View {
         HStack(spacing: 8) {
@@ -90,48 +89,50 @@ struct MainWindowView: View {
         }
     }
 
-    /// Renders the detail pane corresponding to the current sidebar selection.
     @ViewBuilder
     private var detailView: some View {
         switch router.selection ?? .featureHub {
         case .featureHub:
-            FeatureHubView(muactln: muactln, superKey: superKey, router: router)
+            FeatureHubView(muactln: muactln, superKey: superKey, clipboard: clipboard, router: router)
         case .module("muactln"):
             MuactlnView(controller: muactln)
         case .module("superkey"):
             SuperKeyView(controller: superKey)
+        case .module("clipboard"):
+            ClipboardView(controller: clipboard) {
+                appModel.clipboardPopup.toggle(preferExternalApp: true)
+            }
         case .general:
             GeneralSettingsView(appModel: appModel, muactln: muactln)
         default:
-            FeatureHubView(muactln: muactln, superKey: superKey, router: router)
+            FeatureHubView(muactln: muactln, superKey: superKey, clipboard: clipboard, router: router)
         }
     }
 
-    /// Returns whether the module identified by `id` is currently enabled.
     private func isModuleEnabled(_ id: String) -> Bool {
         switch id {
         case "muactln": return muactln.isEnabled
         case "superkey": return superKey.isEnabled
+        case "clipboard": return clipboard.isEnabled
         default: return false
         }
     }
 
-    /// Returns the runtime status badge label for `id`.
     private func statusText(for id: String) -> String {
         switch id {
         case "muactln": return muactln.statusBadgeText
         case "superkey": return superKey.statusBadgeText
+        case "clipboard": return clipboard.statusBadgeText
         default: return "Disabled"
         }
     }
 
-    /// Maps a module's runtime state to its sidebar dot color.
     private func statusColor(for id: String) -> Color {
         if !isModuleEnabled(id) {
             return .secondary.opacity(0.45)
         }
         let text = statusText(for: id)
-        if text == "Running" {
+        if text == "Running" || text.hasPrefix("FIFO:") || text.hasPrefix("LIFO:") {
             return .green
         }
         return .orange

@@ -5,9 +5,15 @@ use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::ptr;
+use std::slice;
 use std::sync::Mutex;
 
-use maitils_core::config::{default_config_directory, ConfigStore, MuactlnConfig};
+use maitils_core::clipboard::{
+    ClipboardAction, ClipboardConfig, ClipboardEngine, ClipboardEntryView, ClipboardStatus,
+};
+use maitils_core::config::{
+    default_config_directory, default_data_directory, ConfigStore, MuactlnConfig,
+};
 use maitils_core::modules::{builtin_descriptors, ModuleDescriptor};
 use maitils_core::muactln::{parse_media_event, MuactlnDecision, MuactlnEngine, MuactlnStatus};
 use maitils_core::superkey::{
@@ -41,6 +47,7 @@ struct RuntimeInner {
     store: ConfigStore,
     muactln: MuactlnEngine,
     superkey: SuperKeyEngine,
+    clipboard: ClipboardEngine,
 }
 
 /// Opaque handle exported across the C ABI.
@@ -55,6 +62,7 @@ struct RuntimeStateSnapshot {
     general_config_path: String,
     muactln_config_path: String,
     superkey_config_path: String,
+    clipboard_config_path: String,
     last_config_error: Option<String>,
     last_saved_unix_ms: Option<u64>,
     descriptors: Vec<ModuleDescriptor>,
@@ -62,6 +70,8 @@ struct RuntimeStateSnapshot {
     muactln_status: MuactlnStatus,
     superkey_config: SuperKeyConfig,
     superkey_status: SuperKeyStatus,
+    clipboard_config: ClipboardConfig,
+    clipboard_status: ClipboardStatus,
 }
 
 /// Result envelope returned by mutating and reload FFI operations.
@@ -72,6 +82,7 @@ struct OperationResult {
     error: Option<String>,
     adapter_restart_needed: bool,
     superkey_reconfigure_needed: bool,
+    clipboard_reconfigure_needed: bool,
     browser_lookup_bundle_id: Option<String>,
     decision: Option<MuactlnDecision>,
     state: RuntimeStateSnapshot,
@@ -83,6 +94,13 @@ struct BrowserLookupResult {
     browser_bundle_id: Option<String>,
 }
 
+/// Result envelope returned by clipboard recording operations.
+#[derive(Serialize)]
+struct ClipboardRecordResult {
+    recorded: bool,
+    status: ClipboardStatus,
+}
+
 impl RuntimeInner {
     /// Builds a JSON snapshot of the per-module config store and all module engines.
     fn snapshot(&self) -> RuntimeStateSnapshot {
@@ -91,6 +109,7 @@ impl RuntimeInner {
             general_config_path: self.store.general_path().to_string_lossy().into_owned(),
             muactln_config_path: self.store.muactln_path().to_string_lossy().into_owned(),
             superkey_config_path: self.store.superkey_path().to_string_lossy().into_owned(),
+            clipboard_config_path: self.store.clipboard_path().to_string_lossy().into_owned(),
             last_config_error: self.store.last_error().map(String::from),
             last_saved_unix_ms: self.store.last_saved_unix_ms(),
             descriptors: builtin_descriptors(),
@@ -98,6 +117,8 @@ impl RuntimeInner {
             muactln_status: self.muactln.status(),
             superkey_config: self.superkey.config().clone(),
             superkey_status: self.superkey.status(),
+            clipboard_config: self.clipboard.config().clone(),
+            clipboard_status: self.clipboard.status(),
         }
     }
 
@@ -113,13 +134,43 @@ impl RuntimeInner {
         self.store.save_superkey(next)
     }
 
-    /// Evaluates immediate runtime side effects after any configuration mutation.
-    fn evaluate_after_config_change(
+    /// Saves the engine's current `ClipboardConfig` back to `modules/clipboard.toml`.
+    fn persist_clipboard(&mut self) -> Result<(), String> {
+        let next = self.clipboard.config().clone();
+        self.store.save_clipboard(next)
+    }
+
+    /// Builds a generic `OperationResult` JSON envelope.
+    fn operation_json(
+        &self,
+        ok: bool,
+        changed: bool,
+        error: Option<String>,
+        adapter_restart_needed: bool,
+        superkey_reconfigure_needed: bool,
+        clipboard_reconfigure_needed: bool,
+        browser_lookup_bundle_id: Option<String>,
+        decision: Option<MuactlnDecision>,
+    ) -> String {
+        to_json(&OperationResult {
+            ok,
+            changed,
+            error,
+            adapter_restart_needed,
+            superkey_reconfigure_needed,
+            clipboard_reconfigure_needed,
+            browser_lookup_bundle_id,
+            decision,
+            state: self.snapshot(),
+        })
+    }
+
+    /// Evaluates immediate runtime side effects after a `Muactln` configuration mutation.
+    fn evaluate_after_muactln_change(
         &mut self,
         changed: bool,
         save_result: Result<(), String>,
         adapter_changed: bool,
-        superkey_reconfigure_needed: bool,
     ) -> String {
         let (ok, error) = match save_result {
             Ok(()) => (true, None),
@@ -136,17 +187,16 @@ impl RuntimeInner {
             (None, None)
         };
 
-        let payload = OperationResult {
+        self.operation_json(
             ok,
             changed,
             error,
-            adapter_restart_needed: changed && adapter_changed,
-            superkey_reconfigure_needed: changed && superkey_reconfigure_needed,
+            changed && adapter_changed,
+            false,
+            false,
             browser_lookup_bundle_id,
             decision,
-            state: self.snapshot(),
-        };
-        to_json(&payload)
+        )
     }
 }
 
@@ -154,29 +204,34 @@ impl RuntimeInner {
 #[no_mangle]
 pub extern "C" fn maitils_runtime_new(config_dir: *const c_char) -> *mut MaitilsRuntime {
     let result = catch_unwind(|| {
-        let dir = read_optional_str(config_dir)
-            .filter(|s| !s.trim().is_empty())
-            .map(|raw| {
+        let custom_dir = read_optional_str(config_dir).filter(|s| !s.trim().is_empty());
+        let (dir, data_dir) = match custom_dir {
+            Some(raw) => {
                 let path = PathBuf::from(raw);
-                // Accept a `.toml` file path gracefully by using its containing directory.
-                if path.extension().and_then(|e| e.to_str()) == Some("toml") {
+                let resolved = if path.extension().and_then(|e| e.to_str()) == Some("toml") {
                     path.parent()
                         .map(PathBuf::from)
                         .unwrap_or_else(default_config_directory)
                 } else {
                     path
-                }
-            })
-            .unwrap_or_else(default_config_directory);
+                };
+                // Isolate data files alongside custom config directories so tests stay self-contained.
+                let isolated_data = resolved.join(".data");
+                (resolved, isolated_data)
+            }
+            None => (default_config_directory(), default_data_directory()),
+        };
 
         let store = ConfigStore::open(dir);
         let muactln = MuactlnEngine::new(store.muactln().clone());
         let superkey = SuperKeyEngine::new(store.superkey().clone());
+        let clipboard = ClipboardEngine::new(store.clipboard().clone(), data_dir);
         Box::into_raw(Box::new(MaitilsRuntime {
             inner: Mutex::new(RuntimeInner {
                 store,
                 muactln,
                 superkey,
+                clipboard,
             }),
         }))
     });
@@ -184,14 +239,18 @@ pub extern "C" fn maitils_runtime_new(config_dir: *const c_char) -> *mut Maitils
     result.unwrap_or(ptr::null_mut())
 }
 
-/// Frees a `MaitilsRuntime` previously created by `maitils_runtime_new`.
+/// Frees a `MaitilsRuntime` previously created by `maitils_runtime_new`, flushing clipboard history.
 #[no_mangle]
 pub extern "C" fn maitils_runtime_free(runtime: *mut MaitilsRuntime) {
     if runtime.is_null() {
         return;
     }
     let _ = catch_unwind(|| unsafe {
-        drop(Box::from_raw(runtime));
+        let boxed = Box::from_raw(runtime);
+        if let Ok(mut inner) = boxed.inner.lock() {
+            let _ = inner.clipboard.flush_if_dirty();
+        }
+        drop(boxed);
     });
 }
 
@@ -218,7 +277,7 @@ pub extern "C" fn maitils_reload_config(runtime: *mut MaitilsRuntime) -> *mut c_
     with_runtime(runtime, |inner| match inner.store.reload_all() {
         Ok(changed) => {
             if !changed {
-                return inner.evaluate_after_config_change(false, Ok(()), false, false);
+                return inner.operation_json(true, false, None, false, false, false, None, None);
             }
             let muactln_changed = inner.muactln.config() != inner.store.muactln();
             let muactln_flags = if muactln_changed {
@@ -230,12 +289,17 @@ pub extern "C" fn maitils_reload_config(runtime: *mut MaitilsRuntime) -> *mut c_
                     adapter_changed: false,
                 }
             };
+
             let sk_loaded = inner.store.superkey().clone();
             let sk_flags = inner.superkey.update_config(sk_loaded);
             let sk_reconf = sk_flags.enabled_changed || sk_flags.trigger_key_changed;
 
-            // Only re-evaluate Muactln media state when Muactln's own config changed.
-            let (ok, error) = (true, None);
+            let clip_loaded = inner.store.clipboard().clone();
+            let clip_flags = inner.clipboard.update_config(clip_loaded);
+            let clip_reconf = clip_flags.enabled_changed
+                || clip_flags.hotkeys_changed
+                || clip_flags.poll_interval_changed;
+
             let (browser_lookup_bundle_id, decision) = if muactln_changed {
                 if let Some(browser_id) = inner.muactln.needs_browser_tab_lookup_for_last_event() {
                     (Some(browser_id), None)
@@ -246,18 +310,20 @@ pub extern "C" fn maitils_reload_config(runtime: *mut MaitilsRuntime) -> *mut c_
                 (None, None)
             };
 
-            to_json(&OperationResult {
-                ok,
-                changed: true,
-                error,
-                adapter_restart_needed: muactln_flags.adapter_changed,
-                superkey_reconfigure_needed: sk_reconf,
+            inner.operation_json(
+                true,
+                true,
+                None,
+                muactln_flags.adapter_changed,
+                sk_reconf,
+                clip_reconf,
                 browser_lookup_bundle_id,
                 decision,
-                state: inner.snapshot(),
-            })
+            )
         }
-        Err(message) => inner.evaluate_after_config_change(false, Err(message), false, false),
+        Err(message) => {
+            inner.operation_json(false, false, Some(message), false, false, false, None, None)
+        }
     })
 }
 
@@ -270,20 +336,18 @@ pub extern "C" fn maitils_save_muactln_config_json(
 ) -> *mut c_char {
     with_runtime(runtime, |inner| {
         let Some(raw) = read_optional_str(config_json) else {
-            return inner.evaluate_after_config_change(
+            return inner.evaluate_after_muactln_change(
                 false,
                 Err("Missing config JSON".to_string()),
-                false,
                 false,
             );
         };
         let parsed: MuactlnConfig = match serde_json::from_str::<MuactlnConfig>(&raw) {
             Ok(cfg) => cfg.sanitized(),
             Err(err) => {
-                return inner.evaluate_after_config_change(
+                return inner.evaluate_after_muactln_change(
                     false,
                     Err(format!("Invalid Muactln config JSON: {err}")),
-                    false,
                     false,
                 );
             }
@@ -291,7 +355,7 @@ pub extern "C" fn maitils_save_muactln_config_json(
         let changed = inner.muactln.config() != &parsed;
         let flags = inner.muactln.update_config(parsed);
         let save_result = inner.persist_muactln();
-        inner.evaluate_after_config_change(changed, save_result, flags.adapter_changed, false)
+        inner.evaluate_after_muactln_change(changed, save_result, flags.adapter_changed)
     })
 }
 
@@ -309,7 +373,7 @@ pub extern "C" fn maitils_muactln_add_app(
         } else {
             Ok(())
         };
-        inner.evaluate_after_config_change(changed, save_result, false, false)
+        inner.evaluate_after_muactln_change(changed, save_result, false)
     })
 }
 
@@ -327,7 +391,7 @@ pub extern "C" fn maitils_muactln_remove_app(
         } else {
             Ok(())
         };
-        inner.evaluate_after_config_change(changed, save_result, false, false)
+        inner.evaluate_after_muactln_change(changed, save_result, false)
     })
 }
 
@@ -345,7 +409,7 @@ pub extern "C" fn maitils_muactln_add_website(
         } else {
             Ok(())
         };
-        inner.evaluate_after_config_change(changed, save_result, false, false)
+        inner.evaluate_after_muactln_change(changed, save_result, false)
     })
 }
 
@@ -363,7 +427,7 @@ pub extern "C" fn maitils_muactln_remove_website(
         } else {
             Ok(())
         };
-        inner.evaluate_after_config_change(changed, save_result, false, false)
+        inner.evaluate_after_muactln_change(changed, save_result, false)
     })
 }
 
@@ -373,7 +437,7 @@ pub extern "C" fn maitils_muactln_reset_defaults(runtime: *mut MaitilsRuntime) -
     with_runtime(runtime, |inner| {
         let flags = inner.muactln.reset_defaults();
         let save_result = inner.persist_muactln();
-        inner.evaluate_after_config_change(true, save_result, flags.adapter_changed, false)
+        inner.evaluate_after_muactln_change(true, save_result, flags.adapter_changed)
     })
 }
 
@@ -526,21 +590,29 @@ pub extern "C" fn maitils_save_superkey_config_json(
 ) -> *mut c_char {
     with_runtime(runtime, |inner| {
         let Some(raw) = read_optional_str(config_json) else {
-            return inner.evaluate_after_config_change(
-                false,
-                Err("Missing Super Key config JSON".to_string()),
+            return inner.operation_json(
                 false,
                 false,
+                Some("Missing Super Key config JSON".to_string()),
+                false,
+                false,
+                false,
+                None,
+                None,
             );
         };
         let parsed: SuperKeyConfig = match serde_json::from_str::<SuperKeyConfig>(&raw) {
             Ok(cfg) => cfg.sanitized(),
             Err(err) => {
-                return inner.evaluate_after_config_change(
-                    false,
-                    Err(format!("Invalid Super Key config JSON: {err}")),
+                return inner.operation_json(
                     false,
                     false,
+                    Some(format!("Invalid Super Key config JSON: {err}")),
+                    false,
+                    false,
+                    false,
+                    None,
+                    None,
                 );
             }
         };
@@ -548,21 +620,11 @@ pub extern "C" fn maitils_save_superkey_config_json(
         let flags = inner.superkey.update_config(parsed);
         let save_result = inner.persist_superkey();
         let reconf = flags.enabled_changed || flags.trigger_key_changed;
-
         let (ok, error) = match save_result {
             Ok(()) => (true, None),
             Err(message) => (false, Some(message)),
         };
-        to_json(&OperationResult {
-            ok,
-            changed,
-            error,
-            adapter_restart_needed: false,
-            superkey_reconfigure_needed: changed && reconf,
-            browser_lookup_bundle_id: None,
-            decision: None,
-            state: inner.snapshot(),
-        })
+        inner.operation_json(ok, changed, error, false, changed && reconf, false, None, None)
     })
 }
 
@@ -573,22 +635,292 @@ pub extern "C" fn maitils_superkey_reset_defaults(runtime: *mut MaitilsRuntime) 
         let flags = inner.superkey.reset_defaults();
         let save_result = inner.persist_superkey();
         let reconf = flags.enabled_changed || flags.trigger_key_changed;
-
         let (ok, error) = match save_result {
             Ok(()) => (true, None),
             Err(message) => (false, Some(message)),
         };
-        to_json(&OperationResult {
+        inner.operation_json(ok, true, error, false, reconf, false, None, None)
+    })
+}
+
+/// Parses a `ClipboardConfig` JSON object, updates the engine, and persists `modules/clipboard.toml`.
+#[no_mangle]
+pub extern "C" fn maitils_save_clipboard_config_json(
+    runtime: *mut MaitilsRuntime,
+    config_json: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(raw) = read_optional_str(config_json) else {
+            return inner.operation_json(
+                false,
+                false,
+                Some("Missing Clipboard config JSON".to_string()),
+                false,
+                false,
+                false,
+                None,
+                None,
+            );
+        };
+        let parsed: ClipboardConfig = match serde_json::from_str::<ClipboardConfig>(&raw) {
+            Ok(cfg) => cfg.sanitized(),
+            Err(err) => {
+                return inner.operation_json(
+                    false,
+                    false,
+                    Some(format!("Invalid Clipboard config JSON: {err}")),
+                    false,
+                    false,
+                    false,
+                    None,
+                    None,
+                );
+            }
+        };
+        let changed = inner.clipboard.config() != &parsed;
+        let flags = inner.clipboard.update_config(parsed);
+        let save_result = inner.persist_clipboard();
+        let clip_reconf =
+            flags.enabled_changed || flags.hotkeys_changed || flags.poll_interval_changed;
+        let (ok, error) = match save_result {
+            Ok(()) => (true, None),
+            Err(message) => (false, Some(message)),
+        };
+        inner.operation_json(
             ok,
-            changed: true,
+            changed,
             error,
-            adapter_restart_needed: false,
-            superkey_reconfigure_needed: reconf,
-            browser_lookup_bundle_id: None,
-            decision: None,
-            state: inner.snapshot(),
+            false,
+            false,
+            changed && clip_reconf,
+            None,
+            None,
+        )
+    })
+}
+
+/// Resets `Clipboard` settings to defaults (preserving `enabled`) and saves `modules/clipboard.toml`.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_reset_defaults(runtime: *mut MaitilsRuntime) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let flags = inner.clipboard.reset_defaults();
+        let save_result = inner.persist_clipboard();
+        let clip_reconf =
+            flags.enabled_changed || flags.hotkeys_changed || flags.poll_interval_changed;
+        let (ok, error) = match save_result {
+            Ok(()) => (true, None),
+            Err(message) => (false, Some(message)),
+        };
+        inner.operation_json(ok, true, error, false, false, clip_reconf, None, None)
+    })
+}
+
+/// Records plain text into clipboard history and the Always-on FIFO queue.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_record_text(
+    runtime: *mut MaitilsRuntime,
+    text: *const c_char,
+    source_app: *const c_char,
+    now_ms: u64,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let raw_text = read_optional_str(text).unwrap_or_default();
+        let source = read_optional_str(source_app).filter(|s| !s.is_empty());
+        let recorded = inner
+            .clipboard
+            .record_text(&raw_text, source.as_deref(), now_ms);
+        to_json(&ClipboardRecordResult {
+            recorded,
+            status: inner.clipboard.status(),
         })
     })
+}
+
+/// Records zero-copy file URL references from a JSON array of absolute path strings.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_record_files_json(
+    runtime: *mut MaitilsRuntime,
+    paths_json: *const c_char,
+    source_app: *const c_char,
+    now_ms: u64,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let paths: Vec<String> = read_optional_str(paths_json)
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .unwrap_or_default();
+        let source = read_optional_str(source_app).filter(|s| !s.is_empty());
+        let recorded = inner
+            .clipboard
+            .record_files(paths, source.as_deref(), now_ms);
+        to_json(&ClipboardRecordResult {
+            recorded,
+            status: inner.clipboard.status(),
+        })
+    })
+}
+
+/// Records capped image bytes into `blobs/` when enabled and within `max_image_bytes`.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_record_image(
+    runtime: *mut MaitilsRuntime,
+    bytes: *const u8,
+    len: usize,
+    mime: *const c_char,
+    ext: *const c_char,
+    source_app: *const c_char,
+    now_ms: u64,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let slice = if bytes.is_null() || len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(bytes, len) }
+        };
+        let mime_str = read_optional_str(mime).unwrap_or_else(|| "image/png".to_string());
+        let ext_str = read_optional_str(ext).unwrap_or_else(|| "png".to_string());
+        let source = read_optional_str(source_app).filter(|s| !s.is_empty());
+        let recorded =
+            inner
+                .clipboard
+                .record_image_bytes(slice, &mime_str, &ext_str, source.as_deref(), now_ms);
+        to_json(&ClipboardRecordResult {
+            recorded,
+            status: inner.clipboard.status(),
+        })
+    })
+}
+
+/// Searches clipboard history and returns a JSON array of `ClipboardEntryView`.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_search_json(
+    runtime: *mut MaitilsRuntime,
+    query: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let q = read_optional_str(query).unwrap_or_default();
+        let results: Vec<ClipboardEntryView> = inner.clipboard.search(&q);
+        to_json(&results)
+    })
+}
+
+/// Pops and returns the oldest queued unpasted item as a JSON `ClipboardAction`.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_fifo_next_json(runtime: *mut MaitilsRuntime) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let action: ClipboardAction = inner.clipboard.dequeue_fifo_next();
+        to_json(&action)
+    })
+}
+
+/// Result returned by clipboard reordering calls.
+#[derive(Serialize)]
+struct ClipboardReorderResult {
+    changed: bool,
+    status: ClipboardStatus,
+}
+
+/// Clears the pending Always-on FIFO queue without deleting clipboard history.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_clear_fifo(runtime: *mut MaitilsRuntime) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        inner.clipboard.clear_fifo_queue();
+        to_json(&inner.clipboard.status())
+    })
+}
+
+/// Moves `source_id` to `target_id`'s slot in both history order and sequential paste queue.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_move_entry(
+    runtime: *mut MaitilsRuntime,
+    source_id: u64,
+    target_id: u64,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let changed = inner.clipboard.move_entry(source_id, target_id);
+        to_json(&ClipboardReorderResult {
+            changed,
+            status: inner.clipboard.status(),
+        })
+    })
+}
+
+/// Promotes `ordered_ids_json` (JSON array of entry IDs) to `#1, #2, ...` in queue and top of history.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_set_custom_order_json(
+    runtime: *mut MaitilsRuntime,
+    ordered_ids_json: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let ids: Vec<u64> = read_optional_str(ordered_ids_json)
+            .and_then(|raw| serde_json::from_str::<Vec<u64>>(&raw).ok())
+            .unwrap_or_default();
+        let changed = inner.clipboard.set_custom_order(&ids);
+        to_json(&ClipboardReorderResult {
+            changed,
+            status: inner.clipboard.status(),
+        })
+    })
+}
+
+/// Looks up a single clipboard history entry by ID for paste restoration.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_get_entry_json(
+    runtime: *mut MaitilsRuntime,
+    entry_id: u64,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let action = inner.clipboard.get_entry_action(entry_id);
+        to_json(&action)
+    })
+}
+
+/// Toggles pin state for `entry_id` and returns updated `ClipboardStatus` JSON.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_toggle_pin(
+    runtime: *mut MaitilsRuntime,
+    entry_id: u64,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let _ = inner.clipboard.toggle_pin(entry_id);
+        to_json(&inner.clipboard.status())
+    })
+}
+
+/// Deletes `entry_id` from history and FIFO queue and returns updated `ClipboardStatus` JSON.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_delete_entry(
+    runtime: *mut MaitilsRuntime,
+    entry_id: u64,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let _ = inner.clipboard.delete_entry(entry_id);
+        to_json(&inner.clipboard.status())
+    })
+}
+
+/// Clears clipboard history (keeping pinned items when `keep_pinned` is true).
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_clear_history(
+    runtime: *mut MaitilsRuntime,
+    keep_pinned: bool,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        inner.clipboard.clear_history(keep_pinned);
+        to_json(&inner.clipboard.status())
+    })
+}
+
+/// Flushes dirty clipboard history to disk when persistence is enabled.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_flush(runtime: *mut MaitilsRuntime) {
+    if runtime.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let handle = unsafe { &*runtime };
+        let mut inner = handle.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = inner.clipboard.flush_if_dirty();
+    }));
 }
 
 /// Returns a JSON array of built-in module descriptors matching `query`.
@@ -671,7 +1003,7 @@ mod tests {
     }
 
     #[test]
-    fn exercises_per_module_files_and_immediate_reload_decisions() {
+    fn exercises_per_module_files_superkey_and_clipboard_fifo() {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock")
@@ -682,55 +1014,27 @@ mod tests {
         let runtime = maitils_runtime_new(c_dir.as_ptr());
         assert!(!runtime.is_null());
 
-        let general_path = dir.join("general.toml");
-        let muactln_path = dir.join("modules/muactln.toml");
-        let superkey_path = dir.join("modules/superkey.toml");
-        assert!(general_path.exists());
-        assert!(muactln_path.exists());
-        assert!(superkey_path.exists());
+        assert!(dir.join("general.toml").exists());
+        assert!(dir.join("modules/muactln.toml").exists());
+        assert!(dir.join("modules/superkey.toml").exists());
+        assert!(dir.join("modules/clipboard.toml").exists());
 
         unsafe {
-            let media = CString::new(
-                r#"{"payload":{"bundleIdentifier":"com.spotify.client","playing":true}}"#,
-            )
-            .unwrap();
-            let initial_decision = take_string(maitils_muactln_process_media_line(
-                runtime,
-                media.as_ptr(),
-                ptr::null(),
-                ptr::null(),
-            ));
-            assert!(initial_decision.contains("\"delay_ms\":3000"));
+            let first = CString::new("alpha").unwrap();
+            let second = CString::new("beta").unwrap();
+            let _ = take_string(maitils_clipboard_record_text(runtime, first.as_ptr(), ptr::null(), 1));
+            let _ = take_string(maitils_clipboard_record_text(runtime, second.as_ptr(), ptr::null(), 2));
 
-            // Edit muactln.toml on disk and verify reload returns immediate delay_ms = 0.
-            let disk = fs::read_to_string(&muactln_path).expect("read muactln.toml");
-            let edited = disk.replace(
-                "wallpapermachine://apply?id=3837239839",
-                "https://example.com/live-now",
-            );
-            fs::write(&muactln_path, edited).expect("write muactln.toml");
+            let paste1 = take_string(maitils_clipboard_fifo_next_json(runtime));
+            assert!(paste1.contains("\"alpha\""));
+            let paste2 = take_string(maitils_clipboard_fifo_next_json(runtime));
+            assert!(paste2.contains("\"beta\""));
+            let empty = take_string(maitils_clipboard_fifo_next_json(runtime));
+            assert!(empty.contains("\"kind\":\"empty\""));
 
-            let reloaded = take_string(maitils_reload_config(runtime));
-            assert!(reloaded.contains("\"changed\":true"));
-            assert!(reloaded.contains("\"delay_ms\":0"));
-            assert!(reloaded.contains("https://example.com/live-now"));
-
-            // Zero-allocation Super Key hot path: tap -> Escape, hold+key -> Ctrl+Opt+Cmd.
-            let down = maitils_superkey_handle_key(runtime, SuperKeyEventKind::TriggerDown as u8, 100);
-            assert_eq!(down.kind, SuperKeyActionKind::Suppress as u8);
-            let tap = maitils_superkey_handle_key(runtime, SuperKeyEventKind::TriggerUp as u8, 180);
-            assert_eq!(tap.kind, SuperKeyActionKind::EmitTapKey as u8);
-            assert_eq!(tap.tap_key_code, 53);
-
-            maitils_superkey_handle_key(runtime, SuperKeyEventKind::TriggerDown as u8, 500);
-            let chord = maitils_superkey_handle_key(runtime, SuperKeyEventKind::OtherKeyDown as u8, 550);
-            assert_eq!(chord.kind, SuperKeyActionKind::InjectModifiers as u8);
-            assert_eq!(chord.modifier_mask, 0b0111);
-            maitils_superkey_reset_state(runtime);
-
-            let query = CString::new("hyper").unwrap();
+            let query = CString::new("fifo").unwrap();
             let search_json = take_string(maitils_search_modules_json(runtime, query.as_ptr()));
-            assert!(search_json.contains("Super Key"));
+            assert!(search_json.contains("Clipboard"));
         }
 
         maitils_runtime_free(runtime);

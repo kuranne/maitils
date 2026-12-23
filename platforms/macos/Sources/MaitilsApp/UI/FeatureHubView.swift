@@ -5,6 +5,7 @@ import SwiftUI
 struct FeatureHubView: View {
     @ObservedObject var muactln: MuactlnController
     @ObservedObject var superKey: SuperKeyController
+    @ObservedObject var clipboard: ClipboardController
     @ObservedObject var router: SettingsRouter
 
     private let columns = [
@@ -41,7 +42,6 @@ struct FeatureHubView: View {
         .navigationTitle("Feature Hub")
     }
 
-    /// Displays the Feature Hub title, subtitle, and enabled module count badge.
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 4) {
@@ -62,29 +62,29 @@ struct FeatureHubView: View {
         }
     }
 
-    /// Returns whether the module identified by `id` is currently enabled.
     private func isEnabled(for id: String) -> Bool {
         switch id {
         case "muactln": return muactln.isEnabled
         case "superkey": return superKey.isEnabled
+        case "clipboard": return clipboard.isEnabled
         default: return false
         }
     }
 
-    /// Returns the runtime status badge text for the module identified by `id`.
     private func statusText(for id: String) -> String {
         switch id {
         case "muactln": return muactln.statusBadgeText
         case "superkey": return superKey.statusBadgeText
+        case "clipboard": return clipboard.statusBadgeText
         default: return "Disabled"
         }
     }
 
-    /// Updates the enabled state of the module identified by `id`.
     private func setEnabled(_ enabled: Bool, for id: String) {
         switch id {
         case "muactln": muactln.isEnabled = enabled
         case "superkey": superKey.isEnabled = enabled
+        case "clipboard": clipboard.isEnabled = enabled
         default: break
         }
     }
@@ -102,7 +102,7 @@ private struct FeatureModuleCard: View {
         if !isEnabled {
             return .secondary
         }
-        return statusText == "Running" ? .green : .orange
+        return (statusText == "Running" || statusText.hasPrefix("FIFO:") || statusText.hasPrefix("LIFO:")) ? .green : .orange
     }
 
     var body: some View {

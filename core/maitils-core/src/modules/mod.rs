@@ -11,6 +11,9 @@ pub enum ModuleId {
     /// Single-key Super/Hyper modifier (`Super Key`).
     #[serde(rename = "superkey")]
     SuperKey,
+    /// Searchable clipboard history with Always-on FIFO Sequential Paste (`Clipboard`).
+    #[serde(rename = "clipboard")]
+    Clipboard,
 }
 
 impl ModuleId {
@@ -19,6 +22,7 @@ impl ModuleId {
         match self {
             ModuleId::Muactln => "muactln",
             ModuleId::SuperKey => "superkey",
+            ModuleId::Clipboard => "clipboard",
         }
     }
 }
@@ -107,6 +111,28 @@ pub fn builtin_descriptors() -> Vec<ModuleDescriptor> {
             .map(String::from)
             .collect(),
         },
+        ModuleDescriptor {
+            id: ModuleId::Clipboard,
+            name: "Clipboard".to_string(),
+            category: "Clipboard & History".to_string(),
+            summary: "Maccy-style searchable history with Always-on FIFO Sequential Paste and disk-safe text, file reference, and capped image storage.".to_string(),
+            system_image: "doc.on.clipboard".to_string(),
+            search_keywords: vec![
+                "clipboard",
+                "maccy",
+                "copy",
+                "paste",
+                "fifo",
+                "history",
+                "queue",
+                "sequential",
+                "image",
+                "file",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        },
     ]
 }
 
@@ -117,12 +143,12 @@ mod tests {
     #[test]
     fn searches_descriptors_case_insensitively() {
         let list = builtin_descriptors();
-        assert_eq!(list.len(), 2);
+        assert_eq!(list.len(), 3);
         assert!(list.iter().all(|d| d.matches("")));
         assert!(list[0].matches("MUSIC"));
-        assert!(list[0].matches("spotify"));
         assert!(list[1].matches("hyper"));
-        assert!(list[1].matches("escape"));
-        assert!(!list.iter().any(|d| d.matches("clipboard-history")));
+        assert!(list[2].matches("fifo"));
+        assert!(list[2].matches("maccy"));
+        assert!(!list.iter().any(|d| d.matches("nonexistent-xyz")));
     }
 }

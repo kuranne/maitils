@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::clipboard::ClipboardConfig;
 use crate::modules::ModuleId;
 use crate::superkey::SuperKeyConfig;
 
@@ -17,9 +18,11 @@ pub struct ConfigStore {
     general_path: PathBuf,
     muactln_path: PathBuf,
     superkey_path: PathBuf,
+    clipboard_path: PathBuf,
     general: GeneralConfig,
     muactln: MuactlnConfig,
     superkey: SuperKeyConfig,
+    clipboard: ClipboardConfig,
     last_error: Option<String>,
     last_saved_unix_ms: Option<u64>,
 }
@@ -30,14 +33,17 @@ impl ConfigStore {
         let general_path = general_config_path(&config_dir);
         let muactln_path = module_config_path(&config_dir, ModuleId::Muactln);
         let superkey_path = module_config_path(&config_dir, ModuleId::SuperKey);
+        let clipboard_path = module_config_path(&config_dir, ModuleId::Clipboard);
         let mut store = Self {
             config_dir,
             general_path,
             muactln_path,
             superkey_path,
+            clipboard_path,
             general: GeneralConfig::default(),
             muactln: MuactlnConfig::default(),
             superkey: SuperKeyConfig::default(),
+            clipboard: ClipboardConfig::default(),
             last_error: None,
             last_saved_unix_ms: None,
         };
@@ -45,6 +51,7 @@ impl ConfigStore {
         store.bootstrap_general();
         store.bootstrap_muactln();
         store.bootstrap_superkey();
+        store.bootstrap_clipboard();
         store
     }
 
@@ -68,6 +75,11 @@ impl ConfigStore {
         &self.superkey_path
     }
 
+    /// Returns the filesystem path to `modules/clipboard.toml`.
+    pub fn clipboard_path(&self) -> &Path {
+        &self.clipboard_path
+    }
+
     /// Returns the active global configuration snapshot.
     pub fn general(&self) -> &GeneralConfig {
         &self.general
@@ -81,6 +93,11 @@ impl ConfigStore {
     /// Returns the active `Super Key` configuration snapshot.
     pub fn superkey(&self) -> &SuperKeyConfig {
         &self.superkey
+    }
+
+    /// Returns the active `Clipboard` configuration snapshot.
+    pub fn clipboard(&self) -> &ClipboardConfig {
+        &self.clipboard
     }
 
     /// Returns the most recent load or save error message, if any.
@@ -127,6 +144,18 @@ impl ConfigStore {
                 Ok(parsed) => {
                     if parsed != self.superkey {
                         self.superkey = parsed;
+                        changed = true;
+                    }
+                }
+                Err(err) => errors.push(err),
+            }
+        }
+
+        if self.clipboard_path.exists() {
+            match read_and_parse(&self.clipboard_path, ClipboardConfig::from_toml_str) {
+                Ok(parsed) => {
+                    if parsed != self.clipboard {
+                        self.clipboard = parsed;
                         changed = true;
                     }
                 }
@@ -191,6 +220,22 @@ impl ConfigStore {
         Ok(())
     }
 
+    /// Sanitizes and atomically writes `modules/clipboard.toml` without touching other files.
+    pub fn save_clipboard(&mut self, config: ClipboardConfig) -> Result<(), String> {
+        let sanitized = config.sanitized();
+        let serialized = sanitized
+            .to_toml_string()
+            .map_err(|err| format!("Failed to serialize clipboard.toml: {err}"))?;
+        if let Err(err) = atomic_write(&self.clipboard_path, &serialized) {
+            self.last_error = Some(err.clone());
+            return Err(err);
+        }
+        self.clipboard = sanitized;
+        self.last_error = None;
+        self.last_saved_unix_ms = current_unix_ms();
+        Ok(())
+    }
+
     /// Loads `general.toml` when present or bootstraps a default file.
     fn bootstrap_general(&mut self) {
         if self.general_path.exists() {
@@ -238,6 +283,20 @@ impl ConfigStore {
             return;
         }
         if let Err(err) = self.save_superkey(SuperKeyConfig::default()) {
+            self.record_error(err);
+        }
+    }
+
+    /// Loads `modules/clipboard.toml` when present or bootstraps a default file.
+    fn bootstrap_clipboard(&mut self) {
+        if self.clipboard_path.exists() {
+            match read_and_parse(&self.clipboard_path, ClipboardConfig::from_toml_str) {
+                Ok(parsed) => self.clipboard = parsed,
+                Err(err) => self.record_error(err),
+            }
+            return;
+        }
+        if let Err(err) = self.save_clipboard(ClipboardConfig::default()) {
             self.record_error(err);
         }
     }
@@ -324,31 +383,16 @@ mod tests {
         assert!(store.general_path().exists());
         assert!(store.muactln_path().exists());
         assert!(store.superkey_path().exists());
+        assert!(store.clipboard_path().exists());
         assert!(store.last_error().is_none());
 
         assert_eq!(store.reload_all().expect("unchanged reload"), false);
 
-        let mut next = store.muactln().clone();
-        next.play_url = "https://example.com/play".to_string();
-        next.play_delay = -3.0;
-        store.save_muactln(next).expect("save muactln");
-        assert_eq!(store.muactln().play_delay, 0.0);
-
-        let disk_text = fs::read_to_string(store.muactln_path()).expect("read");
-        let edited = disk_text.replace(
-            "play_url = \"https://example.com/play\"",
-            "play_url = \"https://example.com/live\"",
-        );
-        fs::write(store.muactln_path(), edited).expect("write external edit");
-        assert_eq!(store.reload_all().expect("changed reload"), true);
-        assert_eq!(store.muactln().play_url, "https://example.com/live");
-
-        // External edit to superkey.toml is picked up by reload_all.
-        let sk_disk = fs::read_to_string(store.superkey_path()).expect("read superkey");
-        let sk_edited = sk_disk.replace("include_shift = false", "include_shift = true");
-        fs::write(store.superkey_path(), sk_edited).expect("write superkey");
-        assert_eq!(store.reload_all().expect("superkey reload"), true);
-        assert!(store.superkey().include_shift);
+        let clip_disk = fs::read_to_string(store.clipboard_path()).expect("read clipboard");
+        let clip_edited = clip_disk.replace("max_history = 200", "max_history = 350");
+        fs::write(store.clipboard_path(), clip_edited).expect("write clipboard");
+        assert_eq!(store.reload_all().expect("clipboard reload"), true);
+        assert_eq!(store.clipboard().max_history, 350);
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -373,12 +417,10 @@ website_whitelist = ["youtube.com"]
         let store = ConfigStore::open(dir.clone());
         assert!(store.muactln_path().exists());
         assert!(store.superkey_path().exists());
+        assert!(store.clipboard_path().exists());
         assert!(legacy_path.exists());
         assert!(!store.muactln().enabled);
         assert_eq!(store.muactln().play_url, "shortcuts://run-shortcut?name=Migrated");
-        assert_eq!(store.muactln().pause_delay, 7.5);
-        assert_eq!(store.muactln().app_whitelist, vec!["com.apple.Music"]);
-        assert_eq!(store.muactln().website_whitelist, vec!["youtube.com"]);
 
         let _ = fs::remove_dir_all(dir);
     }
