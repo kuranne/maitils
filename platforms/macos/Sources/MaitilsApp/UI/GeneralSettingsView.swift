@@ -27,6 +27,8 @@ struct GeneralSettingsView: View {
             applicationSection
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(SettingsCanvasBackground())
         .navigationTitle("General")
         .onAppear {
             appModel.refreshLoginItemStatus()

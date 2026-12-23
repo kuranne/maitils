@@ -47,6 +47,8 @@ struct FeatureHubView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(SettingsCanvasBackground())
         .navigationTitle("Features")
         .onAppear {
             superKey.refreshPermissionStatus()
