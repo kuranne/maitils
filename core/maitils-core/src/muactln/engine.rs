@@ -1,19 +1,10 @@
-//! Pure `Muactln` (*Music activate link*) parsing, matching, and transition state machine.
+//! Pure `Music Action` (formerly `Muactln`) parsing, matching, and transition state machine.
 
 use serde_json::Value;
 
 use crate::config::MuactlnConfig;
 
 use super::model::{MediaEvent, MuactlnDecision, MuactlnStatus};
-
-/// URL scheme used by WallpaperMachine deep links.
-pub const WALLPAPER_MACHINE_SCHEME: &str = "wallpapermachine";
-
-/// Bundle identifier checked before opening `wallpapermachine://` links.
-pub const WALLPAPER_MACHINE_BUNDLE_ID: &str = "app.wallpapermachine";
-
-/// Convenience prefix prepended when the user enters a bare numeric WallpaperMachine ID.
-pub const WALLPAPER_MACHINE_PREFIX: &str = "wallpapermachine://apply?id=";
 
 /// Supported browser bundle identifiers queried when `website_whitelist` is non-empty.
 const SUPPORTED_BROWSERS: &[&str] = &[
@@ -101,7 +92,7 @@ pub fn parse_media_event(json_line: &str) -> Option<MediaEvent> {
     })
 }
 
-/// Normalizes a raw trigger link or bare numeric WallpaperMachine ID into `(url, scheme)`.
+/// Normalizes a raw trigger link into `(url, scheme)` for any valid RFC 3986 URL scheme.
 pub fn normalize_trigger_url(raw: &str) -> Option<(String, String)> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -113,14 +104,6 @@ pub fn normalize_trigger_url(raw: &str) -> Option<(String, String)> {
             return None;
         }
         return Some((trimmed.to_string(), scheme.to_ascii_lowercase()));
-    }
-
-    // Preserve convenience shorthand where a bare numeric ID expands to a WallpaperMachine link.
-    if trimmed.bytes().all(|b| b.is_ascii_digit()) {
-        return Some((
-            format!("{WALLPAPER_MACHINE_PREFIX}{trimmed}"),
-            WALLPAPER_MACHINE_SCHEME.to_string(),
-        ));
     }
 
     None
@@ -175,16 +158,7 @@ pub fn match_website_whitelist(tab_url: &str, whitelist: &[String]) -> Option<St
         .cloned()
 }
 
-/// Returns the required running application bundle ID for schemes that must not auto-launch their target.
-pub fn required_running_bundle_id(scheme: &str) -> Option<String> {
-    if scheme.eq_ignore_ascii_case(WALLPAPER_MACHINE_SCHEME) {
-        Some(WALLPAPER_MACHINE_BUNDLE_ID.to_string())
-    } else {
-        None
-    }
-}
-
-/// Stateful controller deciding when `Muactln` should schedule, cancel, or ignore trigger links.
+/// Stateful controller deciding when `Music Action` should schedule, cancel, or ignore trigger links.
 #[derive(Debug, Clone)]
 pub struct MuactlnEngine {
     config: MuactlnConfig,
@@ -340,7 +314,12 @@ impl MuactlnEngine {
         } else {
             &self.config.pause_url
         };
-        let Some((url, scheme)) = normalize_trigger_url(raw) else {
+        if raw.trim().is_empty() {
+            let note = format!("No {} URL configured", if is_play { "Play" } else { "Pause" });
+            self.last_action_note = note.clone();
+            return MuactlnDecision::Error { note };
+        }
+        let Some((url, _scheme)) = normalize_trigger_url(raw) else {
             let note = format!("Invalid {} URL", if is_play { "Play" } else { "Pause" });
             self.last_action_note = note.clone();
             return MuactlnDecision::Error { note };
@@ -354,7 +333,7 @@ impl MuactlnEngine {
             } else {
                 "Manual Pause".to_string()
             },
-            requires_running_bundle_id: required_running_bundle_id(&scheme),
+            requires_any_running_apps: self.config.required_running_apps.clone(),
         }
     }
 
@@ -367,7 +346,7 @@ impl MuactlnEngine {
         skipped_not_running: bool,
     ) {
         if skipped_not_running {
-            self.last_action_note = "Skipped: WallpaperMachine not running".to_string();
+            self.last_action_note = "Skipped: no watched app running".to_string();
         } else if let Some(message) = error {
             self.last_action_note = format!("Open failed: {message}");
         } else {
@@ -507,7 +486,13 @@ impl MuactlnEngine {
             (&self.config.pause_url, self.config.pause_delay)
         };
 
-        let Some((url, scheme)) = normalize_trigger_url(raw_url) else {
+        if raw_url.trim().is_empty() {
+            let note = format!("No {} URL configured", if should_play { "Play" } else { "Pause" });
+            self.last_action_note = note.clone();
+            return MuactlnDecision::NoOp;
+        }
+
+        let Some((url, _scheme)) = normalize_trigger_url(raw_url) else {
             let note = "Invalid URL".to_string();
             self.last_action_note = note.clone();
             return MuactlnDecision::Error { note };
@@ -527,7 +512,7 @@ impl MuactlnEngine {
             url,
             delay_ms,
             label,
-            requires_running_bundle_id: required_running_bundle_id(&scheme),
+            requires_any_running_apps: self.config.required_running_apps.clone(),
         }
     }
 }
@@ -549,14 +534,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_generic_and_wallpaper_urls() {
-        assert_eq!(
-            normalize_trigger_url("  3837239839  "),
-            Some((
-                "wallpapermachine://apply?id=3837239839".to_string(),
-                "wallpapermachine".to_string()
-            ))
-        );
+    fn normalizes_generic_trigger_urls() {
         assert_eq!(
             normalize_trigger_url("shortcuts://run-shortcut?name=Focus"),
             Some((
@@ -568,20 +546,15 @@ mod tests {
             normalize_trigger_url("https://example.com/hook"),
             Some(("https://example.com/hook".to_string(), "https".to_string()))
         );
+        assert_eq!(
+            normalize_trigger_url("myapp://apply?id=123"),
+            Some(("myapp://apply?id=123".to_string(), "myapp".to_string()))
+        );
+        assert!(normalize_trigger_url("3837239839").is_none());
         assert!(normalize_trigger_url("   ").is_none());
         assert!(normalize_trigger_url("not-a-url").is_none());
         assert!(normalize_trigger_url("bad scheme://x").is_none());
         assert!(normalize_trigger_url("https://").is_none());
-    }
-
-    #[test]
-    fn checks_running_app_only_for_wallpaper_machine_scheme() {
-        assert_eq!(
-            required_running_bundle_id("wallpapermachine"),
-            Some("app.wallpapermachine".to_string())
-        );
-        assert_eq!(required_running_bundle_id("shortcuts"), None);
-        assert_eq!(required_running_bundle_id("https"), None);
     }
 
     #[test]
@@ -624,7 +597,10 @@ mod tests {
     #[test]
     fn gates_browser_lookup_and_evaluates_transitions() {
         let mut config = MuactlnConfig::default();
+        config.play_url = "myapp://play".to_string();
+        config.pause_url = "myapp://pause".to_string();
         config.website_whitelist = vec!["youtube.com".to_string()];
+        config.required_running_apps = vec!["app.example.watch".to_string()];
         let mut engine = MuactlnEngine::new(config);
 
         let spotify = MediaEvent {
@@ -650,22 +626,22 @@ mod tests {
         assert_eq!(
             decision,
             MuactlnDecision::Schedule {
-                url: "wallpapermachine://apply?id=3837239839".to_string(),
+                url: "myapp://play".to_string(),
                 delay_ms: 3000,
                 label: "Playing (com.spotify.client)".to_string(),
-                requires_running_bundle_id: Some("app.wallpapermachine".to_string()),
+                requires_any_running_apps: vec!["app.example.watch".to_string()],
             }
         );
 
         engine.record_trigger_outcome(
-            "wallpapermachine://apply?id=3837239839",
+            "myapp://play",
             "Playing (com.spotify.client)",
             None,
             false,
         );
         assert_eq!(engine.evaluate_event(&spotify, &[], None), MuactlnDecision::NoOp);
 
-        // Non-whitelisted app after play wallpaper triggers fallback to pause link.
+        // Non-whitelisted app after play link triggers fallback to pause link.
         let other = MediaEvent {
             is_empty: false,
             bundle_id: "com.example.other".to_string(),
@@ -675,17 +651,20 @@ mod tests {
         assert_eq!(
             engine.evaluate_event(&other, &[], None),
             MuactlnDecision::Schedule {
-                url: "wallpapermachine://apply?id=2718086334".to_string(),
+                url: "myapp://pause".to_string(),
                 delay_ms: 3000,
                 label: "Paused (Non-whitelisted app)".to_string(),
-                requires_running_bundle_id: Some("app.wallpapermachine".to_string()),
+                requires_any_running_apps: vec!["app.example.watch".to_string()],
             }
         );
     }
 
     #[test]
     fn reevaluates_immediately_after_config_changes() {
-        let mut engine = MuactlnEngine::new(MuactlnConfig::default());
+        let mut config = MuactlnConfig::default();
+        config.play_url = "myapp://play".to_string();
+        config.pause_url = "myapp://pause".to_string();
+        let mut engine = MuactlnEngine::new(config);
         let spotify = MediaEvent {
             is_empty: false,
             bundle_id: "com.spotify.client".to_string(),
@@ -696,7 +675,7 @@ mod tests {
         // Record Spotify as actively playing.
         let _ = engine.evaluate_event(&spotify, &[], None);
         engine.record_trigger_outcome(
-            "wallpapermachine://apply?id=3837239839",
+            "myapp://play",
             "Playing (com.spotify.client)",
             None,
             false,
@@ -714,7 +693,7 @@ mod tests {
                 url: "https://example.com/instant".to_string(),
                 delay_ms: 0,
                 label: "Playing (com.spotify.client)".to_string(),
-                requires_running_bundle_id: None,
+                requires_any_running_apps: Vec::new(),
             }
         );
         engine.record_trigger_outcome(
@@ -729,14 +708,14 @@ mod tests {
         assert_eq!(
             engine.reevaluate_current_state(None),
             MuactlnDecision::Schedule {
-                url: "wallpapermachine://apply?id=2718086334".to_string(),
+                url: "myapp://pause".to_string(),
                 delay_ms: 0,
                 label: "Paused (Non-whitelisted app)".to_string(),
-                requires_running_bundle_id: Some("app.wallpapermachine".to_string()),
+                requires_any_running_apps: Vec::new(),
             }
         );
         engine.record_trigger_outcome(
-            "wallpapermachine://apply?id=2718086334",
+            "myapp://pause",
             "Paused (Non-whitelisted app)",
             None,
             false,
@@ -750,7 +729,7 @@ mod tests {
                 url: "https://example.com/instant".to_string(),
                 delay_ms: 0,
                 label: "Playing (com.spotify.client)".to_string(),
-                requires_running_bundle_id: None,
+                requires_any_running_apps: Vec::new(),
             }
         );
 
@@ -773,7 +752,7 @@ mod tests {
                 url: "https://example.com/instant".to_string(),
                 delay_ms: 0,
                 label: "Playing (youtube.com)".to_string(),
-                requires_running_bundle_id: None,
+                requires_any_running_apps: Vec::new(),
             }
         );
 

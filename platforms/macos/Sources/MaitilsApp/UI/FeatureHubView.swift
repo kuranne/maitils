@@ -12,11 +12,11 @@ struct FeatureHubView: View {
         Form {
             Section("Media & Automation") {
                 SettingsFeatureRow(
-                    title: "Muactln",
+                    title: "Music Action",
                     systemImage: "music.note",
                     tint: .orange,
                     isEnabled: $muactln.isEnabled,
-                    onInspect: { router.openFeatureSheet("muactln") }
+                    onInspect: { router.openFeatureSheet("music-action") }
                 )
             }
 

@@ -15,12 +15,12 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         }
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("general.toml").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("modules/muactln.toml").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("modules/music-action.toml").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("modules/superkey.toml").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("modules/clipboard.toml").path))
 
         let initialState = try XCTUnwrap(runtime.getState())
-        XCTAssertEqual(initialState.descriptors.map(\.id), ["muactln", "superkey", "clipboard"])
+        XCTAssertEqual(initialState.descriptors.map(\.id), ["music-action", "superkey", "clipboard"])
         XCTAssertEqual(initialState.clipboardConfig.popupHotkey.display, "⌥V")
         XCTAssertEqual(initialState.clipboardConfig.fifoPasteHotkey.display, "⌥⇧V")
 
@@ -31,6 +31,7 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         let chromePlay = #"{"payload":{"bundleIdentifier":"com.google.Chrome","playing":true}}"#
         var genericConfig = addedSite.state.muactlnConfig
         genericConfig.playURL = "shortcuts://run-shortcut?name=Focus"
+        genericConfig.requiredRunningApps = ["app.example.target"]
         let saved = try XCTUnwrap(runtime.saveMuactlnConfig(genericConfig))
         XCTAssertTrue(saved.ok)
 
@@ -40,13 +41,13 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             browserTabURL: "https://www.youtube.com/watch?v=123"
         )
 
-        let muactlnURL = tempDir.appendingPathComponent("modules/muactln.toml")
-        let diskText = try String(contentsOf: muactlnURL, encoding: .utf8)
+        let musicActionURL = tempDir.appendingPathComponent("modules/music-action.toml")
+        let diskText = try String(contentsOf: musicActionURL, encoding: .utf8)
         let editedText = diskText.replacingOccurrences(
             of: "shortcuts://run-shortcut?name=Focus",
             with: "https://example.com/instant-reload"
         )
-        try editedText.write(to: muactlnURL, atomically: true, encoding: .utf8)
+        try editedText.write(to: musicActionURL, atomically: true, encoding: .utf8)
 
         let reloaded = try XCTUnwrap(runtime.reloadConfig())
         XCTAssertEqual(
@@ -55,7 +56,7 @@ final class MaitilsFFIBridgeTests: XCTestCase {
                 url: "https://example.com/instant-reload",
                 delayMs: 0,
                 label: "Playing (youtube.com)",
-                requiresRunningBundleID: nil
+                requiresAnyRunningApps: ["app.example.target"]
             )
         )
 
@@ -218,15 +219,15 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         )
         defer { controller.shutdown() }
 
-        let muactlnURL = URL(fileURLWithPath: controller.muactlnConfigPath)
-        let original = try String(contentsOf: muactlnURL, encoding: .utf8)
+        let musicActionURL = URL(fileURLWithPath: controller.muactlnConfigPath)
+        let original = try String(contentsOf: musicActionURL, encoding: .utf8)
         let modified = original
             .replacingOccurrences(
-                of: "wallpapermachine://apply?id=3837239839",
-                with: "https://example.com/watched"
+                of: "play_url = \"\"",
+                with: "play_url = \"https://example.com/watched\""
             )
             .replacingOccurrences(of: "play_delay = 3.0", with: "play_delay = 1.25")
-        try modified.write(to: muactlnURL, atomically: true, encoding: .utf8)
+        try modified.write(to: musicActionURL, atomically: true, encoding: .utf8)
 
         let deadline = Date().addingTimeInterval(2.0)
         while Date() < deadline {
