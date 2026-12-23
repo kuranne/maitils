@@ -4,17 +4,21 @@ use serde::{Deserialize, Serialize};
 
 /// Stable identifier for built-in Maitils utility modules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum ModuleId {
     /// Music activate link (`Muactln`).
+    #[serde(rename = "muactln")]
     Muactln,
+    /// Single-key Super/Hyper modifier (`Super Key`).
+    #[serde(rename = "superkey")]
+    SuperKey,
 }
 
 impl ModuleId {
-    /// Returns the stable snake_case identifier used for config filenames and routing.
+    /// Returns the stable identifier used for config filenames, JSON IDs, and routing.
     pub fn as_str(&self) -> &'static str {
         match self {
             ModuleId::Muactln => "muactln",
+            ModuleId::SuperKey => "superkey",
         }
     }
 }
@@ -59,28 +63,51 @@ impl ModuleDescriptor {
 
 /// Returns descriptors for every built-in Maitils module in display order.
 pub fn builtin_descriptors() -> Vec<ModuleDescriptor> {
-    vec![ModuleDescriptor {
-        id: ModuleId::Muactln,
-        name: "Muactln".to_string(),
-        category: "Media & Links".to_string(),
-        summary: "Music activate link — runs configurable links when whitelisted media apps or browser tabs play or pause.".to_string(),
-        system_image: "music.note.tv".to_string(),
-        search_keywords: vec![
-            "muactln",
-            "music",
-            "link",
-            "url",
-            "wallpaper",
-            "media",
-            "spotify",
-            "youtube",
-            "whitelist",
-            "delay",
-        ]
-        .into_iter()
-        .map(String::from)
-        .collect(),
-    }]
+    vec![
+        ModuleDescriptor {
+            id: ModuleId::Muactln,
+            name: "Muactln".to_string(),
+            category: "Media & Links".to_string(),
+            summary: "Music activate link — runs configurable links when whitelisted media apps or browser tabs play or pause.".to_string(),
+            system_image: "music.note.tv".to_string(),
+            search_keywords: vec![
+                "muactln",
+                "music",
+                "link",
+                "url",
+                "wallpaper",
+                "media",
+                "spotify",
+                "youtube",
+                "whitelist",
+                "delay",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        },
+        ModuleDescriptor {
+            id: ModuleId::SuperKey,
+            name: "Super Key".to_string(),
+            category: "Keyboard & Input".to_string(),
+            summary: "Turns a single key (Right Option by default) into a Super modifier (⌃⌥⌘) when held, or Escape when tapped.".to_string(),
+            system_image: "command.square".to_string(),
+            search_keywords: vec![
+                "super",
+                "hyper",
+                "keyboard",
+                "modifier",
+                "option",
+                "caps",
+                "escape",
+                "shortcut",
+                "hotkey",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        },
+    ]
 }
 
 #[cfg(test)]
@@ -90,11 +117,12 @@ mod tests {
     #[test]
     fn searches_descriptors_case_insensitively() {
         let list = builtin_descriptors();
-        assert_eq!(list.len(), 1);
-        assert!(list[0].matches(""));
+        assert_eq!(list.len(), 2);
+        assert!(list.iter().all(|d| d.matches("")));
         assert!(list[0].matches("MUSIC"));
         assert!(list[0].matches("spotify"));
-        assert!(list[0].matches("wallpaper"));
-        assert!(!list[0].matches("clipboard-history"));
+        assert!(list[1].matches("hyper"));
+        assert!(list[1].matches("escape"));
+        assert!(!list.iter().any(|d| d.matches("clipboard-history")));
     }
 }

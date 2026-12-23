@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::modules::ModuleId;
+use crate::superkey::SuperKeyConfig;
 
 use super::model::{GeneralConfig, LegacyConfigFile, MuactlnConfig};
 use super::xdg::{general_config_path, legacy_config_path, module_config_path};
@@ -15,8 +16,10 @@ pub struct ConfigStore {
     config_dir: PathBuf,
     general_path: PathBuf,
     muactln_path: PathBuf,
+    superkey_path: PathBuf,
     general: GeneralConfig,
     muactln: MuactlnConfig,
+    superkey: SuperKeyConfig,
     last_error: Option<String>,
     last_saved_unix_ms: Option<u64>,
 }
@@ -26,18 +29,22 @@ impl ConfigStore {
     pub fn open(config_dir: PathBuf) -> Self {
         let general_path = general_config_path(&config_dir);
         let muactln_path = module_config_path(&config_dir, ModuleId::Muactln);
+        let superkey_path = module_config_path(&config_dir, ModuleId::SuperKey);
         let mut store = Self {
             config_dir,
             general_path,
             muactln_path,
+            superkey_path,
             general: GeneralConfig::default(),
             muactln: MuactlnConfig::default(),
+            superkey: SuperKeyConfig::default(),
             last_error: None,
             last_saved_unix_ms: None,
         };
 
         store.bootstrap_general();
         store.bootstrap_muactln();
+        store.bootstrap_superkey();
         store
     }
 
@@ -56,6 +63,11 @@ impl ConfigStore {
         &self.muactln_path
     }
 
+    /// Returns the filesystem path to `modules/superkey.toml`.
+    pub fn superkey_path(&self) -> &Path {
+        &self.superkey_path
+    }
+
     /// Returns the active global configuration snapshot.
     pub fn general(&self) -> &GeneralConfig {
         &self.general
@@ -64,6 +76,11 @@ impl ConfigStore {
     /// Returns the active `Muactln` configuration snapshot.
     pub fn muactln(&self) -> &MuactlnConfig {
         &self.muactln
+    }
+
+    /// Returns the active `Super Key` configuration snapshot.
+    pub fn superkey(&self) -> &SuperKeyConfig {
+        &self.superkey
     }
 
     /// Returns the most recent load or save error message, if any.
@@ -76,7 +93,7 @@ impl ConfigStore {
         self.last_saved_unix_ms
     }
 
-    /// Reloads both `general.toml` and `modules/muactln.toml`, returning `Ok(true)` if either changed.
+    /// Reloads all per-module TOML files, returning `Ok(true)` if any value changed.
     pub fn reload_all(&mut self) -> Result<bool, String> {
         let mut errors = Vec::new();
         let mut changed = false;
@@ -105,6 +122,18 @@ impl ConfigStore {
             }
         }
 
+        if self.superkey_path.exists() {
+            match read_and_parse(&self.superkey_path, SuperKeyConfig::from_toml_str) {
+                Ok(parsed) => {
+                    if parsed != self.superkey {
+                        self.superkey = parsed;
+                        changed = true;
+                    }
+                }
+                Err(err) => errors.push(err),
+            }
+        }
+
         if errors.is_empty() {
             self.last_error = None;
             Ok(changed)
@@ -115,7 +144,7 @@ impl ConfigStore {
         }
     }
 
-    /// Sanitizes and atomically writes `general.toml`.
+    /// Atomically writes `general.toml`.
     pub fn save_general(&mut self, config: GeneralConfig) -> Result<(), String> {
         let serialized = config
             .to_toml_string()
@@ -130,7 +159,7 @@ impl ConfigStore {
         Ok(())
     }
 
-    /// Sanitizes and atomically writes `modules/muactln.toml` without touching `general.toml`.
+    /// Sanitizes and atomically writes `modules/muactln.toml` without touching other files.
     pub fn save_muactln(&mut self, config: MuactlnConfig) -> Result<(), String> {
         let sanitized = config.sanitized();
         let serialized = sanitized
@@ -141,6 +170,22 @@ impl ConfigStore {
             return Err(err);
         }
         self.muactln = sanitized;
+        self.last_error = None;
+        self.last_saved_unix_ms = current_unix_ms();
+        Ok(())
+    }
+
+    /// Sanitizes and atomically writes `modules/superkey.toml` without touching other files.
+    pub fn save_superkey(&mut self, config: SuperKeyConfig) -> Result<(), String> {
+        let sanitized = config.sanitized();
+        let serialized = sanitized
+            .to_toml_string()
+            .map_err(|err| format!("Failed to serialize superkey.toml: {err}"))?;
+        if let Err(err) = atomic_write(&self.superkey_path, &serialized) {
+            self.last_error = Some(err.clone());
+            return Err(err);
+        }
+        self.superkey = sanitized;
         self.last_error = None;
         self.last_saved_unix_ms = current_unix_ms();
         Ok(())
@@ -179,6 +224,20 @@ impl ConfigStore {
         };
 
         if let Err(err) = self.save_muactln(initial) {
+            self.record_error(err);
+        }
+    }
+
+    /// Loads `modules/superkey.toml` when present or bootstraps a default file.
+    fn bootstrap_superkey(&mut self) {
+        if self.superkey_path.exists() {
+            match read_and_parse(&self.superkey_path, SuperKeyConfig::from_toml_str) {
+                Ok(parsed) => self.superkey = parsed,
+                Err(err) => self.record_error(err),
+            }
+            return;
+        }
+        if let Err(err) = self.save_superkey(SuperKeyConfig::default()) {
             self.record_error(err);
         }
     }
@@ -264,6 +323,7 @@ mod tests {
         let mut store = ConfigStore::open(dir.clone());
         assert!(store.general_path().exists());
         assert!(store.muactln_path().exists());
+        assert!(store.superkey_path().exists());
         assert!(store.last_error().is_none());
 
         assert_eq!(store.reload_all().expect("unchanged reload"), false);
@@ -275,13 +335,20 @@ mod tests {
         assert_eq!(store.muactln().play_delay, 0.0);
 
         let disk_text = fs::read_to_string(store.muactln_path()).expect("read");
-        assert!(disk_text.contains("play_url = \"https://example.com/play\""));
-
-        // External edit triggers `changed == true` on reload.
-        let edited = disk_text.replace("play_url = \"https://example.com/play\"", "play_url = \"https://example.com/live\"");
+        let edited = disk_text.replace(
+            "play_url = \"https://example.com/play\"",
+            "play_url = \"https://example.com/live\"",
+        );
         fs::write(store.muactln_path(), edited).expect("write external edit");
         assert_eq!(store.reload_all().expect("changed reload"), true);
         assert_eq!(store.muactln().play_url, "https://example.com/live");
+
+        // External edit to superkey.toml is picked up by reload_all.
+        let sk_disk = fs::read_to_string(store.superkey_path()).expect("read superkey");
+        let sk_edited = sk_disk.replace("include_shift = false", "include_shift = true");
+        fs::write(store.superkey_path(), sk_edited).expect("write superkey");
+        assert_eq!(store.reload_all().expect("superkey reload"), true);
+        assert!(store.superkey().include_shift);
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -305,6 +372,7 @@ website_whitelist = ["youtube.com"]
 
         let store = ConfigStore::open(dir.clone());
         assert!(store.muactln_path().exists());
+        assert!(store.superkey_path().exists());
         assert!(legacy_path.exists());
         assert!(!store.muactln().enabled);
         assert_eq!(store.muactln().play_url, "shortcuts://run-shortcut?name=Migrated");

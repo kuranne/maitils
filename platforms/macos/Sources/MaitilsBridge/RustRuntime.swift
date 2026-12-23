@@ -3,7 +3,7 @@ import Foundation
 
 /// Static display and search metadata returned by the Rust core registry.
 public struct ModuleDescriptorDTO: Identifiable, Codable, Equatable, Sendable {
-    /// Stable snake_case module identifier (for example, `"muactln"`).
+    /// Stable module identifier (`"muactln"`, `"superkey"`).
     public let id: String
 
     /// Human-readable module name.
@@ -118,6 +118,100 @@ public struct MuactlnStatusDTO: Codable, Equatable, Sendable {
     }
 }
 
+/// Configuration for the `Super Key` module stored in `modules/superkey.toml`.
+public struct SuperKeyConfigDTO: Codable, Equatable, Sendable {
+    /// Whether `Super Key` actively intercepts keyboard events.
+    public var enabled: Bool
+
+    /// Physical trigger key identifier (`right_option`, `right_command`, `right_control`, `left_control`, `caps_lock`).
+    public var triggerKey: String
+
+    /// Include Shift (`⇧`) in the injected modifier chord (`⌃⌥⇧⌘` Hyper vs `⌃⌥⌘` Super).
+    public var includeShift: Bool
+
+    /// Action emitted on quick tap (`escape`, `caps_lock`, `none`).
+    public var tapAction: String
+
+    /// Quick-tap press threshold in milliseconds (`50...1000`).
+    public var tapTimeoutMs: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case triggerKey = "trigger_key"
+        case includeShift = "include_shift"
+        case tapAction = "tap_action"
+        case tapTimeoutMs = "tap_timeout_ms"
+    }
+
+    /// Creates a `SuperKeyConfigDTO`.
+    public init(
+        enabled: Bool,
+        triggerKey: String,
+        includeShift: Bool,
+        tapAction: String,
+        tapTimeoutMs: UInt64
+    ) {
+        self.enabled = enabled
+        self.triggerKey = triggerKey
+        self.includeShift = includeShift
+        self.tapAction = tapAction
+        self.tapTimeoutMs = tapTimeoutMs
+    }
+}
+
+/// Live runtime status reported by `SuperKeyEngine` in Rust.
+public struct SuperKeyStatusDTO: Codable, Equatable, Sendable {
+    /// Whether the module is enabled.
+    public let enabled: Bool
+
+    /// True while the trigger key is held down.
+    public let isHeld: Bool
+
+    /// True when another key has been pressed during the current hold.
+    public let isChordActive: Bool
+
+    /// Human-readable status description.
+    public let lastEventNote: String
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case isHeld = "is_held"
+        case isChordActive = "is_chord_active"
+        case lastEventNote = "last_event_note"
+    }
+}
+
+/// Keyboard event kinds forwarded across the zero-allocation Super Key C ABI.
+public enum SuperKeyEventKind: UInt8, Sendable {
+    case triggerDown = 0
+    case triggerUp = 1
+    case otherKeyDown = 2
+    case otherKeyUp = 3
+    case otherModifierChanged = 4
+}
+
+/// Value-type decision returned by Rust `maitils_superkey_handle_key`.
+public enum SuperKeyAction: Equatable, Sendable {
+    case passThrough
+    case suppress
+    case injectModifiers(UInt8)
+    case emitTapKey(UInt16)
+
+    /// Converts the raw C struct into a strongly typed Swift enum.
+    init(raw: MaitilsSuperKeyAction) {
+        switch raw.kind {
+        case 1:
+            self = .suppress
+        case 2:
+            self = .injectModifiers(raw.modifier_mask)
+        case 3:
+            self = .emitTapKey(raw.tap_key_code)
+        default:
+            self = .passThrough
+        }
+    }
+}
+
 /// Full runtime snapshot serialized by `maitils-ffi`.
 public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
     /// Root Maitils XDG configuration directory.
@@ -128,6 +222,9 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
 
     /// Resolved path to `modules/muactln.toml`.
     public let muactlnConfigPath: String
+
+    /// Resolved path to `modules/superkey.toml`.
+    public let superKeyConfigPath: String
 
     /// Most recent config load or save error message, if any.
     public let lastConfigError: String?
@@ -144,15 +241,24 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
     /// Live `Muactln` status.
     public let muactlnStatus: MuactlnStatusDTO
 
+    /// Active `Super Key` configuration.
+    public let superKeyConfig: SuperKeyConfigDTO
+
+    /// Live `Super Key` status.
+    public let superKeyStatus: SuperKeyStatusDTO
+
     enum CodingKeys: String, CodingKey {
         case configDir = "config_dir"
         case generalConfigPath = "general_config_path"
         case muactlnConfigPath = "muactln_config_path"
+        case superKeyConfigPath = "superkey_config_path"
         case lastConfigError = "last_config_error"
         case lastSavedUnixMs = "last_saved_unix_ms"
         case descriptors
         case muactlnConfig = "muactln_config"
         case muactlnStatus = "muactln_status"
+        case superKeyConfig = "superkey_config"
+        case superKeyStatus = "superkey_status"
     }
 }
 
@@ -170,10 +276,13 @@ public struct OperationResultDTO: Codable, Equatable, Sendable {
     /// True when MediaRemoteAdapter paths changed and the stream subprocess must restart.
     public let adapterRestartNeeded: Bool
 
+    /// True when Super Key enabled state or trigger key changed and OS hooks must reconfigure.
+    public let superKeyReconfigureNeeded: Bool
+
     /// Browser bundle ID to inspect when a config change requires checking an active tab.
     public let browserLookupBundleID: String?
 
-    /// Immediate decision to execute right away when configuration changed.
+    /// Immediate decision to execute right away when `Muactln` configuration changed.
     public let decision: MuactlnDecisionDTO?
 
     /// Updated runtime state snapshot after the call.
@@ -184,6 +293,7 @@ public struct OperationResultDTO: Codable, Equatable, Sendable {
         case changed
         case error
         case adapterRestartNeeded = "adapter_restart_needed"
+        case superKeyReconfigureNeeded = "superkey_reconfigure_needed"
         case browserLookupBundleID = "browser_lookup_bundle_id"
         case decision
         case state
@@ -408,6 +518,33 @@ public final class RustRuntime: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// Processes a single Super Key event synchronously with zero heap allocation.
+    public func handleSuperKeyEvent(_ kind: SuperKeyEventKind, timestampMs: UInt64) -> SuperKeyAction {
+        let raw = maitils_superkey_handle_key(handle, kind.rawValue, timestampMs)
+        return SuperKeyAction(raw: raw)
+    }
+
+    /// Clears any stuck Super Key hold/chord state inside Rust.
+    public func resetSuperKeyState() {
+        maitils_superkey_reset_state(handle)
+    }
+
+    /// Saves a `SuperKeyConfigDTO` through Rust's atomic per-module TOML store.
+    public func saveSuperKeyConfig(_ config: SuperKeyConfigDTO) -> OperationResultDTO? {
+        guard let data = try? encoder.encode(config),
+              let json = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return json.withCString { cString in
+            decodeJSON(maitils_save_superkey_config_json(handle, cString), as: OperationResultDTO.self)
+        }
+    }
+
+    /// Restores default `Super Key` settings (preserving `enabled`) via Rust.
+    public func resetSuperKeyDefaults() -> OperationResultDTO? {
+        decodeJSON(maitils_superkey_reset_defaults(handle), as: OperationResultDTO.self)
     }
 
     /// Searches built-in module descriptors inside Rust.

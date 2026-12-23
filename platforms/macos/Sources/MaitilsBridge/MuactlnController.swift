@@ -204,6 +204,16 @@ public final class MuactlnController: ObservableObject {
         applyOperationResult(result, isExternalReload: true)
     }
 
+    /// Applies a reload result dispatched by an external shared `ConfigFileWatcher`.
+    public func applyExternalReload(_ result: OperationResultDTO) {
+        if !result.changed && result.ok && lastConfigError == nil {
+            return
+        }
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
+        applyOperationResult(result, isExternalReload: true)
+    }
+
     /// Opens the root Maitils XDG configuration directory in Finder.
     public func openConfigDirectory() {
         guard !configDir.isEmpty else { return }

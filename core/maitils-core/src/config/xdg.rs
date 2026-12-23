@@ -88,6 +88,10 @@ mod tests {
             PathBuf::from("/Users/tester/.config/maitils/modules/muactln.toml")
         );
         assert_eq!(
+            module_config_path(&default_dir, ModuleId::SuperKey),
+            PathBuf::from("/Users/tester/.config/maitils/modules/superkey.toml")
+        );
+        assert_eq!(
             legacy_config_path(&default_dir),
             PathBuf::from("/Users/tester/.config/maitils/config.toml")
         );
