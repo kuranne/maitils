@@ -50,6 +50,13 @@ utils/
 - Defaults: **Right Option (`⌥`)** trigger (keeping Caps Lock free for EN/TH switching), **`⌃⌥⌘` Super** chord (`include_shift = false` so `Super+Shift+<key>` works for upcoming FIFO paste), and **Escape** on quick tap (`250ms`).
 - Optional **Caps Lock** trigger automatically remaps Caps Lock → F18 via `hidutil` while active and restores the default mapping on disable or exit.
 
+### Clipboard (Maccy + Always-on FIFO)
+
+`Clipboard` provides a non-activating, keyboard-first history popup (`⌥V`) and **Always-on FIFO Sequential Paste** (`⌥⇧V`, clear queue with `⌥⇧R`) — all hotkeys are independent of Super Key and can be re-recorded in the GUI.
+
+- **Disk-safe storage**: Plain text stored inline (capped at `max_text_bytes`, default 256 KB); copied files of **any type** store only path references (zero file copying); screenshots/images are saved under `$XDG_DATA_HOME/maitils/clipboard/blobs/` only when under `max_image_bytes` (default 5 MB) and automatically cleaned up on eviction/delete.
+- **Privacy**: Automatically ignores password manager concealed/transient pasteboard types and configurable `ignored_apps`.
+
 ## Per-Module Configuration (Live Reload)
 
 Each module keeps its own TOML file under `$XDG_CONFIG_HOME/maitils` (default `~/.config/maitils`):
@@ -59,7 +66,8 @@ Each module keeps its own TOML file under `$XDG_CONFIG_HOME/maitils` (default `~
 ├── general.toml
 └── modules/
     ├── muactln.toml
-    └── superkey.toml
+    ├── superkey.toml
+    └── clipboard.toml
 ```
 
 - Changes made in the GUI or saved directly to any `.toml` file on disk are watched with `DispatchSource` (zero polling, atomic-rename safe) and **take effect immediately** by re-evaluating the current media state with `0ms` delay.

@@ -1,0 +1,724 @@
+//! Clipboard history store, deduplication, disk-safe blobs, and Always-on FIFO queue.
+
+use std::collections::{HashSet, VecDeque};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::{clipboard_blobs_directory, clipboard_history_path};
+
+use super::model::{
+    ClipboardAction, ClipboardConfig, ClipboardEntry, ClipboardEntryView, ClipboardItemKind,
+    ClipboardStatus,
+};
+
+/// Side-effect flags returned when updating `ClipboardEngine`'s active configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipboardChangeFlags {
+    /// True when `enabled` flipped between on and off.
+    pub enabled_changed: bool,
+    /// True when any hotkey binding changed and global hotkeys must re-register.
+    pub hotkeys_changed: bool,
+    /// True when `poll_interval_ms` changed and the pasteboard timer must reschedule.
+    pub poll_interval_changed: bool,
+}
+
+/// On-disk JSON persistence schema for `history.json`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct PersistedHistory {
+    next_id: u64,
+    entries: Vec<ClipboardEntry>,
+    fifo_queue: Vec<u64>,
+}
+
+/// Manages clipboard history, capped image blobs, and Always-on FIFO Sequential Paste.
+#[derive(Debug)]
+pub struct ClipboardEngine {
+    config: ClipboardConfig,
+    data_dir: PathBuf,
+    entries: Vec<ClipboardEntry>,
+    fifo_queue: VecDeque<u64>,
+    next_id: u64,
+    last_event_note: String,
+    dirty: bool,
+}
+
+impl ClipboardEngine {
+    /// Creates a new engine rooted at `data_dir`, loading `history.json` when persistence is enabled.
+    pub fn new(config: ClipboardConfig, data_dir: PathBuf) -> Self {
+        let sanitized = config.sanitized();
+        let initial_note = if sanitized.enabled {
+            "Monitoring clipboard"
+        } else {
+            "Module disabled"
+        };
+        let mut engine = Self {
+            config: sanitized,
+            data_dir,
+            entries: Vec::new(),
+            fifo_queue: VecDeque::new(),
+            next_id: 1,
+            last_event_note: initial_note.to_string(),
+            dirty: false,
+        };
+
+        if engine.config.persist_history {
+            engine.load_from_disk();
+        }
+        engine
+    }
+
+    /// Returns the active sanitized configuration.
+    pub fn config(&self) -> &ClipboardConfig {
+        &self.config
+    }
+
+    /// Returns the live status snapshot for UI display.
+    pub fn status(&self) -> ClipboardStatus {
+        let pinned_count = self.entries.iter().filter(|e| e.pinned).count();
+        ClipboardStatus {
+            enabled: self.config.enabled,
+            item_count: self.entries.len(),
+            pinned_count,
+            fifo_count: self.fifo_queue.len(),
+            last_event_note: self.last_event_note.clone(),
+        }
+    }
+
+    /// Replaces the active configuration and reports OS hook reconfiguration flags.
+    pub fn update_config(&mut self, config: ClipboardConfig) -> ClipboardChangeFlags {
+        let sanitized = config.sanitized();
+        let enabled_changed = self.config.enabled != sanitized.enabled;
+        let hotkeys_changed = self.config.popup_hotkey != sanitized.popup_hotkey
+            || self.config.fifo_paste_hotkey != sanitized.fifo_paste_hotkey
+            || self.config.fifo_clear_hotkey != sanitized.fifo_clear_hotkey;
+        let poll_interval_changed = self.config.poll_interval_ms != sanitized.poll_interval_ms;
+
+        self.config = sanitized;
+        if enabled_changed {
+            self.last_event_note = if self.config.enabled {
+                "Monitoring clipboard".to_string()
+            } else {
+                "Module disabled".to_string()
+            };
+        }
+        self.evict_overflow();
+
+        ClipboardChangeFlags {
+            enabled_changed,
+            hotkeys_changed,
+            poll_interval_changed,
+        }
+    }
+
+    /// Restores default settings while preserving `enabled`.
+    pub fn reset_defaults(&mut self) -> ClipboardChangeFlags {
+        let mut defaults = ClipboardConfig::default();
+        defaults.enabled = self.config.enabled;
+        let flags = self.update_config(defaults);
+        self.last_event_note = "Defaults restored".to_string();
+        flags
+    }
+
+    /// Records plain text into history and enqueues it at the tail of the FIFO queue.
+    pub fn record_text(&mut self, text: &str, source_app: Option<&str>, now_ms: u64) -> bool {
+        if !self.should_accept(source_app) || text.is_empty() {
+            return false;
+        }
+        let byte_len = text.len();
+        if byte_len > self.config.max_text_bytes {
+            self.last_event_note = format!("Skipped large text ({} KB)", byte_len / 1024);
+            return false;
+        }
+
+        let dedupe_key = format!("text:{:016x}:{byte_len}", fnv1a_64(text.as_bytes()));
+        let preview = make_text_preview(text);
+        let payload = ClipboardItemKind::Text {
+            content: text.to_string(),
+            byte_len,
+        };
+        self.upsert_entry(dedupe_key, preview, payload, source_app, now_ms);
+        true
+    }
+
+    /// Records zero-copy file path references (supports any file type without copying bytes).
+    pub fn record_files(
+        &mut self,
+        paths: Vec<String>,
+        source_app: Option<&str>,
+        now_ms: u64,
+    ) -> bool {
+        if !self.should_accept(source_app) {
+            return false;
+        }
+        let cleaned: Vec<String> = paths
+            .into_iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+        if cleaned.is_empty() {
+            return false;
+        }
+
+        let dedupe_key = format!("files:{}", cleaned.join("\n"));
+        let preview = make_files_preview(&cleaned);
+        let payload = ClipboardItemKind::Files { paths: cleaned };
+        self.upsert_entry(dedupe_key, preview, payload, source_app, now_ms);
+        true
+    }
+
+    /// Records capped image bytes into `blobs/` when `store_images` is on and size is within cap.
+    pub fn record_image_bytes(
+        &mut self,
+        bytes: &[u8],
+        mime: &str,
+        ext: &str,
+        source_app: Option<&str>,
+        now_ms: u64,
+    ) -> bool {
+        if !self.should_accept(source_app) || bytes.is_empty() {
+            return false;
+        }
+        if !self.config.store_images || self.config.max_image_bytes == 0 {
+            self.last_event_note = "Skipped image (image storage disabled)".to_string();
+            return false;
+        }
+        if !self.config.persist_history {
+            // Avoid writing image blobs to disk when persistence is disabled for privacy.
+            self.last_event_note = "Skipped image (in-memory mode)".to_string();
+            return false;
+        }
+        if bytes.len() > self.config.max_image_bytes {
+            let mb = (bytes.len() as f64) / (1024.0 * 1024.0);
+            self.last_event_note = format!("Skipped large image ({mb:.1} MB)");
+            return false;
+        }
+
+        let hash = format!("{:016x}", fnv1a_64(bytes));
+        let safe_ext = sanitize_ext(ext);
+        let blob_file = format!("{hash}.{safe_ext}");
+        let blobs_dir = clipboard_blobs_directory(&self.data_dir);
+        let blob_path = blobs_dir.join(&blob_file);
+
+        if !blob_path.exists() {
+            if let Err(err) = fs::create_dir_all(&blobs_dir) {
+                self.last_event_note = format!("Image dir error: {err}");
+                return false;
+            }
+            if let Err(err) = fs::write(&blob_path, bytes) {
+                self.last_event_note = format!("Image write error: {err}");
+                return false;
+            }
+        }
+
+        let kb = (bytes.len() + 1023) / 1024;
+        let preview = format!("Image ({safe_ext}, {kb} KB)");
+        let dedupe_key = format!("img:{hash}:{}", bytes.len());
+        let payload = ClipboardItemKind::Image {
+            blob_file,
+            mime: mime.to_string(),
+            byte_len: bytes.len(),
+        };
+        self.upsert_entry(dedupe_key, preview, payload, source_app, now_ms);
+        true
+    }
+
+    /// Pops and returns the oldest queued unpasted item (Always-on FIFO).
+    pub fn dequeue_fifo_next(&mut self) -> ClipboardAction {
+        while let Some(id) = self.fifo_queue.pop_front() {
+            if let Some(entry) = self.entries.iter().find(|e| e.id == id).cloned() {
+                self.dirty = true;
+                let remaining = self.fifo_queue.len();
+                let note = if remaining == 0 {
+                    "FIFO pasted last item".to_string()
+                } else {
+                    format!("FIFO pasted ({remaining} left)")
+                };
+                self.last_event_note = note.clone();
+                let resolved_image_path = self.resolve_image_path(&entry.payload);
+                return ClipboardAction::Paste {
+                    entry,
+                    resolved_image_path,
+                    note,
+                };
+            }
+        }
+
+        let note = "FIFO queue empty".to_string();
+        self.last_event_note = note.clone();
+        ClipboardAction::Empty { note }
+    }
+
+    /// Clears all pending items from the FIFO queue without deleting clipboard history.
+    pub fn clear_fifo_queue(&mut self) {
+        if !self.fifo_queue.is_empty() {
+            self.fifo_queue.clear();
+            self.dirty = true;
+        }
+        self.last_event_note = "FIFO queue cleared".to_string();
+    }
+
+    /// Looks up a single entry by ID to restore onto the pasteboard (leaving FIFO order intact).
+    pub fn get_entry_action(&mut self, entry_id: u64) -> ClipboardAction {
+        let Some(entry) = self.entries.iter().find(|e| e.id == entry_id).cloned() else {
+            return ClipboardAction::Empty {
+                note: "Clipboard entry not found".to_string(),
+            };
+        };
+        let note = format!("Pasted: {}", entry.preview);
+        self.last_event_note = note.clone();
+        let resolved_image_path = self.resolve_image_path(&entry.payload);
+        ClipboardAction::Paste {
+            entry,
+            resolved_image_path,
+            note,
+        }
+    }
+
+    /// Toggles the pinned flag for `entry_id`. Returns true if the entry existed.
+    pub fn toggle_pin(&mut self, entry_id: u64) -> bool {
+        let Some(entry) = self.entries.iter_mut().find(|e| e.id == entry_id) else {
+            return false;
+        };
+        entry.pinned = !entry.pinned;
+        let state = if entry.pinned { "Pinned" } else { "Unpinned" };
+        self.last_event_note = format!("{state}: {}", entry.preview);
+        self.dirty = true;
+        true
+    }
+
+    /// Deletes an entry from history and FIFO queue, cleaning up orphaned image blobs.
+    pub fn delete_entry(&mut self, entry_id: u64) -> bool {
+        let Some(pos) = self.entries.iter().position(|e| e.id == entry_id) else {
+            return false;
+        };
+        let removed = self.entries.remove(pos);
+        self.fifo_queue.retain(|&id| id != entry_id);
+        self.cleanup_blob_if_unreferenced(&removed.payload);
+        self.last_event_note = "Entry deleted".to_string();
+        self.dirty = true;
+        true
+    }
+
+    /// Clears history entries (preserving pinned entries when `keep_pinned` is true).
+    pub fn clear_history(&mut self, keep_pinned: bool) {
+        let removed: Vec<ClipboardEntry> = if keep_pinned {
+            let (kept, dropped): (Vec<_>, Vec<_>) =
+                std::mem::take(&mut self.entries).into_iter().partition(|e| e.pinned);
+            self.entries = kept;
+            dropped
+        } else {
+            std::mem::take(&mut self.entries)
+        };
+
+        let alive_ids: HashSet<u64> = self.entries.iter().map(|e| e.id).collect();
+        self.fifo_queue.retain(|id| alive_ids.contains(id));
+
+        for entry in removed {
+            self.cleanup_blob_if_unreferenced(&entry.payload);
+        }
+
+        self.last_event_note = if keep_pinned {
+            "Cleared unpinned history".to_string()
+        } else {
+            "Cleared all history".to_string()
+        };
+        self.dirty = true;
+    }
+
+    /// Returns pinned entries first, then newest-first unpinned entries matching `query`.
+    pub fn search(&self, query: &str) -> Vec<ClipboardEntryView> {
+        let needle = query.trim().to_lowercase();
+        let tokens: Vec<&str> = needle.split_whitespace().collect();
+
+        let mut fifo_positions = std::collections::HashMap::new();
+        for (idx, id) in self.fifo_queue.iter().enumerate() {
+            fifo_positions.insert(*id, idx + 1);
+        }
+
+        let mut pinned = Vec::new();
+        let mut regular = Vec::new();
+        for entry in &self.entries {
+            if !tokens.is_empty() && !matches_tokens(entry, &tokens) {
+                continue;
+            }
+            let view = self.to_view(entry, fifo_positions.get(&entry.id).copied());
+            if entry.pinned {
+                pinned.push(view);
+            } else {
+                regular.push(view);
+            }
+        }
+        pinned.extend(regular);
+        pinned
+    }
+
+    /// Atomically persists `history.json` when dirty and `persist_history` is enabled.
+    pub fn flush_if_dirty(&mut self) -> Result<(), String> {
+        if !self.dirty || !self.config.persist_history {
+            return Ok(());
+        }
+        let history_path = clipboard_history_path(&self.data_dir);
+        if let Some(parent) = history_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("Failed to create clipboard data dir: {err}"))?;
+        }
+
+        let persisted = PersistedHistory {
+            next_id: self.next_id,
+            entries: self.entries.clone(),
+            fifo_queue: self.fifo_queue.iter().copied().collect(),
+        };
+        let encoded = serde_json::to_string(&persisted)
+            .map_err(|err| format!("Failed to serialize clipboard history: {err}"))?;
+
+        let tmp_path = history_path.with_file_name(format!(".history.json.tmp.{}", std::process::id()));
+        fs::write(&tmp_path, encoded.as_bytes())
+            .map_err(|err| format!("Failed to write temp clipboard history: {err}"))?;
+        if let Err(err) = fs::rename(&tmp_path, &history_path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("Failed to replace clipboard history: {err}"));
+        }
+        self.dirty = false;
+        Ok(())
+    }
+
+    /// Checks whether recording is enabled and the source app is not ignored.
+    fn should_accept(&self, source_app: Option<&str>) -> bool {
+        if !self.config.enabled {
+            return false;
+        }
+        if let Some(bundle_id) = source_app {
+            if self
+                .config
+                .ignored_apps
+                .iter()
+                .any(|ignored| ignored.eq_ignore_ascii_case(bundle_id))
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Inserts or deduplicates an entry, moves it to newest, and appends it to the FIFO tail.
+    fn upsert_entry(
+        &mut self,
+        dedupe_key: String,
+        preview: String,
+        payload: ClipboardItemKind,
+        source_app: Option<&str>,
+        now_ms: u64,
+    ) {
+        if let Some(pos) = self.entries.iter().position(|e| e.dedupe_key == dedupe_key) {
+            let mut existing = self.entries.remove(pos);
+            existing.created_unix_ms = now_ms;
+            if source_app.is_some() {
+                existing.source_app = source_app.map(String::from);
+            }
+            let id = existing.id;
+            self.entries.insert(0, existing);
+            // Move re-copied entry to the tail of the FIFO queue so sequence reflects latest copy order.
+            self.fifo_queue.retain(|&queued| queued != id);
+            self.fifo_queue.push_back(id);
+            self.last_event_note = format!("Re-queued: {preview}");
+        } else {
+            let id = self.next_id;
+            self.next_id += 1;
+            let entry = ClipboardEntry {
+                id,
+                created_unix_ms: now_ms,
+                source_app: source_app.map(String::from),
+                pinned: false,
+                dedupe_key,
+                preview: preview.clone(),
+                payload,
+            };
+            self.entries.insert(0, entry);
+            self.fifo_queue.push_back(id);
+            self.last_event_note = format!("Copied: {preview}");
+            self.evict_overflow();
+        }
+        self.dirty = true;
+    }
+
+    /// Removes oldest unpinned entries beyond `max_history`, pruning FIFO IDs and orphaned blobs.
+    fn evict_overflow(&mut self) {
+        let mut unpinned_count = self.entries.iter().filter(|e| !e.pinned).count();
+        while unpinned_count > self.config.max_history {
+            let Some(pos) = self.entries.iter().rposition(|e| !e.pinned) else {
+                break;
+            };
+            let removed = self.entries.remove(pos);
+            self.fifo_queue.retain(|&id| id != removed.id);
+            self.cleanup_blob_if_unreferenced(&removed.payload);
+            unpinned_count -= 1;
+            self.dirty = true;
+        }
+    }
+
+    /// Deletes an image blob file when no remaining entry references it.
+    fn cleanup_blob_if_unreferenced(&self, payload: &ClipboardItemKind) {
+        let ClipboardItemKind::Image { blob_file, .. } = payload else {
+            return;
+        };
+        let still_used = self.entries.iter().any(|entry| {
+            matches!(&entry.payload, ClipboardItemKind::Image { blob_file: other, .. } if other == blob_file)
+        });
+        if !still_used {
+            let path = clipboard_blobs_directory(&self.data_dir).join(blob_file);
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    /// Resolves the full on-disk path for an image entry payload, if any.
+    fn resolve_image_path(&self, payload: &ClipboardItemKind) -> Option<String> {
+        match payload {
+            ClipboardItemKind::Image { blob_file, .. } => {
+                let path = clipboard_blobs_directory(&self.data_dir).join(blob_file);
+                Some(path.to_string_lossy().into_owned())
+            }
+            _ => None,
+        }
+    }
+
+    /// Converts an internal `ClipboardEntry` into a lightweight UI view model.
+    fn to_view(&self, entry: &ClipboardEntry, fifo_position: Option<usize>) -> ClipboardEntryView {
+        let (kind_label, byte_len, file_paths, image_path) = match &entry.payload {
+            ClipboardItemKind::Text { byte_len, .. } => ("text", *byte_len, Vec::new(), None),
+            ClipboardItemKind::Files { paths } => ("files", 0, paths.clone(), None),
+            ClipboardItemKind::Image { byte_len, .. } => (
+                "image",
+                *byte_len,
+                Vec::new(),
+                self.resolve_image_path(&entry.payload),
+            ),
+        };
+        ClipboardEntryView {
+            id: entry.id,
+            created_unix_ms: entry.created_unix_ms,
+            source_app: entry.source_app.clone(),
+            pinned: entry.pinned,
+            preview: entry.preview.clone(),
+            kind_label: kind_label.to_string(),
+            byte_len,
+            fifo_position,
+            file_paths,
+            image_path,
+        }
+    }
+
+    /// Loads persisted clipboard history from disk, ignoring missing or corrupted files safely.
+    fn load_from_disk(&mut self) {
+        let path = clipboard_history_path(&self.data_dir);
+        let Ok(raw) = fs::read_to_string(&path) else {
+            return;
+        };
+        let Ok(persisted) = serde_json::from_str::<PersistedHistory>(&raw) else {
+            self.last_event_note = "Could not load previous clipboard history".to_string();
+            return;
+        };
+        self.next_id = persisted.next_id.max(1);
+        self.entries = persisted.entries;
+        let valid_ids: HashSet<u64> = self.entries.iter().map(|e| e.id).collect();
+        self.fifo_queue = persisted
+            .fifo_queue
+            .into_iter()
+            .filter(|id| valid_ids.contains(id))
+            .collect();
+    }
+}
+
+/// Checks whether every lowercased query token appears in `entry`.
+fn matches_tokens(entry: &ClipboardEntry, tokens: &[&str]) -> bool {
+    let source = entry.source_app.as_deref().unwrap_or("").to_lowercase();
+    let preview = entry.preview.to_lowercase();
+    let extra = match &entry.payload {
+        ClipboardItemKind::Text { content, .. } => content.to_lowercase(),
+        ClipboardItemKind::Files { paths } => paths.join(" ").to_lowercase(),
+        ClipboardItemKind::Image { mime, .. } => mime.to_lowercase(),
+    };
+    tokens
+        .iter()
+        .all(|tok| preview.contains(tok) || source.contains(tok) || extra.contains(tok))
+}
+
+/// Builds a compact single-line text preview capped at 120 characters.
+fn make_text_preview(text: &str) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = collapsed.chars();
+    let snippet: String = chars.by_ref().take(120).collect();
+    if chars.next().is_some() {
+        format!("{snippet}…")
+    } else {
+        snippet
+    }
+}
+
+/// Builds a concise preview string for file URL references.
+fn make_files_preview(paths: &[String]) -> String {
+    let first_name = Path::new(&paths[0])
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&paths[0]);
+    if paths.len() == 1 {
+        first_name.to_string()
+    } else {
+        format!("{first_name} (+{} more)", paths.len() - 1)
+    }
+}
+
+/// Computes a fast 64-bit FNV-1a hash for deduplication and blob filenames.
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+/// Keeps image extensions strictly alphanumeric and short to prevent path traversal.
+fn sanitize_ext(ext: &str) -> String {
+    let cleaned: String = ext
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .take(8)
+        .collect();
+    if cleaned.is_empty() {
+        "png".to_string()
+    } else {
+        cleaned
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_data_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        std::env::temp_dir().join(format!("maitils-clip-{tag}-{}-{nanos}", std::process::id()))
+    }
+
+    fn text_of(action: ClipboardAction) -> Option<String> {
+        match action {
+            ClipboardAction::Paste { entry, .. } => match entry.payload {
+                ClipboardItemKind::Text { content, .. } => Some(content),
+                _ => None,
+            },
+            ClipboardAction::Empty { .. } => None,
+        }
+    }
+
+    #[test]
+    fn always_on_fifo_queues_and_requeues_in_order() {
+        let dir = temp_data_dir("fifo");
+        let mut engine = ClipboardEngine::new(ClipboardConfig::default(), dir.clone());
+
+        assert!(engine.record_text("A", Some("com.apple.Terminal"), 1));
+        assert!(engine.record_text("B", Some("com.apple.Terminal"), 2));
+        assert!(engine.record_text("C", Some("com.apple.Terminal"), 3));
+
+        // Search shows newest-first with 1-based FIFO badges.
+        let view = engine.search("");
+        assert_eq!(view.len(), 3);
+        assert_eq!(view[0].preview, "C");
+        assert_eq!(view[0].fifo_position, Some(3));
+        assert_eq!(view[2].preview, "A");
+        assert_eq!(view[2].fifo_position, Some(1));
+
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("A"));
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("B"));
+
+        // Copying D mid-way pushes D behind C.
+        assert!(engine.record_text("D", None, 4));
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("C"));
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("D"));
+        assert!(matches!(engine.dequeue_fifo_next(), ClipboardAction::Empty { .. }));
+
+        // Re-copying B puts it back into FIFO queue cleanly.
+        assert!(engine.record_text("B", None, 5));
+        assert_eq!(engine.status().fifo_count, 1);
+        assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("B"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn stores_file_references_caps_images_and_cleans_blobs() {
+        let dir = temp_data_dir("blobs");
+        let mut cfg = ClipboardConfig::default();
+        cfg.max_image_bytes = 16;
+        let mut engine = ClipboardEngine::new(cfg, dir.clone());
+
+        // File references never copy file bytes.
+        assert!(engine.record_files(
+            vec!["/Users/demo/movie.mp4".to_string(), "/Users/demo/notes.pdf".to_string()],
+            Some("com.apple.finder"),
+            10
+        ));
+        let found = engine.search("movie");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind_label, "files");
+        assert_eq!(found[0].byte_len, 0);
+
+        // Oversized image is skipped without writing any blob file.
+        assert!(!engine.record_image_bytes(&[1u8; 32], "image/png", "png", None, 11));
+        assert!(engine.status().last_event_note.contains("Skipped large image"));
+        assert!(!clipboard_blobs_directory(&dir).exists());
+
+        // Small image writes blob and deletes it when entry is removed.
+        assert!(engine.record_image_bytes(&[7u8; 8], "image/png", "png", None, 12));
+        let img_view = engine.search("image");
+        assert_eq!(img_view.len(), 1);
+        let blob_path = PathBuf::from(img_view[0].image_path.clone().expect("blob path"));
+        assert!(blob_path.exists());
+        assert!(engine.delete_entry(img_view[0].id));
+        assert!(!blob_path.exists());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn respects_ignored_apps_pinning_clear_and_disk_persistence() {
+        let dir = temp_data_dir("persist");
+        let mut engine = ClipboardEngine::new(ClipboardConfig::default(), dir.clone());
+
+        // Password managers are ignored by default.
+        assert!(!engine.record_text("secret", Some("com.1password.1password"), 1));
+        assert!(engine.record_text("keep-me", None, 2));
+        assert!(engine.record_text("drop-me", None, 3));
+
+        let keep_id = engine.search("keep-me")[0].id;
+        assert!(engine.toggle_pin(keep_id));
+        engine.flush_if_dirty().expect("flush");
+
+        let reloaded = ClipboardEngine::new(ClipboardConfig::default(), dir.clone());
+        assert_eq!(reloaded.status().item_count, 2);
+        assert_eq!(reloaded.status().pinned_count, 1);
+
+        let mut mutable = reloaded;
+        mutable.clear_history(true);
+        assert_eq!(mutable.status().item_count, 1);
+        assert_eq!(mutable.search("")[0].preview, "keep-me");
+        mutable.clear_fifo_queue();
+        assert_eq!(mutable.status().fifo_count, 0);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn round_trips_clipboard_toml() {
+        let original = ClipboardConfig::default();
+        let encoded = original.to_toml_string().expect("serialize");
+        let decoded = ClipboardConfig::from_toml_str(&encoded).expect("parse");
+        assert_eq!(decoded, original);
+    }
+}

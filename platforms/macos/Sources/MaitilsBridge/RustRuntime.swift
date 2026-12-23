@@ -3,7 +3,7 @@ import Foundation
 
 /// Static display and search metadata returned by the Rust core registry.
 public struct ModuleDescriptorDTO: Identifiable, Codable, Equatable, Sendable {
-    /// Stable module identifier (`"muactln"`, `"superkey"`).
+    /// Stable module identifier (`"muactln"`, `"superkey"`, `"clipboard"`).
     public let id: String
 
     /// Human-readable module name.
@@ -123,16 +123,16 @@ public struct SuperKeyConfigDTO: Codable, Equatable, Sendable {
     /// Whether `Super Key` actively intercepts keyboard events.
     public var enabled: Bool
 
-    /// Physical trigger key identifier (`right_option`, `right_command`, `right_control`, `left_control`, `caps_lock`).
+    /// Physical trigger key identifier.
     public var triggerKey: String
 
-    /// Include Shift (`⇧`) in the injected modifier chord (`⌃⌥⇧⌘` Hyper vs `⌃⌥⌘` Super).
+    /// Include Shift (`⇧`) in the injected modifier chord.
     public var includeShift: Bool
 
-    /// Action emitted on quick tap (`escape`, `caps_lock`, `none`).
+    /// Action emitted on quick tap.
     public var tapAction: String
 
-    /// Quick-tap press threshold in milliseconds (`50...1000`).
+    /// Quick-tap press threshold in milliseconds.
     public var tapTimeoutMs: UInt64
 
     enum CodingKeys: String, CodingKey {
@@ -181,6 +181,308 @@ public struct SuperKeyStatusDTO: Codable, Equatable, Sendable {
     }
 }
 
+/// Configurable global hotkey binding mirroring Rust `HotkeyBinding`.
+public struct HotkeyBindingDTO: Codable, Equatable, Sendable {
+    /// Default `⌥V` binding for the clipboard history popup.
+    public static let popupDefault = HotkeyBindingDTO(keyCode: 9, modifiers: 2, display: "⌥V", enabled: true)
+
+    /// Default `⌥⇧V` binding for Always-on FIFO sequential paste.
+    public static let fifoPasteDefault = HotkeyBindingDTO(keyCode: 9, modifiers: 10, display: "⌥⇧V", enabled: true)
+
+    /// Default `⌥⇧R` binding for clearing the FIFO queue.
+    public static let fifoClearDefault = HotkeyBindingDTO(keyCode: 15, modifiers: 10, display: "⌥⇧R", enabled: true)
+
+    /// macOS virtual key code.
+    public var keyCode: UInt16
+
+    /// Modifier bitmask (`CTRL=1, ALT=2, CMD=4, SHIFT=8`).
+    public var modifiers: UInt8
+
+    /// Human-readable display text (e.g. `"⌥V"`).
+    public var display: String
+
+    /// Whether the global hotkey is active.
+    public var enabled: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case keyCode = "key_code"
+        case modifiers
+        case display
+        case enabled
+    }
+
+    /// Creates a `HotkeyBindingDTO`.
+    public init(keyCode: UInt16, modifiers: UInt8, display: String, enabled: Bool) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+        self.display = display
+        self.enabled = enabled
+    }
+}
+
+/// Configuration for the `Clipboard` module stored in `modules/clipboard.toml`.
+public struct ClipboardConfigDTO: Codable, Equatable, Sendable {
+    /// Whether clipboard monitoring and hotkeys are active.
+    public var enabled: Bool
+
+    /// Maximum unpinned entries kept in history.
+    public var maxHistory: Int
+
+    /// Maximum inline UTF-8 bytes stored for text entries.
+    public var maxTextBytes: Int
+
+    /// Maximum image bytes saved under `blobs/`.
+    public var maxImageBytes: Int
+
+    /// Whether images under `maxImageBytes` are stored.
+    public var storeImages: Bool
+
+    /// Whether history metadata is persisted on disk.
+    public var persistHistory: Bool
+
+    /// Polling interval in milliseconds for `NSPasteboard.changeCount`.
+    public var pollIntervalMs: UInt64
+
+    /// Source bundle IDs excluded from recording.
+    public var ignoredApps: [String]
+
+    /// Global hotkey toggling the Maccy-style history popup.
+    public var popupHotkey: HotkeyBindingDTO
+
+    /// Global hotkey pasting the next item in FIFO order.
+    public var fifoPasteHotkey: HotkeyBindingDTO
+
+    /// Global hotkey clearing the pending FIFO queue.
+    public var fifoClearHotkey: HotkeyBindingDTO
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case maxHistory = "max_history"
+        case maxTextBytes = "max_text_bytes"
+        case maxImageBytes = "max_image_bytes"
+        case storeImages = "store_images"
+        case persistHistory = "persist_history"
+        case pollIntervalMs = "poll_interval_ms"
+        case ignoredApps = "ignored_apps"
+        case popupHotkey = "popup_hotkey"
+        case fifoPasteHotkey = "fifo_paste_hotkey"
+        case fifoClearHotkey = "fifo_clear_hotkey"
+    }
+
+    /// Creates a `ClipboardConfigDTO`.
+    public init(
+        enabled: Bool,
+        maxHistory: Int,
+        maxTextBytes: Int,
+        maxImageBytes: Int,
+        storeImages: Bool,
+        persistHistory: Bool,
+        pollIntervalMs: UInt64,
+        ignoredApps: [String],
+        popupHotkey: HotkeyBindingDTO,
+        fifoPasteHotkey: HotkeyBindingDTO,
+        fifoClearHotkey: HotkeyBindingDTO
+    ) {
+        self.enabled = enabled
+        self.maxHistory = maxHistory
+        self.maxTextBytes = maxTextBytes
+        self.maxImageBytes = maxImageBytes
+        self.storeImages = storeImages
+        self.persistHistory = persistHistory
+        self.pollIntervalMs = pollIntervalMs
+        self.ignoredApps = ignoredApps
+        self.popupHotkey = popupHotkey
+        self.fifoPasteHotkey = fifoPasteHotkey
+        self.fifoClearHotkey = fifoClearHotkey
+    }
+}
+
+/// Live summary status reported by `ClipboardEngine` in Rust.
+public struct ClipboardStatusDTO: Codable, Equatable, Sendable {
+    /// Whether the module is enabled.
+    public let enabled: Bool
+
+    /// Total history entry count.
+    public let itemCount: Int
+
+    /// Pinned entry count.
+    public let pinnedCount: Int
+
+    /// Pending Always-on FIFO item count.
+    public let fifoCount: Int
+
+    /// Human-readable description of the most recent clipboard event.
+    public let lastEventNote: String
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case itemCount = "item_count"
+        case pinnedCount = "pinned_count"
+        case fifoCount = "fifo_count"
+        case lastEventNote = "last_event_note"
+    }
+}
+
+/// Lightweight record envelope returned by clipboard write calls.
+public struct ClipboardRecordResultDTO: Codable, Equatable, Sendable {
+    /// True when the item was added or deduplicated into history.
+    public let recorded: Bool
+
+    /// Updated status counters.
+    public let status: ClipboardStatusDTO
+}
+
+/// Lightweight view model displayed in the Maccy-style clipboard popup.
+public struct ClipboardEntryViewDTO: Identifiable, Codable, Equatable, Sendable {
+    /// Unique entry identifier.
+    public let id: UInt64
+
+    /// Creation/update timestamp as Unix epoch milliseconds.
+    public let createdUnixMs: UInt64
+
+    /// Optional source app bundle identifier.
+    public let sourceApp: String?
+
+    /// Whether the entry is pinned.
+    public let pinned: Bool
+
+    /// Single-line display summary.
+    public let preview: String
+
+    /// Kind label (`"text"`, `"files"`, or `"image"`).
+    public let kindLabel: String
+
+    /// Payload size in bytes (`0` for file references).
+    public let byteLen: Int
+
+    /// 1-based FIFO queue badge position (`#1`, `#2`, ...), if queued.
+    public let fifoPosition: Int?
+
+    /// Absolute file paths when `kindLabel == "files"`.
+    public let filePaths: [String]
+
+    /// Cached image blob path when `kindLabel == "image"`.
+    public let imagePath: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case createdUnixMs = "created_unix_ms"
+        case sourceApp = "source_app"
+        case pinned
+        case preview
+        case kindLabel = "kind_label"
+        case byteLen = "byte_len"
+        case fifoPosition = "fifo_position"
+        case filePaths = "file_paths"
+        case imagePath = "image_path"
+    }
+}
+
+/// Stored payload decoded when pasting an entry.
+public enum ClipboardPayloadDTO: Codable, Equatable, Sendable {
+    case text(content: String, byteLen: Int)
+    case files(paths: [String])
+    case image(blobFile: String, mime: String, byteLen: Int)
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case content
+        case byteLen = "byte_len"
+        case paths
+        case blobFile = "blob_file"
+        case mime
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "text":
+            self = .text(
+                content: try container.decode(String.self, forKey: .content),
+                byteLen: try container.decode(Int.self, forKey: .byteLen)
+            )
+        case "files":
+            self = .files(paths: try container.decode([String].self, forKey: .paths))
+        case "image":
+            self = .image(
+                blobFile: try container.decode(String.self, forKey: .blobFile),
+                mime: try container.decode(String.self, forKey: .mime),
+                byteLen: try container.decode(Int.self, forKey: .byteLen)
+            )
+        default:
+            self = .text(content: "", byteLen: 0)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .text(let content, let byteLen):
+            try container.encode("text", forKey: .kind)
+            try container.encode(content, forKey: .content)
+            try container.encode(byteLen, forKey: .byteLen)
+        case .files(let paths):
+            try container.encode("files", forKey: .kind)
+            try container.encode(paths, forKey: .paths)
+        case .image(let blobFile, let mime, let byteLen):
+            try container.encode("image", forKey: .kind)
+            try container.encode(blobFile, forKey: .blobFile)
+            try container.encode(mime, forKey: .mime)
+            try container.encode(byteLen, forKey: .byteLen)
+        }
+    }
+}
+
+/// Full clipboard entry decoded for paste restoration.
+public struct ClipboardEntryDTO: Codable, Equatable, Sendable {
+    public let id: UInt64
+    public let preview: String
+    public let payload: ClipboardPayloadDTO
+}
+
+/// Action envelope returned by FIFO dequeue or popup paste lookup.
+public enum ClipboardActionDTO: Codable, Equatable, Sendable {
+    case paste(entry: ClipboardEntryDTO, resolvedImagePath: String?, note: String)
+    case empty(note: String)
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case entry
+        case resolvedImagePath = "resolved_image_path"
+        case note
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "paste":
+            self = .paste(
+                entry: try container.decode(ClipboardEntryDTO.self, forKey: .entry),
+                resolvedImagePath: try container.decodeIfPresent(String.self, forKey: .resolvedImagePath),
+                note: try container.decode(String.self, forKey: .note)
+            )
+        default:
+            self = .empty(note: try container.decode(String.self, forKey: .note))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .paste(let entry, let resolvedImagePath, let note):
+            try container.encode("paste", forKey: .kind)
+            try container.encode(entry, forKey: .entry)
+            try container.encodeIfPresent(resolvedImagePath, forKey: .resolvedImagePath)
+            try container.encode(note, forKey: .note)
+        case .empty(let note):
+            try container.encode("empty", forKey: .kind)
+            try container.encode(note, forKey: .note)
+        }
+    }
+}
+
 /// Keyboard event kinds forwarded across the zero-allocation Super Key C ABI.
 public enum SuperKeyEventKind: UInt8, Sendable {
     case triggerDown = 0
@@ -197,7 +499,6 @@ public enum SuperKeyAction: Equatable, Sendable {
     case injectModifiers(UInt8)
     case emitTapKey(UInt16)
 
-    /// Converts the raw C struct into a strongly typed Swift enum.
     init(raw: MaitilsSuperKeyAction) {
         switch raw.kind {
         case 1:
@@ -214,44 +515,27 @@ public enum SuperKeyAction: Equatable, Sendable {
 
 /// Full runtime snapshot serialized by `maitils-ffi`.
 public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
-    /// Root Maitils XDG configuration directory.
     public let configDir: String
-
-    /// Resolved path to `general.toml`.
     public let generalConfigPath: String
-
-    /// Resolved path to `modules/muactln.toml`.
     public let muactlnConfigPath: String
-
-    /// Resolved path to `modules/superkey.toml`.
     public let superKeyConfigPath: String
-
-    /// Most recent config load or save error message, if any.
+    public let clipboardConfigPath: String
     public let lastConfigError: String?
-
-    /// Unix timestamp in milliseconds of the last successful write.
     public let lastSavedUnixMs: UInt64?
-
-    /// Descriptors for all built-in modules.
     public let descriptors: [ModuleDescriptorDTO]
-
-    /// Active `Muactln` configuration.
     public let muactlnConfig: MuactlnConfigDTO
-
-    /// Live `Muactln` status.
     public let muactlnStatus: MuactlnStatusDTO
-
-    /// Active `Super Key` configuration.
     public let superKeyConfig: SuperKeyConfigDTO
-
-    /// Live `Super Key` status.
     public let superKeyStatus: SuperKeyStatusDTO
+    public let clipboardConfig: ClipboardConfigDTO
+    public let clipboardStatus: ClipboardStatusDTO
 
     enum CodingKeys: String, CodingKey {
         case configDir = "config_dir"
         case generalConfigPath = "general_config_path"
         case muactlnConfigPath = "muactln_config_path"
         case superKeyConfigPath = "superkey_config_path"
+        case clipboardConfigPath = "clipboard_config_path"
         case lastConfigError = "last_config_error"
         case lastSavedUnixMs = "last_saved_unix_ms"
         case descriptors
@@ -259,33 +543,21 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         case muactlnStatus = "muactln_status"
         case superKeyConfig = "superkey_config"
         case superKeyStatus = "superkey_status"
+        case clipboardConfig = "clipboard_config"
+        case clipboardStatus = "clipboard_status"
     }
 }
 
 /// Result envelope returned by mutating and reload Rust FFI calls.
 public struct OperationResultDTO: Codable, Equatable, Sendable {
-    /// True when the operation succeeded.
     public let ok: Bool
-
-    /// True when effective configuration values changed.
     public let changed: Bool
-
-    /// Error message when `ok` is false.
     public let error: String?
-
-    /// True when MediaRemoteAdapter paths changed and the stream subprocess must restart.
     public let adapterRestartNeeded: Bool
-
-    /// True when Super Key enabled state or trigger key changed and OS hooks must reconfigure.
     public let superKeyReconfigureNeeded: Bool
-
-    /// Browser bundle ID to inspect when a config change requires checking an active tab.
+    public let clipboardReconfigureNeeded: Bool
     public let browserLookupBundleID: String?
-
-    /// Immediate decision to execute right away when `Muactln` configuration changed.
     public let decision: MuactlnDecisionDTO?
-
-    /// Updated runtime state snapshot after the call.
     public let state: RuntimeStateSnapshot
 
     enum CodingKeys: String, CodingKey {
@@ -294,6 +566,7 @@ public struct OperationResultDTO: Codable, Equatable, Sendable {
         case error
         case adapterRestartNeeded = "adapter_restart_needed"
         case superKeyReconfigureNeeded = "superkey_reconfigure_needed"
+        case clipboardReconfigureNeeded = "clipboard_reconfigure_needed"
         case browserLookupBundleID = "browser_lookup_bundle_id"
         case decision
         case state
@@ -302,7 +575,6 @@ public struct OperationResultDTO: Codable, Equatable, Sendable {
 
 /// Response indicating whether the OS shell must query an active browser tab URL.
 public struct BrowserLookupDTO: Codable, Equatable, Sendable {
-    /// Browser bundle identifier to query, or nil if no lookup is needed.
     public let browserBundleID: String?
 
     enum CodingKeys: String, CodingKey {
@@ -326,7 +598,6 @@ public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
         case requiresRunningBundleID = "requires_running_bundle_id"
     }
 
-    /// Decodes a tagged decision JSON object from Rust.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let kind = try container.decode(String.self, forKey: .kind)
@@ -349,7 +620,6 @@ public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
         }
     }
 
-    /// Encodes a decision value back into Rust's tagged JSON format.
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
@@ -405,41 +675,29 @@ public final class RustRuntime: @unchecked Sendable {
 
     /// Saves a `MuactlnConfigDTO` through Rust's atomic per-module TOML store.
     public func saveMuactlnConfig(_ config: MuactlnConfigDTO) -> OperationResultDTO? {
-        guard let data = try? encoder.encode(config),
-              let json = String(data: data, encoding: .utf8) else {
-            return nil
-        }
-        return json.withCString { cString in
-            decodeJSON(maitils_save_muactln_config_json(handle, cString), as: OperationResultDTO.self)
+        encodeAndCall(config) { json in
+            json.withCString { maitils_save_muactln_config_json(handle, $0) }
         }
     }
 
     /// Adds an app whitelist entry via Rust and saves `modules/muactln.toml`.
     public func addApp(_ entry: String) -> OperationResultDTO? {
-        entry.withCString { cString in
-            decodeJSON(maitils_muactln_add_app(handle, cString), as: OperationResultDTO.self)
-        }
+        entry.withCString { decodeJSON(maitils_muactln_add_app(handle, $0), as: OperationResultDTO.self) }
     }
 
     /// Removes an app whitelist entry via Rust and saves `modules/muactln.toml`.
     public func removeApp(_ entry: String) -> OperationResultDTO? {
-        entry.withCString { cString in
-            decodeJSON(maitils_muactln_remove_app(handle, cString), as: OperationResultDTO.self)
-        }
+        entry.withCString { decodeJSON(maitils_muactln_remove_app(handle, $0), as: OperationResultDTO.self) }
     }
 
     /// Normalizes and adds a website whitelist entry via Rust and saves `modules/muactln.toml`.
     public func addWebsite(_ entry: String) -> OperationResultDTO? {
-        entry.withCString { cString in
-            decodeJSON(maitils_muactln_add_website(handle, cString), as: OperationResultDTO.self)
-        }
+        entry.withCString { decodeJSON(maitils_muactln_add_website(handle, $0), as: OperationResultDTO.self) }
     }
 
     /// Removes a website whitelist entry via Rust and saves `modules/muactln.toml`.
     public func removeWebsite(_ entry: String) -> OperationResultDTO? {
-        entry.withCString { cString in
-            decodeJSON(maitils_muactln_remove_website(handle, cString), as: OperationResultDTO.self)
-        }
+        entry.withCString { decodeJSON(maitils_muactln_remove_website(handle, $0), as: OperationResultDTO.self) }
     }
 
     /// Restores default `Muactln` settings (preserving `enabled`) via Rust.
@@ -454,13 +712,10 @@ public final class RustRuntime: @unchecked Sendable {
 
     /// Checks whether the OS shell needs to inspect an active browser tab URL for `rawMediaJSON`.
     public func checkBrowserLookup(rawMediaJSON: String, localizedNames: [String]) -> BrowserLookupDTO? {
-        let namesJSON = encodeNames(localizedNames)
+        let namesJSON = encodeStringArray(localizedNames)
         return rawMediaJSON.withCString { mediaPtr in
             namesJSON.withCString { namesPtr in
-                decodeJSON(
-                    maitils_muactln_check_browser_lookup(handle, mediaPtr, namesPtr),
-                    as: BrowserLookupDTO.self
-                )
+                decodeJSON(maitils_muactln_check_browser_lookup(handle, mediaPtr, namesPtr), as: BrowserLookupDTO.self)
             }
         }
     }
@@ -471,7 +726,7 @@ public final class RustRuntime: @unchecked Sendable {
         localizedNames: [String],
         browserTabURL: String?
     ) -> MuactlnDecisionDTO? {
-        let namesJSON = encodeNames(localizedNames)
+        let namesJSON = encodeStringArray(localizedNames)
         return rawMediaJSON.withCString { mediaPtr in
             namesJSON.withCString { namesPtr in
                 if let browserTabURL {
@@ -533,18 +788,122 @@ public final class RustRuntime: @unchecked Sendable {
 
     /// Saves a `SuperKeyConfigDTO` through Rust's atomic per-module TOML store.
     public func saveSuperKeyConfig(_ config: SuperKeyConfigDTO) -> OperationResultDTO? {
-        guard let data = try? encoder.encode(config),
-              let json = String(data: data, encoding: .utf8) else {
-            return nil
-        }
-        return json.withCString { cString in
-            decodeJSON(maitils_save_superkey_config_json(handle, cString), as: OperationResultDTO.self)
+        encodeAndCall(config) { json in
+            json.withCString { maitils_save_superkey_config_json(handle, $0) }
         }
     }
 
     /// Restores default `Super Key` settings (preserving `enabled`) via Rust.
     public func resetSuperKeyDefaults() -> OperationResultDTO? {
         decodeJSON(maitils_superkey_reset_defaults(handle), as: OperationResultDTO.self)
+    }
+
+    /// Saves a `ClipboardConfigDTO` through Rust's atomic per-module TOML store.
+    public func saveClipboardConfig(_ config: ClipboardConfigDTO) -> OperationResultDTO? {
+        encodeAndCall(config) { json in
+            json.withCString { maitils_save_clipboard_config_json(handle, $0) }
+        }
+    }
+
+    /// Restores default `Clipboard` settings (preserving `enabled`) via Rust.
+    public func resetClipboardDefaults() -> OperationResultDTO? {
+        decodeJSON(maitils_clipboard_reset_defaults(handle), as: OperationResultDTO.self)
+    }
+
+    /// Records plain text into clipboard history and the Always-on FIFO queue.
+    public func recordClipboardText(text: String, sourceApp: String?, nowMs: UInt64) -> ClipboardRecordResultDTO? {
+        text.withCString { textPtr in
+            if let sourceApp {
+                return sourceApp.withCString { srcPtr in
+                    decodeJSON(maitils_clipboard_record_text(handle, textPtr, srcPtr, nowMs), as: ClipboardRecordResultDTO.self)
+                }
+            }
+            return decodeJSON(maitils_clipboard_record_text(handle, textPtr, nil, nowMs), as: ClipboardRecordResultDTO.self)
+        }
+    }
+
+    /// Records zero-copy file URL references into clipboard history and FIFO queue.
+    public func recordClipboardFiles(paths: [String], sourceApp: String?, nowMs: UInt64) -> ClipboardRecordResultDTO? {
+        let pathsJSON = encodeStringArray(paths)
+        return pathsJSON.withCString { pathsPtr in
+            if let sourceApp {
+                return sourceApp.withCString { srcPtr in
+                    decodeJSON(maitils_clipboard_record_files_json(handle, pathsPtr, srcPtr, nowMs), as: ClipboardRecordResultDTO.self)
+                }
+            }
+            return decodeJSON(maitils_clipboard_record_files_json(handle, pathsPtr, nil, nowMs), as: ClipboardRecordResultDTO.self)
+        }
+    }
+
+    /// Records capped image bytes into `blobs/` when enabled and within size cap.
+    public func recordClipboardImage(
+        data: Data,
+        mime: String,
+        ext: String,
+        sourceApp: String?,
+        nowMs: UInt64
+    ) -> ClipboardRecordResultDTO? {
+        data.withUnsafeBytes { rawBuffer in
+            let bytePtr = rawBuffer.bindMemory(to: UInt8.self).baseAddress
+            return mime.withCString { mimePtr in
+                ext.withCString { extPtr in
+                    if let sourceApp {
+                        return sourceApp.withCString { srcPtr in
+                            decodeJSON(
+                                maitils_clipboard_record_image(handle, bytePtr, data.count, mimePtr, extPtr, srcPtr, nowMs),
+                                as: ClipboardRecordResultDTO.self
+                            )
+                        }
+                    }
+                    return decodeJSON(
+                        maitils_clipboard_record_image(handle, bytePtr, data.count, mimePtr, extPtr, nil, nowMs),
+                        as: ClipboardRecordResultDTO.self
+                    )
+                }
+            }
+        }
+    }
+
+    /// Searches clipboard history entries inside Rust.
+    public func searchClipboard(query: String) -> [ClipboardEntryViewDTO] {
+        query.withCString { queryPtr in
+            decodeJSON(maitils_clipboard_search_json(handle, queryPtr), as: [ClipboardEntryViewDTO].self) ?? []
+        }
+    }
+
+    /// Pops and returns the oldest queued unpasted item in FIFO order.
+    public func fifoPasteNext() -> ClipboardActionDTO? {
+        decodeJSON(maitils_clipboard_fifo_next_json(handle), as: ClipboardActionDTO.self)
+    }
+
+    /// Clears the pending Always-on FIFO queue without deleting history.
+    public func clearClipboardFIFO() -> ClipboardStatusDTO? {
+        decodeJSON(maitils_clipboard_clear_fifo(handle), as: ClipboardStatusDTO.self)
+    }
+
+    /// Looks up a single clipboard entry by ID for pasting.
+    public func getClipboardEntry(id: UInt64) -> ClipboardActionDTO? {
+        decodeJSON(maitils_clipboard_get_entry_json(handle, id), as: ClipboardActionDTO.self)
+    }
+
+    /// Toggles pin state for `id`.
+    public func toggleClipboardPin(id: UInt64) -> ClipboardStatusDTO? {
+        decodeJSON(maitils_clipboard_toggle_pin(handle, id), as: ClipboardStatusDTO.self)
+    }
+
+    /// Deletes a single entry from history and FIFO queue.
+    public func deleteClipboardEntry(id: UInt64) -> ClipboardStatusDTO? {
+        decodeJSON(maitils_clipboard_delete_entry(handle, id), as: ClipboardStatusDTO.self)
+    }
+
+    /// Clears clipboard history (keeping pinned items when `keepPinned` is true).
+    public func clearClipboardHistory(keepPinned: Bool) -> ClipboardStatusDTO? {
+        decodeJSON(maitils_clipboard_clear_history(handle, keepPinned), as: ClipboardStatusDTO.self)
+    }
+
+    /// Flushes dirty clipboard history metadata to disk.
+    public func flushClipboard() {
+        maitils_clipboard_flush(handle)
     }
 
     /// Searches built-in module descriptors inside Rust.
@@ -554,9 +913,21 @@ public final class RustRuntime: @unchecked Sendable {
         }
     }
 
-    /// Encodes localized app names as a JSON array string.
-    private func encodeNames(_ names: [String]) -> String {
-        guard let data = try? encoder.encode(names),
+    /// Encodes a config DTO as JSON and forwards it to a Rust C-ABI save function.
+    private func encodeAndCall<T: Encodable>(
+        _ value: T,
+        _ body: (String) -> UnsafeMutablePointer<CChar>?
+    ) -> OperationResultDTO? {
+        guard let data = try? encoder.encode(value),
+              let json = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return decodeJSON(body(json), as: OperationResultDTO.self)
+    }
+
+    /// Encodes string arrays as JSON.
+    private func encodeStringArray(_ items: [String]) -> String {
+        guard let data = try? encoder.encode(items),
               let string = String(data: data, encoding: .utf8) else {
             return "[]"
         }

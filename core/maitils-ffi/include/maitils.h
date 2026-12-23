@@ -2,6 +2,7 @@
 #define MAITILS_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -30,7 +31,7 @@ void maitils_runtime_free(MaitilsRuntime *runtime);
 /** Frees a UTF-8 string previously returned by any `maitils_*` function. */
 void maitils_string_free(char *ptr);
 
-/** Returns a JSON snapshot of config paths, errors, module descriptors, Muactln, and Super Key state. */
+/** Returns a JSON snapshot of config paths, errors, module descriptors, and module states. */
 char *maitils_get_state_json(MaitilsRuntime *runtime);
 
 /** Reloads all per-module TOML files from disk and returns a JSON `OperationResult`. */
@@ -102,6 +103,63 @@ char *maitils_save_superkey_config_json(MaitilsRuntime *runtime, const char *con
 
 /** Restores default `Super Key` settings (preserving `enabled`) and saves `modules/superkey.toml`. */
 char *maitils_superkey_reset_defaults(MaitilsRuntime *runtime);
+
+/** Replaces and saves `ClipboardConfig` from JSON, returning an `OperationResult`. */
+char *maitils_save_clipboard_config_json(MaitilsRuntime *runtime, const char *config_json);
+
+/** Restores default `Clipboard` settings (preserving `enabled`) and saves `modules/clipboard.toml`. */
+char *maitils_clipboard_reset_defaults(MaitilsRuntime *runtime);
+
+/** Records copied plain text into clipboard history and Always-on FIFO queue. */
+char *maitils_clipboard_record_text(
+    MaitilsRuntime *runtime,
+    const char *text,
+    const char *source_app,
+    uint64_t now_ms
+);
+
+/** Records zero-copy file URL references from a JSON array of absolute path strings. */
+char *maitils_clipboard_record_files_json(
+    MaitilsRuntime *runtime,
+    const char *paths_json,
+    const char *source_app,
+    uint64_t now_ms
+);
+
+/** Records capped raw image bytes under `blobs/` when allowed and within `max_image_bytes`. */
+char *maitils_clipboard_record_image(
+    MaitilsRuntime *runtime,
+    const uint8_t *bytes,
+    size_t len,
+    const char *mime,
+    const char *ext,
+    const char *source_app,
+    uint64_t now_ms
+);
+
+/** Searches clipboard history and returns a JSON array of `ClipboardEntryView`. */
+char *maitils_clipboard_search_json(MaitilsRuntime *runtime, const char *query);
+
+/** Pops and returns the next unpasted item in FIFO order as a JSON `ClipboardAction`. */
+char *maitils_clipboard_fifo_next_json(MaitilsRuntime *runtime);
+
+/** Clears the pending FIFO queue without deleting clipboard history. */
+char *maitils_clipboard_clear_fifo(MaitilsRuntime *runtime);
+
+/** Returns a JSON `ClipboardAction` for pasting a specific history entry by ID. */
+char *maitils_clipboard_get_entry_json(MaitilsRuntime *runtime, uint64_t entry_id);
+
+/** Toggles pin state for a clipboard history entry. */
+char *maitils_clipboard_toggle_pin(MaitilsRuntime *runtime, uint64_t entry_id);
+
+/** Deletes a clipboard history entry and cleans up any unreferenced image blob. */
+char *maitils_clipboard_delete_entry(MaitilsRuntime *runtime, uint64_t entry_id);
+
+/** Clears clipboard history (keeping pinned items when `keep_pinned` is true). */
+char *maitils_clipboard_clear_history(MaitilsRuntime *runtime, bool keep_pinned);
+
+/** Flushes pending clipboard history changes to disk when persistence is enabled. */
+void maitils_clipboard_flush(MaitilsRuntime *runtime);
 
 /** Returns a JSON array of module descriptors matching `query`. */
 char *maitils_search_modules_json(MaitilsRuntime *runtime, const char *query);

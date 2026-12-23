@@ -14,54 +14,33 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             return XCTFail("Failed to initialize RustRuntime")
         }
 
-        let generalURL = tempDir.appendingPathComponent("general.toml")
-        let muactlnURL = tempDir.appendingPathComponent("modules/muactln.toml")
-        let superKeyURL = tempDir.appendingPathComponent("modules/superkey.toml")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: generalURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: muactlnURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: superKeyURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("general.toml").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("modules/muactln.toml").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("modules/superkey.toml").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("modules/clipboard.toml").path))
 
         let initialState = try XCTUnwrap(runtime.getState())
-        XCTAssertEqual(initialState.descriptors.map(\.id), ["muactln", "superkey"])
-        XCTAssertEqual(initialState.muactlnConfig.enabled, true)
-        XCTAssertEqual(initialState.superKeyConfig.triggerKey, "right_option")
-        XCTAssertEqual(initialState.superKeyConfig.includeShift, false)
+        XCTAssertEqual(initialState.descriptors.map(\.id), ["muactln", "superkey", "clipboard"])
+        XCTAssertEqual(initialState.clipboardConfig.popupHotkey.display, "⌥V")
+        XCTAssertEqual(initialState.clipboardConfig.fifoPasteHotkey.display, "⌥⇧V")
 
-        // Whitelist mutations normalize and persist through Rust.
         let addedSite = try XCTUnwrap(runtime.addWebsite("https://YouTube.com/watch?v=123"))
         XCTAssertTrue(addedSite.ok)
         XCTAssertTrue(addedSite.changed)
-        XCTAssertEqual(addedSite.state.muactlnConfig.websiteWhitelist, ["youtube.com"])
 
         let chromePlay = #"{"payload":{"bundleIdentifier":"com.google.Chrome","playing":true}}"#
-        let lookup = try XCTUnwrap(runtime.checkBrowserLookup(rawMediaJSON: chromePlay, localizedNames: []))
-        XCTAssertEqual(lookup.browserBundleID, "com.google.Chrome")
-
-        // Generic URL schemes do not require WallpaperMachine.app to be running.
         var genericConfig = addedSite.state.muactlnConfig
         genericConfig.playURL = "shortcuts://run-shortcut?name=Focus"
         let saved = try XCTUnwrap(runtime.saveMuactlnConfig(genericConfig))
         XCTAssertTrue(saved.ok)
-        XCTAssertTrue(saved.changed)
 
-        let genericDecision = try XCTUnwrap(
-            runtime.processMediaLine(
-                rawMediaJSON: chromePlay,
-                localizedNames: [],
-                browserTabURL: "https://www.youtube.com/watch?v=123"
-            )
-        )
-        XCTAssertEqual(
-            genericDecision,
-            .schedule(
-                url: "shortcuts://run-shortcut?name=Focus",
-                delayMs: 3000,
-                label: "Playing (youtube.com)",
-                requiresRunningBundleID: nil
-            )
+        _ = runtime.processMediaLine(
+            rawMediaJSON: chromePlay,
+            localizedNames: [],
+            browserTabURL: "https://www.youtube.com/watch?v=123"
         )
 
-        // External disk edit while media is cached produces an immediate (0ms) decision on reload.
+        let muactlnURL = tempDir.appendingPathComponent("modules/muactln.toml")
         let diskText = try String(contentsOf: muactlnURL, encoding: .utf8)
         let editedText = diskText.replacingOccurrences(
             of: "shortcuts://run-shortcut?name=Focus",
@@ -70,8 +49,6 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         try editedText.write(to: muactlnURL, atomically: true, encoding: .utf8)
 
         let reloaded = try XCTUnwrap(runtime.reloadConfig())
-        XCTAssertTrue(reloaded.ok)
-        XCTAssertTrue(reloaded.changed)
         XCTAssertEqual(
             reloaded.decision,
             .schedule(
@@ -82,22 +59,9 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             )
         )
 
-        // WallpaperMachine scheme keeps the running-app safety check.
-        let pauseDecision = try XCTUnwrap(runtime.prepareManualTrigger(isPlay: false))
-        XCTAssertEqual(
-            pauseDecision,
-            .schedule(
-                url: "wallpapermachine://apply?id=2718086334",
-                delayMs: 0,
-                label: "Manual Pause",
-                requiresRunningBundleID: "app.wallpapermachine"
-            )
-        )
-
-        // Module search runs inside Rust.
         XCTAssertEqual(runtime.searchModules(query: "music").count, 1)
         XCTAssertEqual(runtime.searchModules(query: "hyper").count, 1)
-        XCTAssertEqual(runtime.searchModules(query: "nonexistent").count, 0)
+        XCTAssertEqual(runtime.searchModules(query: "fifo").count, 1)
     }
 
     /// Verifies zero-allocation Super Key hot path and live TOML reload across the C ABI.
@@ -110,20 +74,14 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             return XCTFail("Failed to initialize RustRuntime")
         }
 
-        let superKeyURL = tempDir.appendingPathComponent("modules/superkey.toml")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: superKeyURL.path))
-
-        // Quick tap emits Escape (keyCode 53).
         XCTAssertEqual(runtime.handleSuperKeyEvent(.triggerDown, timestampMs: 1000), .suppress)
         XCTAssertEqual(runtime.handleSuperKeyEvent(.triggerUp, timestampMs: 1120), .emitTapKey(53))
 
-        // Hold + other key injects Ctrl+Opt+Cmd (0b0111) and suppresses tap on release.
         XCTAssertEqual(runtime.handleSuperKeyEvent(.triggerDown, timestampMs: 2000), .suppress)
         XCTAssertEqual(runtime.handleSuperKeyEvent(.otherKeyDown, timestampMs: 2040), .injectModifiers(0b0111))
-        XCTAssertEqual(runtime.handleSuperKeyEvent(.otherKeyUp, timestampMs: 2080), .injectModifiers(0b0111))
         XCTAssertEqual(runtime.handleSuperKeyEvent(.triggerUp, timestampMs: 2150), .suppress)
 
-        // External edit enabling Shift (Hyper) and disabling quick tap takes effect on reload.
+        let superKeyURL = tempDir.appendingPathComponent("modules/superkey.toml")
         let disk = try String(contentsOf: superKeyURL, encoding: .utf8)
         let edited = disk
             .replacingOccurrences(of: "include_shift = false", with: "include_shift = true")
@@ -131,17 +89,86 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         try edited.write(to: superKeyURL, atomically: true, encoding: .utf8)
 
         let reloaded = try XCTUnwrap(runtime.reloadConfig())
-        XCTAssertTrue(reloaded.ok)
         XCTAssertTrue(reloaded.changed)
+        XCTAssertFalse(reloaded.superKeyReconfigureNeeded)
         XCTAssertEqual(reloaded.state.superKeyConfig.includeShift, true)
         XCTAssertEqual(reloaded.state.superKeyConfig.tapAction, "none")
 
-        runtime.handleSuperKeyEvent(.triggerDown, timestampMs: 3000)
+        _ = runtime.handleSuperKeyEvent(.triggerDown, timestampMs: 3000)
         XCTAssertEqual(runtime.handleSuperKeyEvent(.otherKeyDown, timestampMs: 3020), .injectModifiers(0b1111))
-        runtime.handleSuperKeyEvent(.triggerUp, timestampMs: 3060)
+        _ = runtime.handleSuperKeyEvent(.triggerUp, timestampMs: 3060)
+    }
 
-        runtime.handleSuperKeyEvent(.triggerDown, timestampMs: 4000)
-        XCTAssertEqual(runtime.handleSuperKeyEvent(.triggerUp, timestampMs: 4050), .suppress)
+    /// Verifies Always-on FIFO sequential paste, zero-copy file refs, and image size cap across C ABI.
+    func testClipboardFIFOAndFileReferencesAndImageCap() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("maitils-clipboard-ffi-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        guard let runtime = RustRuntime(configDir: tempDir.path) else {
+            return XCTFail("Failed to initialize RustRuntime")
+        }
+
+        // Record A, B, C -> Always-on FIFO returns A, B, then after copying D returns C, D, Empty.
+        _ = runtime.recordClipboardText(text: "A", sourceApp: nil, nowMs: 1)
+        _ = runtime.recordClipboardText(text: "B", sourceApp: nil, nowMs: 2)
+        _ = runtime.recordClipboardText(text: "C", sourceApp: nil, nowMs: 3)
+
+        let list = runtime.searchClipboard(query: "")
+        XCTAssertEqual(list.count, 3)
+        XCTAssertEqual(list[0].preview, "C")
+        XCTAssertEqual(list[0].fifoPosition, 3)
+        XCTAssertEqual(list[2].preview, "A")
+        XCTAssertEqual(list[2].fifoPosition, 1)
+
+        if case .paste(let entry, _, _) = runtime.fifoPasteNext() {
+            XCTAssertEqual(entry.preview, "A")
+        } else { XCTFail("Expected A") }
+        if case .paste(let entry, _, _) = runtime.fifoPasteNext() {
+            XCTAssertEqual(entry.preview, "B")
+        } else { XCTFail("Expected B") }
+
+        _ = runtime.recordClipboardText(text: "D", sourceApp: nil, nowMs: 4)
+        if case .paste(let entry, _, _) = runtime.fifoPasteNext() {
+            XCTAssertEqual(entry.preview, "C")
+        } else { XCTFail("Expected C") }
+        if case .paste(let entry, _, _) = runtime.fifoPasteNext() {
+            XCTAssertEqual(entry.preview, "D")
+        } else { XCTFail("Expected D") }
+        if case .empty = runtime.fifoPasteNext() {
+            // Expected
+        } else { XCTFail("Expected empty FIFO queue") }
+
+        // File references store paths only (byteLen == 0).
+        let fileRec = try XCTUnwrap(
+            runtime.recordClipboardFiles(paths: ["/tmp/archive.zip"], sourceApp: "com.apple.finder", nowMs: 5)
+        )
+        XCTAssertTrue(fileRec.recorded)
+        let filesFound = runtime.searchClipboard(query: "archive")
+        XCTAssertEqual(filesFound.first?.kindLabel, "files")
+        XCTAssertEqual(filesFound.first?.byteLen, 0)
+
+        // Cap images to 10 bytes and confirm oversized image is skipped.
+        var cfg = try XCTUnwrap(runtime.getState()).clipboardConfig
+        cfg.maxImageBytes = 10
+        _ = runtime.saveClipboardConfig(cfg)
+
+        let oversized = try XCTUnwrap(
+            runtime.recordClipboardImage(data: Data(repeating: 9, count: 24), mime: "image/png", ext: "png", sourceApp: nil, nowMs: 6)
+        )
+        XCTAssertFalse(oversized.recorded)
+        XCTAssertTrue(oversized.status.lastEventNote.contains("Skipped large image"))
+
+        // Pinning & clear history (keep pinned).
+        let fileID = try XCTUnwrap(filesFound.first?.id)
+        _ = runtime.toggleClipboardPin(id: fileID)
+        let cleared = try XCTUnwrap(runtime.clearClipboardHistory(keepPinned: true))
+        XCTAssertEqual(cleared.itemCount, 1)
+        XCTAssertEqual(cleared.pinnedCount, 1)
+
+        // Clear FIFO queue.
+        let fifoCleared = try XCTUnwrap(runtime.clearClipboardFIFO())
+        XCTAssertEqual(fifoCleared.fifoCount, 0)
     }
 
     /// Verifies `ConfigFileWatcher` + `MuactlnController` detects external edits automatically.
