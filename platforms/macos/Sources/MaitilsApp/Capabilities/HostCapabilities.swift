@@ -391,7 +391,7 @@ final class ClipboardCapability: HostPluginCapability {
             Button { [weak self] in
                 self?.popup.toggle(preferExternalApp: true)
             } label: {
-                Image(systemName: "doc.on.clipboard")
+                Label("Clipboard History", systemImage: "doc.on.clipboard")
             }
             .help("Open Clipboard History")
         )
@@ -626,7 +626,10 @@ final class GenericPureRustCapability: HostPluginCapability {
                 guard let self else { return }
                 self.onDispatchEvent(.triggerAction(id: "open_quick_picker"))
             } label: {
-                Image(systemName: keepAwakeService.isActive ? "cup.and.saucer.fill" : "cup.and.saucer")
+                Label(
+                    "Keep Awake",
+                    systemImage: keepAwakeService.isActive ? "cup.and.saucer.fill" : "cup.and.saucer"
+                )
             }
             .help("Keep Awake Duration")
         )
