@@ -41,21 +41,16 @@ struct MainWindowView: View {
             .navigationTitle("")
             .toolbar {
                 ToolbarItem(placement: .navigation) {
-                    HStack(spacing: 7) {
+                    HStack(spacing: 6) {
                         Image(nsImage: Self.toolbarAppIcon)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
                             .frame(width: 20, height: 20)
                         Text("Maitils")
                             .font(.headline)
-                        if Self.isDevChannel {
-                            Text("Dev")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.orange)
-                        }
-                        Text(Self.appVersion)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        Text(Self.isDevChannel ? "\(Self.appVersion)-dev" : Self.appVersion)
+                            .font(Self.isDevChannel ? .caption.weight(.medium) : .caption)
+                            .foregroundStyle(Self.isDevChannel ? Color.orange : Color.secondary)
                     }
                     .fixedSize()
                 }
@@ -101,7 +96,7 @@ struct MainWindowView: View {
                     .help("Reload Config Files")
                 }
             }
-            .frame(minWidth: 660, minHeight: 480)
+            .frame(minWidth: 740, minHeight: 480)
     }
 
     @ViewBuilder

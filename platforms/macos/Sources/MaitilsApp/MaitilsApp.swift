@@ -195,7 +195,7 @@ struct MaitilsApp: App {
                 }
             }
         }
-        .defaultSize(width: 720, height: 540)
+        .defaultSize(width: 780, height: 560)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
         .commands {
