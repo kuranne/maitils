@@ -38,7 +38,7 @@ if [[ -d "$ICON_BUNDLE" ]]; then
     xcrun actool \
         --compile "$BUNDLE_RESOURCES_DIR" \
         --app-icon AppIcon \
-        --minimum-deployment-target 14.0 \
+        --minimum-deployment-target 27.0 \
         --platform macosx \
         --enable-on-demand-resources NO \
         --output-partial-info-plist "$PARTIAL_PLIST" \

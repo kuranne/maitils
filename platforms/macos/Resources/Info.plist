@@ -25,10 +25,10 @@
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
+    <string>27.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Maitils checks the active browser tab URL to match your whitelisted websites in Muactln.</string>
+    <string>Maitils checks the active browser tab URL to match your whitelisted websites in Music Action.</string>
 </dict>
 </plist>

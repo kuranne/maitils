@@ -6,7 +6,7 @@ let rustStaticLib = "\(Context.packageDirectory)/../../target/release/libmaitils
 let package = Package(
     name: "Maitils",
     platforms: [
-        .macOS(.v14),
+        .macOS("27.0"),
     ],
     products: [
         .executable(name: "Maitils", targets: ["MaitilsApp"]),
