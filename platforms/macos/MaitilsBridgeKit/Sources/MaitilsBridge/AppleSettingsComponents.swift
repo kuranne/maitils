@@ -857,23 +857,26 @@ public struct ShortcutRecorderRow: View {
                         startRecording()
                     }
                 } label: {
-                    let pillText = isRecording ? "Type Shortcut…" : (hasBinding ? binding.display : "Record Shortcut")
+                    let pillText = isRecording ? "Type Shortcut…" : (hasBinding ? binding.display : "none")
                     Text(pillText)
                         .font(.system(.caption, design: .monospaced).weight(.medium))
                         .foregroundStyle(
                             isRecording
                                 ? Color.accentColor
-                                : (hasBinding ? (binding.enabled ? Color.primary : Color.secondary) : Color.secondary.opacity(0.65))
+                                : (hasBinding ? (binding.enabled ? Color.primary : Color.secondary) : Color.secondary.opacity(0.55))
                         )
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isRecording ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.07))
+                                .fill(isRecording ? Color.accentColor.opacity(0.14) : (hasBinding ? Color.primary.opacity(0.07) : Color.clear))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(isRecording ? Color.accentColor : Color.primary.opacity(0.14), lineWidth: 1)
+                                .stroke(
+                                    isRecording ? Color.accentColor : (hasBinding ? Color.primary.opacity(0.14) : Color.clear),
+                                    lineWidth: 1
+                                )
                         )
                 }
                 .buttonStyle(.plain)
@@ -941,6 +944,82 @@ public struct ShortcutRecorderRow: View {
                 return chars.uppercased()
             }
             return "K\(keyCode)"
+        }
+    }
+}
+
+/// Collapsible parent-child shortcut group matching Apple System Settings → Keyboard Shortcuts.
+public struct ShortcutDisclosureGroup<Content: View>: View {
+    public let title: String
+    public var infoText: String?
+    public var groupToggle: Binding<Bool>?
+    @State private var isExpanded: Bool
+    @ViewBuilder public let content: () -> Content
+
+    public init(
+        title: String,
+        infoText: String? = nil,
+        isExpanded: Bool = true,
+        groupToggle: Binding<Bool>? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.infoText = infoText
+        self._isExpanded = State(initialValue: isExpanded)
+        self.groupToggle = groupToggle
+        self.content = content
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 14, height: 14)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if let groupToggle {
+                    Toggle("", isOn: groupToggle)
+                        .labelsHidden()
+                        .toggleStyle(.checkbox)
+                }
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    Text(title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.primary)
+                }
+                .buttonStyle(.plain)
+
+                if let infoText {
+                    HoverInfoButton(text: infoText, arrowEdge: .trailing, iconSize: 12)
+                }
+
+                Spacer()
+            }
+            .padding(.vertical, 3)
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    content()
+                }
+                .padding(.leading, 22)
+                .padding(.top, 6)
+                .padding(.bottom, 2)
+            }
         }
     }
 }

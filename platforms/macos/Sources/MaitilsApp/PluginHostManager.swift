@@ -17,6 +17,8 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
     let runtime: RustRuntime
     let capability: any HostPluginCapability
     let stateProxy = PluginStateProxy()
+    private let openShortcutsAction: @MainActor () -> Void
+    private let toggleBindingProvider: @MainActor () -> HotkeyBindingDTO
 
     private let changeSubject = PassthroughSubject<Void, Never>()
     private var cancellable: AnyCancellable?
@@ -37,15 +39,35 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
         changeSubject.eraseToAnyPublisher()
     }
 
-    init(id: String, runtime: RustRuntime, capability: any HostPluginCapability) {
+    init(
+        id: String,
+        runtime: RustRuntime,
+        capability: any HostPluginCapability,
+        openShortcutsAction: @escaping @MainActor () -> Void,
+        toggleBindingProvider: @escaping @MainActor () -> HotkeyBindingDTO
+    ) {
         self.id = id
         self.runtime = runtime
         self.capability = capability
+        self.openShortcutsAction = openShortcutsAction
+        self.toggleBindingProvider = toggleBindingProvider
         self.cancellable = capability.stateChangedPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
                 self?.bumpRevision()
             }
+    }
+
+    func openShortcuts() {
+        openShortcutsAction()
+    }
+
+    func toggleBindingSummary() -> String? {
+        let binding = toggleBindingProvider()
+        guard binding.enabled, binding.modifiers != 0, !binding.display.isEmpty else {
+            return nil
+        }
+        return binding.display
     }
 
     func renderPage() -> Result<PluginUiPageDTO, PluginBridgeError> {
@@ -141,14 +163,17 @@ public final class PluginHostManager: ObservableObject {
     private var catalogBaseURLByPluginID: [String: URL] = [:]
     private let toggleHotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C50) // 'MTLP'
     private let openFeatureSheet: @MainActor (String) -> Void
+    private let openPluginShortcuts: @MainActor (String) -> Void
 
     /// Creates a plugin host manager and loads every compatible installed pure-Rust `.maitilsplugin`.
     public init(
         runtime: RustRuntime,
-        openFeatureSheet: @escaping @MainActor (String) -> Void
+        openFeatureSheet: @escaping @MainActor (String) -> Void,
+        openPluginShortcuts: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self.runtime = runtime
         self.openFeatureSheet = openFeatureSheet
+        self.openPluginShortcuts = openPluginShortcuts
 
         if let state = runtime.getState() {
             self.pluginsDir = state.pluginsDir
@@ -680,7 +705,17 @@ public final class PluginHostManager: ObservableObject {
             )
         }
 
-        let instance = NativeHostedPlugin(id: info.id, runtime: runtime, capability: capability)
+        let instance = NativeHostedPlugin(
+            id: info.id,
+            runtime: runtime,
+            capability: capability,
+            openShortcutsAction: { [weak self] in
+                self?.openPluginShortcuts(info.id)
+            },
+            toggleBindingProvider: { [weak self] in
+                self?.bindingForPluginToggle(info.id) ?? .unassigned
+            }
+        )
         loadedPlugins[info.id] = instance
         pluginCancellables[info.id] = instance.stateChangedPublisher
             .sink { [weak self] in

@@ -48,6 +48,9 @@ final class AppModel: ObservableObject {
             runtime: rustRuntime,
             openFeatureSheet: { [weak settingsRouter] id in
                 settingsRouter?.openFeatureSheet(id)
+            },
+            openPluginShortcuts: { [weak settingsRouter] id in
+                settingsRouter?.openPluginShortcuts(id)
             }
         )
 
