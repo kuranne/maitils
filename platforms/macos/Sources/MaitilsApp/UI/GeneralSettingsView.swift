@@ -101,6 +101,20 @@ struct GeneralSettingsView: View {
                 primaryButtonTitle: "Open…",
                 onPrimaryAction: { plugins.openPluginsDirectory() }
             )
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Plugin Catalogs")
+                    .font(.subheadline)
+                SettingsEditableListBox(
+                    items: plugins.registryURLs,
+                    emptyPlaceholder: "No catalogs configured",
+                    iconName: "shippingbox",
+                    addPrompt: "https://example.com/catalog.json",
+                    onAdd: { plugins.addRegistryURL($0) },
+                    onRemove: { plugins.removeRegistryURL($0) }
+                )
+            }
+            .padding(.top, 4)
         }
     }
 

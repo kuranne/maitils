@@ -79,11 +79,11 @@ struct PluginStoreView: View {
         .background(SettingsCanvasBackground().ignoresSafeArea())
         .sheet(item: $inspectedEntry) { entry in
             let installed = plugins.installedInfo[entry.id]
-            let isIncompatible = installed.map { $0.pluginAPIVersion != MaitilsPluginABI.currentVersion } ?? false
+            let hasUpdate = plugins.isUpdateAvailable(for: entry.id)
             StorePluginDetailSheet(
                 entry: entry,
                 isInstalled: installed != nil,
-                isIncompatible: isIncompatible,
+                isIncompatible: hasUpdate,
                 isInstalling: plugins.busyPluginIDs.contains(entry.id),
                 onInstall: {
                     inspectedEntry = nil
@@ -173,7 +173,7 @@ struct PluginStoreView: View {
     private func storeRow(for entry: PluginCatalogEntryDTO) -> some View {
         let installed = plugins.installedInfo[entry.id]
         let isInstalled = installed != nil
-        let isIncompatible = installed.map { $0.pluginAPIVersion != MaitilsPluginABI.currentVersion } ?? false
+        let isIncompatible = plugins.isUpdateAvailable(for: entry.id)
         let isInstalling = plugins.busyPluginIDs.contains(entry.id)
 
         return HStack(alignment: .center, spacing: 12) {

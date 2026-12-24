@@ -87,6 +87,27 @@ pub struct UiPickerOption {
     pub label: String,
 }
 
+/// Single searchable row displayed inside a native [`UiOverlayList`] floating panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiOverlayItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_image: Option<String>,
+}
+
+/// Raycast-style searchable floating list rendered natively by the host shell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiOverlayList {
+    pub title: String,
+    pub placeholder: String,
+    pub items: Vec<UiOverlayItem>,
+}
+
 /// Individual declarative row rendered by the native OS host shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -189,6 +210,7 @@ pub enum UiEvent {
     AddListItem { id: String, value: String },
     RemoveListItem { id: String, value: String },
     TriggerAction { id: String },
+    SelectOverlayItem { id: String },
     ResetDefaults,
 }
 
@@ -200,6 +222,17 @@ pub enum HostEffect {
     ListAdd { key: String, value: String },
     ListRemove { key: String, value: String },
     CapabilityAction { action: String },
+    ShowOverlayList { list: UiOverlayList },
+    OpenUrl { url: String },
+    OpenPath { path: String },
+    RevealPath { path: String },
+    KeepAwake {
+        active: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minutes: Option<u64>,
+        #[serde(default)]
+        allow_display_sleep: bool,
+    },
     ResetDefaults,
 }
 
@@ -364,5 +397,28 @@ mod tests {
         let ev_json = serde_json::to_string(&event).unwrap();
         let ev_back: UiEvent = serde_json::from_str(&ev_json).unwrap();
         assert_eq!(ev_back, event);
+
+        let overlay = HostEffect::ShowOverlayList {
+            list: UiOverlayList {
+                title: "Quick Pick".into(),
+                placeholder: "Filter…".into(),
+                items: vec![UiOverlayItem {
+                    id: "30".into(),
+                    title: "30 Minutes".into(),
+                    subtitle: Some("Auto-expires".into()),
+                    badge: Some("30m".into()),
+                    system_image: Some("timer".into()),
+                }],
+            },
+        };
+        let ov_json = serde_json::to_string(&overlay).unwrap();
+        assert!(ov_json.contains("\"type\":\"show_overlay_list\""));
+        let ov_back: HostEffect = serde_json::from_str(&ov_json).unwrap();
+        assert_eq!(ov_back, overlay);
+
+        let select = UiEvent::SelectOverlayItem { id: "30".into() };
+        let sel_json = serde_json::to_string(&select).unwrap();
+        assert!(sel_json.contains("\"type\":\"select_overlay_item\""));
+        assert_eq!(serde_json::from_str::<UiEvent>(&sel_json).unwrap(), select);
     }
 }

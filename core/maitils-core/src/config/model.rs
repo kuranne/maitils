@@ -38,19 +38,37 @@ pub const DEFAULT_PLUGIN_REGISTRY_URL: &str =
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GeneralConfig {
-    /// Registry JSON URL used when installing official Maitils plugins.
+    /// Primary registry JSON URL used when installing official Maitils plugins.
     pub plugin_registry_url: String,
+    /// Additional custom or community `catalog.json` URLs merged into the Store.
+    #[serde(default)]
+    pub plugin_registry_urls: Vec<String>,
 }
 
 impl Default for GeneralConfig {
     fn default() -> Self {
         Self {
             plugin_registry_url: DEFAULT_PLUGIN_REGISTRY_URL.to_string(),
+            plugin_registry_urls: Vec::new(),
         }
     }
 }
 
 impl GeneralConfig {
+    /// Returns deduplicated non-empty catalog URLs starting with `plugin_registry_url`.
+    pub fn effective_registry_urls(&self) -> Vec<String> {
+        let mut urls = Vec::new();
+        for raw in std::iter::once(self.plugin_registry_url.as_str())
+            .chain(self.plugin_registry_urls.iter().map(String::as_str))
+        {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !urls.iter().any(|existing: &String| existing == trimmed) {
+                urls.push(trimmed.to_string());
+            }
+        }
+        urls
+    }
+
     /// Serializes global settings to formatted TOML with header comments.
     pub fn to_toml_string(&self) -> Result<String, toml::ser::Error> {
         let body = toml::to_string_pretty(self)?;
