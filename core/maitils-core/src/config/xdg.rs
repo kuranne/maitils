@@ -92,6 +92,11 @@ pub fn clipboard_history_path(data_dir: &Path) -> PathBuf {
     clipboard_data_directory(data_dir).join("history.json")
 }
 
+/// Returns the installed plugin bundles directory (`<data_dir>/plugins`).
+pub fn plugins_directory(data_dir: &Path) -> PathBuf {
+    data_dir.join("plugins")
+}
+
 /// Expands a leading `~` or `~/` prefix relative to `home_dir`.
 fn expand_tilde(raw: &str, home_dir: &Path) -> PathBuf {
     if raw == "~" {
@@ -146,6 +151,10 @@ mod tests {
         assert_eq!(
             clipboard_blobs_directory(&default_data),
             PathBuf::from("/Users/tester/.local/share/maitils/clipboard/blobs")
+        );
+        assert_eq!(
+            plugins_directory(&default_data),
+            PathBuf::from("/Users/tester/.local/share/maitils/plugins")
         );
     }
 }

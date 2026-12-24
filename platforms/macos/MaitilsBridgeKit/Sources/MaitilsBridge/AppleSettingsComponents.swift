@@ -1,12 +1,28 @@
 import AppKit
-import MaitilsBridge
 import SwiftUI
 
+/// Maps a manifest tint token name into a SwiftUI `Color`.
+public func settingsTintColor(for name: String) -> Color {
+    switch name.lowercased() {
+    case "orange": return .orange
+    case "indigo": return .indigo
+    case "cyan": return .cyan
+    case "blue": return .blue
+    case "green": return .green
+    case "purple": return .purple
+    case "pink": return .pink
+    case "red": return .red
+    default: return .accentColor
+    }
+}
+
 /// Adaptive native macOS System Settings canvas background (`#1E1E1E` dark / light window canvas).
-struct SettingsCanvasBackground: View {
+public struct SettingsCanvasBackground: View {
     @Environment(\.colorScheme) private var colorScheme
 
-    var body: some View {
+    public init() {}
+
+    public var body: some View {
         if colorScheme == .dark {
             Color(nsColor: .underPageBackgroundColor)
         } else {
@@ -16,14 +32,20 @@ struct SettingsCanvasBackground: View {
 }
 
 /// Dark-glass squircle icon badge matching Apple System Settings (macOS Tahoe / Sequoia style).
-struct SettingsIconBadge: View {
-    let systemImage: String
-    let tint: Color
-    var size: CGFloat = 28
+public struct SettingsIconBadge: View {
+    public let systemImage: String
+    public let tint: Color
+    public var size: CGFloat
 
     @Environment(\.colorScheme) private var colorScheme
 
-    var body: some View {
+    public init(systemImage: String, tint: Color, size: CGFloat = 28) {
+        self.systemImage = systemImage
+        self.tint = tint
+        self.size = size
+    }
+
+    public var body: some View {
         let radius = size * 0.26
         ZStack {
             if colorScheme == .dark {
@@ -63,15 +85,27 @@ struct SettingsIconBadge: View {
 }
 
 /// Compact circular `i` / `?` icon that shows an accurately sized native `NSPopover` on hover or click.
-struct HoverInfoButton: View {
-    let text: String
-    var systemImage: String = "info.circle"
-    var arrowEdge: Edge = .trailing
-    var iconSize: CGFloat = 14
+public struct HoverInfoButton: View {
+    public let text: String
+    public var systemImage: String
+    public var arrowEdge: Edge
+    public var iconSize: CGFloat
 
     @State private var isPresented = false
     @State private var isHoveringIcon = false
     @State private var dismissTask: Task<Void, Never>?
+
+    public init(
+        text: String,
+        systemImage: String = "info.circle",
+        arrowEdge: Edge = .trailing,
+        iconSize: CGFloat = 14
+    ) {
+        self.text = text
+        self.systemImage = systemImage
+        self.arrowEdge = arrowEdge
+        self.iconSize = iconSize
+    }
 
     private var preferredNSRectEdge: NSRectEdge {
         switch arrowEdge {
@@ -82,7 +116,7 @@ struct HoverInfoButton: View {
         }
     }
 
-    var body: some View {
+    public var body: some View {
         Button {
             dismissTask?.cancel()
             isPresented.toggle()
@@ -235,28 +269,53 @@ private struct InfoPopoverAnchor: NSViewRepresentable {
 }
 
 /// Plain Apple System Settings trailing status readout (muted by default, orange for attention states).
-struct SettingsStatusText: View {
-    let text: String
-    var isWarning: Bool = false
+public struct SettingsStatusText: View {
+    public let text: String
+    public var isWarning: Bool
 
-    var body: some View {
+    public init(text: String, isWarning: Bool = false) {
+        self.text = text
+        self.isWarning = isWarning
+    }
+
+    public var body: some View {
         Text(text)
             .foregroundStyle(isWarning ? Color.orange : Color.secondary)
     }
 }
 
-/// Single feature row matching Apple System Settings (icon + title + toggle + `ⓘ` button).
-struct SettingsFeatureRow: View {
-    let title: String
-    let systemImage: String
-    let tint: Color
-    var needsAttention: Bool = false
-    var attentionLabel: String = "Permission Required"
-    var attentionHelp: String = "Accessibility permission required"
-    @Binding var isEnabled: Bool
-    let onInspect: () -> Void
+/// Installed feature row matching Apple System Settings (icon + title + toggle + `ⓘ` button).
+public struct SettingsFeatureRow: View {
+    public let title: String
+    public let systemImage: String
+    public let tint: Color
+    public var needsAttention: Bool
+    public var attentionLabel: String
+    public var attentionHelp: String
+    @Binding public var isEnabled: Bool
+    public let onInspect: () -> Void
 
-    var body: some View {
+    public init(
+        title: String,
+        systemImage: String,
+        tint: Color,
+        needsAttention: Bool = false,
+        attentionLabel: String = "Permission Required",
+        attentionHelp: String = "Accessibility permission required",
+        isEnabled: Binding<Bool>,
+        onInspect: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.tint = tint
+        self.needsAttention = needsAttention
+        self.attentionLabel = attentionLabel
+        self.attentionHelp = attentionHelp
+        self._isEnabled = isEnabled
+        self.onInspect = onInspect
+    }
+
+    public var body: some View {
         HStack(spacing: 12) {
             SettingsIconBadge(systemImage: systemImage, tint: tint, size: 28)
 
@@ -289,12 +348,67 @@ struct SettingsFeatureRow: View {
     }
 }
 
-/// Section header pairing a concise title with an optional hover `ⓘ` popover.
-struct SettingsSectionHeader: View {
-    let title: String
-    var infoText: String? = nil
+/// Uninstalled plugin row displaying hover description and an `Install` button.
+public struct SettingsInstallableFeatureRow: View {
+    public let title: String
+    public let systemImage: String
+    public let tint: Color
+    public let summary: String
+    public let isInstalling: Bool
+    public let onInstall: () -> Void
 
-    var body: some View {
+    public init(
+        title: String,
+        systemImage: String,
+        tint: Color,
+        summary: String,
+        isInstalling: Bool,
+        onInstall: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.tint = tint
+        self.summary = summary
+        self.isInstalling = isInstalling
+        self.onInstall = onInstall
+    }
+
+    public var body: some View {
+        HStack(spacing: 12) {
+            SettingsIconBadge(systemImage: systemImage, tint: tint.opacity(0.65), size: 28)
+
+            Text(title)
+                .font(.body)
+                .foregroundStyle(.secondary)
+
+            HoverInfoButton(text: summary, arrowEdge: .trailing, iconSize: 13)
+
+            Spacer()
+
+            if isInstalling {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 58)
+            } else {
+                Button("Install", action: onInstall)
+                    .controlSize(.small)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// Section header pairing a concise title with an optional hover `ⓘ` popover.
+public struct SettingsSectionHeader: View {
+    public let title: String
+    public var infoText: String?
+
+    public init(title: String, infoText: String? = nil) {
+        self.title = title
+        self.infoText = infoText
+    }
+
+    public var body: some View {
         HStack(spacing: 5) {
             Text(title)
             if let infoText {
@@ -306,21 +420,45 @@ struct SettingsSectionHeader: View {
 }
 
 /// Native macOS sheet wrapper matching Apple System Settings detail popups (`Header + Grouped Form + Footer`).
-struct SettingsSheetContainer<Content: View>: View {
-    let title: String
-    let subtitle: String
-    let systemImage: String
-    let tint: Color
-    let helpText: String
-    @Binding var isEnabled: Bool
-    var onResetDefaults: (() -> Void)? = nil
-    let onDone: () -> Void
-    @ViewBuilder let content: () -> Content
+public struct SettingsSheetContainer<Content: View>: View {
+    public let title: String
+    public let subtitle: String
+    public let systemImage: String
+    public let tint: Color
+    public let helpText: String
+    @Binding public var isEnabled: Bool
+    public var onResetDefaults: (() -> Void)?
+    public var onUninstall: (() -> Void)?
+    public let onDone: () -> Void
+    @ViewBuilder public let content: () -> Content
 
-    var body: some View {
+    public init(
+        title: String,
+        subtitle: String,
+        systemImage: String,
+        tint: Color,
+        helpText: String,
+        isEnabled: Binding<Bool>,
+        onResetDefaults: (() -> Void)? = nil,
+        onUninstall: (() -> Void)? = nil,
+        onDone: @escaping () -> Void,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.systemImage = systemImage
+        self.tint = tint
+        self.helpText = helpText
+        self._isEnabled = isEnabled
+        self.onResetDefaults = onResetDefaults
+        self.onUninstall = onUninstall
+        self.onDone = onDone
+        self.content = content
+    }
+
+    public var body: some View {
         VStack(spacing: 0) {
             Form {
-                // Header card mirroring "Screen Sharing: On/Off"
                 Section {
                     HStack(alignment: .top, spacing: 12) {
                         SettingsIconBadge(systemImage: systemImage, tint: tint, size: 34)
@@ -363,6 +501,12 @@ struct SettingsSheetContainer<Content: View>: View {
                         .controlSize(.small)
                 }
 
+                if let onUninstall {
+                    Button("Uninstall", role: .destructive, action: onUninstall)
+                        .controlSize(.small)
+                        .foregroundStyle(.red)
+                }
+
                 Spacer()
 
                 Button("Done", action: onDone)
@@ -378,16 +522,34 @@ struct SettingsSheetContainer<Content: View>: View {
 }
 
 /// Two-row grouped card mirroring System Settings' "Local hostname / description + Edit…" pattern.
-struct SettingsCompactDetailRows: View {
-    let title: String
-    let value: String
-    let caption: String
-    var secondaryButtonTitle: String? = nil
-    var onSecondaryAction: (() -> Void)? = nil
-    var primaryButtonTitle: String? = nil
-    var onPrimaryAction: (() -> Void)? = nil
+public struct SettingsCompactDetailRows: View {
+    public let title: String
+    public let value: String
+    public let caption: String
+    public var secondaryButtonTitle: String?
+    public var onSecondaryAction: (() -> Void)?
+    public var primaryButtonTitle: String?
+    public var onPrimaryAction: (() -> Void)?
 
-    var body: some View {
+    public init(
+        title: String,
+        value: String,
+        caption: String,
+        secondaryButtonTitle: String? = nil,
+        onSecondaryAction: (() -> Void)? = nil,
+        primaryButtonTitle: String? = nil,
+        onPrimaryAction: (() -> Void)? = nil
+    ) {
+        self.title = title
+        self.value = value
+        self.caption = caption
+        self.secondaryButtonTitle = secondaryButtonTitle
+        self.onSecondaryAction = onSecondaryAction
+        self.primaryButtonTitle = primaryButtonTitle
+        self.onPrimaryAction = onPrimaryAction
+    }
+
+    public var body: some View {
         HStack(spacing: 12) {
             Text(title)
             Spacer(minLength: 12)
@@ -422,22 +584,42 @@ struct SettingsCompactDetailRows: View {
 }
 
 /// Bordered editable list box with a bottom `+ | −` action bar matching Apple System Settings.
-struct SettingsEditableListBox: View {
-    let items: [String]
-    let emptyPlaceholder: String
-    let iconName: String
-    let addPrompt: String
-    var extraButtonTitle: String? = nil
-    let onAdd: (String) -> Void
-    var onExtraAction: (() -> Void)? = nil
-    let onRemove: (String) -> Void
+public struct SettingsEditableListBox: View {
+    public let items: [String]
+    public let emptyPlaceholder: String
+    public let iconName: String
+    public let addPrompt: String
+    public var extraButtonTitle: String?
+    public let onAdd: (String) -> Void
+    public var onExtraAction: (() -> Void)?
+    public let onRemove: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var selection: String?
     @State private var showAddPopover = false
     @State private var draft = ""
 
-    var body: some View {
+    public init(
+        items: [String],
+        emptyPlaceholder: String,
+        iconName: String,
+        addPrompt: String,
+        extraButtonTitle: String? = nil,
+        onAdd: @escaping (String) -> Void,
+        onExtraAction: (() -> Void)? = nil,
+        onRemove: @escaping (String) -> Void
+    ) {
+        self.items = items
+        self.emptyPlaceholder = emptyPlaceholder
+        self.iconName = iconName
+        self.addPrompt = addPrompt
+        self.extraButtonTitle = extraButtonTitle
+        self.onAdd = onAdd
+        self.onExtraAction = onExtraAction
+        self.onRemove = onRemove
+    }
+
+    public var body: some View {
         VStack(spacing: 0) {
             if items.isEmpty {
                 VStack {
@@ -562,7 +744,6 @@ struct SettingsEditableListBox: View {
         }
     }
 
-    /// Commits the new entry from the `+` popover and closes it.
     private func commitAdd() {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -573,15 +754,25 @@ struct SettingsEditableListBox: View {
 }
 
 /// Interactive row matching Apple System Settings → Keyboard Shortcuts (`checkbox + title + ⓘ + keycap pill`).
-struct ShortcutRecorderRow: View {
-    let title: String
-    var infoText: String? = nil
-    @Binding var binding: HotkeyBindingDTO
+public struct ShortcutRecorderRow: View {
+    public let title: String
+    public var infoText: String?
+    @Binding public var binding: HotkeyBindingDTO
 
     @State private var isRecording = false
     @State private var monitor: Any?
 
-    var body: some View {
+    public init(
+        title: String,
+        infoText: String? = nil,
+        binding: Binding<HotkeyBindingDTO>
+    ) {
+        self.title = title
+        self.infoText = infoText
+        self._binding = binding
+    }
+
+    public var body: some View {
         HStack(spacing: 8) {
             Toggle(
                 title,
@@ -631,12 +822,10 @@ struct ShortcutRecorderRow: View {
         }
     }
 
-    /// Captures the next non-modifier keyDown event with its active modifier flags.
     private func startRecording() {
         stopRecording()
         isRecording = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            // Esc cancels recording cleanly.
             if event.keyCode == 53 {
                 stopRecording()
                 return nil
@@ -666,7 +855,6 @@ struct ShortcutRecorderRow: View {
         }
     }
 
-    /// Stops active shortcut recording and removes the local event monitor.
     private func stopRecording() {
         if let monitor {
             NSEvent.removeMonitor(monitor)
@@ -675,7 +863,6 @@ struct ShortcutRecorderRow: View {
         isRecording = false
     }
 
-    /// Formats a virtual key code cleanly into a short keycap label.
     private static func labelForKeyCode(_ keyCode: UInt16, event: NSEvent) -> String {
         switch keyCode {
         case 49: return "Space"
@@ -696,16 +883,16 @@ struct ShortcutRecorderRow: View {
 }
 
 /// Numeric integer field that stays blank when empty, showing `defaultValue` as faint placeholder text.
-struct SettingsIntField: View {
-    @Binding var value: Int
-    let defaultValue: Int
-    let range: ClosedRange<Int>
-    let onCommit: () -> Void
+public struct SettingsIntField: View {
+    @Binding public var value: Int
+    public let defaultValue: Int
+    public let range: ClosedRange<Int>
+    public let onCommit: () -> Void
 
     @State private var text: String
     @FocusState private var isFocused: Bool
 
-    init(
+    public init(
         value: Binding<Int>,
         defaultValue: Int,
         range: ClosedRange<Int>,
@@ -720,7 +907,7 @@ struct SettingsIntField: View {
         )
     }
 
-    var body: some View {
+    public var body: some View {
         TextField("", text: $text, prompt: Text(String(defaultValue)))
             .labelsHidden()
             .multilineTextAlignment(.trailing)
@@ -754,7 +941,6 @@ struct SettingsIntField: View {
             }
     }
 
-    /// Commits typed bounds while leaving blank inputs empty so the faint placeholder remains visible.
     private func finalizeEditing() {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
@@ -781,11 +967,11 @@ struct SettingsIntField: View {
 }
 
 /// Numeric decimal field that stays blank when empty, showing `defaultValue` as faint placeholder text.
-struct SettingsDoubleField: View {
-    @Binding var value: Double
-    let defaultValue: Double
-    var minimum: Double = 0
-    let onCommit: () -> Void
+public struct SettingsDoubleField: View {
+    @Binding public var value: Double
+    public let defaultValue: Double
+    public var minimum: Double
+    public let onCommit: () -> Void
 
     @State private var text: String
     @FocusState private var isFocused: Bool
@@ -799,7 +985,7 @@ struct SettingsDoubleField: View {
         return formatter
     }()
 
-    init(
+    public init(
         value: Binding<Double>,
         defaultValue: Double,
         minimum: Double = 0,
@@ -816,7 +1002,7 @@ struct SettingsDoubleField: View {
         }
     }
 
-    var body: some View {
+    public var body: some View {
         TextField("", text: $text, prompt: Text(Self.format(defaultValue)))
             .labelsHidden()
             .multilineTextAlignment(.trailing)
@@ -850,7 +1036,6 @@ struct SettingsDoubleField: View {
             }
     }
 
-    /// Commits typed bounds while leaving blank inputs empty so the faint placeholder remains visible.
     private func finalizeEditing() {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {

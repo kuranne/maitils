@@ -177,6 +177,20 @@ void maitils_clipboard_flush(MaitilsRuntime *runtime);
 /** Returns a JSON array of module descriptors matching `query`. */
 char *maitils_search_modules_json(MaitilsRuntime *runtime, const char *query);
 
+/** Returns a JSON array of installed `InstalledPluginInfo` bundles. */
+char *maitils_plugins_list_installed_json(MaitilsRuntime *runtime);
+
+/** Verifies SHA-256, extracts, and installs a `.tar.gz` plugin archive. */
+char *maitils_plugins_install_archive_json(
+    MaitilsRuntime *runtime,
+    const char *plugin_id,
+    const char *archive_path,
+    const char *expected_sha256
+);
+
+/** Uninstalls `<plugin_id>.maitilsplugin` from disk without deleting user config TOML files. */
+char *maitils_plugins_uninstall_json(MaitilsRuntime *runtime, const char *plugin_id);
+
 #ifdef __cplusplus
 }
 #endif

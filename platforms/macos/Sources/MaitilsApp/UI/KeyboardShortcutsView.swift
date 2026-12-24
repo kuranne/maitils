@@ -1,93 +1,35 @@
 import MaitilsBridge
 import SwiftUI
 
-/// Dedicated Keyboard Shortcuts pane modeled after macOS System Settings → Keyboard Shortcuts.
+/// Dynamic Shortcuts tab aggregating shortcut sections contributed by installed plugins.
 struct KeyboardShortcutsView: View {
-    @ObservedObject var clipboard: ClipboardController
-    @ObservedObject var superKey: SuperKeyController
-    @ObservedObject var router: SettingsRouter
+    @ObservedObject var plugins: PluginHostManager
 
-    private var triggerDisplayName: String {
-        switch superKey.triggerKey {
-        case "right_option": return "Right Option"
-        case "right_command": return "Right Command"
-        case "right_control": return "Right Control"
-        case "left_control": return "Left Control"
-        case "caps_lock": return "Caps Lock"
-        default: return superKey.triggerKey
-        }
-    }
-
-    private var tapActionName: String {
-        switch superKey.tapAction {
-        case "escape": return "Escape"
-        case "caps_lock": return "Caps Lock"
-        default: return "None"
-        }
-    }
-
-    private var chordPreview: String {
-        superKey.includeShift ? "⌃ ⌥ ⇧ ⌘" : "⌃ ⌥ ⌘"
+    private var sections: [(id: String, view: AnyView)] {
+        plugins.loadedPlugins
+            .sorted { $0.key < $1.key }
+            .compactMap { id, plugin in
+                plugin.makeShortcutsSectionView().map { (id: id, view: $0) }
+            }
     }
 
     var body: some View {
         Form {
-            Section {
-                ShortcutRecorderRow(
-                    title: "History Popup",
-                    infoText: "Opens the non-activating clipboard popup. Hold ⌘ inside the popup to drag, press ⌘↑↓, or click items to reorder. Press ⌘M to toggle FIFO/LIFO.",
-                    binding: $clipboard.popupHotkey
-                )
-
-                ShortcutRecorderRow(
-                    title: "Sequential Paste",
-                    infoText: "Pastes the next queued item in FIFO or LIFO order. When Super Key uses Right Option (⌥), use Left Option (⌥) or re-record with Super Key.",
-                    binding: $clipboard.fifoPasteHotkey
-                )
-
-                ShortcutRecorderRow(
-                    title: "Clear Queue",
-                    infoText: "Clears pending sequential paste badges without deleting saved clipboard history.",
-                    binding: $clipboard.fifoClearHotkey
-                )
-
-                if let error = clipboard.hotkeyRegistrationError {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
+            if sections.isEmpty {
+                Section {
+                    VStack(spacing: 6) {
+                        Text("No shortcuts available")
+                            .font(.headline)
+                        Text("Install Clipboard or Super Key from Features to configure shortcuts.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 32)
                 }
-            } header: {
-                SettingsSectionHeader(
-                    title: "Clipboard",
-                    infoText: "Click any keycap and press a new key combination. Press Esc to cancel."
-                )
-            }
-
-            Section("Super Key") {
-                SettingsCompactDetailRows(
-                    title: "Trigger & Chord",
-                    value: "\(triggerDisplayName) → \(chordPreview)",
-                    caption: "Quick tap: \(tapActionName) (\(superKey.tapTimeoutMs) ms)",
-                    primaryButtonTitle: "Edit…",
-                    onPrimaryAction: {
-                        router.openFeatureSheet("superkey")
-                    }
-                )
-            }
-
-            Section {
-                HStack {
-                    Text("Reset Clipboard shortcuts to their default bindings.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Restore Defaults") {
-                        clipboard.popupHotkey = .popupDefault
-                        clipboard.fifoPasteHotkey = .fifoPasteDefault
-                        clipboard.fifoClearHotkey = .fifoClearDefault
-                    }
-                    .controlSize(.small)
+            } else {
+                ForEach(sections, id: \.id) { section in
+                    section.view
                 }
             }
         }

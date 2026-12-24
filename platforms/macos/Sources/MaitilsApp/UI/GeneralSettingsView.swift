@@ -1,13 +1,12 @@
 import AppKit
+import ApplicationServices
 import MaitilsBridge
 import SwiftUI
 
 /// Application-wide settings pane modeled after Apple System Settings → General.
 struct GeneralSettingsView: View {
     @ObservedObject var appModel: AppModel
-    @ObservedObject var muactln: MuactlnController
-    @ObservedObject var superKey: SuperKeyController
-    @ObservedObject var clipboard: ClipboardController
+    @ObservedObject var plugins: PluginHostManager
 
     private var versionString: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
@@ -16,13 +15,14 @@ struct GeneralSettingsView: View {
     }
 
     private var hasAccessibility: Bool {
-        superKey.hasAccessibilityPermission || clipboard.hasAccessibilityPermission
+        AXIsProcessTrusted()
     }
 
     var body: some View {
         Form {
             startupSection
             permissionsSection
+            pluginsSection
             configurationSection
             applicationSection
         }
@@ -71,12 +71,15 @@ struct GeneralSettingsView: View {
                     HStack(spacing: 6) {
                         SettingsStatusText(text: "Required", isWarning: true)
                         Button("Grant…") {
-                            superKey.requestAccessibilityPermission()
-                            clipboard.refreshPermissionStatus()
+                            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+                            _ = AXIsProcessTrustedWithOptions(options)
+                            plugins.refreshPermissions()
                         }
                         .controlSize(.small)
                         Button("Open Settings") {
-                            superKey.openAccessibilitySettings()
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                                NSWorkspace.shared.open(url)
+                            }
                         }
                         .controlSize(.small)
                     }
@@ -85,19 +88,35 @@ struct GeneralSettingsView: View {
         }
     }
 
+    private var pluginsSection: some View {
+        Section("Plugins") {
+            SettingsCompactDetailRows(
+                title: "Plugins directory",
+                value: plugins.pluginsDir,
+                caption: "\(plugins.installedInfo.count) installed. Uninstalling removes the bundle from disk while keeping its TOML settings.",
+                secondaryButtonTitle: "Refresh",
+                onSecondaryAction: {
+                    Task { await plugins.refreshCatalog() }
+                },
+                primaryButtonTitle: "Open…",
+                onPrimaryAction: { plugins.openPluginsDirectory() }
+            )
+        }
+    }
+
     private var configurationSection: some View {
         Section("Configuration") {
             SettingsCompactDetailRows(
                 title: "Config directory",
-                value: muactln.configDir,
+                value: appModel.configDir,
                 caption: "Each module stores its own TOML file and reloads automatically when edited.",
                 secondaryButtonTitle: "Reload",
                 onSecondaryAction: { appModel.reloadAllConfigs() },
                 primaryButtonTitle: "Open…",
-                onPrimaryAction: { muactln.openConfigDirectory() }
+                onPrimaryAction: { appModel.openConfigDirectory() }
             )
 
-            if let error = muactln.lastConfigError {
+            if let error = appModel.lastConfigError {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)

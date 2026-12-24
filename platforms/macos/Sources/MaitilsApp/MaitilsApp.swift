@@ -4,26 +4,23 @@ import MaitilsBridge
 import ServiceManagement
 import SwiftUI
 
-/// Owns the shared Rust runtime, module controllers, unified file watcher, router, and login state.
+/// Owns the shared Rust runtime, dynamic plugin host manager, unified config watcher, router, and login state.
 @MainActor
 final class AppModel: ObservableObject {
     /// Thread-safe handle to the Rust core runtime.
     let runtime: RustRuntime
 
-    /// macOS controller for the `Muactln` (*Music activate link*) module.
-    let muactln: MuactlnController
-
-    /// macOS controller for the `Super Key` module.
-    let superKey: SuperKeyController
-
-    /// macOS controller for the `Clipboard` (Maccy + Always-on FIFO) module.
-    let clipboard: ClipboardController
-
-    /// Floating non-activating Maccy-style clipboard popup controller.
-    let clipboardPopup: ClipboardPopupController
-
-    /// Router controlling sidebar selection and search state.
+    /// Router controlling unified toolbar tab selection and modal feature sheet presentation.
     let router: SettingsRouter
+
+    /// Dynamic `.maitilsplugin` loader, installer, and uninstaller.
+    let plugins: PluginHostManager
+
+    /// Root XDG configuration directory.
+    let configDir: String
+
+    /// Most recent TOML configuration load error, if any.
+    @Published var lastConfigError: String?
 
     /// Whether Maitils is registered to launch automatically at user login.
     @Published var launchAtLogin: Bool = false
@@ -33,20 +30,24 @@ final class AppModel: ObservableObject {
 
     private var configWatcher: ConfigFileWatcher?
 
-    /// Creates the application graph backed by the Rust runtime core and a shared config watcher.
+    /// Creates the application graph backed by the Rust runtime core and dynamic plugin host.
     init() {
         guard let rustRuntime = RustRuntime() else {
             fatalError("Failed to initialize Maitils Rust runtime core")
         }
+        let settingsRouter = SettingsRouter()
         self.runtime = rustRuntime
-        self.muactln = MuactlnController(runtime: rustRuntime, watchConfigFiles: false)
-        self.superKey = SuperKeyController(runtime: rustRuntime)
-        let clipController = ClipboardController(runtime: rustRuntime)
-        self.clipboard = clipController
-        self.clipboardPopup = ClipboardPopupController(clipboard: clipController)
-        self.router = SettingsRouter()
+        self.router = settingsRouter
+        self.plugins = PluginHostManager(
+            runtime: rustRuntime,
+            openFeatureSheet: { [weak settingsRouter] id in
+                settingsRouter?.openFeatureSheet(id)
+            }
+        )
 
         if let state = rustRuntime.getState() {
+            self.configDir = state.configDir
+            self.lastConfigError = state.lastConfigError
             let watcher = ConfigFileWatcher(
                 configDir: state.configDir,
                 filePaths: [
@@ -60,17 +61,24 @@ final class AppModel: ObservableObject {
             }
             watcher.start()
             self.configWatcher = watcher
+        } else {
+            self.configDir = ""
         }
 
         refreshLoginItemStatus()
     }
 
-    /// Reloads all per-module TOML files from disk and fans out updates to every controller.
+    /// Reloads all per-module TOML files from disk and fans out updates to every loaded plugin.
     func reloadAllConfigs() {
         guard let result = runtime.reloadConfig() else { return }
-        muactln.applyExternalReload(result)
-        superKey.applyExternalReload(result)
-        clipboard.applyExternalReload(result)
+        lastConfigError = result.error ?? result.state.lastConfigError
+        plugins.reloadAllConfigs(result)
+    }
+
+    /// Opens the root Maitils XDG configuration directory in Finder.
+    func openConfigDirectory() {
+        guard !configDir.isEmpty else { return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: configDir, isDirectory: true))
     }
 
     /// Reads the current launch-at-login registration state from `SMAppService`.
@@ -93,14 +101,11 @@ final class AppModel: ObservableObject {
         refreshLoginItemStatus()
     }
 
-    /// Stops watchers, flushes pending config/history saves, and cleans up every module hook.
+    /// Stops watchers and cleanly shuts down every loaded plugin.
     func shutdown() {
         configWatcher?.stop()
         configWatcher = nil
-        clipboardPopup.hide()
-        muactln.shutdown()
-        superKey.shutdown()
-        clipboard.shutdown()
+        plugins.shutdownAll()
     }
 }
 
@@ -124,7 +129,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             Task { @MainActor [weak self] in
                 guard self != nil else { return }
-                // Wait one tick so the closing window finishes updating its visibility state.
                 await Task.yield()
                 let hasVisibleMainWindow = NSApp.windows.contains {
                     !($0 is NSPanel) && $0.sheetParent == nil && $0.isVisible && $0.canBecomeMain
@@ -174,9 +178,7 @@ struct MaitilsApp: App {
             MainWindowView(
                 appModel: appModel,
                 router: appModel.router,
-                muactln: appModel.muactln,
-                superKey: appModel.superKey,
-                clipboard: appModel.clipboard
+                plugins: appModel.plugins
             )
             .onAppear {
                 if NSApp.activationPolicy() != .regular {
@@ -192,7 +194,6 @@ struct MaitilsApp: App {
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
         .commands {
-            // Single-window host app: disable Cmd+N so duplicate windows cannot be spawned.
             CommandGroup(replacing: .newItem) {}
         }
     }

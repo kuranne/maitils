@@ -4,6 +4,7 @@ import SwiftUI
 /// Modal System Settings-style configuration sheet for the `Super Key` module.
 struct SuperKeyView: View {
     @ObservedObject var controller: SuperKeyController
+    let onUninstall: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     private var modifierPreview: String {
@@ -19,6 +20,10 @@ struct SuperKeyView: View {
             helpText: "Right Option keeps Caps Lock free for EN/TH switching. Leaving Shift off lets you combine Super+Shift+<key> shortcuts such as sequential paste.",
             isEnabled: $controller.isEnabled,
             onResetDefaults: { controller.resetDefaults() },
+            onUninstall: {
+                dismiss()
+                onUninstall()
+            },
             onDone: {
                 controller.commitPendingEditsImmediately()
                 dismiss()

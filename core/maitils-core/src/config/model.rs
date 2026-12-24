@@ -30,10 +30,25 @@ pub const DEFAULT_ADAPTER_SCRIPT: &str =
 pub const DEFAULT_ADAPTER_FRAMEWORK: &str =
     "/Applications/WallpaperMachine.app/Contents/Frameworks/MediaRemoteAdapter.framework";
 
+/// Default GitHub Releases plugin catalog URL stored in `general.toml`.
+pub const DEFAULT_PLUGIN_REGISTRY_URL: &str =
+    "https://github.com/kuranne/maitils/releases/latest/download/catalog.json";
+
 /// Global application settings stored in `general.toml`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct GeneralConfig {}
+pub struct GeneralConfig {
+    /// Registry JSON URL used when installing official Maitils plugins.
+    pub plugin_registry_url: String,
+}
+
+impl Default for GeneralConfig {
+    fn default() -> Self {
+        Self {
+            plugin_registry_url: DEFAULT_PLUGIN_REGISTRY_URL.to_string(),
+        }
+    }
+}
 
 impl GeneralConfig {
     /// Serializes global settings to formatted TOML with header comments.

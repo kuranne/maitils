@@ -1,8 +1,6 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-let rustStaticLib = "\(Context.packageDirectory)/../../target/release/libmaitils_ffi.a"
-
 let package = Package(
     name: "Maitils",
     platforms: [
@@ -10,33 +8,47 @@ let package = Package(
     ],
     products: [
         .executable(name: "Maitils", targets: ["MaitilsApp"]),
-        .library(name: "MaitilsBridge", targets: ["MaitilsBridge"]),
+        .library(name: "MusicActionPlugin", type: .dynamic, targets: ["MusicActionPlugin"]),
+        .library(name: "SuperKeyPlugin", type: .dynamic, targets: ["SuperKeyPlugin"]),
+        .library(name: "ClipboardPlugin", type: .dynamic, targets: ["ClipboardPlugin"]),
+    ],
+    dependencies: [
+        .package(path: "MaitilsBridgeKit"),
     ],
     targets: [
         .target(
-            name: "CMaitilsFFI",
-            path: "Sources/CMaitilsFFI",
-            publicHeadersPath: "include"
+            name: "MusicActionPlugin",
+            dependencies: [
+                .product(name: "MaitilsBridge", package: "MaitilsBridgeKit"),
+            ],
+            path: "Sources/Plugins/MusicActionPlugin"
         ),
         .target(
-            name: "MaitilsBridge",
-            dependencies: ["CMaitilsFFI"],
-            path: "Sources/MaitilsBridge",
-            linkerSettings: [
-                .unsafeFlags([rustStaticLib]),
-            ]
+            name: "SuperKeyPlugin",
+            dependencies: [
+                .product(name: "MaitilsBridge", package: "MaitilsBridgeKit"),
+            ],
+            path: "Sources/Plugins/SuperKeyPlugin"
+        ),
+        .target(
+            name: "ClipboardPlugin",
+            dependencies: [
+                .product(name: "MaitilsBridge", package: "MaitilsBridgeKit"),
+            ],
+            path: "Sources/Plugins/ClipboardPlugin"
         ),
         .executableTarget(
             name: "MaitilsApp",
-            dependencies: ["MaitilsBridge"],
-            path: "Sources/MaitilsApp",
-            linkerSettings: [
-                .unsafeFlags([rustStaticLib]),
-            ]
+            dependencies: [
+                .product(name: "MaitilsBridge", package: "MaitilsBridgeKit"),
+            ],
+            path: "Sources/MaitilsApp"
         ),
         .testTarget(
             name: "MaitilsBridgeTests",
-            dependencies: ["MaitilsBridge"],
+            dependencies: [
+                .product(name: "MaitilsBridge", package: "MaitilsBridgeKit"),
+            ],
             path: "Tests/MaitilsBridgeTests"
         ),
     ]
