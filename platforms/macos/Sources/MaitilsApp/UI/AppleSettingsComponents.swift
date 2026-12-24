@@ -234,24 +234,14 @@ private struct InfoPopoverAnchor: NSViewRepresentable {
     }
 }
 
-/// Small colored status capsule used inside modal feature sheets and permission rows.
-struct SettingsStatusPill: View {
+/// Plain Apple System Settings trailing status readout (muted by default, orange for attention states).
+struct SettingsStatusText: View {
     let text: String
-    let color: Color
+    var isWarning: Bool = false
 
     var body: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-            Text(text)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(color)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(color.opacity(0.14))
-        .clipShape(Capsule())
+        Text(text)
+            .foregroundStyle(isWarning ? Color.orange : Color.secondary)
     }
 }
 
@@ -261,6 +251,7 @@ struct SettingsFeatureRow: View {
     let systemImage: String
     let tint: Color
     var needsAttention: Bool = false
+    var attentionLabel: String = "Permission Required"
     var attentionHelp: String = "Accessibility permission required"
     @Binding var isEnabled: Bool
     let onInspect: () -> Void
@@ -269,18 +260,17 @@ struct SettingsFeatureRow: View {
         HStack(spacing: 12) {
             SettingsIconBadge(systemImage: systemImage, tint: tint, size: 28)
 
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.body)
-                if needsAttention {
-                    Circle()
-                        .fill(Color.orange)
-                        .frame(width: 7, height: 7)
-                        .help(attentionHelp)
-                }
-            }
+            Text(title)
+                .font(.body)
 
             Spacer()
+
+            if needsAttention {
+                Text(attentionLabel)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .help(attentionHelp)
+            }
 
             Toggle("Enable \(title)", isOn: $isEnabled)
                 .labelsHidden()
@@ -505,7 +495,8 @@ struct SettingsEditableListBox: View {
                 .help("Add item")
                 .popover(isPresented: $showAddPopover, arrowEdge: .bottom) {
                     VStack(alignment: .leading, spacing: 10) {
-                        TextField(addPrompt, text: $draft)
+                        TextField("", text: $draft, prompt: Text(addPrompt))
+                            .labelsHidden()
                             .font(.system(.body, design: .monospaced))
                             .frame(width: 260)
                             .onSubmit(commitAdd)

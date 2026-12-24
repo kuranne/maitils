@@ -41,10 +41,10 @@ struct ClipboardView: View {
         Section("Status & Queue") {
             LabeledContent("Accessibility") {
                 if controller.hasAccessibilityPermission {
-                    SettingsStatusPill(text: "Granted", color: .green)
+                    SettingsStatusText(text: "Granted")
                 } else {
                     HStack(spacing: 6) {
-                        SettingsStatusPill(text: "Required", color: .orange)
+                        SettingsStatusText(text: "Required", isWarning: true)
                         Button("Grant…") { controller.requestAccessibilityPermission() }
                             .controlSize(.small)
                         Button("Settings") { controller.openAccessibilitySettings() }
@@ -60,15 +60,11 @@ struct ClipboardView: View {
             .pickerStyle(.segmented)
 
             LabeledContent("\(controller.sequentialModeLabel) Queue") {
-                HStack(spacing: 8) {
-                    Text("\(controller.itemCount) saved")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    SettingsStatusPill(
-                        text: controller.fifoCount > 0 ? "\(controller.fifoCount) queued" : "Empty",
-                        color: controller.fifoCount > 0 ? .accentColor : .secondary
-                    )
-                }
+                SettingsStatusText(
+                    text: controller.fifoCount > 0
+                        ? "\(controller.fifoCount) queued · \(controller.itemCount) saved"
+                        : "Empty · \(controller.itemCount) saved"
+                )
             }
 
             HStack(spacing: 8) {
@@ -101,28 +97,32 @@ struct ClipboardView: View {
             Toggle("Store Images (under size limit)", isOn: $controller.storeImages)
 
             LabeledContent("Max Image Size (MB)") {
-                TextField("5", value: $controller.maxImageMB, formatter: Self.integerFormatter)
+                TextField("", value: $controller.maxImageMB, formatter: Self.integerFormatter, prompt: Text("5"))
+                    .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .frame(width: 80)
                     .onSubmit { controller.commitPendingEditsImmediately() }
             }
 
             LabeledContent("Max History Items") {
-                TextField("200", value: $controller.maxHistory, formatter: Self.integerFormatter)
+                TextField("", value: $controller.maxHistory, formatter: Self.integerFormatter, prompt: Text("200"))
+                    .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .frame(width: 80)
                     .onSubmit { controller.commitPendingEditsImmediately() }
             }
 
             LabeledContent("Max Text Size (KB)") {
-                TextField("256", value: $controller.maxTextKB, formatter: Self.integerFormatter)
+                TextField("", value: $controller.maxTextKB, formatter: Self.integerFormatter, prompt: Text("256"))
+                    .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .frame(width: 80)
                     .onSubmit { controller.commitPendingEditsImmediately() }
             }
 
             LabeledContent("Check Interval (ms)") {
-                TextField("400", value: $controller.pollIntervalMs, formatter: Self.integerFormatter)
+                TextField("", value: $controller.pollIntervalMs, formatter: Self.integerFormatter, prompt: Text("400"))
+                    .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .frame(width: 80)
                     .onSubmit { controller.commitPendingEditsImmediately() }

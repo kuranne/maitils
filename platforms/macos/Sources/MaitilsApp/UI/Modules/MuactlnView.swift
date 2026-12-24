@@ -47,14 +47,14 @@ struct MuactlnView: View {
             }
 
             LabeledContent("Adapter Stream") {
-                SettingsStatusPill(
+                SettingsStatusText(
                     text: controller.isStreamRunning ? "Active" : "Stopped",
-                    color: controller.isStreamRunning ? .green : (controller.isEnabled ? .orange : .secondary)
+                    isWarning: controller.isEnabled && !controller.isStreamRunning
                 )
             }
 
             LabeledContent("Watched Apps") {
-                watchedAppsStatusPill
+                watchedAppsStatusText
             }
 
             LabeledContent("Last Event") {
@@ -68,49 +68,56 @@ struct MuactlnView: View {
     }
 
     @ViewBuilder
-    private var watchedAppsStatusPill: some View {
+    private var watchedAppsStatusText: some View {
         if controller.requiredRunningApps.isEmpty {
-            SettingsStatusPill(text: "Any (Always)", color: .secondary)
+            SettingsStatusText(text: "Any (Always)")
         } else if !controller.activeWatchedApps.isEmpty {
-            SettingsStatusPill(
-                text: "Active (\(controller.activeWatchedApps.count)/\(controller.requiredRunningApps.count))",
-                color: .green
+            SettingsStatusText(
+                text: "Active (\(controller.activeWatchedApps.count)/\(controller.requiredRunningApps.count))"
             )
         } else {
-            SettingsStatusPill(
+            SettingsStatusText(
                 text: "Waiting (0/\(controller.requiredRunningApps.count))",
-                color: .orange
+                isWarning: true
             )
         }
     }
 
     private var linksSection: some View {
         Section {
-            HStack(spacing: 8) {
-                TextField("Play Link", text: $controller.playURL, prompt: Text("shortcuts://... or https://..."))
-                    .font(.system(.callout, design: .monospaced))
-                    .onSubmit { controller.commitPendingEditsImmediately() }
-                Button("Test") { controller.applyNow(play: true) }
-                    .controlSize(.small)
+            LabeledContent("Play Link") {
+                HStack(spacing: 8) {
+                    TextField("", text: $controller.playURL, prompt: Text("shortcuts://... or https://..."))
+                        .labelsHidden()
+                        .font(.system(.callout, design: .monospaced))
+                        .onSubmit { controller.commitPendingEditsImmediately() }
+                    Button("Test") { controller.applyNow(play: true) }
+                        .controlSize(.small)
+                }
             }
 
-            HStack(spacing: 8) {
-                TextField("Pause Link", text: $controller.pauseURL, prompt: Text("shortcuts://... or https://..."))
-                    .font(.system(.callout, design: .monospaced))
-                    .onSubmit { controller.commitPendingEditsImmediately() }
-                Button("Test") { controller.applyNow(play: false) }
-                    .controlSize(.small)
+            LabeledContent("Pause Link") {
+                HStack(spacing: 8) {
+                    TextField("", text: $controller.pauseURL, prompt: Text("shortcuts://... or https://..."))
+                        .labelsHidden()
+                        .font(.system(.callout, design: .monospaced))
+                        .onSubmit { controller.commitPendingEditsImmediately() }
+                    Button("Test") { controller.applyNow(play: false) }
+                        .controlSize(.small)
+                }
             }
 
             LabeledContent("Play Delay (sec)") {
-                TextField("3", value: $controller.playDelay, formatter: Self.delayFormatter)
+                TextField("", value: $controller.playDelay, formatter: Self.delayFormatter, prompt: Text("3"))
+                    .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .frame(width: 80)
                     .onSubmit { controller.commitPendingEditsImmediately() }
             }
 
             LabeledContent("Pause Delay (sec)") {
-                TextField("3", value: $controller.pauseDelay, formatter: Self.delayFormatter)
+                TextField("", value: $controller.pauseDelay, formatter: Self.delayFormatter, prompt: Text("3"))
+                    .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .frame(width: 80)
                     .onSubmit { controller.commitPendingEditsImmediately() }

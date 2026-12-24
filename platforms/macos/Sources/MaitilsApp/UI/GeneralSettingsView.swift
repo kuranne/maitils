@@ -72,10 +72,10 @@ struct GeneralSettingsView: View {
                 )
                 Spacer()
                 if hasAccessibility {
-                    SettingsStatusPill(text: "Granted", color: .green)
+                    SettingsStatusText(text: "Granted")
                 } else {
                     HStack(spacing: 6) {
-                        SettingsStatusPill(text: "Required", color: .orange)
+                        SettingsStatusText(text: "Required", isWarning: true)
                         Button("Grant…") {
                             superKey.requestAccessibilityPermission()
                             clipboard.refreshPermissionStatus()
