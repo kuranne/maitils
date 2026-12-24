@@ -47,7 +47,7 @@ struct GeneralSettingsView: View {
                 )
             )
 
-            Text("Closing the window keeps Maitils running in the background. Click the Dock icon to reopen, or press ⌘Q to quit.")
+            Text("Closing the window hides Maitils from the Dock while keeping it running in the background. Reopen Maitils from Spotlight or Applications, or press ⌘Q to quit.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
