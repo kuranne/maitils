@@ -228,7 +228,11 @@ struct PluginStoreView: View {
                 ProgressView()
                     .controlSize(.small)
                     .frame(width: 60)
-            } else if isInstalled && isIncompatible {
+            } else if !entry.isSupportedOnCurrentPlatform && !isInstalled {
+                Text("Not on macOS")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if isInstalled && isIncompatible && entry.isSupportedOnCurrentPlatform {
                 Button("Update") {
                     requestInstall(for: entry)
                 }
@@ -319,9 +323,15 @@ private struct StorePluginDetailSheet: View {
                         Text("v\(entry.pluginAPIVersion)")
                             .foregroundStyle(.secondary)
                     }
-                    if !entry.sha256.isEmpty {
+                    if !entry.platforms.isEmpty {
+                        LabeledContent("Platforms") {
+                            Text(entry.platforms.joined(separator: ", "))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if let artifact = entry.resolvedArtifact(), !artifact.sha256.isEmpty {
                         LabeledContent("SHA-256") {
-                            Text(entry.sha256.prefix(16) + "…")
+                            Text(artifact.sha256.prefix(16) + "…")
                                 .font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
@@ -350,7 +360,7 @@ private struct StorePluginDetailSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
 
-                if isInstalled && isIncompatible {
+                if isInstalled && isIncompatible && entry.isSupportedOnCurrentPlatform {
                     Button(isInstalling ? "Updating…" : "Update") {
                         dismiss()
                         onInstall()
@@ -365,6 +375,10 @@ private struct StorePluginDetailSheet: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
+                } else if !entry.isSupportedOnCurrentPlatform {
+                    Text("Not available on macOS")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 } else {
                     Button(isInstalling ? "Installing…" : "Install") {
                         dismiss()

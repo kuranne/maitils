@@ -39,7 +39,9 @@ impl PluginManager {
             if path.extension().and_then(|e| e.to_str()) != Some("maitilsplugin") {
                 continue;
             }
-            let manifest_path = path.join("Contents/Resources/manifest.toml");
+            let Some(manifest_path) = resolve_manifest_path(&path) else {
+                continue;
+            };
             let Ok(raw) = fs::read_to_string(&manifest_path) else {
                 continue;
             };
@@ -101,7 +103,8 @@ impl PluginManager {
                 return Err(format!("Archive is missing expected bundle {bundle_name}"));
             }
 
-            let manifest_path = staged_bundle.join("Contents/Resources/manifest.toml");
+            let manifest_path = resolve_manifest_path(&staged_bundle)
+                .ok_or_else(|| "Missing plugin manifest.toml".to_string())?;
             let raw_manifest = fs::read_to_string(&manifest_path)
                 .map_err(|err| format!("Missing plugin manifest.toml: {err}"))?;
             let manifest = parse_manifest_toml(&raw_manifest)
@@ -117,6 +120,13 @@ impl PluginManager {
                 return Err(format!(
                     "Incompatible plugin ABI for {plugin_id}: requires v{}, host supports v{PLUGIN_API_VERSION}",
                     manifest.plugin_api_version
+                ));
+            }
+            if !manifest.supports_os(maitils_plugin_sdk::CURRENT_OS) {
+                return Err(format!(
+                    "Plugin {plugin_id} does not support {} (supported: {})",
+                    maitils_plugin_sdk::CURRENT_OS,
+                    manifest.platforms.join(", ")
                 ));
             }
 
@@ -169,6 +179,19 @@ impl PluginManager {
             .map_err(|err| format!("Failed to remove plugin {plugin_id}: {err}"))?;
         Ok(true)
     }
+}
+
+/// Resolves `manifest.toml` from either macOS bundle layout or flat cross-platform layout.
+pub fn resolve_manifest_path(bundle_dir: &Path) -> Option<PathBuf> {
+    let macos_path = bundle_dir.join("Contents/Resources/manifest.toml");
+    if macos_path.is_file() {
+        return Some(macos_path);
+    }
+    let flat_path = bundle_dir.join("manifest.toml");
+    if flat_path.is_file() {
+        return Some(flat_path);
+    }
+    None
 }
 
 /// Restricts plugin identifiers to safe lowercase slugs (`[a-z0-9-]+`).
@@ -267,26 +290,33 @@ mod tests {
         std::env::temp_dir().join(format!("maitils-plugin-{tag}-{}-{nanos}", std::process::id()))
     }
 
-    fn build_sample_archive(dir: &Path, id: &str, api_version: u32) -> (PathBuf, String) {
+    fn build_sample_archive_with_options(
+        dir: &Path,
+        id: &str,
+        api_version: u32,
+        flat_layout: bool,
+        platforms_toml: &str,
+    ) -> (PathBuf, String) {
         let archive_path = dir.join(format!("{id}.tar.gz"));
         let file = File::create(&archive_path).expect("create tar.gz");
         let encoder = GzEncoder::new(file, Compression::default());
         let mut builder = tar::Builder::new(encoder);
 
         let manifest = format!(
-            "id = \"{id}\"\nname = \"Demo\"\ncategory = \"Media\"\nversion = \"0.1.0\"\nplugin_api_version = {api_version}\nsummary = \"Demo plugin.\"\nsystem_image = \"star\"\ntint = \"orange\"\nlibrary = \"libdemo.dylib\"\n"
+            "id = \"{id}\"\nname = \"Demo\"\ncategory = \"Media\"\nversion = \"0.1.0\"\nplugin_api_version = {api_version}\nsummary = \"Demo plugin.\"\nsystem_image = \"star\"\ntint = \"orange\"\nlibrary = \"libdemo.dylib\"\n{platforms_toml}"
         );
         let bytes = manifest.as_bytes();
         let mut header = tar::Header::new_gnu();
         header.set_size(bytes.len() as u64);
         header.set_mode(0o644);
         header.set_cksum();
+        let rel_path = if flat_layout {
+            format!("{id}.maitilsplugin/manifest.toml")
+        } else {
+            format!("{id}.maitilsplugin/Contents/Resources/manifest.toml")
+        };
         builder
-            .append_data(
-                &mut header,
-                format!("{id}.maitilsplugin/Contents/Resources/manifest.toml"),
-                bytes,
-            )
+            .append_data(&mut header, rel_path, bytes)
             .expect("append manifest");
 
         let encoder = builder.into_inner().expect("finish tar");
@@ -294,6 +324,10 @@ mod tests {
 
         let hash = compute_sha256_hex(&archive_path).expect("hash");
         (archive_path, hash)
+    }
+
+    fn build_sample_archive(dir: &Path, id: &str, api_version: u32) -> (PathBuf, String) {
+        build_sample_archive_with_options(dir, id, api_version, false, "")
     }
 
     #[test]
@@ -340,6 +374,45 @@ mod tests {
             .expect_err("abi mismatch");
         assert!(err.contains("Incompatible plugin ABI"));
         assert!(manager.uninstall("../escape").is_err());
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn supports_flat_bundle_layout_and_rejects_unsupported_os() {
+        let root = temp_dir("os-layout");
+        fs::create_dir_all(&root).expect("mkdir");
+        let manager = PluginManager::new(root.join("plugins"));
+
+        let (flat_archive, flat_hash) = build_sample_archive_with_options(
+            &root,
+            "flat-plugin",
+            PLUGIN_API_VERSION,
+            true,
+            &format!("platforms = [\"{}\"]\n", maitils_plugin_sdk::CURRENT_OS),
+        );
+        let installed = manager
+            .install_from_archive("flat-plugin", &flat_archive, &flat_hash)
+            .expect("flat install");
+        assert_eq!(installed.id, "flat-plugin");
+        assert_eq!(manager.list_installed().len(), 1);
+
+        let wrong_os = if maitils_plugin_sdk::CURRENT_OS == "windows" {
+            "linux"
+        } else {
+            "windows"
+        };
+        let (wrong_archive, wrong_hash) = build_sample_archive_with_options(
+            &root,
+            "wrong-os-plugin",
+            PLUGIN_API_VERSION,
+            true,
+            &format!("platforms = [\"{wrong_os}\"]\n"),
+        );
+        let err = manager
+            .install_from_archive("wrong-os-plugin", &wrong_archive, &wrong_hash)
+            .expect_err("wrong os rejected");
+        assert!(err.contains("does not support"));
 
         let _ = fs::remove_dir_all(root);
     }

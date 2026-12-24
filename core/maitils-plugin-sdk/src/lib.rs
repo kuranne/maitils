@@ -5,11 +5,28 @@
 //! Each OS host renders [`UiPage`] using native controls (SwiftUI on macOS, WinUI on Windows,
 //! GTK on Linux) and applies [`HostEffect`] values returned by [`MaitilsPlugin::handle_event`].
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Host plugin ABI version matched against `maitils_plugin_abi_version()` and `manifest.toml`.
 pub const PLUGIN_API_VERSION: u32 = 2;
+
+/// Host operating system identifier matching Rust `std::env::consts::OS` (`"macos"`, `"windows"`, `"linux"`).
+pub const CURRENT_OS: &str = std::env::consts::OS;
+
+/// Host CPU architecture identifier matching Rust `std::env::consts::ARCH`.
+pub const CURRENT_ARCH: &str = std::env::consts::ARCH;
+
+/// Returns the canonical `<os>-<arch>` catalog target key (normalizing `aarch64` to `"arm64"`).
+pub fn current_platform_target() -> String {
+    let arch = match CURRENT_ARCH {
+        "aarch64" => "arm64",
+        other => other,
+    };
+    format!("{CURRENT_OS}-{arch}")
+}
 
 /// Permission declared by a plugin and presented to the user before installation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,9 +61,38 @@ pub struct PluginManifest {
     /// Dynamic library filename packaged inside the plugin bundle (e.g. `libfoo.dylib`).
     #[serde(default)]
     pub library: String,
+    /// Supported operating systems (e.g. `["macos", "windows", "linux"]`). Empty means all platforms.
+    #[serde(default)]
+    pub platforms: Vec<String>,
+    /// Optional per-OS native UI dynamic library filenames (e.g. `macos = "libfoo_ui.dylib"`).
+    #[serde(default)]
+    pub native_ui: BTreeMap<String, String>,
     /// Permissions declared by the plugin and reviewed before installation.
     #[serde(default)]
     pub permissions: Vec<PluginPermission>,
+}
+
+impl PluginManifest {
+    /// Returns `true` when this plugin supports `os` (empty `platforms` means cross-platform).
+    pub fn supports_os(&self, os: &str) -> bool {
+        if self.platforms.is_empty() {
+            return true;
+        }
+        let target = os.trim().to_ascii_lowercase();
+        self.platforms
+            .iter()
+            .any(|p| p.trim().to_ascii_lowercase() == target)
+    }
+
+    /// Returns the optional native UI library filename configured for `os`, if any.
+    pub fn native_ui_library_for_os(&self, os: &str) -> Option<&str> {
+        let target = os.trim().to_ascii_lowercase();
+        self.native_ui
+            .iter()
+            .find(|(k, _)| k.trim().to_ascii_lowercase() == target)
+            .map(|(_, v)| v.trim())
+            .filter(|v| !v.is_empty())
+    }
 }
 
 /// Declarative native settings page returned by [`MaitilsPlugin::render_ui`].
@@ -420,5 +466,36 @@ mod tests {
         let sel_json = serde_json::to_string(&select).unwrap();
         assert!(sel_json.contains("\"type\":\"select_overlay_item\""));
         assert_eq!(serde_json::from_str::<UiEvent>(&sel_json).unwrap(), select);
+    }
+
+    #[test]
+    fn manifest_platform_and_native_ui_helpers() {
+        let mut native_ui = BTreeMap::new();
+        native_ui.insert("macos".into(), "libdemo_ui.dylib".into());
+        native_ui.insert("linux".into(), "   ".into());
+
+        let manifest = PluginManifest {
+            id: "demo".into(),
+            name: "Demo".into(),
+            category: "Utilities".into(),
+            version: "0.2.0".into(),
+            plugin_api_version: PLUGIN_API_VERSION,
+            summary: "Demo".into(),
+            system_image: "star".into(),
+            tint: "blue".into(),
+            library: "libdemo.dylib".into(),
+            platforms: vec!["macOS".into()],
+            native_ui,
+            permissions: vec![],
+        };
+
+        assert!(manifest.supports_os("macos"));
+        assert!(!manifest.supports_os("windows"));
+        assert_eq!(
+            manifest.native_ui_library_for_os("macos"),
+            Some("libdemo_ui.dylib")
+        );
+        assert_eq!(manifest.native_ui_library_for_os("linux"), None);
+        assert_eq!(manifest.native_ui_library_for_os("windows"), None);
     }
 }

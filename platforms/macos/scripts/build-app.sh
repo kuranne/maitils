@@ -178,6 +178,7 @@ summary = "${summary}"
 system_image = "${symbol}"
 tint = "${tint}"
 library = "${lib_file}"
+platforms = ["macos"]
 EOF
 
     python3 -c '
@@ -203,8 +204,8 @@ for p in json.loads(sys.argv[1]):
         download_url="${RELEASE_BASE_URL%/}/${archive_name}"
     fi
 
-    PLUGIN_RECORDS+=("$(python3 -c 'import json,sys; print(json.dumps({"id":sys.argv[1],"name":sys.argv[2],"category":sys.argv[3],"version":sys.argv[4],"plugin_api_version":int(sys.argv[5]),"summary":sys.argv[6],"system_image":sys.argv[7],"tint":sys.argv[8],"download_url":sys.argv[9],"sha256":sys.argv[10],"permissions":json.loads(sys.argv[11])}))' \
-        "$id" "$name" "$category" "$APP_VERSION" "$PLUGIN_API_VERSION" "$summary" "$symbol" "$tint" "$download_url" "$sha256" "$permissions_json")")
+    PLUGIN_RECORDS+=("$(python3 -c 'import json,sys; target=f"macos-{sys.argv[12]}"; artifact={"download_url":sys.argv[9],"sha256":sys.argv[10]}; print(json.dumps({"id":sys.argv[1],"name":sys.argv[2],"category":sys.argv[3],"version":sys.argv[4],"plugin_api_version":int(sys.argv[5]),"summary":sys.argv[6],"system_image":sys.argv[7],"tint":sys.argv[8],"download_url":sys.argv[9],"sha256":sys.argv[10],"platforms":["macos"],"targets":{target:artifact},"permissions":json.loads(sys.argv[11])}))' \
+        "$id" "$name" "$category" "$APP_VERSION" "$PLUGIN_API_VERSION" "$summary" "$symbol" "$tint" "$download_url" "$sha256" "$permissions_json" "$ARCH")")
 }
 
 PLUGIN_RECORDS=()

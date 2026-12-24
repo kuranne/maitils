@@ -212,6 +212,22 @@ char *maitils_plugin_handle_event_json(
     const char *event_json
 );
 
+/** Returns a JSON array of plugins quarantined after a previous Maitils crash. */
+char *maitils_plugins_quarantined_json(MaitilsRuntime *runtime);
+
+/** Records an atomic in-flight crash-guard marker before risky plugin operations. */
+char *maitils_plugin_crash_guard_begin_json(
+    MaitilsRuntime *runtime,
+    const char *plugin_id,
+    const char *phase
+);
+
+/** Clears the in-flight crash-guard marker after a plugin operation finishes cleanly. */
+char *maitils_plugin_crash_guard_end_json(MaitilsRuntime *runtime, const char *plugin_id);
+
+/** Clears crash quarantine for `plugin_id` so the user can retry loading it. */
+char *maitils_plugin_clear_quarantine_json(MaitilsRuntime *runtime, const char *plugin_id);
+
 /** Replaces and saves `GeneralConfig` (including multiple plugin registries) to `general.toml`. */
 char *maitils_save_general_config_json(MaitilsRuntime *runtime, const char *config_json);
 

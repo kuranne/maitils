@@ -109,7 +109,14 @@ struct FeatureHubView: View {
                                             ProgressView()
                                                 .controlSize(.small)
                                         } else {
+                                            if plugins.quarantinedPlugins[entry.id] != nil {
+                                                Button("Re-enable") {
+                                                    plugins.reenableQuarantinedPlugin(entry.id)
+                                                }
+                                                .controlSize(.small)
+                                            }
                                             if let latest = plugins.catalogEntry(for: entry.id),
+                                               latest.isSupportedOnCurrentPlatform,
                                                latest.pluginAPIVersion == MaitilsPluginABI.currentVersion {
                                                 Button("Update") {
                                                     Task { await plugins.install(entry: latest) }
