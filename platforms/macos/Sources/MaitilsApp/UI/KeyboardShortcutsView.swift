@@ -20,9 +20,9 @@ struct KeyboardShortcutsView: View {
         Group {
             if installedEntries.isEmpty {
                 VStack(spacing: 6) {
-                    Text(L10n.tr("No plugins installed", locale: plugins.effectiveLocale))
+                    Text(L10n.tr("No plugins installed"))
                         .font(.headline)
-                    Text(L10n.tr("Install plugins from Store to configure shortcuts.", locale: plugins.effectiveLocale))
+                    Text(L10n.tr("Install plugins from Store to configure shortcuts."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -109,7 +109,7 @@ struct KeyboardShortcutsView: View {
     private var detailPane: some View {
         Form {
             Section {
-                Text(L10n.tr("To change a shortcut, click the key combination, and then type the new keys. Press Esc to cancel.", locale: plugins.effectiveLocale))
+                Text(L10n.tr("To change a shortcut, click the key combination, and then type the new keys. Press Esc to cancel."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

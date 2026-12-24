@@ -830,38 +830,26 @@ public struct PluginUiOverlayListDTO: Codable, Equatable, Sendable {
     public let items: [PluginUiOverlayItemDTO]
 }
 
-/// Global settings persisted in `general.toml` (language, plugin registries, and toggle shortcuts).
+/// Global settings persisted in `general.toml` (supports multiple plugin registries and toggle shortcuts).
 public struct GeneralConfigDTO: Codable, Equatable, Sendable {
-    public var language: String
     public var pluginRegistryURL: String
     public var pluginRegistryURLs: [String]
     public var pluginToggleHotkeys: [String: HotkeyBindingDTO]
 
     enum CodingKeys: String, CodingKey {
-        case language
         case pluginRegistryURL = "plugin_registry_url"
         case pluginRegistryURLs = "plugin_registry_urls"
         case pluginToggleHotkeys = "plugin_toggle_hotkeys"
     }
 
     public init(
-        language: String = "system",
         pluginRegistryURL: String,
         pluginRegistryURLs: [String],
         pluginToggleHotkeys: [String: HotkeyBindingDTO] = [:]
     ) {
-        self.language = language
         self.pluginRegistryURL = pluginRegistryURL
         self.pluginRegistryURLs = pluginRegistryURLs
         self.pluginToggleHotkeys = pluginToggleHotkeys
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.language = try c.decodeIfPresent(String.self, forKey: .language) ?? "system"
-        self.pluginRegistryURL = try c.decode(String.self, forKey: .pluginRegistryURL)
-        self.pluginRegistryURLs = try c.decodeIfPresent([String].self, forKey: .pluginRegistryURLs) ?? []
-        self.pluginToggleHotkeys = try c.decodeIfPresent([String: HotkeyBindingDTO].self, forKey: .pluginToggleHotkeys) ?? [:]
     }
 }
 
@@ -1207,7 +1195,6 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
     public let superKeyConfigPath: String
     public let clipboardConfigPath: String
     public let pluginsDir: String
-    public let language: String
     public let pluginRegistryURL: String
     public let pluginRegistryURLs: [String]
     public let pluginToggleHotkeys: [String: HotkeyBindingDTO]
@@ -1229,7 +1216,6 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         case superKeyConfigPath = "superkey_config_path"
         case clipboardConfigPath = "clipboard_config_path"
         case pluginsDir = "plugins_dir"
-        case language
         case pluginRegistryURL = "plugin_registry_url"
         case pluginRegistryURLs = "plugin_registry_urls"
         case pluginToggleHotkeys = "plugin_toggle_hotkeys"
@@ -1253,7 +1239,6 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         self.superKeyConfigPath = try c.decode(String.self, forKey: .superKeyConfigPath)
         self.clipboardConfigPath = try c.decode(String.self, forKey: .clipboardConfigPath)
         self.pluginsDir = try c.decode(String.self, forKey: .pluginsDir)
-        self.language = try c.decodeIfPresent(String.self, forKey: .language) ?? "system"
         let primaryURL = try c.decode(String.self, forKey: .pluginRegistryURL)
         self.pluginRegistryURL = primaryURL
         self.pluginRegistryURLs = try c.decodeIfPresent([String].self, forKey: .pluginRegistryURLs) ?? (primaryURL.isEmpty ? [] : [primaryURL])

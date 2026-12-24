@@ -18,12 +18,8 @@ struct GeneralSettingsView: View {
         AXIsProcessTrusted()
     }
 
-    private var locale: String {
-        plugins.effectiveLocale
-    }
-
     private func t(_ key: String) -> String {
-        L10n.tr(key, locale: locale)
+        L10n.tr(key)
     }
 
     var body: some View {
@@ -41,19 +37,6 @@ struct GeneralSettingsView: View {
 
     private var startupSection: some View {
         Section(t("Startup")) {
-            Picker(
-                t("Language"),
-                selection: Binding(
-                    get: { plugins.languageSetting },
-                    set: { plugins.setLanguage($0) }
-                )
-            ) {
-                ForEach(AppLocale.availableOptions) { option in
-                    Text(option.id == "system" ? t(option.label) : option.label)
-                        .tag(option.id)
-                }
-            }
-
             Toggle(
                 t("Launch at Login"),
                 isOn: Binding(

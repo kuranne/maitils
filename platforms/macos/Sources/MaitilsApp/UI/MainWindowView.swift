@@ -67,10 +67,10 @@ struct MainWindowView: View {
                             }
                         )
                     ) {
-                        Text(L10n.tr("Installed", locale: plugins.effectiveLocale)).tag(SidebarDestination.installed)
-                        Text(L10n.tr("Store", locale: plugins.effectiveLocale)).tag(SidebarDestination.store)
-                        Text(L10n.tr("Shortcuts", locale: plugins.effectiveLocale)).tag(SidebarDestination.shortcuts)
-                        Text(L10n.tr("General", locale: plugins.effectiveLocale)).tag(SidebarDestination.general)
+                        Text(L10n.tr("Installed")).tag(SidebarDestination.installed)
+                        Text(L10n.tr("Store")).tag(SidebarDestination.store)
+                        Text(L10n.tr("Shortcuts")).tag(SidebarDestination.shortcuts)
+                        Text(L10n.tr("General")).tag(SidebarDestination.general)
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
@@ -85,9 +85,9 @@ struct MainWindowView: View {
                     Button {
                         appModel.reloadAllConfigs()
                     } label: {
-                        Label(L10n.tr("Reload Config", locale: plugins.effectiveLocale), systemImage: "arrow.clockwise")
+                        Label(L10n.tr("Reload Config"), systemImage: "arrow.clockwise")
                     }
-                    .help(L10n.tr("Reload Config Files", locale: plugins.effectiveLocale))
+                    .help(L10n.tr("Reload Config Files"))
                 }
             }
             .frame(minWidth: 740, minHeight: 480)

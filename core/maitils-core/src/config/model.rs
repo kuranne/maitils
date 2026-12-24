@@ -38,17 +38,10 @@ pub const DEFAULT_ADAPTER_FRAMEWORK: &str =
 pub const DEFAULT_PLUGIN_REGISTRY_URL: &str =
     "https://github.com/kuranne/maitils/releases/latest/download/catalog.json";
 
-fn default_language() -> String {
-    "system".to_string()
-}
-
 /// Global application settings stored in `general.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GeneralConfig {
-    /// UI language preference (`"system"` or a lowercase language code such as `"en"`, `"th"`).
-    #[serde(default = "default_language")]
-    pub language: String,
     /// Primary registry JSON URL used when installing official Maitils plugins.
     pub plugin_registry_url: String,
     /// Additional custom or community `catalog.json` URLs merged into the Store.
@@ -62,7 +55,6 @@ pub struct GeneralConfig {
 impl Default for GeneralConfig {
     fn default() -> Self {
         Self {
-            language: default_language(),
             plugin_registry_url: DEFAULT_PLUGIN_REGISTRY_URL.to_string(),
             plugin_registry_urls: Vec::new(),
             plugin_toggle_hotkeys: BTreeMap::new(),
@@ -71,21 +63,6 @@ impl Default for GeneralConfig {
 }
 
 impl GeneralConfig {
-    /// Returns `"system"` when unset or a normalized lowercase primary language code.
-    pub fn normalized_language(&self) -> String {
-        let trimmed = self.language.trim().to_ascii_lowercase();
-        if trimmed.is_empty() || trimmed == "system" {
-            "system".to_string()
-        } else {
-            trimmed
-                .split(['-', '_', '.'])
-                .next()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("system")
-                .to_string()
-        }
-    }
-
     /// Returns deduplicated non-empty catalog URLs starting with `plugin_registry_url`.
     pub fn effective_registry_urls(&self) -> Vec<String> {
         let mut urls = Vec::new();
@@ -241,15 +218,10 @@ mod tests {
     #[test]
     fn parses_general_toml() {
         let mut cfg = GeneralConfig::default();
-        cfg.language = "th".to_string();
         cfg.plugin_toggle_hotkeys
             .insert("keep-awake".to_string(), HotkeyBinding::popup_default());
         let encoded = cfg.to_toml_string().expect("serialize");
         let decoded = GeneralConfig::from_toml_str(&encoded).expect("parse");
         assert_eq!(decoded, cfg);
-        assert_eq!(decoded.normalized_language(), "th");
-
-        let legacy = GeneralConfig::from_toml_str("plugin_registry_url = \"https://example.com/c.json\"").expect("legacy parse");
-        assert_eq!(legacy.normalized_language(), "system");
     }
 }

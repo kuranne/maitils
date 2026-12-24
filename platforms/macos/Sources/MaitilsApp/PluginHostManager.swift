@@ -214,12 +214,9 @@ public final class PluginHostManager: ObservableObject {
     /// Directory where `.maitilsplugin` bundles are installed on disk.
     @Published public private(set) var pluginsDir: String = ""
 
-    /// Configured UI language preference stored in `general.toml` (`"system"`, `"en"`, `"th"`, ...).
-    @Published public private(set) var languageSetting: String = "system"
-
-    /// Resolved primary language code passed to UI localization and plugin `contextJSON`.
+    /// Resolved primary language code reported by macOS Language & Region (`Bundle.main.preferredLocalizations`).
     public var effectiveLocale: String {
-        AppLocale.effectiveLanguageCode(setting: languageSetting)
+        AppLocale.effectiveLanguageCode()
     }
 
     /// Configured remote registry JSON URLs loaded from `general.toml`.
@@ -255,7 +252,6 @@ public final class PluginHostManager: ObservableObject {
 
         if let state = runtime.getState() {
             self.pluginsDir = state.pluginsDir
-            self.languageSetting = state.language
             self.registryURL = state.pluginRegistryURL
             self.registryURLs = state.pluginRegistryURLs
             self.pluginToggleHotkeys = state.pluginToggleHotkeys
@@ -352,27 +348,6 @@ public final class PluginHostManager: ObservableObject {
         return Self.compareSemver(latest.version, installed.version) == .orderedDescending
     }
 
-    /// Persists the preferred UI language (`"system"`, `"en"`, `"th"`, ...) and refreshes all views/plugins.
-    public func setLanguage(_ code: String) {
-        guard let state = runtime.getState() else { return }
-        let primary = state.pluginRegistryURL
-        let extras = state.pluginRegistryURLs.filter { $0 != primary }
-        if let res = runtime.saveGeneralConfig(
-            GeneralConfigDTO(
-                language: code,
-                pluginRegistryURL: primary,
-                pluginRegistryURLs: extras,
-                pluginToggleHotkeys: state.pluginToggleHotkeys
-            )
-        ) {
-            languageSetting = res.state.language
-            for plugin in loadedPlugins.values {
-                (plugin as? NativeHostedPlugin)?.notifyLocaleChanged()
-            }
-            stateRevision &+= 1
-        }
-    }
-
     /// Adds a custom/community `catalog.json` URL to `general.toml` and refreshes all catalogs.
     public func addRegistryURL(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -384,7 +359,6 @@ public final class PluginHostManager: ObservableObject {
         extras.append(trimmed)
         if let res = runtime.saveGeneralConfig(
             GeneralConfigDTO(
-                language: state.language,
                 pluginRegistryURL: primary,
                 pluginRegistryURLs: extras,
                 pluginToggleHotkeys: state.pluginToggleHotkeys
@@ -404,7 +378,6 @@ public final class PluginHostManager: ObservableObject {
         let extras = state.pluginRegistryURLs.filter { $0 != primary && $0 != url }
         if let res = runtime.saveGeneralConfig(
             GeneralConfigDTO(
-                language: state.language,
                 pluginRegistryURL: primary,
                 pluginRegistryURLs: extras,
                 pluginToggleHotkeys: state.pluginToggleHotkeys
@@ -435,7 +408,6 @@ public final class PluginHostManager: ObservableObject {
         let extras = state.pluginRegistryURLs.filter { $0 != primary }
         if let res = runtime.saveGeneralConfig(
             GeneralConfigDTO(
-                language: state.language,
                 pluginRegistryURL: primary,
                 pluginRegistryURLs: extras,
                 pluginToggleHotkeys: updated
@@ -764,14 +736,12 @@ public final class PluginHostManager: ObservableObject {
 
     /// Fans out an external TOML reload to every loaded plugin.
     public func reloadAllConfigs(_ result: OperationResultDTO) {
-        languageSetting = result.state.language
         registryURL = result.state.pluginRegistryURL
         registryURLs = result.state.pluginRegistryURLs
         pluginToggleHotkeys = result.state.pluginToggleHotkeys
         pluginsDir = result.state.pluginsDir
         for plugin in loadedPlugins.values {
             plugin.applyExternalReload(result)
-            (plugin as? NativeHostedPlugin)?.notifyLocaleChanged()
         }
         syncToggleHotkeys()
         stateRevision &+= 1

@@ -93,6 +93,12 @@ if [[ "$CHANNEL" == "dev" ]]; then
 fi
 printf 'APPL????' > "$CONTENTS_DIR/PkgInfo"
 
+for lproj_dir in "$MACOS_DIR"/Resources/*.lproj; do
+    if [[ -d "$lproj_dir" ]]; then
+        cp -R "$lproj_dir" "$BUNDLE_RESOURCES_DIR/"
+    fi
+done
+
 if [[ -d "$ICON_BUNDLE" ]]; then
     PARTIAL_PLIST="$(mktemp -t maitils-actool-plist.XXXXXX)"
     trap 'rm -f "$PARTIAL_PLIST"' EXIT
