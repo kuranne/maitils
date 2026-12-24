@@ -6,7 +6,7 @@ struct FeatureHubView: View {
     @ObservedObject var muactln: MuactlnController
     @ObservedObject var superKey: SuperKeyController
     @ObservedObject var clipboard: ClipboardController
-    @ObservedObject var router: SettingsRouter
+    let router: SettingsRouter
 
     var body: some View {
         Form {
@@ -48,11 +48,6 @@ struct FeatureHubView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .background(SettingsCanvasBackground())
-        .navigationTitle("Features")
-        .onAppear {
-            superKey.refreshPermissionStatus()
-            clipboard.refreshPermissionStatus()
-        }
+        .background(SettingsCanvasBackground().ignoresSafeArea())
     }
 }

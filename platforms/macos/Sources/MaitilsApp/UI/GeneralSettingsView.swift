@@ -28,13 +28,7 @@ struct GeneralSettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .background(SettingsCanvasBackground())
-        .navigationTitle("General")
-        .onAppear {
-            appModel.refreshLoginItemStatus()
-            superKey.refreshPermissionStatus()
-            clipboard.refreshPermissionStatus()
-        }
+        .background(SettingsCanvasBackground().ignoresSafeArea())
     }
 
     private var startupSection: some View {

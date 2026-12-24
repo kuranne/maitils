@@ -528,12 +528,13 @@ private struct ClipboardPopupView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
         }
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.primary.opacity(0.14), lineWidth: 1)
-        )
+        .background {
+            // Keep Liquid Glass on a static backdrop layer so list scrolling does not re-render it.
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.clear)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onAppear {
             searchFocused = true
         }

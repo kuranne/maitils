@@ -27,7 +27,7 @@ Follow each platform's native HIG (Apple System Settings on macOS; Fluent/WinUI 
 ### macOS (`platforms/macos`)
 
 - **Single-window host app**: Never add `MenuBarExtra` or `LSUIElement`. Keep `.windowToolbarStyle(.unified)` on the main window. Closing the main window switches to `NSApp.setActivationPolicy(.accessory)` (hidden from Dock while running in the background) and reopening restores `.regular`.
-- **Top-level sidebar**: Keep panes focused (`Features`, `Keyboard Shortcuts`, `General`) with sidebar search.
+- **Top-level navigation**: Unified macOS 27 Liquid Glass segmented toolbar (`Features` | `Shortcuts` | `General`). Keep toolbar roots lightweight (observe only router state and hide shared background pill on `.navigation` title).
 - **Features list & sheets**: Group features with `SettingsFeatureRow` (squircle icon + title + inline toggle + `ⓘ`). Clicking `ⓘ` opens a native modal `.sheet` (`SettingsSheetContainer`) with `?`, `Reset Defaults`, and prominent `Done`.
 - **Plain Apple status text**: Use `SettingsStatusText` (`.secondary` normal, `.orange` warnings/missing permissions). Do **not** use colored dot-pills or capsule badges in Settings rows.
 - **Blank-friendly numeric defaults**: Use `SettingsIntField` / `SettingsDoubleField` so clearing a field leaves it blank with the default shown only as faint placeholder text while applying the default underneath. Never snap defaults back into the field.

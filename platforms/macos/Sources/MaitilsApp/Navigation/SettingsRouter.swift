@@ -18,11 +18,11 @@ public struct FeatureSheetItem: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Coordinates sidebar navigation, search, and modal feature sheet presentation.
+/// Coordinates unified toolbar tab selection, search, and modal feature sheet presentation.
 @MainActor
 public final class SettingsRouter: ObservableObject {
-    /// Currently selected top-level sidebar destination.
-    @Published public var selection: SidebarDestination? = .features
+    /// Currently selected top-level toolbar tab.
+    @Published public var selection: SidebarDestination = .features
 
     /// Currently presented feature configuration `.sheet`, if any.
     @Published public var activeFeatureSheet: FeatureSheetItem? = nil

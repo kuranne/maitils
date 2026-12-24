@@ -1,118 +1,87 @@
+import AppKit
 import MaitilsBridge
 import SwiftUI
 
-/// Primary split-view window modeled after Apple System Settings with modal feature `.sheet` popups.
+/// Primary single-column window with a native macOS 27 Liquid Glass unified toolbar.
 struct MainWindowView: View {
-    @ObservedObject var appModel: AppModel
+    // Observe only the router here so background module events never re-render the toolbar.
+    let appModel: AppModel
     @ObservedObject var router: SettingsRouter
-    @ObservedObject var muactln: MuactlnController
-    @ObservedObject var superKey: SuperKeyController
-    @ObservedObject var clipboard: ClipboardController
+    let muactln: MuactlnController
+    let superKey: SuperKeyController
+    let clipboard: ClipboardController
 
-    private var isSearching: Bool {
-        !router.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    /// Pre-sized toolbar icon cached once so SwiftUI never downsamples the 1024px icon repeatedly.
+    private static let toolbarAppIcon: NSImage = {
+        let size = NSSize(width: 20, height: 20)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        NSApp.applicationIconImage?.draw(in: NSRect(origin: .zero, size: size))
+        image.unlockFocus()
+        return image
+    }()
 
-    private var matchingModules: [ModuleDescriptorDTO] {
-        guard isSearching else { return [] }
-        return muactln.searchModules(query: router.searchText)
-    }
-
-    private var showFeaturesRow: Bool {
-        guard isSearching else { return true }
-        let query = router.searchText
-        return "Features".localizedCaseInsensitiveContains(query)
-            || "modules".localizedCaseInsensitiveContains(query)
-            || "plugins".localizedCaseInsensitiveContains(query)
-    }
-
-    private var showShortcutsRow: Bool {
-        guard isSearching else { return true }
-        let query = router.searchText
-        return "Keyboard Shortcuts".localizedCaseInsensitiveContains(query)
-            || "hotkey".localizedCaseInsensitiveContains(query)
-            || "shortcut".localizedCaseInsensitiveContains(query)
-            || "fifo".localizedCaseInsensitiveContains(query)
-            || "lifo".localizedCaseInsensitiveContains(query)
-    }
-
-    private var showGeneralRow: Bool {
-        guard isSearching else { return true }
-        let query = router.searchText
-        return "General".localizedCaseInsensitiveContains(query)
-            || "settings".localizedCaseInsensitiveContains(query)
-            || "config".localizedCaseInsensitiveContains(query)
-            || "toml".localizedCaseInsensitiveContains(query)
-            || "login".localizedCaseInsensitiveContains(query)
-            || "permission".localizedCaseInsensitiveContains(query)
-            || "accessibility".localizedCaseInsensitiveContains(query)
-    }
+    private static let appVersion: String = {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+    }()
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $router.selection) {
-                if showFeaturesRow {
-                    sidebarRow("Features", systemImage: "square.grid.2x2.fill", tint: .blue)
-                        .tag(SidebarDestination.features)
-                }
-
-                if showShortcutsRow {
-                    sidebarRow("Keyboard Shortcuts", systemImage: "keyboard.fill", tint: .indigo)
-                        .tag(SidebarDestination.shortcuts)
-                }
-
-                if showGeneralRow {
-                    sidebarRow("General", systemImage: "gearshape.fill", tint: .gray)
-                        .tag(SidebarDestination.general)
-                }
-
-                if !matchingModules.isEmpty {
-                    Section("Matching Features") {
-                        ForEach(matchingModules) { descriptor in
-                            Button {
-                                router.navigate(to: .features)
-                                router.openFeatureSheet(descriptor.id)
-                            } label: {
-                                sidebarRow(
-                                    descriptor.name,
-                                    systemImage: descriptor.systemImage,
-                                    tint: accentColor(for: descriptor.id)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
+        detailView
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(SettingsCanvasBackground().ignoresSafeArea())
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    HStack(spacing: 7) {
+                        Image(nsImage: Self.toolbarAppIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 20, height: 20)
+                        Text("Maitils")
+                            .font(.headline)
+                        Text(Self.appVersion)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
+                    .fixedSize()
+                }
+                .sharedBackgroundVisibility(.hidden)
+
+                ToolbarItem(placement: .principal) {
+                    Picker("Section", selection: $router.selection) {
+                        Text("Features").tag(SidebarDestination.features)
+                        Text("Shortcuts").tag(SidebarDestination.shortcuts)
+                        Text("General").tag(SidebarDestination.general)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        appModel.clipboardPopup.toggle(preferExternalApp: true)
+                    } label: {
+                        Image(systemName: "doc.on.clipboard")
+                    }
+                    .help("Open Clipboard History")
+
+                    Button {
+                        appModel.reloadAllConfigs()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .help("Reload Config Files")
                 }
             }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 270)
-            .searchable(
-                text: $router.searchText,
-                placement: .sidebar,
-                prompt: "Search"
-            )
-        } detail: {
-            detailView
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(minWidth: 760, minHeight: 540)
-        .sheet(item: $router.activeFeatureSheet) { item in
-            featureSheetView(for: item.id)
-        }
+            .frame(minWidth: 620, minHeight: 460)
+            .sheet(item: $router.activeFeatureSheet) { item in
+                featureSheetView(for: item.id)
+            }
     }
 
-    /// Renders a single System Settings sidebar item with a dark-glass squircle icon.
-    private func sidebarRow(_ title: String, systemImage: String, tint: Color) -> some View {
-        HStack(spacing: 8) {
-            SettingsIconBadge(systemImage: systemImage, tint: tint, size: 22)
-            Text(title)
-        }
-    }
-
-    /// Detail pane matching the selected sidebar item.
+    /// Detail pane matching the active segmented toolbar tab.
     @ViewBuilder
     private var detailView: some View {
-        switch router.selection ?? .features {
+        switch router.selection {
         case .features:
             FeatureHubView(
                 muactln: muactln,
@@ -150,15 +119,6 @@ struct MainWindowView: View {
             }
         default:
             EmptyView()
-        }
-    }
-
-    private func accentColor(for id: String) -> Color {
-        switch id {
-        case "music-action": return .orange
-        case "superkey": return .indigo
-        case "clipboard": return .cyan
-        default: return .accentColor
         }
     }
 }
