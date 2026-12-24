@@ -6,14 +6,6 @@ struct SuperKeyView: View {
     @ObservedObject var controller: SuperKeyController
     @Environment(\.dismiss) private var dismiss
 
-    private static let timeoutFormatter: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .none
-        formatter.minimum = 50
-        formatter.maximum = 1000
-        return formatter
-    }()
-
     private var modifierPreview: String {
         controller.includeShift ? "⌃ ⌥ ⇧ ⌘" : "⌃ ⌥ ⌘"
     }
@@ -44,18 +36,18 @@ struct SuperKeyView: View {
     private var statusSection: some View {
         Section("Status & Permissions") {
             LabeledContent("Event Tap") {
-                SettingsStatusPill(
+                SettingsStatusText(
                     text: controller.statusBadgeText,
-                    color: statusColor
+                    isWarning: controller.isEnabled && controller.statusBadgeText != "Running"
                 )
             }
 
             LabeledContent("Accessibility") {
                 if controller.hasAccessibilityPermission {
-                    SettingsStatusPill(text: "Granted", color: .green)
+                    SettingsStatusText(text: "Granted")
                 } else {
                     HStack(spacing: 6) {
-                        SettingsStatusPill(text: "Required", color: .orange)
+                        SettingsStatusText(text: "Required", isWarning: true)
                         Button("Grant…") { controller.requestAccessibilityPermission() }
                             .controlSize(.small)
                         Button("Settings") { controller.openAccessibilitySettings() }
@@ -88,12 +80,8 @@ struct SuperKeyView: View {
 
             LabeledContent("Active Chord") {
                 Text(modifierPreview)
-                    .font(.system(.callout, design: .monospaced).weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 3)
-                    .background(Color.accentColor.opacity(0.14))
-                    .foregroundStyle(Color.accentColor)
-                    .clipShape(Capsule())
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(.secondary)
             }
 
             Picker("Quick Tap Action", selection: $controller.tapAction) {
@@ -103,10 +91,13 @@ struct SuperKeyView: View {
             }
 
             LabeledContent("Tap Threshold (ms)") {
-                TextField("250", value: $controller.tapTimeoutMs, formatter: Self.timeoutFormatter)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 80)
-                    .onSubmit { controller.commitPendingEditsImmediately() }
+                SettingsIntField(
+                    value: $controller.tapTimeoutMs,
+                    defaultValue: 250,
+                    range: 50...1000
+                ) {
+                    controller.commitPendingEditsImmediately()
+                }
             }
         } header: {
             SettingsSectionHeader(
@@ -135,10 +126,5 @@ struct SuperKeyView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    private var statusColor: Color {
-        if !controller.isEnabled { return .secondary }
-        return controller.statusBadgeText == "Running" ? .green : .orange
     }
 }

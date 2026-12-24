@@ -6,15 +6,15 @@ use serde::{Deserialize, Serialize};
 pub const GENERAL_HEADER_COMMENTS: &str =
     "# Maitils general configuration (XDG TOML).\n# Changes saved to this file take effect immediately.\n\n";
 
-/// Header comments prepended when writing `modules/muactln.toml`.
+/// Header comments prepended when writing `modules/music-action.toml`.
 pub const MUACTLN_HEADER_COMMENTS: &str =
-    "# Muactln (Music activate link) module configuration.\n# Changes saved to this file take effect immediately.\n\n";
+    "# Music Action module configuration.\n# Changes saved to this file take effect immediately.\n\n";
 
-/// Default play trigger link for `Muactln`.
-pub const DEFAULT_PLAY_URL: &str = "wallpapermachine://apply?id=3837239839";
+/// Default play trigger link for `Music Action`.
+pub const DEFAULT_PLAY_URL: &str = "";
 
-/// Default pause trigger link for `Muactln`.
-pub const DEFAULT_PAUSE_URL: &str = "wallpapermachine://apply?id=2718086334";
+/// Default pause trigger link for `Music Action`.
+pub const DEFAULT_PAUSE_URL: &str = "";
 
 /// Default debounce delay in seconds before firing trigger links.
 pub const DEFAULT_DELAY_SECS: f64 = 3.0;
@@ -48,15 +48,15 @@ impl GeneralConfig {
     }
 }
 
-/// Configuration for the `Muactln` (*Music activate link*) module stored in `modules/muactln.toml`.
+/// Configuration for the `Music Action` module stored in `modules/music-action.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MuactlnConfig {
-    /// Whether `Muactln` actively listens for media events and fires trigger links.
+    /// Whether `Music Action` actively listens for media events and fires trigger links.
     pub enabled: bool,
-    /// Link URL (or bare WallpaperMachine numeric ID) opened when playback starts.
+    /// Link URL opened when playback starts.
     pub play_url: String,
-    /// Link URL (or bare WallpaperMachine numeric ID) opened when playback pauses or stops.
+    /// Link URL opened when playback pauses or stops.
     pub pause_url: String,
     /// Delay in seconds before firing `play_url`.
     pub play_delay: f64,
@@ -66,6 +66,8 @@ pub struct MuactlnConfig {
     pub app_whitelist: Vec<String>,
     /// Lowercased browser domain substrings allowed to trigger links.
     pub website_whitelist: Vec<String>,
+    /// Optional watch list: triggers only fire if at least one listed app is currently running.
+    pub required_running_apps: Vec<String>,
     /// Path to `mediaremote-adapter.pl` on macOS.
     pub adapter_script: String,
     /// Path to `MediaRemoteAdapter.framework` on macOS.
@@ -85,6 +87,7 @@ impl Default for MuactlnConfig {
                 .map(|s| (*s).to_string())
                 .collect(),
             website_whitelist: Vec::new(),
+            required_running_apps: Vec::new(),
             adapter_script: DEFAULT_ADAPTER_SCRIPT.to_string(),
             adapter_framework: DEFAULT_ADAPTER_FRAMEWORK.to_string(),
         }
@@ -123,6 +126,7 @@ pub(crate) struct LegacyConfigFile {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct LegacyModulesTable {
+    #[serde(alias = "music-action", alias = "music_action")]
     pub(crate) muactln: Option<MuactlnConfig>,
 }
 
@@ -144,11 +148,12 @@ mod tests {
         let original = MuactlnConfig {
             enabled: false,
             play_url: "shortcuts://run-shortcut?name=Play".to_string(),
-            pause_url: "wallpapermachine://apply?id=222".to_string(),
+            pause_url: "https://example.com/pause".to_string(),
             play_delay: -1.5,
             pause_delay: f64::NAN,
             app_whitelist: vec!["com.spotify.client".to_string(), "IINA".to_string()],
             website_whitelist: vec!["youtube.com".to_string()],
+            required_running_apps: vec!["app.wallpapermachine".to_string()],
             adapter_script: "/custom/adapter.pl".to_string(),
             adapter_framework: "/custom/Adapter.framework".to_string(),
         };
@@ -156,12 +161,17 @@ mod tests {
         let encoded = original.to_toml_string().expect("serialize TOML");
         assert!(!encoded.contains("[modules.muactln]"));
         assert!(encoded.contains("play_url = \"shortcuts://run-shortcut?name=Play\""));
+        assert!(encoded.contains("required_running_apps = [\"app.wallpapermachine\"]"));
 
         let decoded = MuactlnConfig::from_toml_str(&encoded).expect("parse TOML");
         assert_eq!(decoded.play_delay, 0.0);
         assert_eq!(decoded.pause_delay, 0.0);
         assert!(!decoded.enabled);
         assert_eq!(decoded.website_whitelist, vec!["youtube.com".to_string()]);
+        assert_eq!(
+            decoded.required_running_apps,
+            vec!["app.wallpapermachine".to_string()]
+        );
     }
 
     #[test]

@@ -140,7 +140,7 @@ struct MainWindowView: View {
     @ViewBuilder
     private func featureSheetView(for id: String) -> some View {
         switch id {
-        case "muactln":
+        case "music-action":
             MuactlnView(controller: muactln)
         case "superkey":
             SuperKeyView(controller: superKey)
@@ -155,7 +155,7 @@ struct MainWindowView: View {
 
     private func accentColor(for id: String) -> Color {
         switch id {
-        case "muactln": return .orange
+        case "music-action": return .orange
         case "superkey": return .indigo
         case "clipboard": return .cyan
         default: return .accentColor

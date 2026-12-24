@@ -1,26 +1,18 @@
 import MaitilsBridge
 import SwiftUI
 
-/// Modal System Settings-style configuration sheet for the `Muactln` module.
+/// Modal System Settings-style configuration sheet for the `Music Action` module.
 struct MuactlnView: View {
     @ObservedObject var controller: MuactlnController
     @Environment(\.dismiss) private var dismiss
 
-    private static let delayFormatter: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.minimum = 0
-        formatter.maximumFractionDigits = 2
-        return formatter
-    }()
-
     var body: some View {
         SettingsSheetContainer(
-            title: "Muactln",
-            subtitle: "Runs custom links or WallpaperMachine scenes when whitelisted music apps play or pause.",
+            title: "Music Action",
+            subtitle: "Runs custom links when whitelisted music apps or browser tabs play or pause.",
             systemImage: "music.note",
             tint: .orange,
-            helpText: "Listens to system media playback via MediaRemoteAdapter. Trigger links accept any URL scheme or a bare WallpaperMachine ID; wallpapermachine:// links only run when WallpaperMachine.app is already open.",
+            helpText: "Listens to system media playback via MediaRemoteAdapter and opens any URL scheme (shortcuts://, https://, custom://). Add apps to Run Only When Running to prevent firing unless at least one watched app is open.",
             isEnabled: $controller.isEnabled,
             onResetDefaults: { controller.resetDefaults() },
             onDone: {
@@ -30,6 +22,7 @@ struct MuactlnView: View {
         ) {
             statusSection
             linksSection
+            watchListSection
             whitelistsSection
             configSection
         }
@@ -46,17 +39,14 @@ struct MuactlnView: View {
             }
 
             LabeledContent("Adapter Stream") {
-                SettingsStatusPill(
+                SettingsStatusText(
                     text: controller.isStreamRunning ? "Active" : "Stopped",
-                    color: controller.isStreamRunning ? .green : (controller.isEnabled ? .orange : .secondary)
+                    isWarning: controller.isEnabled && !controller.isStreamRunning
                 )
             }
 
-            LabeledContent("WallpaperMachine.app") {
-                SettingsStatusPill(
-                    text: controller.isWallpaperMachineRunning ? "Running" : "Stopped",
-                    color: controller.isWallpaperMachineRunning ? .green : .secondary
-                )
+            LabeledContent("Watched Apps") {
+                watchedAppsStatusText
             }
 
             LabeledContent("Last Event") {
@@ -69,41 +59,89 @@ struct MuactlnView: View {
         }
     }
 
+    @ViewBuilder
+    private var watchedAppsStatusText: some View {
+        if controller.requiredRunningApps.isEmpty {
+            SettingsStatusText(text: "Any (Always)")
+        } else if !controller.activeWatchedApps.isEmpty {
+            SettingsStatusText(
+                text: "Active (\(controller.activeWatchedApps.count)/\(controller.requiredRunningApps.count))"
+            )
+        } else {
+            SettingsStatusText(
+                text: "Waiting (0/\(controller.requiredRunningApps.count))",
+                isWarning: true
+            )
+        }
+    }
+
     private var linksSection: some View {
         Section {
-            HStack(spacing: 8) {
-                TextField("Play Link", text: $controller.playURL, prompt: Text("wallpapermachine://... or https://..."))
-                    .font(.system(.callout, design: .monospaced))
-                    .onSubmit { controller.commitPendingEditsImmediately() }
-                Button("Test") { controller.applyNow(play: true) }
-                    .controlSize(.small)
+            LabeledContent("Play Link") {
+                HStack(spacing: 8) {
+                    TextField("", text: $controller.playURL, prompt: Text("shortcuts://... or https://..."))
+                        .labelsHidden()
+                        .font(.system(.callout, design: .monospaced))
+                        .onSubmit { controller.commitPendingEditsImmediately() }
+                    Button("Test") { controller.applyNow(play: true) }
+                        .controlSize(.small)
+                }
             }
 
-            HStack(spacing: 8) {
-                TextField("Pause Link", text: $controller.pauseURL, prompt: Text("shortcuts://... or scene ID"))
-                    .font(.system(.callout, design: .monospaced))
-                    .onSubmit { controller.commitPendingEditsImmediately() }
-                Button("Test") { controller.applyNow(play: false) }
-                    .controlSize(.small)
+            LabeledContent("Pause Link") {
+                HStack(spacing: 8) {
+                    TextField("", text: $controller.pauseURL, prompt: Text("shortcuts://... or https://..."))
+                        .labelsHidden()
+                        .font(.system(.callout, design: .monospaced))
+                        .onSubmit { controller.commitPendingEditsImmediately() }
+                    Button("Test") { controller.applyNow(play: false) }
+                        .controlSize(.small)
+                }
             }
 
             LabeledContent("Play Delay (sec)") {
-                TextField("3", value: $controller.playDelay, formatter: Self.delayFormatter)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 80)
-                    .onSubmit { controller.commitPendingEditsImmediately() }
+                SettingsDoubleField(
+                    value: $controller.playDelay,
+                    defaultValue: 3.0,
+                    minimum: 0
+                ) {
+                    controller.commitPendingEditsImmediately()
+                }
             }
 
             LabeledContent("Pause Delay (sec)") {
-                TextField("3", value: $controller.pauseDelay, formatter: Self.delayFormatter)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 80)
-                    .onSubmit { controller.commitPendingEditsImmediately() }
+                SettingsDoubleField(
+                    value: $controller.pauseDelay,
+                    defaultValue: 3.0,
+                    minimum: 0
+                ) {
+                    controller.commitPendingEditsImmediately()
+                }
             }
         } header: {
             SettingsSectionHeader(
                 title: "Trigger Links",
-                infoText: "Accepts any URL scheme (https://, shortcuts://, wallpapermachine://) or a bare numeric WallpaperMachine ID."
+                infoText: "Accepts any valid URL scheme (for example https://, shortcuts://, or a custom app scheme). Leave blank to skip triggering that state."
+            )
+        }
+    }
+
+    private var watchListSection: some View {
+        Section {
+            SettingsEditableListBox(
+                items: controller.requiredRunningApps,
+                emptyPlaceholder: "Always run (no watched apps)",
+                iconName: "eye",
+                addPrompt: "e.g. app.wallpapermachine",
+                extraButtonTitle: "Pick App…",
+                onAdd: { controller.addRequiredRunningApp($0) },
+                onExtraAction: { controller.pickAppForWatchList() },
+                onRemove: { controller.removeRequiredRunningApp($0) }
+            )
+        } header: {
+            SettingsSectionHeader(
+                title: "Run Only When Running",
+                infoText: "Trigger links only fire when at least one app in this watch list is currently running (bundle ID or app name). Leave empty to always run."
             )
         }
     }
@@ -149,7 +187,7 @@ struct MuactlnView: View {
     private var configSection: some View {
         Section("Configuration") {
             SettingsCompactDetailRows(
-                title: "muactln.toml",
+                title: "music-action.toml",
                 value: controller.muactlnConfigPath,
                 caption: "Edits on disk reload automatically.",
                 secondaryButtonTitle: "Reveal",
@@ -158,7 +196,7 @@ struct MuactlnView: View {
                 onPrimaryAction: { controller.openMuactlnConfigFile() }
             )
 
-            if let error = controller.lastConfigError, error.contains("muactln.toml") {
+            if let error = controller.lastConfigError, error.contains("music-action.toml") {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)

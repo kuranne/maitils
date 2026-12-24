@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 /// Stable identifier for built-in Maitils utility modules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ModuleId {
-    /// Music activate link (`Muactln`).
-    #[serde(rename = "muactln")]
+    /// Music Action (`music-action`, formerly `Muactln`).
+    #[serde(rename = "music-action", alias = "muactln")]
     Muactln,
     /// Single-key Super/Hyper modifier (`Super Key`).
     #[serde(rename = "superkey")]
@@ -20,7 +20,7 @@ impl ModuleId {
     /// Returns the stable identifier used for config filenames, JSON IDs, and routing.
     pub fn as_str(&self) -> &'static str {
         match self {
-            ModuleId::Muactln => "muactln",
+            ModuleId::Muactln => "music-action",
             ModuleId::SuperKey => "superkey",
             ModuleId::Clipboard => "clipboard",
         }
@@ -70,20 +70,21 @@ pub fn builtin_descriptors() -> Vec<ModuleDescriptor> {
     vec![
         ModuleDescriptor {
             id: ModuleId::Muactln,
-            name: "Muactln".to_string(),
-            category: "Media & Links".to_string(),
-            summary: "Music activate link — runs configurable links when whitelisted media apps or browser tabs play or pause.".to_string(),
-            system_image: "music.note.tv".to_string(),
+            name: "Music Action".to_string(),
+            category: "Media & Automation".to_string(),
+            summary: "Runs configurable links when whitelisted media apps or browser tabs play or pause.".to_string(),
+            system_image: "music.note".to_string(),
             search_keywords: vec![
-                "muactln",
                 "music",
+                "action",
+                "muactln",
                 "link",
                 "url",
-                "wallpaper",
                 "media",
                 "spotify",
                 "youtube",
                 "whitelist",
+                "watch",
                 "delay",
             ]
             .into_iter()

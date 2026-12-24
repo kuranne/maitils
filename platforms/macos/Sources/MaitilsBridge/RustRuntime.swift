@@ -54,6 +54,9 @@ public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
     /// Lowercased browser domain substrings allowed to trigger links.
     public var websiteWhitelist: [String]
 
+    /// Optional watch list: triggers only fire if at least one listed app is currently running.
+    public var requiredRunningApps: [String]
+
     /// Path to `mediaremote-adapter.pl`.
     public var adapterScript: String
 
@@ -68,6 +71,7 @@ public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
         case pauseDelay = "pause_delay"
         case appWhitelist = "app_whitelist"
         case websiteWhitelist = "website_whitelist"
+        case requiredRunningApps = "required_running_apps"
         case adapterScript = "adapter_script"
         case adapterFramework = "adapter_framework"
     }
@@ -81,6 +85,7 @@ public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
         pauseDelay: Double,
         appWhitelist: [String],
         websiteWhitelist: [String],
+        requiredRunningApps: [String] = [],
         adapterScript: String,
         adapterFramework: String
     ) {
@@ -91,6 +96,7 @@ public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
         self.pauseDelay = pauseDelay
         self.appWhitelist = appWhitelist
         self.websiteWhitelist = websiteWhitelist
+        self.requiredRunningApps = requiredRunningApps
         self.adapterScript = adapterScript
         self.adapterFramework = adapterFramework
     }
@@ -605,7 +611,7 @@ public struct BrowserLookupDTO: Codable, Equatable, Sendable {
 public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
     case noOp
     case cancel(note: String)
-    case schedule(url: String, delayMs: UInt64, label: String, requiresRunningBundleID: String?)
+    case schedule(url: String, delayMs: UInt64, label: String, requiresAnyRunningApps: [String])
     case error(note: String)
 
     enum CodingKeys: String, CodingKey {
@@ -614,7 +620,7 @@ public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
         case url
         case delayMs = "delay_ms"
         case label
-        case requiresRunningBundleID = "requires_running_bundle_id"
+        case requiresAnyRunningApps = "requires_any_running_apps"
     }
 
     public init(from decoder: Decoder) throws {
@@ -630,7 +636,7 @@ public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
                 url: try container.decode(String.self, forKey: .url),
                 delayMs: try container.decode(UInt64.self, forKey: .delayMs),
                 label: try container.decode(String.self, forKey: .label),
-                requiresRunningBundleID: try container.decodeIfPresent(String.self, forKey: .requiresRunningBundleID)
+                requiresAnyRunningApps: try container.decodeIfPresent([String].self, forKey: .requiresAnyRunningApps) ?? []
             )
         case "error":
             self = .error(note: try container.decode(String.self, forKey: .note))
@@ -647,12 +653,12 @@ public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
         case .cancel(let note):
             try container.encode("cancel", forKey: .kind)
             try container.encode(note, forKey: .note)
-        case .schedule(let url, let delayMs, let label, let requiresRunningBundleID):
+        case .schedule(let url, let delayMs, let label, let requiresAnyRunningApps):
             try container.encode("schedule", forKey: .kind)
             try container.encode(url, forKey: .url)
             try container.encode(delayMs, forKey: .delayMs)
             try container.encode(label, forKey: .label)
-            try container.encodeIfPresent(requiresRunningBundleID, forKey: .requiresRunningBundleID)
+            try container.encode(requiresAnyRunningApps, forKey: .requiresAnyRunningApps)
         case .error(let note):
             try container.encode("error", forKey: .kind)
             try container.encode(note, forKey: .note)

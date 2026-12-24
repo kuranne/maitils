@@ -9,7 +9,9 @@ use crate::modules::ModuleId;
 use crate::superkey::SuperKeyConfig;
 
 use super::model::{GeneralConfig, LegacyConfigFile, MuactlnConfig};
-use super::xdg::{general_config_path, legacy_config_path, module_config_path};
+use super::xdg::{
+    general_config_path, legacy_config_path, legacy_muactln_module_path, module_config_path,
+};
 
 /// Manages independent TOML files (`general.toml`, `modules/<id>.toml`) with atomic writes.
 #[derive(Debug, Clone)]
@@ -188,12 +190,12 @@ impl ConfigStore {
         Ok(())
     }
 
-    /// Sanitizes and atomically writes `modules/muactln.toml` without touching other files.
+    /// Sanitizes and atomically writes `modules/music-action.toml` without touching other files.
     pub fn save_muactln(&mut self, config: MuactlnConfig) -> Result<(), String> {
         let sanitized = config.sanitized();
         let serialized = sanitized
             .to_toml_string()
-            .map_err(|err| format!("Failed to serialize muactln.toml: {err}"))?;
+            .map_err(|err| format!("Failed to serialize music-action.toml: {err}"))?;
         if let Err(err) = atomic_write(&self.muactln_path, &serialized) {
             self.last_error = Some(err.clone());
             return Err(err);
@@ -250,7 +252,7 @@ impl ConfigStore {
         }
     }
 
-    /// Loads `modules/muactln.toml`, migrates from legacy `config.toml` if available, or writes defaults.
+    /// Loads `modules/music-action.toml`, migrates legacy `muactln.toml` or `config.toml` if present, or writes defaults.
     fn bootstrap_muactln(&mut self) {
         if self.muactln_path.exists() {
             match read_and_parse(&self.muactln_path, MuactlnConfig::from_toml_str) {
@@ -260,10 +262,21 @@ impl ConfigStore {
             return;
         }
 
-        // Preserve user settings when upgrading from the earlier single-file config.toml layout.
+        let legacy_module = legacy_muactln_module_path(&self.config_dir);
         let legacy_path = legacy_config_path(&self.config_dir);
-        let initial = if legacy_path.exists() {
-            read_legacy_muactln(&legacy_path).unwrap_or_default()
+        let initial = if legacy_module.exists() {
+            match read_and_parse(&legacy_module, MuactlnConfig::from_toml_str) {
+                Ok(parsed) => migrate_legacy_wallpaper_machine(parsed),
+                Err(err) => {
+                    self.record_error(err);
+                    MuactlnConfig::default()
+                }
+            }
+        } else if legacy_path.exists() {
+            // Preserve user settings when upgrading from the earlier single-file config.toml layout.
+            read_legacy_muactln(&legacy_path)
+                .map(migrate_legacy_wallpaper_machine)
+                .unwrap_or_default()
         } else {
             MuactlnConfig::default()
         };
@@ -329,6 +342,30 @@ fn read_legacy_muactln(path: &Path) -> Option<MuactlnConfig> {
     let raw = fs::read_to_string(path).ok()?;
     let legacy: LegacyConfigFile = toml::from_str(&raw).ok()?;
     legacy.modules.muactln.map(MuactlnConfig::sanitized)
+}
+
+/// Preserves legacy WallpaperMachine configs by expanding bare IDs and adding `app.wallpapermachine`
+/// to `required_running_apps` when the watch list is empty.
+fn migrate_legacy_wallpaper_machine(mut config: MuactlnConfig) -> MuactlnConfig {
+    let mut uses_wallpaper_machine = false;
+    for url in [&mut config.play_url, &mut config.pause_url] {
+        let trimmed = url.trim();
+        if !trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+            *url = format!("wallpapermachine://apply?id={trimmed}");
+            uses_wallpaper_machine = true;
+        } else if trimmed
+            .to_ascii_lowercase()
+            .starts_with("wallpapermachine://")
+        {
+            uses_wallpaper_machine = true;
+        }
+    }
+    if uses_wallpaper_machine && config.required_running_apps.is_empty() {
+        config
+            .required_running_apps
+            .push("app.wallpapermachine".to_string());
+    }
+    config
 }
 
 /// Writes `content` to a sibling temp file and atomically renames it over `target`.
@@ -435,6 +472,35 @@ website_whitelist = ["youtube.com"]
         assert!(store.reload_all().is_err());
         assert!(store.last_error().is_some());
         assert_eq!(fs::read_to_string(store.muactln_path()).expect("read"), broken);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn migrates_muactln_toml_to_music_action_with_watch_list() {
+        let dir = temp_dir("migrate-watch");
+        let legacy_mod = legacy_muactln_module_path(&dir);
+        fs::create_dir_all(legacy_mod.parent().expect("parent")).expect("mkdir");
+        let old_toml = r#"
+enabled = true
+play_url = "3837239839"
+pause_url = "wallpapermachine://apply?id=2718086334"
+app_whitelist = ["com.spotify.client"]
+"#;
+        fs::write(&legacy_mod, old_toml).expect("write old module");
+
+        let store = ConfigStore::open(dir.clone());
+        assert!(store.muactln_path().ends_with("modules/music-action.toml"));
+        assert!(store.muactln_path().exists());
+        assert!(legacy_mod.exists());
+        assert_eq!(
+            store.muactln().play_url,
+            "wallpapermachine://apply?id=3837239839"
+        );
+        assert_eq!(
+            store.muactln().required_running_apps,
+            vec!["app.wallpapermachine".to_string()]
+        );
 
         let _ = fs::remove_dir_all(dir);
     }

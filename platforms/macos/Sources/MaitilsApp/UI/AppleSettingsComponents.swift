@@ -234,24 +234,14 @@ private struct InfoPopoverAnchor: NSViewRepresentable {
     }
 }
 
-/// Small colored status capsule used inside modal feature sheets and permission rows.
-struct SettingsStatusPill: View {
+/// Plain Apple System Settings trailing status readout (muted by default, orange for attention states).
+struct SettingsStatusText: View {
     let text: String
-    let color: Color
+    var isWarning: Bool = false
 
     var body: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-            Text(text)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(color)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(color.opacity(0.14))
-        .clipShape(Capsule())
+        Text(text)
+            .foregroundStyle(isWarning ? Color.orange : Color.secondary)
     }
 }
 
@@ -261,6 +251,7 @@ struct SettingsFeatureRow: View {
     let systemImage: String
     let tint: Color
     var needsAttention: Bool = false
+    var attentionLabel: String = "Permission Required"
     var attentionHelp: String = "Accessibility permission required"
     @Binding var isEnabled: Bool
     let onInspect: () -> Void
@@ -269,18 +260,17 @@ struct SettingsFeatureRow: View {
         HStack(spacing: 12) {
             SettingsIconBadge(systemImage: systemImage, tint: tint, size: 28)
 
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.body)
-                if needsAttention {
-                    Circle()
-                        .fill(Color.orange)
-                        .frame(width: 7, height: 7)
-                        .help(attentionHelp)
-                }
-            }
+            Text(title)
+                .font(.body)
 
             Spacer()
+
+            if needsAttention {
+                Text(attentionLabel)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .help(attentionHelp)
+            }
 
             Toggle("Enable \(title)", isOn: $isEnabled)
                 .labelsHidden()
@@ -505,7 +495,8 @@ struct SettingsEditableListBox: View {
                 .help("Add item")
                 .popover(isPresented: $showAddPopover, arrowEdge: .bottom) {
                     VStack(alignment: .leading, spacing: 10) {
-                        TextField(addPrompt, text: $draft)
+                        TextField("", text: $draft, prompt: Text(addPrompt))
+                            .labelsHidden()
                             .font(.system(.body, design: .monospaced))
                             .frame(width: 260)
                             .onSubmit(commitAdd)
@@ -701,5 +692,197 @@ struct ShortcutRecorderRow: View {
             }
             return "K\(keyCode)"
         }
+    }
+}
+
+/// Numeric integer field that stays blank when empty, showing `defaultValue` as faint placeholder text.
+struct SettingsIntField: View {
+    @Binding var value: Int
+    let defaultValue: Int
+    let range: ClosedRange<Int>
+    let onCommit: () -> Void
+
+    @State private var text: String
+    @FocusState private var isFocused: Bool
+
+    init(
+        value: Binding<Int>,
+        defaultValue: Int,
+        range: ClosedRange<Int>,
+        onCommit: @escaping () -> Void
+    ) {
+        self._value = value
+        self.defaultValue = defaultValue
+        self.range = range
+        self.onCommit = onCommit
+        self._text = State(
+            initialValue: value.wrappedValue == defaultValue ? "" : String(value.wrappedValue)
+        )
+    }
+
+    var body: some View {
+        TextField("", text: $text, prompt: Text(String(defaultValue)))
+            .labelsHidden()
+            .multilineTextAlignment(.trailing)
+            .frame(width: 80)
+            .focused($isFocused)
+            .onChange(of: text) { _, newText in
+                let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    if value != defaultValue {
+                        value = defaultValue
+                    }
+                } else if let parsed = Int(trimmed) {
+                    let clamped = min(range.upperBound, max(range.lowerBound, parsed))
+                    if value != clamped {
+                        value = clamped
+                    }
+                }
+            }
+            .onChange(of: value) { _, newValue in
+                guard !isFocused else { return }
+                syncTextFromValue(newValue)
+            }
+            .onChange(of: isFocused) { _, focused in
+                if !focused {
+                    finalizeEditing()
+                }
+            }
+            .onSubmit {
+                finalizeEditing()
+                onCommit()
+            }
+    }
+
+    /// Commits typed bounds while leaving blank inputs empty so the faint placeholder remains visible.
+    private func finalizeEditing() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if value != defaultValue {
+                value = defaultValue
+            }
+            if !text.isEmpty {
+                text = ""
+            }
+        } else if let parsed = Int(trimmed) {
+            let clamped = min(range.upperBound, max(range.lowerBound, parsed))
+            if value != clamped {
+                value = clamped
+            }
+            text = String(clamped)
+        } else {
+            syncTextFromValue(value)
+        }
+    }
+
+    private func syncTextFromValue(_ newValue: Int) {
+        text = (newValue == defaultValue) ? "" : String(newValue)
+    }
+}
+
+/// Numeric decimal field that stays blank when empty, showing `defaultValue` as faint placeholder text.
+struct SettingsDoubleField: View {
+    @Binding var value: Double
+    let defaultValue: Double
+    var minimum: Double = 0
+    let onCommit: () -> Void
+
+    @State private var text: String
+    @FocusState private var isFocused: Bool
+
+    private static let formatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = 2
+        return formatter
+    }()
+
+    init(
+        value: Binding<Double>,
+        defaultValue: Double,
+        minimum: Double = 0,
+        onCommit: @escaping () -> Void
+    ) {
+        self._value = value
+        self.defaultValue = defaultValue
+        self.minimum = minimum
+        self.onCommit = onCommit
+        if abs(value.wrappedValue - defaultValue) < 1e-9 {
+            self._text = State(initialValue: "")
+        } else {
+            self._text = State(initialValue: Self.format(value.wrappedValue))
+        }
+    }
+
+    var body: some View {
+        TextField("", text: $text, prompt: Text(Self.format(defaultValue)))
+            .labelsHidden()
+            .multilineTextAlignment(.trailing)
+            .frame(width: 80)
+            .focused($isFocused)
+            .onChange(of: text) { _, newText in
+                let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    if abs(value - defaultValue) >= 1e-9 {
+                        value = defaultValue
+                    }
+                } else if let parsed = Self.parse(trimmed) {
+                    let clamped = max(minimum, parsed)
+                    if abs(value - clamped) >= 1e-9 {
+                        value = clamped
+                    }
+                }
+            }
+            .onChange(of: value) { _, newValue in
+                guard !isFocused else { return }
+                syncTextFromValue(newValue)
+            }
+            .onChange(of: isFocused) { _, focused in
+                if !focused {
+                    finalizeEditing()
+                }
+            }
+            .onSubmit {
+                finalizeEditing()
+                onCommit()
+            }
+    }
+
+    /// Commits typed bounds while leaving blank inputs empty so the faint placeholder remains visible.
+    private func finalizeEditing() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if abs(value - defaultValue) >= 1e-9 {
+                value = defaultValue
+            }
+            if !text.isEmpty {
+                text = ""
+            }
+        } else if let parsed = Self.parse(trimmed) {
+            let clamped = max(minimum, parsed)
+            if abs(value - clamped) >= 1e-9 {
+                value = clamped
+            }
+            text = Self.format(clamped)
+        } else {
+            syncTextFromValue(value)
+        }
+    }
+
+    private func syncTextFromValue(_ newValue: Double) {
+        text = abs(newValue - defaultValue) < 1e-9 ? "" : Self.format(newValue)
+    }
+
+    private static func format(_ value: Double) -> String {
+        formatter.string(from: NSNumber(value: value)) ?? String(value)
+    }
+
+    private static func parse(_ raw: String) -> Double? {
+        if let direct = Double(raw) {
+            return direct
+        }
+        return formatter.number(from: raw)?.doubleValue
     }
 }

@@ -72,6 +72,11 @@ pub fn legacy_config_path(config_dir: &Path) -> PathBuf {
     config_dir.join(LEGACY_CONFIG_FILE_NAME)
 }
 
+/// Returns the legacy `modules/muactln.toml` path kept for automatic migration to `music-action.toml`.
+pub fn legacy_muactln_module_path(config_dir: &Path) -> PathBuf {
+    modules_directory(config_dir).join("muactln.toml")
+}
+
 /// Returns the clipboard data directory (`<data_dir>/clipboard`).
 pub fn clipboard_data_directory(data_dir: &Path) -> PathBuf {
     data_dir.join("clipboard")
@@ -114,6 +119,10 @@ mod tests {
         );
         assert_eq!(
             module_config_path(&default_dir, ModuleId::Muactln),
+            PathBuf::from("/Users/tester/.config/maitils/modules/music-action.toml")
+        );
+        assert_eq!(
+            legacy_muactln_module_path(&default_dir),
             PathBuf::from("/Users/tester/.config/maitils/modules/muactln.toml")
         );
         assert_eq!(
