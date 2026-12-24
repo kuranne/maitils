@@ -32,6 +32,12 @@ final class AppModel: ObservableObject {
 
     /// Creates the application graph backed by the Rust runtime core and dynamic plugin host.
     init() {
+        // Automatically isolate config, data, and plugins when running the Dev app flavor.
+        if Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true,
+           ProcessInfo.processInfo.environment["MAITILS_APP_DIR"] == nil {
+            setenv("MAITILS_APP_DIR", "maitils-dev", 0)
+        }
+
         guard let rustRuntime = RustRuntime() else {
             fatalError("Failed to initialize Maitils Rust runtime core")
         }
@@ -123,8 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             queue: .main
         ) { [weak self] note in
             guard let closingWindow = note.object as? NSWindow,
-                  !(closingWindow is NSPanel),
-                  closingWindow.sheetParent == nil else {
+                  !(closingWindow is NSPanel) else {
                 return
             }
             Task { @MainActor [weak self] in
