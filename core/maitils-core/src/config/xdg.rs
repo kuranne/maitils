@@ -16,13 +16,35 @@ pub const GENERAL_CONFIG_FILE_NAME: &str = "general.toml";
 /// Legacy single-file configuration name kept only for automatic one-time migration.
 pub const LEGACY_CONFIG_FILE_NAME: &str = "config.toml";
 
-/// Resolves the Maitils configuration directory using optional XDG override and home directory.
-pub fn config_directory(xdg_config_home: Option<&str>, home_dir: &Path) -> PathBuf {
+/// Resolves the app subdirectory name from optional `MAITILS_APP_DIR`, validating `[a-z0-9-]`.
+pub fn resolved_app_dir_name() -> String {
+    let raw = std::env::var("MAITILS_APP_DIR").ok();
+    match raw.as_deref().map(str::trim).filter(|s| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    }) {
+        Some(valid) => valid.to_string(),
+        None => APP_DIR_NAME.to_string(),
+    }
+}
+
+/// Resolves the Maitils configuration directory using an explicit app subdirectory name.
+pub fn config_directory_with_app_dir(
+    xdg_config_home: Option<&str>,
+    home_dir: &Path,
+    app_dir_name: &str,
+) -> PathBuf {
     let base = match xdg_config_home.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => expand_tilde(raw, home_dir),
         None => home_dir.join(".config"),
     };
-    base.join(APP_DIR_NAME)
+    base.join(app_dir_name)
+}
+
+/// Resolves the Maitils configuration directory using optional XDG override and home directory.
+pub fn config_directory(xdg_config_home: Option<&str>, home_dir: &Path) -> PathBuf {
+    config_directory_with_app_dir(xdg_config_home, home_dir, APP_DIR_NAME)
 }
 
 /// Resolves the default Maitils configuration directory from the current process environment.
@@ -31,16 +53,25 @@ pub fn default_config_directory() -> PathBuf {
     let home = std::env::var("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
-    config_directory(xdg.as_deref(), &home)
+    config_directory_with_app_dir(xdg.as_deref(), &home, &resolved_app_dir_name())
 }
 
-/// Resolves the Maitils data directory using optional `$XDG_DATA_HOME` override and home directory.
-pub fn data_directory(xdg_data_home: Option<&str>, home_dir: &Path) -> PathBuf {
+/// Resolves the Maitils data directory using an explicit app subdirectory name.
+pub fn data_directory_with_app_dir(
+    xdg_data_home: Option<&str>,
+    home_dir: &Path,
+    app_dir_name: &str,
+) -> PathBuf {
     let base = match xdg_data_home.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => expand_tilde(raw, home_dir),
         None => home_dir.join(".local").join("share"),
     };
-    base.join(APP_DIR_NAME)
+    base.join(app_dir_name)
+}
+
+/// Resolves the Maitils data directory using optional `$XDG_DATA_HOME` override and home directory.
+pub fn data_directory(xdg_data_home: Option<&str>, home_dir: &Path) -> PathBuf {
+    data_directory_with_app_dir(xdg_data_home, home_dir, APP_DIR_NAME)
 }
 
 /// Resolves the default Maitils data directory from the current process environment.
@@ -49,7 +80,7 @@ pub fn default_data_directory() -> PathBuf {
     let home = std::env::var("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
-    data_directory(xdg.as_deref(), &home)
+    data_directory_with_app_dir(xdg.as_deref(), &home, &resolved_app_dir_name())
 }
 
 /// Returns the path to `general.toml` inside `config_dir`.
@@ -155,6 +186,15 @@ mod tests {
         assert_eq!(
             plugins_directory(&default_data),
             PathBuf::from("/Users/tester/.local/share/maitils/plugins")
+        );
+
+        assert_eq!(
+            config_directory_with_app_dir(None, home, "maitils-dev"),
+            PathBuf::from("/Users/tester/.config/maitils-dev")
+        );
+        assert_eq!(
+            data_directory_with_app_dir(None, home, "maitils-dev"),
+            PathBuf::from("/Users/tester/.local/share/maitils-dev")
         );
     }
 }

@@ -2,11 +2,26 @@
 set -euo pipefail
 
 CONFIG="${1:-release}"
+CHANNEL="${2:-prod}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MACOS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 ROOT_DIR="$(cd "$MACOS_DIR/../.." && pwd)"
 APP_NAME="Maitils"
-APP_BUNDLE="$ROOT_DIR/dist/${APP_NAME}.app"
+case "$CHANNEL" in
+    prod)
+        BUNDLE_DISPLAY_NAME="Maitils"
+        BUNDLE_ID="local.kuranne.Maitils"
+        ;;
+    dev)
+        BUNDLE_DISPLAY_NAME="Maitils Dev"
+        BUNDLE_ID="local.kuranne.Maitils.dev"
+        ;;
+    *)
+        echo "Error: Unsupported channel '$CHANNEL' (expected 'prod' or 'dev')." >&2
+        exit 1
+        ;;
+esac
+APP_BUNDLE="$ROOT_DIR/dist/${BUNDLE_DISPLAY_NAME}.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 BUNDLE_MACOS_DIR="$CONTENTS_DIR/MacOS"
 BUNDLE_FRAMEWORKS_DIR="$CONTENTS_DIR/Frameworks"
@@ -71,6 +86,11 @@ if ! otool -L "$BUNDLE_MACOS_DIR/$APP_NAME" | grep -q "@rpath/libMaitilsBridge.d
 fi
 
 cp "$MACOS_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
+if [[ "$CHANNEL" == "dev" ]]; then
+    plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$CONTENTS_DIR/Info.plist"
+    plutil -replace CFBundleName -string "$BUNDLE_DISPLAY_NAME" "$CONTENTS_DIR/Info.plist"
+    plutil -replace CFBundleDisplayName -string "$BUNDLE_DISPLAY_NAME" "$CONTENTS_DIR/Info.plist"
+fi
 printf 'APPL????' > "$CONTENTS_DIR/PkgInfo"
 
 if [[ -d "$ICON_BUNDLE" ]]; then

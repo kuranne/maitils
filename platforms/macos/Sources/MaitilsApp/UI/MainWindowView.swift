@@ -22,6 +22,10 @@ struct MainWindowView: View {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.0"
     }()
 
+    private static let isDevChannel: Bool = {
+        Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
+    }()
+
     private var toolbarActions: [(id: String, view: AnyView)] {
         plugins.loadedPlugins
             .sorted { $0.key < $1.key }
@@ -44,6 +48,11 @@ struct MainWindowView: View {
                             .frame(width: 20, height: 20)
                         Text("Maitils")
                             .font(.headline)
+                        if Self.isDevChannel {
+                            Text("Dev")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.orange)
+                        }
                         Text(Self.appVersion)
                             .font(.caption)
                             .foregroundStyle(.secondary)
