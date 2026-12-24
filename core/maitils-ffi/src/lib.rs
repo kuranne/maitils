@@ -12,10 +12,11 @@ use maitils_core::clipboard::{
     ClipboardAction, ClipboardConfig, ClipboardEngine, ClipboardEntryView, ClipboardStatus,
 };
 use maitils_core::config::{
-    default_config_directory, default_data_directory, ConfigStore, MuactlnConfig,
+    default_config_directory, default_data_directory, plugins_directory, ConfigStore, MuactlnConfig,
 };
 use maitils_core::modules::{builtin_descriptors, ModuleDescriptor};
 use maitils_core::muactln::{parse_media_event, MuactlnDecision, MuactlnEngine, MuactlnStatus};
+use maitils_core::plugins::{InstalledPluginInfo, PluginManager, PLUGIN_API_VERSION};
 use maitils_core::superkey::{
     SuperKeyActionKind, SuperKeyConfig, SuperKeyEngine, SuperKeyEventKind, SuperKeyStatus,
 };
@@ -48,6 +49,7 @@ struct RuntimeInner {
     muactln: MuactlnEngine,
     superkey: SuperKeyEngine,
     clipboard: ClipboardEngine,
+    plugins: PluginManager,
 }
 
 /// Opaque handle exported across the C ABI.
@@ -63,6 +65,9 @@ struct RuntimeStateSnapshot {
     muactln_config_path: String,
     superkey_config_path: String,
     clipboard_config_path: String,
+    plugins_dir: String,
+    plugin_registry_url: String,
+    plugin_api_version: u32,
     last_config_error: Option<String>,
     last_saved_unix_ms: Option<u64>,
     descriptors: Vec<ModuleDescriptor>,
@@ -101,6 +106,15 @@ struct ClipboardRecordResult {
     status: ClipboardStatus,
 }
 
+/// Result envelope returned by plugin install/uninstall operations.
+#[derive(Serialize)]
+struct PluginOperationResult {
+    ok: bool,
+    error: Option<String>,
+    installed: Option<InstalledPluginInfo>,
+    removed: bool,
+}
+
 impl RuntimeInner {
     /// Builds a JSON snapshot of the per-module config store and all module engines.
     fn snapshot(&self) -> RuntimeStateSnapshot {
@@ -110,6 +124,9 @@ impl RuntimeInner {
             muactln_config_path: self.store.muactln_path().to_string_lossy().into_owned(),
             superkey_config_path: self.store.superkey_path().to_string_lossy().into_owned(),
             clipboard_config_path: self.store.clipboard_path().to_string_lossy().into_owned(),
+            plugins_dir: self.plugins.plugins_dir().to_string_lossy().into_owned(),
+            plugin_registry_url: self.store.general().plugin_registry_url.clone(),
+            plugin_api_version: PLUGIN_API_VERSION,
             last_config_error: self.store.last_error().map(String::from),
             last_saved_unix_ms: self.store.last_saved_unix_ms(),
             descriptors: builtin_descriptors(),
@@ -225,6 +242,7 @@ pub extern "C" fn maitils_runtime_new(config_dir: *const c_char) -> *mut Maitils
         let store = ConfigStore::open(dir);
         let muactln = MuactlnEngine::new(store.muactln().clone());
         let superkey = SuperKeyEngine::new(store.superkey().clone());
+        let plugins = PluginManager::new(plugins_directory(&data_dir));
         let clipboard = ClipboardEngine::new(store.clipboard().clone(), data_dir);
         Box::into_raw(Box::new(MaitilsRuntime {
             inner: Mutex::new(RuntimeInner {
@@ -232,6 +250,7 @@ pub extern "C" fn maitils_runtime_new(config_dir: *const c_char) -> *mut Maitils
                 muactln,
                 superkey,
                 clipboard,
+                plugins,
             }),
         }))
     });
@@ -938,6 +957,90 @@ pub extern "C" fn maitils_search_modules_json(
         into_c_string(to_json(&matches))
     });
     result.unwrap_or(ptr::null_mut())
+}
+
+/// Returns a JSON array of installed `.maitilsplugin` bundles discovered on disk.
+#[no_mangle]
+pub extern "C" fn maitils_plugins_list_installed_json(runtime: *mut MaitilsRuntime) -> *mut c_char {
+    with_runtime(runtime, |inner| to_json(&inner.plugins.list_installed()))
+}
+
+/// Verifies SHA-256, safely extracts, and installs a `.tar.gz` plugin archive.
+#[no_mangle]
+pub extern "C" fn maitils_plugins_install_archive_json(
+    runtime: *mut MaitilsRuntime,
+    plugin_id: *const c_char,
+    archive_path: *const c_char,
+    expected_sha256: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(id) = read_optional_str(plugin_id) else {
+            return to_json(&PluginOperationResult {
+                ok: false,
+                error: Some("Missing plugin_id".to_string()),
+                installed: None,
+                removed: false,
+            });
+        };
+        let Some(archive) = read_optional_str(archive_path) else {
+            return to_json(&PluginOperationResult {
+                ok: false,
+                error: Some("Missing archive_path".to_string()),
+                installed: None,
+                removed: false,
+            });
+        };
+        let sha = read_optional_str(expected_sha256).unwrap_or_default();
+        match inner
+            .plugins
+            .install_from_archive(&id, &PathBuf::from(archive), &sha)
+        {
+            Ok(info) => to_json(&PluginOperationResult {
+                ok: true,
+                error: None,
+                installed: Some(info),
+                removed: false,
+            }),
+            Err(message) => to_json(&PluginOperationResult {
+                ok: false,
+                error: Some(message),
+                installed: None,
+                removed: false,
+            }),
+        }
+    })
+}
+
+/// Uninstalls `<plugin_id>.maitilsplugin` from disk without deleting user config TOML files.
+#[no_mangle]
+pub extern "C" fn maitils_plugins_uninstall_json(
+    runtime: *mut MaitilsRuntime,
+    plugin_id: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(id) = read_optional_str(plugin_id) else {
+            return to_json(&PluginOperationResult {
+                ok: false,
+                error: Some("Missing plugin_id".to_string()),
+                installed: None,
+                removed: false,
+            });
+        };
+        match inner.plugins.uninstall(&id) {
+            Ok(removed) => to_json(&PluginOperationResult {
+                ok: true,
+                error: None,
+                installed: None,
+                removed,
+            }),
+            Err(message) => to_json(&PluginOperationResult {
+                ok: false,
+                error: Some(message),
+                installed: None,
+                removed: false,
+            }),
+        }
+    })
 }
 
 /// Locks `runtime`, invokes `f`, catches panics, and returns a heap-allocated C string.

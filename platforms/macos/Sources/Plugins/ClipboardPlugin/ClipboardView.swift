@@ -5,6 +5,7 @@ import SwiftUI
 struct ClipboardView: View {
     @ObservedObject var controller: ClipboardController
     let onOpenPopup: () -> Void
+    let onUninstall: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -16,6 +17,10 @@ struct ClipboardView: View {
             helpText: "Shortcuts are configured in Keyboard Shortcuts. Inside the history popup, hold ⌘ to drag, press ⌘↑↓, or click rows to pick #1, #2… order. Press ⌘M to toggle FIFO/LIFO.",
             isEnabled: $controller.isEnabled,
             onResetDefaults: { controller.resetDefaults() },
+            onUninstall: {
+                dismiss()
+                onUninstall()
+            },
             onDone: {
                 controller.commitPendingEditsImmediately()
                 dismiss()

@@ -538,6 +538,166 @@ public enum SuperKeyAction: Equatable, Sendable {
     }
 }
 
+/// Permission declared by a plugin and presented to the user before installation.
+public struct PluginPermissionDTO: Identifiable, Codable, Equatable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let reason: String
+
+    public init(id: String, title: String, reason: String) {
+        self.id = id
+        self.title = title
+        self.reason = reason
+    }
+}
+
+/// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml`.
+public struct PluginManifestDTO: Codable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let category: String
+    public let version: String
+    public let pluginAPIVersion: Int
+    public let summary: String
+    public let systemImage: String
+    public let tint: String
+    public let principalClass: String
+    public let permissions: [PluginPermissionDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case category
+        case version
+        case pluginAPIVersion = "plugin_api_version"
+        case summary
+        case systemImage = "system_image"
+        case tint
+        case principalClass = "principal_class"
+        case permissions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.category = try container.decode(String.self, forKey: .category)
+        self.version = try container.decode(String.self, forKey: .version)
+        self.pluginAPIVersion = try container.decode(Int.self, forKey: .pluginAPIVersion)
+        self.summary = try container.decode(String.self, forKey: .summary)
+        self.systemImage = try container.decode(String.self, forKey: .systemImage)
+        self.tint = try container.decode(String.self, forKey: .tint)
+        self.principalClass = try container.decode(String.self, forKey: .principalClass)
+        self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
+    }
+}
+
+/// Summary of an installed `.maitilsplugin` bundle discovered on disk.
+public struct InstalledPluginDTO: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let version: String
+    public let pluginAPIVersion: Int
+    public let bundlePath: String
+    public let manifest: PluginManifestDTO
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case version
+        case pluginAPIVersion = "plugin_api_version"
+        case bundlePath = "bundle_path"
+        case manifest
+    }
+}
+
+/// Result envelope returned by Rust plugin install/uninstall operations.
+public struct PluginOperationResultDTO: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let error: String?
+    public let installed: InstalledPluginDTO?
+    public let removed: Bool
+}
+
+/// Entry inside a local or remote plugin `catalog.json`.
+public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let category: String
+    public let version: String
+    public let pluginAPIVersion: Int
+    public let summary: String
+    public let systemImage: String
+    public let tint: String
+    public let downloadURL: String
+    public let sha256: String
+    public let permissions: [PluginPermissionDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case category
+        case version
+        case pluginAPIVersion = "plugin_api_version"
+        case summary
+        case systemImage = "system_image"
+        case tint
+        case downloadURL = "download_url"
+        case sha256
+        case permissions
+    }
+
+    public init(
+        id: String,
+        name: String,
+        category: String,
+        version: String,
+        pluginAPIVersion: Int,
+        summary: String,
+        systemImage: String,
+        tint: String,
+        downloadURL: String,
+        sha256: String,
+        permissions: [PluginPermissionDTO] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.category = category
+        self.version = version
+        self.pluginAPIVersion = pluginAPIVersion
+        self.summary = summary
+        self.systemImage = systemImage
+        self.tint = tint
+        self.downloadURL = downloadURL
+        self.sha256 = sha256
+        self.permissions = permissions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.category = try container.decode(String.self, forKey: .category)
+        self.version = try container.decode(String.self, forKey: .version)
+        self.pluginAPIVersion = try container.decode(Int.self, forKey: .pluginAPIVersion)
+        self.summary = try container.decode(String.self, forKey: .summary)
+        self.systemImage = try container.decode(String.self, forKey: .systemImage)
+        self.tint = try container.decode(String.self, forKey: .tint)
+        self.downloadURL = try container.decode(String.self, forKey: .downloadURL)
+        self.sha256 = try container.decode(String.self, forKey: .sha256)
+        self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
+    }
+}
+
+/// Top-level JSON document published as `catalog.json`.
+public struct PluginCatalogDTO: Codable, Equatable, Sendable {
+    public let pluginAPIVersion: Int
+    public let plugins: [PluginCatalogEntryDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case pluginAPIVersion = "plugin_api_version"
+        case plugins
+    }
+}
+
 /// Full runtime snapshot serialized by `maitils-ffi`.
 public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
     public let configDir: String
@@ -545,6 +705,9 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
     public let muactlnConfigPath: String
     public let superKeyConfigPath: String
     public let clipboardConfigPath: String
+    public let pluginsDir: String
+    public let pluginRegistryURL: String
+    public let pluginAPIVersion: Int
     public let lastConfigError: String?
     public let lastSavedUnixMs: UInt64?
     public let descriptors: [ModuleDescriptorDTO]
@@ -561,6 +724,9 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         case muactlnConfigPath = "muactln_config_path"
         case superKeyConfigPath = "superkey_config_path"
         case clipboardConfigPath = "clipboard_config_path"
+        case pluginsDir = "plugins_dir"
+        case pluginRegistryURL = "plugin_registry_url"
+        case pluginAPIVersion = "plugin_api_version"
         case lastConfigError = "last_config_error"
         case lastSavedUnixMs = "last_saved_unix_ms"
         case descriptors
@@ -951,6 +1117,36 @@ public final class RustRuntime: @unchecked Sendable {
     public func searchModules(query: String) -> [ModuleDescriptorDTO] {
         query.withCString { queryPtr in
             decodeJSON(maitils_search_modules_json(handle, queryPtr), as: [ModuleDescriptorDTO].self) ?? []
+        }
+    }
+
+    /// Lists all installed `.maitilsplugin` bundles discovered on disk by Rust.
+    public func listInstalledPlugins() -> [InstalledPluginDTO] {
+        decodeJSON(maitils_plugins_list_installed_json(handle), as: [InstalledPluginDTO].self) ?? []
+    }
+
+    /// Verifies SHA-256, extracts, and installs a `.tar.gz` plugin archive via Rust.
+    public func installPluginArchive(
+        id: String,
+        archivePath: String,
+        expectedSHA256: String
+    ) -> PluginOperationResultDTO? {
+        id.withCString { idPtr in
+            archivePath.withCString { archivePtr in
+                expectedSHA256.withCString { shaPtr in
+                    decodeJSON(
+                        maitils_plugins_install_archive_json(handle, idPtr, archivePtr, shaPtr),
+                        as: PluginOperationResultDTO.self
+                    )
+                }
+            }
+        }
+    }
+
+    /// Uninstalls `<id>.maitilsplugin` from disk while preserving user TOML config files.
+    public func uninstallPlugin(id: String) -> PluginOperationResultDTO? {
+        id.withCString { idPtr in
+            decodeJSON(maitils_plugins_uninstall_json(handle, idPtr), as: PluginOperationResultDTO.self)
         }
     }
 

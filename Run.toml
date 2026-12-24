@@ -28,8 +28,8 @@ cmd = "./platforms/macos/scripts/build-app.sh release"
 description = "Build and ad-hoc sign dist/Maitils.app"
 
 [tasks.verify-app]
-cmd = "codesign --verify --deep --strict dist/Maitils.app && test -f dist/Maitils.app/Contents/Resources/Assets.car && test -f dist/Maitils.app/Contents/Resources/AppIcon.icns && otool -L dist/Maitils.app/Contents/MacOS/Maitils && sh -c '! grep -rnE --exclude-dir=.build \"MenuBarExtra|LSUIElement\" core platforms'"
-description = "Verify app bundle signature, compiled Liquid Glass icon, static linkage, and absence of menu bar UI"
+cmd = "codesign --verify --deep --strict dist/Maitils.app && test -f dist/Maitils.app/Contents/Resources/Assets.car && test -f dist/Maitils.app/Contents/Resources/AppIcon.icns && test -f dist/Maitils.app/Contents/Frameworks/libMaitilsBridge.dylib && test -f dist/plugins/catalog.json && sh -c 'otool -L dist/Maitils.app/Contents/MacOS/Maitils | grep -q \"@rpath/libMaitilsBridge.dylib\"' && sh -c '! grep -rnE --exclude-dir=.build \"MenuBarExtra|LSUIElement\" core platforms'"
+description = "Verify app bundle signature, dynamic bridge, plugin catalog, Liquid Glass icon, and absence of menu bar UI"
 
 [tasks.test]
 cmd = "cargo test && cargo build --release -p maitils-ffi && swift test --package-path platforms/macos"

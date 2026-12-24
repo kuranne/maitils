@@ -1,4 +1,0 @@
-module CMaitilsFFI {
-    header "../../../../../core/maitils-ffi/include/maitils.h"
-    export *
-}

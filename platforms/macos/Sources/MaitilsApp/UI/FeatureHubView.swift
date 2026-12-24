@@ -1,53 +1,137 @@
 import MaitilsBridge
 import SwiftUI
 
-/// Grouped System Settings-style list of built-in features with inline toggles and `ⓘ` popups.
+/// GNOME Extensions-style list of installed `.maitilsplugin` bundles with chevron drill-down settings.
 struct FeatureHubView: View {
-    @ObservedObject var muactln: MuactlnController
-    @ObservedObject var superKey: SuperKeyController
-    @ObservedObject var clipboard: ClipboardController
-    let router: SettingsRouter
+    @ObservedObject var plugins: PluginHostManager
+    @ObservedObject var router: SettingsRouter
+
+    private var groupedEntries: [(category: String, items: [PluginCatalogEntryDTO])] {
+        let grouped = Dictionary(grouping: plugins.installedEntries(), by: \.category)
+        return grouped.keys.sorted().map { category in
+            (category: category, items: grouped[category] ?? [])
+        }
+    }
 
     var body: some View {
-        Form {
-            Section("Media & Automation") {
-                SettingsFeatureRow(
-                    title: "Music Action",
-                    systemImage: "music.note",
-                    tint: .orange,
-                    isEnabled: $muactln.isEnabled,
-                    onInspect: { router.openFeatureSheet("music-action") }
-                )
+        NavigationStack(path: $router.installedPath) {
+            Form {
+                if let error = plugins.lastError {
+                    Section {
+                        HStack(spacing: 8) {
+                            Text(error)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Button("Retry") {
+                                Task { await plugins.refreshCatalog() }
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
+
+                if groupedEntries.isEmpty {
+                    Section {
+                        VStack(spacing: 10) {
+                            Image(systemName: "puzzlepiece.extension")
+                                .font(.system(size: 30))
+                                .foregroundStyle(.secondary)
+                            Text("No Plugins Installed")
+                                .font(.headline)
+                            Text("Browse the Store to discover and install extensions.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button("Browse Store") {
+                                router.navigate(to: .store)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .padding(.top, 2)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
+                    }
+                } else {
+                    ForEach(Array(groupedEntries.enumerated()), id: \.element.category) { idx, group in
+                        Section {
+                            ForEach(group.items) { entry in
+                                if let loaded = plugins.loadedPlugins[entry.id] {
+                                    SettingsFeatureRow(
+                                        title: entry.name,
+                                        subtitle: "v\(entry.version)",
+                                        systemImage: entry.systemImage,
+                                        tint: settingsTintColor(for: entry.tint),
+                                        needsAttention: loaded.needsAttention,
+                                        isEnabled: Binding(
+                                            get: { loaded.isEnabled },
+                                            set: { loaded.isEnabled = $0 }
+                                        ),
+                                        onInspect: { router.openFeatureSheet(entry.id) }
+                                    )
+                                }
+                            }
+                        } header: {
+                            Text(group.category)
+                        } footer: {
+                            if idx == groupedEntries.count - 1 {
+                                Text("Click a plugin row or › to configure or uninstall it. Visit Store to install more plugins.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
             }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(SettingsCanvasBackground().ignoresSafeArea())
+            .navigationTitle("")
+            .navigationDestination(for: String.self) { pluginID in
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Button {
+                            router.popInstalledPlugin(pluginID)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text("Installed")
+                                    .font(.callout.weight(.medium))
+                            }
+                            .foregroundStyle(.secondary)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut("[", modifiers: .command)
+                        .help("Back to Installed (⌘[)")
 
-            Section {
-                SettingsFeatureRow(
-                    title: "Super Key",
-                    systemImage: "command",
-                    tint: .indigo,
-                    needsAttention: superKey.isEnabled && !superKey.hasAccessibilityPermission,
-                    isEnabled: $superKey.isEnabled,
-                    onInspect: { router.openFeatureSheet("superkey") }
-                )
+                        Spacer()
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 10)
+                    .padding(.bottom, 4)
+                    .background(SettingsCanvasBackground())
 
-                SettingsFeatureRow(
-                    title: "Clipboard",
-                    systemImage: "doc.on.clipboard",
-                    tint: .cyan,
-                    needsAttention: clipboard.isEnabled && !clipboard.hasAccessibilityPermission,
-                    isEnabled: $clipboard.isEnabled,
-                    onInspect: { router.openFeatureSheet("clipboard") }
-                )
-            } header: {
-                Text("Input & Productivity")
-            } footer: {
-                Text("Click ⓘ on any feature to configure its settings.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    if let plugin = plugins.loadedPlugins[pluginID] {
+                        plugin.makeSettingsSheetView {
+                            plugins.uninstall(pluginID: pluginID)
+                            router.popInstalledPlugin(pluginID)
+                        }
+                    } else {
+                        ContentUnavailableView(
+                            "Plugin Unavailable",
+                            systemImage: "puzzlepiece.extension",
+                            description: Text("This plugin is no longer installed.")
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(SettingsCanvasBackground())
+                    }
+                }
+                .navigationBarBackButtonHidden(true)
+                .navigationTitle("")
             }
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .background(SettingsCanvasBackground().ignoresSafeArea())
     }
 }

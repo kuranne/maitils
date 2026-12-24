@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import MaitilsBridge
+import MaitilsBridge
 
 /// Black-box tests exercising the compiled Rust `maitils-ffi` static library and live watcher from Swift.
 final class MaitilsFFIBridgeTests: XCTestCase {

@@ -4,6 +4,7 @@ import SwiftUI
 /// Modal System Settings-style configuration sheet for the `Music Action` module.
 struct MuactlnView: View {
     @ObservedObject var controller: MuactlnController
+    let onUninstall: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -15,6 +16,10 @@ struct MuactlnView: View {
             helpText: "Listens to system media playback via MediaRemoteAdapter and opens any URL scheme (shortcuts://, https://, custom://). Add apps to Run Only When Running to prevent firing unless at least one watched app is open.",
             isEnabled: $controller.isEnabled,
             onResetDefaults: { controller.resetDefaults() },
+            onUninstall: {
+                dismiss()
+                onUninstall()
+            },
             onDone: {
                 controller.commitPendingEditsImmediately()
                 dismiss()
