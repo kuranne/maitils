@@ -1,150 +1,176 @@
 import MaitilsBridge
 import SwiftUI
 
-/// Vorssaint-inspired overview grid allowing users to toggle and configure built-in modules.
+/// GNOME Extensions-style list of installed `.maitilsplugin` bundles with chevron drill-down settings.
 struct FeatureHubView: View {
-    @ObservedObject var muactln: MuactlnController
+    @ObservedObject var plugins: PluginHostManager
     @ObservedObject var router: SettingsRouter
 
-    private let columns = [
-        GridItem(.adaptive(minimum: 290, maximum: 420), spacing: 16),
-    ]
+    private var groupedEntries: [(category: String, items: [PluginCatalogEntryDTO])] {
+        let grouped = Dictionary(grouping: plugins.installedEntries(), by: \.category)
+        return grouped.keys.sorted().map { category in
+            (category: category, items: grouped[category] ?? [])
+        }
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header
-
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
-                    ForEach(muactln.descriptors) { descriptor in
-                        FeatureModuleCard(
-                            descriptor: descriptor,
-                            isEnabled: muactln.isEnabled,
-                            statusText: muactln.statusBadgeText,
-                            onToggle: { enabled in
-                                if descriptor.id == "muactln" {
-                                    muactln.isEnabled = enabled
-                                }
-                            },
-                            onConfigure: {
-                                router.navigate(to: .module(descriptor.id))
+        NavigationStack(path: $router.installedPath) {
+            Form {
+                if let error = plugins.lastError {
+                    Section {
+                        HStack(spacing: 8) {
+                            Text(error)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Button("Retry") {
+                                Task { await plugins.refreshCatalog() }
                             }
-                        )
+                            .controlSize(.small)
+                        }
+                    }
+                }
+
+                if groupedEntries.isEmpty {
+                    Section {
+                        VStack(spacing: 10) {
+                            Image(systemName: "puzzlepiece.extension")
+                                .font(.system(size: 30))
+                                .foregroundStyle(.secondary)
+                            Text("No Plugins Installed")
+                                .font(.headline)
+                            Text("Browse the Store to discover and install extensions.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button("Browse Store") {
+                                router.navigate(to: .store)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .padding(.top, 2)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
+                    }
+                } else {
+                    ForEach(Array(groupedEntries.enumerated()), id: \.element.category) { idx, group in
+                        Section {
+                            ForEach(group.items) { entry in
+                                if let loaded = plugins.loadedPlugins[entry.id] {
+                                    SettingsFeatureRow(
+                                        title: entry.name,
+                                        subtitle: "v\(entry.version)",
+                                        systemImage: entry.systemImage,
+                                        tint: settingsTintColor(for: entry.tint),
+                                        needsAttention: loaded.needsAttention,
+                                        isEnabled: Binding(
+                                            get: { loaded.isEnabled },
+                                            set: { loaded.isEnabled = $0 }
+                                        ),
+                                        onInspect: { router.openFeatureSheet(entry.id) }
+                                    )
+                                } else {
+                                    HStack(spacing: 12) {
+                                        SettingsIconBadge(
+                                            systemImage: entry.systemImage,
+                                            tint: settingsTintColor(for: entry.tint).opacity(0.6),
+                                            size: 28
+                                        )
+
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(entry.name)
+                                                .font(.body)
+                                            Text(plugins.loadErrors[entry.id] ?? "Incompatible plugin version")
+                                                .font(.caption)
+                                                .foregroundStyle(.orange)
+                                                .lineLimit(2)
+                                        }
+
+                                        Spacer(minLength: 8)
+
+                                        if plugins.busyPluginIDs.contains(entry.id) {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                        } else {
+                                            if let latest = plugins.catalogEntry(for: entry.id),
+                                               latest.pluginAPIVersion == MaitilsPluginABI.currentVersion {
+                                                Button("Update") {
+                                                    Task { await plugins.install(entry: latest) }
+                                                }
+                                                .buttonStyle(.borderedProminent)
+                                                .controlSize(.small)
+                                            }
+
+                                            Button("Remove", role: .destructive) {
+                                                plugins.uninstall(pluginID: entry.id)
+                                            }
+                                            .controlSize(.small)
+                                        }
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                            }
+                        } header: {
+                            Text(group.category)
+                        } footer: {
+                            if idx == groupedEntries.count - 1 {
+                                Text("Click a plugin row or › to configure or uninstall it. Visit Store to install more plugins.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
             }
-            .padding(24)
-        }
-        .navigationTitle("Feature Hub")
-    }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(SettingsCanvasBackground().ignoresSafeArea())
+            .navigationTitle("")
+            .navigationDestination(for: String.self) { pluginID in
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Button {
+                            router.popInstalledPlugin(pluginID)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text("Installed")
+                                    .font(.callout.weight(.medium))
+                            }
+                            .foregroundStyle(.secondary)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut("[", modifiers: .command)
+                        .help("Back to Installed (⌘[)")
 
-    /// Displays the Feature Hub title, subtitle, and enabled module count badge.
-    private var header: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Feature Hub")
-                    .font(.title2.weight(.semibold))
-                Text("Toggle built-in utilities on or off. Disabled modules stop all background work immediately.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Text("\(muactln.enabledModuleCount) of \(muactln.descriptors.count) Enabled")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.secondary.opacity(0.12))
-                .clipShape(Capsule())
-        }
-    }
-}
+                        Spacer()
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 10)
+                    .padding(.bottom, 4)
+                    .background(SettingsCanvasBackground())
 
-/// Card representing one utility module inside the Feature Hub.
-private struct FeatureModuleCard: View {
-    let descriptor: ModuleDescriptorDTO
-    let isEnabled: Bool
-    let statusText: String
-    let onToggle: @MainActor (Bool) -> Void
-    let onConfigure: @MainActor () -> Void
-
-    private var badgeColor: Color {
-        if !isEnabled {
-            return .secondary
-        }
-        return statusText == "Running" ? .green : .orange
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: descriptor.systemImage)
-                    .font(.title3)
-                    .foregroundStyle(isEnabled ? Color.accentColor : Color.secondary)
-                    .frame(width: 36, height: 36)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(isEnabled ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.12))
-                    )
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(descriptor.name)
-                        .font(.headline)
-                    Text(descriptor.category)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    if let plugin = plugins.loadedPlugins[pluginID] {
+                        plugin.makeSettingsSheetView {
+                            plugins.uninstall(pluginID: pluginID)
+                            router.popInstalledPlugin(pluginID)
+                        }
+                    } else {
+                        ContentUnavailableView(
+                            "Plugin Unavailable",
+                            systemImage: "puzzlepiece.extension",
+                            description: Text("This plugin is no longer installed.")
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(SettingsCanvasBackground())
+                    }
                 }
-
-                Spacer()
-
-                Toggle(
-                    "Enable \(descriptor.name)",
-                    isOn: Binding(
-                        get: { isEnabled },
-                        set: { enabled in onToggle(enabled) }
-                    )
-                )
-                .labelsHidden()
-                .toggleStyle(.switch)
-            }
-
-            Text(descriptor.summary)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Divider()
-
-            HStack {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(badgeColor)
-                        .frame(width: 7, height: 7)
-                    Text(statusText)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(badgeColor)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(badgeColor.opacity(0.12))
-                .clipShape(Capsule())
-
-                Spacer()
-
-                Button("Configure") {
-                    onConfigure()
-                }
-                .controlSize(.small)
+                .navigationBarBackButtonHidden(true)
+                .navigationTitle("")
             }
         }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-        )
     }
 }

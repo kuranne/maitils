@@ -2,6 +2,8 @@
 #define MAITILS_H
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -9,6 +11,13 @@ extern "C" {
 
 /** Opaque handle owning Maitils's thread-safe Rust core runtime. */
 typedef struct MaitilsRuntime MaitilsRuntime;
+
+/** Zero-allocation action returned synchronously from the Super Key event tap hot path. */
+typedef struct MaitilsSuperKeyAction {
+    uint8_t kind;
+    uint8_t modifier_mask;
+    uint16_t tap_key_code;
+} MaitilsSuperKeyAction;
 
 /**
  * Creates a new runtime rooted at `config_dir` (or the default XDG directory when NULL).
@@ -22,7 +31,7 @@ void maitils_runtime_free(MaitilsRuntime *runtime);
 /** Frees a UTF-8 string previously returned by any `maitils_*` function. */
 void maitils_string_free(char *ptr);
 
-/** Returns a JSON snapshot of config paths, errors, module descriptors, and Muactln state. */
+/** Returns a JSON snapshot of config paths, errors, module descriptors, and module states. */
 char *maitils_get_state_json(MaitilsRuntime *runtime);
 
 /** Reloads all per-module TOML files from disk and returns a JSON `OperationResult`. */
@@ -79,8 +88,129 @@ void maitils_muactln_record_trigger_outcome(
     bool skipped_not_running
 );
 
+/** Processes one Super Key event synchronously with zero heap allocation. */
+MaitilsSuperKeyAction maitils_superkey_handle_key(
+    MaitilsRuntime *runtime,
+    uint8_t event_kind,
+    uint64_t timestamp_ms
+);
+
+/** Clears any stuck Super Key press/chord state back to Idle. */
+void maitils_superkey_reset_state(MaitilsRuntime *runtime);
+
+/** Replaces and saves `SuperKeyConfig` from JSON, returning an `OperationResult`. */
+char *maitils_save_superkey_config_json(MaitilsRuntime *runtime, const char *config_json);
+
+/** Restores default `Super Key` settings (preserving `enabled`) and saves `modules/superkey.toml`. */
+char *maitils_superkey_reset_defaults(MaitilsRuntime *runtime);
+
+/** Replaces and saves `ClipboardConfig` from JSON, returning an `OperationResult`. */
+char *maitils_save_clipboard_config_json(MaitilsRuntime *runtime, const char *config_json);
+
+/** Restores default `Clipboard` settings (preserving `enabled`) and saves `modules/clipboard.toml`. */
+char *maitils_clipboard_reset_defaults(MaitilsRuntime *runtime);
+
+/** Records copied plain text into clipboard history and Always-on FIFO queue. */
+char *maitils_clipboard_record_text(
+    MaitilsRuntime *runtime,
+    const char *text,
+    const char *source_app,
+    uint64_t now_ms
+);
+
+/** Records zero-copy file URL references from a JSON array of absolute path strings. */
+char *maitils_clipboard_record_files_json(
+    MaitilsRuntime *runtime,
+    const char *paths_json,
+    const char *source_app,
+    uint64_t now_ms
+);
+
+/** Records capped raw image bytes under `blobs/` when allowed and within `max_image_bytes`. */
+char *maitils_clipboard_record_image(
+    MaitilsRuntime *runtime,
+    const uint8_t *bytes,
+    size_t len,
+    const char *mime,
+    const char *ext,
+    const char *source_app,
+    uint64_t now_ms
+);
+
+/** Searches clipboard history and returns a JSON array of `ClipboardEntryView`. */
+char *maitils_clipboard_search_json(MaitilsRuntime *runtime, const char *query);
+
+/** Pops and returns the next unpasted item in FIFO order as a JSON `ClipboardAction`. */
+char *maitils_clipboard_fifo_next_json(MaitilsRuntime *runtime);
+
+/** Clears the pending FIFO queue without deleting clipboard history. */
+char *maitils_clipboard_clear_fifo(MaitilsRuntime *runtime);
+
+/** Moves `source_id` to `target_id`'s slot in both history order and sequential paste queue. */
+char *maitils_clipboard_move_entry(
+    MaitilsRuntime *runtime,
+    uint64_t source_id,
+    uint64_t target_id
+);
+
+/** Promotes `ordered_ids_json` (JSON array of IDs) to `#1, #2, ...` in queue and top of history. */
+char *maitils_clipboard_set_custom_order_json(
+    MaitilsRuntime *runtime,
+    const char *ordered_ids_json
+);
+
+/** Returns a JSON `ClipboardAction` for pasting a specific history entry by ID. */
+char *maitils_clipboard_get_entry_json(MaitilsRuntime *runtime, uint64_t entry_id);
+
+/** Toggles pin state for a clipboard history entry. */
+char *maitils_clipboard_toggle_pin(MaitilsRuntime *runtime, uint64_t entry_id);
+
+/** Deletes a clipboard history entry and cleans up any unreferenced image blob. */
+char *maitils_clipboard_delete_entry(MaitilsRuntime *runtime, uint64_t entry_id);
+
+/** Clears clipboard history (keeping pinned items when `keep_pinned` is true). */
+char *maitils_clipboard_clear_history(MaitilsRuntime *runtime, bool keep_pinned);
+
+/** Flushes pending clipboard history changes to disk when persistence is enabled. */
+void maitils_clipboard_flush(MaitilsRuntime *runtime);
+
 /** Returns a JSON array of module descriptors matching `query`. */
 char *maitils_search_modules_json(MaitilsRuntime *runtime, const char *query);
+
+/** Returns a JSON array of installed `InstalledPluginInfo` bundles. */
+char *maitils_plugins_list_installed_json(MaitilsRuntime *runtime);
+
+/** Verifies SHA-256, extracts, and installs a `.tar.gz` plugin archive. */
+char *maitils_plugins_install_archive_json(
+    MaitilsRuntime *runtime,
+    const char *plugin_id,
+    const char *archive_path,
+    const char *expected_sha256
+);
+
+/** Uninstalls `<plugin_id>.maitilsplugin` from disk without deleting user config TOML files. */
+char *maitils_plugins_uninstall_json(MaitilsRuntime *runtime, const char *plugin_id);
+
+/** Loads an installed pure-Rust `cdylib` plugin via `libloading`, verifying its ABI version. */
+char *maitils_plugin_load_json(MaitilsRuntime *runtime, const char *plugin_id);
+
+/** Unloads a loaded pure-Rust `cdylib` plugin handle. */
+char *maitils_plugin_unload_json(MaitilsRuntime *runtime, const char *plugin_id);
+
+/** Invokes `maitils_plugin_render_ui_json` on a loaded pure-Rust plugin. */
+char *maitils_plugin_render_ui_json(
+    MaitilsRuntime *runtime,
+    const char *plugin_id,
+    const char *context_json
+);
+
+/** Invokes `maitils_plugin_handle_event_json` on a loaded pure-Rust plugin. */
+char *maitils_plugin_handle_event_json(
+    MaitilsRuntime *runtime,
+    const char *plugin_id,
+    const char *context_json,
+    const char *event_json
+);
 
 #ifdef __cplusplus
 }

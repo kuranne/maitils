@@ -1,26 +1,43 @@
 import Foundation
 
-/// Represents a navigable destination in Maitils's main sidebar.
+/// Top-level toolbar destination (`Installed` | `Store` | `Shortcuts` | `General`).
 public enum SidebarDestination: Hashable, Sendable {
-    case featureHub
-    case module(String)
+    case installed
+    case store
+    case shortcuts
     case general
 }
 
-/// Coordinates programmatic navigation and sidebar search across the main window.
+/// Coordinates unified toolbar tab selection, search, and `Installed` drill-down navigation.
 @MainActor
 public final class SettingsRouter: ObservableObject {
-    /// Currently selected sidebar destination.
-    @Published public var selection: SidebarDestination? = .featureHub
+    /// Currently selected top-level toolbar tab.
+    @Published public var selection: SidebarDestination = .installed
 
-    /// Active query entered into the sidebar search field.
+    /// `NavigationStack` path for drilled-down plugin settings pages inside `Installed`.
+    @Published public var installedPath: [String] = []
+
+    /// Active query entered into the search field.
     @Published public var searchText: String = ""
 
-    /// Creates a router focused on the Feature Hub.
+    /// Creates a router focused on the `Installed` pane.
     public init() {}
 
     /// Navigates directly to `destination`.
     public func navigate(to destination: SidebarDestination) {
         selection = destination
+    }
+
+    /// Switches to `Installed` and drills into the settings page for `moduleID`.
+    public func openFeatureSheet(_ moduleID: String) {
+        selection = .installed
+        if installedPath.last != moduleID {
+            installedPath = [moduleID]
+        }
+    }
+
+    /// Removes `moduleID` from the navigation stack (for example, after uninstalling).
+    public func popInstalledPlugin(_ moduleID: String) {
+        installedPath.removeAll { $0 == moduleID }
     }
 }

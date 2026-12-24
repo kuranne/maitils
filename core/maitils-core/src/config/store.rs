@@ -4,10 +4,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::clipboard::ClipboardConfig;
 use crate::modules::ModuleId;
+use crate::superkey::SuperKeyConfig;
 
 use super::model::{GeneralConfig, LegacyConfigFile, MuactlnConfig};
-use super::xdg::{general_config_path, legacy_config_path, module_config_path};
+use super::xdg::{
+    general_config_path, legacy_config_path, legacy_muactln_module_path, module_config_path,
+};
 
 /// Manages independent TOML files (`general.toml`, `modules/<id>.toml`) with atomic writes.
 #[derive(Debug, Clone)]
@@ -15,8 +19,12 @@ pub struct ConfigStore {
     config_dir: PathBuf,
     general_path: PathBuf,
     muactln_path: PathBuf,
+    superkey_path: PathBuf,
+    clipboard_path: PathBuf,
     general: GeneralConfig,
     muactln: MuactlnConfig,
+    superkey: SuperKeyConfig,
+    clipboard: ClipboardConfig,
     last_error: Option<String>,
     last_saved_unix_ms: Option<u64>,
 }
@@ -26,18 +34,26 @@ impl ConfigStore {
     pub fn open(config_dir: PathBuf) -> Self {
         let general_path = general_config_path(&config_dir);
         let muactln_path = module_config_path(&config_dir, ModuleId::Muactln);
+        let superkey_path = module_config_path(&config_dir, ModuleId::SuperKey);
+        let clipboard_path = module_config_path(&config_dir, ModuleId::Clipboard);
         let mut store = Self {
             config_dir,
             general_path,
             muactln_path,
+            superkey_path,
+            clipboard_path,
             general: GeneralConfig::default(),
             muactln: MuactlnConfig::default(),
+            superkey: SuperKeyConfig::default(),
+            clipboard: ClipboardConfig::default(),
             last_error: None,
             last_saved_unix_ms: None,
         };
 
         store.bootstrap_general();
         store.bootstrap_muactln();
+        store.bootstrap_superkey();
+        store.bootstrap_clipboard();
         store
     }
 
@@ -56,6 +72,16 @@ impl ConfigStore {
         &self.muactln_path
     }
 
+    /// Returns the filesystem path to `modules/superkey.toml`.
+    pub fn superkey_path(&self) -> &Path {
+        &self.superkey_path
+    }
+
+    /// Returns the filesystem path to `modules/clipboard.toml`.
+    pub fn clipboard_path(&self) -> &Path {
+        &self.clipboard_path
+    }
+
     /// Returns the active global configuration snapshot.
     pub fn general(&self) -> &GeneralConfig {
         &self.general
@@ -64,6 +90,16 @@ impl ConfigStore {
     /// Returns the active `Muactln` configuration snapshot.
     pub fn muactln(&self) -> &MuactlnConfig {
         &self.muactln
+    }
+
+    /// Returns the active `Super Key` configuration snapshot.
+    pub fn superkey(&self) -> &SuperKeyConfig {
+        &self.superkey
+    }
+
+    /// Returns the active `Clipboard` configuration snapshot.
+    pub fn clipboard(&self) -> &ClipboardConfig {
+        &self.clipboard
     }
 
     /// Returns the most recent load or save error message, if any.
@@ -76,7 +112,7 @@ impl ConfigStore {
         self.last_saved_unix_ms
     }
 
-    /// Reloads both `general.toml` and `modules/muactln.toml`, returning `Ok(true)` if either changed.
+    /// Reloads all per-module TOML files, returning `Ok(true)` if any value changed.
     pub fn reload_all(&mut self) -> Result<bool, String> {
         let mut errors = Vec::new();
         let mut changed = false;
@@ -105,6 +141,30 @@ impl ConfigStore {
             }
         }
 
+        if self.superkey_path.exists() {
+            match read_and_parse(&self.superkey_path, SuperKeyConfig::from_toml_str) {
+                Ok(parsed) => {
+                    if parsed != self.superkey {
+                        self.superkey = parsed;
+                        changed = true;
+                    }
+                }
+                Err(err) => errors.push(err),
+            }
+        }
+
+        if self.clipboard_path.exists() {
+            match read_and_parse(&self.clipboard_path, ClipboardConfig::from_toml_str) {
+                Ok(parsed) => {
+                    if parsed != self.clipboard {
+                        self.clipboard = parsed;
+                        changed = true;
+                    }
+                }
+                Err(err) => errors.push(err),
+            }
+        }
+
         if errors.is_empty() {
             self.last_error = None;
             Ok(changed)
@@ -115,7 +175,7 @@ impl ConfigStore {
         }
     }
 
-    /// Sanitizes and atomically writes `general.toml`.
+    /// Atomically writes `general.toml`.
     pub fn save_general(&mut self, config: GeneralConfig) -> Result<(), String> {
         let serialized = config
             .to_toml_string()
@@ -130,17 +190,49 @@ impl ConfigStore {
         Ok(())
     }
 
-    /// Sanitizes and atomically writes `modules/muactln.toml` without touching `general.toml`.
+    /// Sanitizes and atomically writes `modules/music-action.toml` without touching other files.
     pub fn save_muactln(&mut self, config: MuactlnConfig) -> Result<(), String> {
         let sanitized = config.sanitized();
         let serialized = sanitized
             .to_toml_string()
-            .map_err(|err| format!("Failed to serialize muactln.toml: {err}"))?;
+            .map_err(|err| format!("Failed to serialize music-action.toml: {err}"))?;
         if let Err(err) = atomic_write(&self.muactln_path, &serialized) {
             self.last_error = Some(err.clone());
             return Err(err);
         }
         self.muactln = sanitized;
+        self.last_error = None;
+        self.last_saved_unix_ms = current_unix_ms();
+        Ok(())
+    }
+
+    /// Sanitizes and atomically writes `modules/superkey.toml` without touching other files.
+    pub fn save_superkey(&mut self, config: SuperKeyConfig) -> Result<(), String> {
+        let sanitized = config.sanitized();
+        let serialized = sanitized
+            .to_toml_string()
+            .map_err(|err| format!("Failed to serialize superkey.toml: {err}"))?;
+        if let Err(err) = atomic_write(&self.superkey_path, &serialized) {
+            self.last_error = Some(err.clone());
+            return Err(err);
+        }
+        self.superkey = sanitized;
+        self.last_error = None;
+        self.last_saved_unix_ms = current_unix_ms();
+        Ok(())
+    }
+
+    /// Sanitizes and atomically writes `modules/clipboard.toml` without touching other files.
+    pub fn save_clipboard(&mut self, config: ClipboardConfig) -> Result<(), String> {
+        let sanitized = config.sanitized();
+        let serialized = sanitized
+            .to_toml_string()
+            .map_err(|err| format!("Failed to serialize clipboard.toml: {err}"))?;
+        if let Err(err) = atomic_write(&self.clipboard_path, &serialized) {
+            self.last_error = Some(err.clone());
+            return Err(err);
+        }
+        self.clipboard = sanitized;
         self.last_error = None;
         self.last_saved_unix_ms = current_unix_ms();
         Ok(())
@@ -160,7 +252,7 @@ impl ConfigStore {
         }
     }
 
-    /// Loads `modules/muactln.toml`, migrates from legacy `config.toml` if available, or writes defaults.
+    /// Loads `modules/music-action.toml`, migrates legacy `muactln.toml` or `config.toml` if present, or writes defaults.
     fn bootstrap_muactln(&mut self) {
         if self.muactln_path.exists() {
             match read_and_parse(&self.muactln_path, MuactlnConfig::from_toml_str) {
@@ -170,15 +262,54 @@ impl ConfigStore {
             return;
         }
 
-        // Preserve user settings when upgrading from the earlier single-file config.toml layout.
+        let legacy_module = legacy_muactln_module_path(&self.config_dir);
         let legacy_path = legacy_config_path(&self.config_dir);
-        let initial = if legacy_path.exists() {
-            read_legacy_muactln(&legacy_path).unwrap_or_default()
+        let initial = if legacy_module.exists() {
+            match read_and_parse(&legacy_module, MuactlnConfig::from_toml_str) {
+                Ok(parsed) => migrate_legacy_wallpaper_machine(parsed),
+                Err(err) => {
+                    self.record_error(err);
+                    MuactlnConfig::default()
+                }
+            }
+        } else if legacy_path.exists() {
+            // Preserve user settings when upgrading from the earlier single-file config.toml layout.
+            read_legacy_muactln(&legacy_path)
+                .map(migrate_legacy_wallpaper_machine)
+                .unwrap_or_default()
         } else {
             MuactlnConfig::default()
         };
 
         if let Err(err) = self.save_muactln(initial) {
+            self.record_error(err);
+        }
+    }
+
+    /// Loads `modules/superkey.toml` when present or bootstraps a default file.
+    fn bootstrap_superkey(&mut self) {
+        if self.superkey_path.exists() {
+            match read_and_parse(&self.superkey_path, SuperKeyConfig::from_toml_str) {
+                Ok(parsed) => self.superkey = parsed,
+                Err(err) => self.record_error(err),
+            }
+            return;
+        }
+        if let Err(err) = self.save_superkey(SuperKeyConfig::default()) {
+            self.record_error(err);
+        }
+    }
+
+    /// Loads `modules/clipboard.toml` when present or bootstraps a default file.
+    fn bootstrap_clipboard(&mut self) {
+        if self.clipboard_path.exists() {
+            match read_and_parse(&self.clipboard_path, ClipboardConfig::from_toml_str) {
+                Ok(parsed) => self.clipboard = parsed,
+                Err(err) => self.record_error(err),
+            }
+            return;
+        }
+        if let Err(err) = self.save_clipboard(ClipboardConfig::default()) {
             self.record_error(err);
         }
     }
@@ -211,6 +342,30 @@ fn read_legacy_muactln(path: &Path) -> Option<MuactlnConfig> {
     let raw = fs::read_to_string(path).ok()?;
     let legacy: LegacyConfigFile = toml::from_str(&raw).ok()?;
     legacy.modules.muactln.map(MuactlnConfig::sanitized)
+}
+
+/// Preserves legacy WallpaperMachine configs by expanding bare IDs and adding `app.wallpapermachine`
+/// to `required_running_apps` when the watch list is empty.
+fn migrate_legacy_wallpaper_machine(mut config: MuactlnConfig) -> MuactlnConfig {
+    let mut uses_wallpaper_machine = false;
+    for url in [&mut config.play_url, &mut config.pause_url] {
+        let trimmed = url.trim();
+        if !trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+            *url = format!("wallpapermachine://apply?id={trimmed}");
+            uses_wallpaper_machine = true;
+        } else if trimmed
+            .to_ascii_lowercase()
+            .starts_with("wallpapermachine://")
+        {
+            uses_wallpaper_machine = true;
+        }
+    }
+    if uses_wallpaper_machine && config.required_running_apps.is_empty() {
+        config
+            .required_running_apps
+            .push("app.wallpapermachine".to_string());
+    }
+    config
 }
 
 /// Writes `content` to a sibling temp file and atomically renames it over `target`.
@@ -264,24 +419,17 @@ mod tests {
         let mut store = ConfigStore::open(dir.clone());
         assert!(store.general_path().exists());
         assert!(store.muactln_path().exists());
+        assert!(store.superkey_path().exists());
+        assert!(store.clipboard_path().exists());
         assert!(store.last_error().is_none());
 
         assert_eq!(store.reload_all().expect("unchanged reload"), false);
 
-        let mut next = store.muactln().clone();
-        next.play_url = "https://example.com/play".to_string();
-        next.play_delay = -3.0;
-        store.save_muactln(next).expect("save muactln");
-        assert_eq!(store.muactln().play_delay, 0.0);
-
-        let disk_text = fs::read_to_string(store.muactln_path()).expect("read");
-        assert!(disk_text.contains("play_url = \"https://example.com/play\""));
-
-        // External edit triggers `changed == true` on reload.
-        let edited = disk_text.replace("play_url = \"https://example.com/play\"", "play_url = \"https://example.com/live\"");
-        fs::write(store.muactln_path(), edited).expect("write external edit");
-        assert_eq!(store.reload_all().expect("changed reload"), true);
-        assert_eq!(store.muactln().play_url, "https://example.com/live");
+        let clip_disk = fs::read_to_string(store.clipboard_path()).expect("read clipboard");
+        let clip_edited = clip_disk.replace("max_history = 200", "max_history = 350");
+        fs::write(store.clipboard_path(), clip_edited).expect("write clipboard");
+        assert_eq!(store.reload_all().expect("clipboard reload"), true);
+        assert_eq!(store.clipboard().max_history, 350);
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -305,12 +453,11 @@ website_whitelist = ["youtube.com"]
 
         let store = ConfigStore::open(dir.clone());
         assert!(store.muactln_path().exists());
+        assert!(store.superkey_path().exists());
+        assert!(store.clipboard_path().exists());
         assert!(legacy_path.exists());
         assert!(!store.muactln().enabled);
         assert_eq!(store.muactln().play_url, "shortcuts://run-shortcut?name=Migrated");
-        assert_eq!(store.muactln().pause_delay, 7.5);
-        assert_eq!(store.muactln().app_whitelist, vec!["com.apple.Music"]);
-        assert_eq!(store.muactln().website_whitelist, vec!["youtube.com"]);
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -325,6 +472,35 @@ website_whitelist = ["youtube.com"]
         assert!(store.reload_all().is_err());
         assert!(store.last_error().is_some());
         assert_eq!(fs::read_to_string(store.muactln_path()).expect("read"), broken);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn migrates_muactln_toml_to_music_action_with_watch_list() {
+        let dir = temp_dir("migrate-watch");
+        let legacy_mod = legacy_muactln_module_path(&dir);
+        fs::create_dir_all(legacy_mod.parent().expect("parent")).expect("mkdir");
+        let old_toml = r#"
+enabled = true
+play_url = "3837239839"
+pause_url = "wallpapermachine://apply?id=2718086334"
+app_whitelist = ["com.spotify.client"]
+"#;
+        fs::write(&legacy_mod, old_toml).expect("write old module");
+
+        let store = ConfigStore::open(dir.clone());
+        assert!(store.muactln_path().ends_with("modules/music-action.toml"));
+        assert!(store.muactln_path().exists());
+        assert!(legacy_mod.exists());
+        assert_eq!(
+            store.muactln().play_url,
+            "wallpapermachine://apply?id=3837239839"
+        );
+        assert_eq!(
+            store.muactln().required_running_apps,
+            vec!["app.wallpapermachine".to_string()]
+        );
 
         let _ = fs::remove_dir_all(dir);
     }

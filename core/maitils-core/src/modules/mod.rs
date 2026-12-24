@@ -4,17 +4,25 @@ use serde::{Deserialize, Serialize};
 
 /// Stable identifier for built-in Maitils utility modules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum ModuleId {
-    /// Music activate link (`Muactln`).
+    /// Music Action (`music-action`, formerly `Muactln`).
+    #[serde(rename = "music-action", alias = "muactln")]
     Muactln,
+    /// Single-key Super/Hyper modifier (`Super Key`).
+    #[serde(rename = "superkey")]
+    SuperKey,
+    /// Searchable clipboard history with Always-on FIFO Sequential Paste (`Clipboard`).
+    #[serde(rename = "clipboard")]
+    Clipboard,
 }
 
 impl ModuleId {
-    /// Returns the stable snake_case identifier used for config filenames and routing.
+    /// Returns the stable identifier used for config filenames, JSON IDs, and routing.
     pub fn as_str(&self) -> &'static str {
         match self {
-            ModuleId::Muactln => "muactln",
+            ModuleId::Muactln => "music-action",
+            ModuleId::SuperKey => "superkey",
+            ModuleId::Clipboard => "clipboard",
         }
     }
 }
@@ -59,28 +67,74 @@ impl ModuleDescriptor {
 
 /// Returns descriptors for every built-in Maitils module in display order.
 pub fn builtin_descriptors() -> Vec<ModuleDescriptor> {
-    vec![ModuleDescriptor {
-        id: ModuleId::Muactln,
-        name: "Muactln".to_string(),
-        category: "Media & Links".to_string(),
-        summary: "Music activate link — runs configurable links when whitelisted media apps or browser tabs play or pause.".to_string(),
-        system_image: "music.note.tv".to_string(),
-        search_keywords: vec![
-            "muactln",
-            "music",
-            "link",
-            "url",
-            "wallpaper",
-            "media",
-            "spotify",
-            "youtube",
-            "whitelist",
-            "delay",
-        ]
-        .into_iter()
-        .map(String::from)
-        .collect(),
-    }]
+    vec![
+        ModuleDescriptor {
+            id: ModuleId::Muactln,
+            name: "Music Action".to_string(),
+            category: "Media & Automation".to_string(),
+            summary: "Runs configurable links when whitelisted media apps or browser tabs play or pause.".to_string(),
+            system_image: "music.note".to_string(),
+            search_keywords: vec![
+                "music",
+                "action",
+                "muactln",
+                "link",
+                "url",
+                "media",
+                "spotify",
+                "youtube",
+                "whitelist",
+                "watch",
+                "delay",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        },
+        ModuleDescriptor {
+            id: ModuleId::SuperKey,
+            name: "Super Key".to_string(),
+            category: "Keyboard & Input".to_string(),
+            summary: "Turns a single key (Right Option by default) into a Super modifier (⌃⌥⌘) when held, or Escape when tapped.".to_string(),
+            system_image: "command.square".to_string(),
+            search_keywords: vec![
+                "super",
+                "hyper",
+                "keyboard",
+                "modifier",
+                "option",
+                "caps",
+                "escape",
+                "shortcut",
+                "hotkey",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        },
+        ModuleDescriptor {
+            id: ModuleId::Clipboard,
+            name: "Clipboard".to_string(),
+            category: "Clipboard & History".to_string(),
+            summary: "Maccy-style searchable history with Always-on FIFO Sequential Paste and disk-safe text, file reference, and capped image storage.".to_string(),
+            system_image: "doc.on.clipboard".to_string(),
+            search_keywords: vec![
+                "clipboard",
+                "maccy",
+                "copy",
+                "paste",
+                "fifo",
+                "history",
+                "queue",
+                "sequential",
+                "image",
+                "file",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        },
+    ]
 }
 
 #[cfg(test)]
@@ -90,11 +144,12 @@ mod tests {
     #[test]
     fn searches_descriptors_case_insensitively() {
         let list = builtin_descriptors();
-        assert_eq!(list.len(), 1);
-        assert!(list[0].matches(""));
+        assert_eq!(list.len(), 3);
+        assert!(list.iter().all(|d| d.matches("")));
         assert!(list[0].matches("MUSIC"));
-        assert!(list[0].matches("spotify"));
-        assert!(list[0].matches("wallpaper"));
-        assert!(!list[0].matches("clipboard-history"));
+        assert!(list[1].matches("hyper"));
+        assert!(list[2].matches("fifo"));
+        assert!(list[2].matches("maccy"));
+        assert!(!list.iter().any(|d| d.matches("nonexistent-xyz")));
     }
 }

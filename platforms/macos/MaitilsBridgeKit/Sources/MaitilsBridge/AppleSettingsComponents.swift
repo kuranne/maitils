@@ -1,0 +1,1109 @@
+import AppKit
+import SwiftUI
+
+/// Maps a manifest tint token name into a SwiftUI `Color`.
+public func settingsTintColor(for name: String) -> Color {
+    switch name.lowercased() {
+    case "orange": return .orange
+    case "indigo": return .indigo
+    case "cyan": return .cyan
+    case "blue": return .blue
+    case "green": return .green
+    case "purple": return .purple
+    case "pink": return .pink
+    case "red": return .red
+    default: return .accentColor
+    }
+}
+
+/// Adaptive native macOS System Settings canvas background (`#1E1E1E` dark / light window canvas).
+public struct SettingsCanvasBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init() {}
+
+    public var body: some View {
+        if colorScheme == .dark {
+            Color(nsColor: .underPageBackgroundColor)
+        } else {
+            Color(nsColor: .windowBackgroundColor)
+        }
+    }
+}
+
+/// Dark-glass squircle icon badge matching Apple System Settings (macOS Tahoe / Sequoia style).
+public struct SettingsIconBadge: View {
+    public let systemImage: String
+    public let tint: Color
+    public var size: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(systemImage: String, tint: Color, size: CGFloat = 28) {
+        self.systemImage = systemImage
+        self.tint = tint
+        self.size = size
+    }
+
+    public var body: some View {
+        let radius = size * 0.26
+        ZStack {
+            if colorScheme == .dark {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Color.black.opacity(0.55))
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.14),
+                                Color.white.opacity(0.02),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+            } else {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Color.white)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(tint.opacity(0.12))
+            }
+            Image(systemName: systemImage)
+                .font(.system(size: size * 0.50, weight: .semibold))
+                .foregroundStyle(tint)
+                .shadow(color: colorScheme == .dark ? tint.opacity(0.28) : .clear, radius: 2, y: 0.5)
+        }
+        .frame(width: size, height: size)
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .stroke(
+                    colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08),
+                    lineWidth: 0.6
+                )
+        )
+    }
+}
+
+/// Compact circular `i` / `?` icon that shows an accurately sized native `NSPopover` on hover or click.
+public struct HoverInfoButton: View {
+    public let text: String
+    public var systemImage: String
+    public var arrowEdge: Edge
+    public var iconSize: CGFloat
+
+    @State private var isPresented = false
+    @State private var isHoveringIcon = false
+    @State private var dismissTask: Task<Void, Never>?
+
+    public init(
+        text: String,
+        systemImage: String = "info.circle",
+        arrowEdge: Edge = .trailing,
+        iconSize: CGFloat = 14
+    ) {
+        self.text = text
+        self.systemImage = systemImage
+        self.arrowEdge = arrowEdge
+        self.iconSize = iconSize
+    }
+
+    private var preferredNSRectEdge: NSRectEdge {
+        switch arrowEdge {
+        case .leading: return .minX
+        case .trailing: return .maxX
+        case .top: return .maxY
+        case .bottom: return .minY
+        }
+    }
+
+    public var body: some View {
+        Button {
+            dismissTask?.cancel()
+            isPresented.toggle()
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: iconSize, weight: .regular))
+                .foregroundStyle(isPresented || isHoveringIcon ? Color.primary : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("More information")
+        .background(
+            InfoPopoverAnchor(
+                isPresented: $isPresented,
+                text: text,
+                preferredEdge: preferredNSRectEdge
+            )
+        )
+        .onHover { hovering in
+            isHoveringIcon = hovering
+            if hovering {
+                dismissTask?.cancel()
+                isPresented = true
+            } else {
+                scheduleDismiss()
+            }
+        }
+        .onDisappear {
+            dismissTask?.cancel()
+            dismissTask = nil
+            isPresented = false
+        }
+    }
+
+    /// Delays dismissal slightly when leaving the icon so hovering feels steady.
+    private func scheduleDismiss() {
+        dismissTask?.cancel()
+        dismissTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard !Task.isCancelled else { return }
+            if !isHoveringIcon {
+                isPresented = false
+            }
+        }
+    }
+}
+
+/// AppKit `NSPopover` bridge avoiding SwiftUI `.popover`'s oversized blank layout bug inside `Form(.grouped)`.
+private struct InfoPopoverAnchor: NSViewRepresentable {
+    @Binding var isPresented: Bool
+    let text: String
+    let preferredEdge: NSRectEdge
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onDismiss: { isPresented = false })
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        NSView(frame: .zero)
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.onDismiss = { isPresented = false }
+        if isPresented {
+            if context.coordinator.popover?.isShown != true || context.coordinator.lastText != text {
+                context.coordinator.show(relativeTo: nsView, text: text, edge: preferredEdge)
+            }
+        } else if context.coordinator.popover?.isShown == true {
+            context.coordinator.close()
+        }
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.close()
+    }
+
+    /// Owns the transient `NSPopover` and keeps SwiftUI's binding synced when closed externally.
+    @MainActor
+    final class Coordinator: NSObject, NSPopoverDelegate {
+        var popover: NSPopover?
+        var lastText: String = ""
+        var onDismiss: @MainActor () -> Void
+
+        init(onDismiss: @escaping @MainActor () -> Void) {
+            self.onDismiss = onDismiss
+        }
+
+        /// Builds a tightly fitted AppKit wrapping label popover relative to `view`.
+        func show(relativeTo view: NSView, text: String, edge: NSRectEdge) {
+            guard view.window != nil else { return }
+            close()
+
+            let label = NSTextField(wrappingLabelWithString: text)
+            label.font = NSFont.systemFont(ofSize: 12)
+            label.textColor = .labelColor
+            label.alignment = .left
+            label.preferredMaxLayoutWidth = 248
+            label.translatesAutoresizingMaskIntoConstraints = false
+
+            let container = NSView()
+            container.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
+                label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
+                label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
+                label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
+                label.widthAnchor.constraint(lessThanOrEqualToConstant: 248),
+            ])
+            container.layoutSubtreeIfNeeded()
+            let fit = container.fittingSize
+            let contentSize = NSSize(
+                width: ceil(max(fit.width, 100)),
+                height: ceil(max(fit.height, 36))
+            )
+            container.frame = NSRect(origin: .zero, size: contentSize)
+
+            let controller = NSViewController()
+            controller.view = container
+
+            let newPopover = NSPopover()
+            newPopover.behavior = .transient
+            newPopover.animates = true
+            newPopover.delegate = self
+            newPopover.contentViewController = controller
+            newPopover.contentSize = contentSize
+            popover = newPopover
+            lastText = text
+            newPopover.show(relativeTo: view.bounds, of: view, preferredEdge: edge)
+        }
+
+        /// Closes the active popover immediately if shown.
+        func close() {
+            if let existing = popover {
+                existing.delegate = nil
+                if existing.isShown {
+                    existing.performClose(nil)
+                }
+                popover = nil
+            }
+        }
+
+        nonisolated func popoverDidClose(_ notification: Notification) {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.popover = nil
+                self.onDismiss()
+            }
+        }
+    }
+}
+
+/// Plain Apple System Settings trailing status readout (muted by default, orange for attention states).
+public struct SettingsStatusText: View {
+    public let text: String
+    public var isWarning: Bool
+
+    public init(text: String, isWarning: Bool = false) {
+        self.text = text
+        self.isWarning = isWarning
+    }
+
+    public var body: some View {
+        Text(text)
+            .foregroundStyle(isWarning ? Color.orange : Color.secondary)
+    }
+}
+
+/// Installed feature row matching Apple System Settings (icon + title/subtitle + toggle + `›` chevron).
+public struct SettingsFeatureRow: View {
+    public let title: String
+    public var subtitle: String?
+    public let systemImage: String
+    public let tint: Color
+    public var needsAttention: Bool
+    public var attentionLabel: String
+    public var attentionHelp: String
+    @Binding public var isEnabled: Bool
+    public let onInspect: () -> Void
+
+    public init(
+        title: String,
+        subtitle: String? = nil,
+        systemImage: String,
+        tint: Color,
+        needsAttention: Bool = false,
+        attentionLabel: String = "Permission Required",
+        attentionHelp: String = "Accessibility permission required",
+        isEnabled: Binding<Bool>,
+        onInspect: @escaping () -> Void
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.systemImage = systemImage
+        self.tint = tint
+        self.needsAttention = needsAttention
+        self.attentionLabel = attentionLabel
+        self.attentionHelp = attentionHelp
+        self._isEnabled = isEnabled
+        self.onInspect = onInspect
+    }
+
+    public var body: some View {
+        HStack(spacing: 12) {
+            Button(action: onInspect) {
+                HStack(spacing: 12) {
+                    SettingsIconBadge(systemImage: systemImage, tint: tint, size: 28)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                        if let subtitle, !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 8)
+
+                    if needsAttention {
+                        Text(attentionLabel)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .help(attentionHelp)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Toggle("Enable \(title)", isOn: $isEnabled)
+                .labelsHidden()
+                .toggleStyle(.switch)
+
+            Button(action: onInspect) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 14, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Configure \(title)")
+            .accessibilityLabel("Configure \(title)")
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// Uninstalled plugin row displaying hover description and an `Install` button.
+public struct SettingsInstallableFeatureRow: View {
+    public let title: String
+    public let systemImage: String
+    public let tint: Color
+    public let summary: String
+    public let isInstalling: Bool
+    public let onInstall: () -> Void
+
+    public init(
+        title: String,
+        systemImage: String,
+        tint: Color,
+        summary: String,
+        isInstalling: Bool,
+        onInstall: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.tint = tint
+        self.summary = summary
+        self.isInstalling = isInstalling
+        self.onInstall = onInstall
+    }
+
+    public var body: some View {
+        HStack(spacing: 12) {
+            SettingsIconBadge(systemImage: systemImage, tint: tint.opacity(0.65), size: 28)
+
+            Text(title)
+                .font(.body)
+                .foregroundStyle(.secondary)
+
+            HoverInfoButton(text: summary, arrowEdge: .trailing, iconSize: 13)
+
+            Spacer()
+
+            if isInstalling {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 58)
+            } else {
+                Button("Install", action: onInstall)
+                    .controlSize(.small)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// Section header pairing a concise title with an optional hover `ⓘ` popover.
+public struct SettingsSectionHeader: View {
+    public let title: String
+    public var infoText: String?
+
+    public init(title: String, infoText: String? = nil) {
+        self.title = title
+        self.infoText = infoText
+    }
+
+    public var body: some View {
+        HStack(spacing: 5) {
+            Text(title)
+            if let infoText {
+                HoverInfoButton(text: infoText, arrowEdge: .top, iconSize: 12)
+            }
+        }
+        .textCase(nil)
+    }
+}
+
+/// Presentation style for `SettingsSheetContainer` (`page` fills a `NavigationStack`; `sheet` is a fixed modal).
+public enum SettingsPresentationMode: Sendable {
+    case page
+    case sheet
+}
+
+/// Native macOS settings container supporting both `NavigationStack` drill-down pages and modal `.sheet` popups.
+public struct SettingsSheetContainer<Content: View>: View {
+    public let title: String
+    public let subtitle: String
+    public let systemImage: String
+    public let tint: Color
+    public let helpText: String
+    @Binding public var isEnabled: Bool
+    public var presentationMode: SettingsPresentationMode
+    public var onResetDefaults: (() -> Void)?
+    public var onUninstall: (() -> Void)?
+    public let onDone: () -> Void
+    @ViewBuilder public let content: () -> Content
+
+    public init(
+        title: String,
+        subtitle: String,
+        systemImage: String,
+        tint: Color,
+        helpText: String,
+        isEnabled: Binding<Bool>,
+        presentationMode: SettingsPresentationMode = .page,
+        onResetDefaults: (() -> Void)? = nil,
+        onUninstall: (() -> Void)? = nil,
+        onDone: @escaping () -> Void,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.systemImage = systemImage
+        self.tint = tint
+        self.helpText = helpText
+        self._isEnabled = isEnabled
+        self.presentationMode = presentationMode
+        self.onResetDefaults = onResetDefaults
+        self.onUninstall = onUninstall
+        self.onDone = onDone
+        self.content = content
+    }
+
+    public var body: some View {
+        let base = VStack(spacing: 0) {
+            Form {
+                Section {
+                    HStack(alignment: .top, spacing: 12) {
+                        SettingsIconBadge(systemImage: systemImage, tint: tint, size: 34)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(title): \(isEnabled ? "On" : "Off")")
+                                .font(.headline)
+                            Text(subtitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Spacer(minLength: 12)
+
+                        Toggle("Enable \(title)", isOn: $isEnabled)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                content()
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+
+            Divider()
+
+            HStack(spacing: 10) {
+                HoverInfoButton(
+                    text: helpText,
+                    systemImage: "questionmark.circle",
+                    arrowEdge: .top,
+                    iconSize: 17
+                )
+
+                if let onResetDefaults {
+                    Button("Reset Defaults", action: onResetDefaults)
+                        .controlSize(.small)
+                }
+
+                if let onUninstall {
+                    Button("Uninstall", role: .destructive, action: onUninstall)
+                        .controlSize(.small)
+                        .foregroundStyle(.red)
+                }
+
+                Spacer()
+
+                if presentationMode == .sheet {
+                    Button("Done", action: onDone)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+        }
+        .background(SettingsCanvasBackground())
+
+        if presentationMode == .sheet {
+            base.frame(width: 520, height: 560)
+        } else {
+            base.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+/// Two-row grouped card mirroring System Settings' "Local hostname / description + Edit…" pattern.
+public struct SettingsCompactDetailRows: View {
+    public let title: String
+    public let value: String
+    public let caption: String
+    public var secondaryButtonTitle: String?
+    public var onSecondaryAction: (() -> Void)?
+    public var primaryButtonTitle: String?
+    public var onPrimaryAction: (() -> Void)?
+
+    public init(
+        title: String,
+        value: String,
+        caption: String,
+        secondaryButtonTitle: String? = nil,
+        onSecondaryAction: (() -> Void)? = nil,
+        primaryButtonTitle: String? = nil,
+        onPrimaryAction: (() -> Void)? = nil
+    ) {
+        self.title = title
+        self.value = value
+        self.caption = caption
+        self.secondaryButtonTitle = secondaryButtonTitle
+        self.onSecondaryAction = onSecondaryAction
+        self.primaryButtonTitle = primaryButtonTitle
+        self.onPrimaryAction = onPrimaryAction
+    }
+
+    public var body: some View {
+        HStack(spacing: 12) {
+            Text(title)
+            Spacer(minLength: 12)
+            Text(value)
+                .font(.system(.callout, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+        }
+
+        HStack(alignment: .center, spacing: 12) {
+            Text(caption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+                if let secondaryButtonTitle, let onSecondaryAction {
+                    Button(secondaryButtonTitle, action: onSecondaryAction)
+                        .controlSize(.small)
+                }
+                if let primaryButtonTitle, let onPrimaryAction {
+                    Button(primaryButtonTitle, action: onPrimaryAction)
+                        .controlSize(.small)
+                }
+            }
+        }
+    }
+}
+
+/// Bordered editable list box with a bottom `+ | −` action bar matching Apple System Settings.
+public struct SettingsEditableListBox: View {
+    public let items: [String]
+    public let emptyPlaceholder: String
+    public let iconName: String
+    public let addPrompt: String
+    public var extraButtonTitle: String?
+    public let onAdd: (String) -> Void
+    public var onExtraAction: (() -> Void)?
+    public let onRemove: (String) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var selection: String?
+    @State private var showAddPopover = false
+    @State private var draft = ""
+
+    public init(
+        items: [String],
+        emptyPlaceholder: String,
+        iconName: String,
+        addPrompt: String,
+        extraButtonTitle: String? = nil,
+        onAdd: @escaping (String) -> Void,
+        onExtraAction: (() -> Void)? = nil,
+        onRemove: @escaping (String) -> Void
+    ) {
+        self.items = items
+        self.emptyPlaceholder = emptyPlaceholder
+        self.iconName = iconName
+        self.addPrompt = addPrompt
+        self.extraButtonTitle = extraButtonTitle
+        self.onAdd = onAdd
+        self.onExtraAction = onExtraAction
+        self.onRemove = onRemove
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            if items.isEmpty {
+                VStack {
+                    Spacer()
+                    Text(emptyPlaceholder)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 108)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(items, id: \.self) { item in
+                            let isSelected = (selection == item)
+                            HStack(spacing: 8) {
+                                Image(systemName: iconName)
+                                    .font(.caption)
+                                    .foregroundStyle(isSelected ? .white : .secondary)
+                                    .frame(width: 14)
+                                Text(item)
+                                    .font(.system(.callout, design: .monospaced))
+                                    .foregroundStyle(isSelected ? .white : .primary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(isSelected ? Color.accentColor : Color.clear)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                selection = item
+                            }
+                        }
+                    }
+                }
+                .frame(height: 108)
+            }
+
+            Divider()
+
+            HStack(spacing: 0) {
+                Button {
+                    draft = ""
+                    showAddPopover = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 26, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Add item")
+                .popover(isPresented: $showAddPopover, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        TextField("", text: $draft, prompt: Text(addPrompt))
+                            .labelsHidden()
+                            .font(.system(.body, design: .monospaced))
+                            .frame(width: 260)
+                            .onSubmit(commitAdd)
+                        HStack {
+                            Spacer()
+                            Button("Cancel") {
+                                showAddPopover = false
+                            }
+                            .controlSize(.small)
+                            Button("Add", action: commitAdd)
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                    .padding(12)
+                }
+
+                Divider()
+                    .frame(height: 14)
+
+                Button {
+                    if let selected = selection {
+                        onRemove(selected)
+                        selection = nil
+                    }
+                } label: {
+                    Image(systemName: "minus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 26, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(selection == nil)
+                .help("Remove selected item")
+
+                Spacer()
+
+                if let extraButtonTitle, let onExtraAction {
+                    Button(extraButtonTitle, action: onExtraAction)
+                        .controlSize(.small)
+                        .buttonStyle(.borderless)
+                        .padding(.trailing, 8)
+                }
+            }
+            .frame(height: 24)
+            .background(Color.primary.opacity(0.03))
+        }
+        .background(
+            colorScheme == .dark
+                ? Color.black.opacity(0.26)
+                : Color(nsColor: .textBackgroundColor)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+        )
+        .onChange(of: items) { _, updated in
+            if let current = selection, !updated.contains(current) {
+                selection = nil
+            }
+        }
+    }
+
+    private func commitAdd() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onAdd(trimmed)
+        draft = ""
+        showAddPopover = false
+    }
+}
+
+/// Interactive row matching Apple System Settings → Keyboard Shortcuts (`checkbox + title + ⓘ + keycap pill`).
+public struct ShortcutRecorderRow: View {
+    public let title: String
+    public var infoText: String?
+    @Binding public var binding: HotkeyBindingDTO
+
+    @State private var isRecording = false
+    @State private var monitor: Any?
+
+    public init(
+        title: String,
+        infoText: String? = nil,
+        binding: Binding<HotkeyBindingDTO>
+    ) {
+        self.title = title
+        self.infoText = infoText
+        self._binding = binding
+    }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            Toggle(
+                title,
+                isOn: Binding(
+                    get: { binding.enabled },
+                    set: { newValue in
+                        var updated = binding
+                        updated.enabled = newValue
+                        binding = updated
+                    }
+                )
+            )
+            .toggleStyle(.checkbox)
+
+            if let infoText {
+                HoverInfoButton(text: infoText, arrowEdge: .trailing, iconSize: 13)
+            }
+
+            Spacer()
+
+            Button {
+                if isRecording {
+                    stopRecording()
+                } else {
+                    startRecording()
+                }
+            } label: {
+                Text(isRecording ? "Type Shortcut…" : binding.display)
+                    .font(.system(.caption, design: .monospaced).weight(.medium))
+                    .foregroundStyle(isRecording ? Color.accentColor : (binding.enabled ? Color.primary : Color.secondary))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isRecording ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.07))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(isRecording ? Color.accentColor : Color.primary.opacity(0.14), lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help("Click and press a key combination. Press Esc to cancel.")
+        }
+        .onDisappear {
+            stopRecording()
+        }
+    }
+
+    private func startRecording() {
+        stopRecording()
+        isRecording = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 {
+                stopRecording()
+                return nil
+            }
+            let flags = event.modifierFlags.intersection([.control, .option, .command, .shift])
+            guard !flags.isEmpty else {
+                return nil
+            }
+
+            var mask: UInt8 = 0
+            var display = ""
+            if flags.contains(.control) { mask |= (1 << 0); display += "⌃" }
+            if flags.contains(.option) { mask |= (1 << 1); display += "⌥" }
+            if flags.contains(.shift) { mask |= (1 << 3); display += "⇧" }
+            if flags.contains(.command) { mask |= (1 << 2); display += "⌘" }
+
+            display += Self.labelForKeyCode(event.keyCode, event: event)
+
+            binding = HotkeyBindingDTO(
+                keyCode: event.keyCode,
+                modifiers: mask,
+                display: display,
+                enabled: true
+            )
+            stopRecording()
+            return nil
+        }
+    }
+
+    private func stopRecording() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+        isRecording = false
+    }
+
+    private static func labelForKeyCode(_ keyCode: UInt16, event: NSEvent) -> String {
+        switch keyCode {
+        case 49: return "Space"
+        case 36: return "↩"
+        case 48: return "⇥"
+        case 51: return "⌫"
+        case 123: return "←"
+        case 124: return "→"
+        case 125: return "↓"
+        case 126: return "↑"
+        default:
+            if let chars = event.charactersIgnoringModifiers, !chars.isEmpty {
+                return chars.uppercased()
+            }
+            return "K\(keyCode)"
+        }
+    }
+}
+
+/// Numeric integer field that stays blank when empty, showing `defaultValue` as faint placeholder text.
+public struct SettingsIntField: View {
+    @Binding public var value: Int
+    public let defaultValue: Int
+    public let range: ClosedRange<Int>
+    public let onCommit: () -> Void
+
+    @State private var text: String
+    @FocusState private var isFocused: Bool
+
+    public init(
+        value: Binding<Int>,
+        defaultValue: Int,
+        range: ClosedRange<Int>,
+        onCommit: @escaping () -> Void
+    ) {
+        self._value = value
+        self.defaultValue = defaultValue
+        self.range = range
+        self.onCommit = onCommit
+        self._text = State(
+            initialValue: value.wrappedValue == defaultValue ? "" : String(value.wrappedValue)
+        )
+    }
+
+    public var body: some View {
+        TextField("", text: $text, prompt: Text(String(defaultValue)))
+            .labelsHidden()
+            .multilineTextAlignment(.trailing)
+            .frame(width: 80)
+            .focused($isFocused)
+            .onChange(of: text) { _, newText in
+                let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    if value != defaultValue {
+                        value = defaultValue
+                    }
+                } else if let parsed = Int(trimmed) {
+                    let clamped = min(range.upperBound, max(range.lowerBound, parsed))
+                    if value != clamped {
+                        value = clamped
+                    }
+                }
+            }
+            .onChange(of: value) { _, newValue in
+                guard !isFocused else { return }
+                syncTextFromValue(newValue)
+            }
+            .onChange(of: isFocused) { _, focused in
+                if !focused {
+                    finalizeEditing()
+                }
+            }
+            .onSubmit {
+                finalizeEditing()
+                onCommit()
+            }
+    }
+
+    private func finalizeEditing() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if value != defaultValue {
+                value = defaultValue
+            }
+            if !text.isEmpty {
+                text = ""
+            }
+        } else if let parsed = Int(trimmed) {
+            let clamped = min(range.upperBound, max(range.lowerBound, parsed))
+            if value != clamped {
+                value = clamped
+            }
+            text = String(clamped)
+        } else {
+            syncTextFromValue(value)
+        }
+    }
+
+    private func syncTextFromValue(_ newValue: Int) {
+        text = (newValue == defaultValue) ? "" : String(newValue)
+    }
+}
+
+/// Numeric decimal field that stays blank when empty, showing `defaultValue` as faint placeholder text.
+public struct SettingsDoubleField: View {
+    @Binding public var value: Double
+    public let defaultValue: Double
+    public var minimum: Double
+    public let onCommit: () -> Void
+
+    @State private var text: String
+    @FocusState private var isFocused: Bool
+
+    private static let formatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = 2
+        return formatter
+    }()
+
+    public init(
+        value: Binding<Double>,
+        defaultValue: Double,
+        minimum: Double = 0,
+        onCommit: @escaping () -> Void
+    ) {
+        self._value = value
+        self.defaultValue = defaultValue
+        self.minimum = minimum
+        self.onCommit = onCommit
+        if abs(value.wrappedValue - defaultValue) < 1e-9 {
+            self._text = State(initialValue: "")
+        } else {
+            self._text = State(initialValue: Self.format(value.wrappedValue))
+        }
+    }
+
+    public var body: some View {
+        TextField("", text: $text, prompt: Text(Self.format(defaultValue)))
+            .labelsHidden()
+            .multilineTextAlignment(.trailing)
+            .frame(width: 80)
+            .focused($isFocused)
+            .onChange(of: text) { _, newText in
+                let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    if abs(value - defaultValue) >= 1e-9 {
+                        value = defaultValue
+                    }
+                } else if let parsed = Self.parse(trimmed) {
+                    let clamped = max(minimum, parsed)
+                    if abs(value - clamped) >= 1e-9 {
+                        value = clamped
+                    }
+                }
+            }
+            .onChange(of: value) { _, newValue in
+                guard !isFocused else { return }
+                syncTextFromValue(newValue)
+            }
+            .onChange(of: isFocused) { _, focused in
+                if !focused {
+                    finalizeEditing()
+                }
+            }
+            .onSubmit {
+                finalizeEditing()
+                onCommit()
+            }
+    }
+
+    private func finalizeEditing() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if abs(value - defaultValue) >= 1e-9 {
+                value = defaultValue
+            }
+            if !text.isEmpty {
+                text = ""
+            }
+        } else if let parsed = Self.parse(trimmed) {
+            let clamped = max(minimum, parsed)
+            if abs(value - clamped) >= 1e-9 {
+                value = clamped
+            }
+            text = Self.format(clamped)
+        } else {
+            syncTextFromValue(value)
+        }
+    }
+
+    private func syncTextFromValue(_ newValue: Double) {
+        text = abs(newValue - defaultValue) < 1e-9 ? "" : Self.format(newValue)
+    }
+
+    private static func format(_ value: Double) -> String {
+        formatter.string(from: NSNumber(value: value)) ?? String(value)
+    }
+
+    private static func parse(_ raw: String) -> Double? {
+        if let direct = Double(raw) {
+            return direct
+        }
+        return formatter.number(from: raw)?.doubleValue
+    }
+}

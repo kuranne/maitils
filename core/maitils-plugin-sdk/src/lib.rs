@@ -1,0 +1,368 @@
+//! Cross-platform pure-Rust SDK and Declarative Native UI schema for Maitils plugins.
+//!
+//! Plugins implement [`MaitilsPlugin`] and call [`export_maitils_plugin!`] to produce a
+//! native `cdylib` (`.dylib` / `.so` / `.dll`) with zero platform-specific UI code.
+//! Each OS host renders [`UiPage`] using native controls (SwiftUI on macOS, WinUI on Windows,
+//! GTK on Linux) and applies [`HostEffect`] values returned by [`MaitilsPlugin::handle_event`].
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Host plugin ABI version matched against `maitils_plugin_abi_version()` and `manifest.toml`.
+pub const PLUGIN_API_VERSION: u32 = 2;
+
+/// Permission declared by a plugin and presented to the user before installation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginPermission {
+    /// Stable permission identifier (e.g. `"accessibility"`, `"media_remote"`, `"automation"`, `"clipboard"`).
+    pub id: String,
+    /// Human-readable title displayed in the consent sheet.
+    pub title: String,
+    /// Concise explanation of why the plugin requires this permission.
+    pub reason: String,
+}
+
+/// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml` and exported via FFI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginManifest {
+    /// Stable lowercase plugin identifier (`[a-z0-9-]+`).
+    pub id: String,
+    /// Human-readable display name.
+    pub name: String,
+    /// Settings/Store grouping category label declared by the plugin itself.
+    pub category: String,
+    /// Semantic version string of this plugin bundle.
+    pub version: String,
+    /// Host ABI version required by this plugin.
+    pub plugin_api_version: u32,
+    /// Concise single-sentence description shown in the Store and detail views.
+    pub summary: String,
+    /// Symbol token mapped to the host platform icon set (SF Symbols on macOS).
+    pub system_image: String,
+    /// Named tint token (`"orange"`, `"indigo"`, `"cyan"`, `"blue"`, etc.).
+    pub tint: String,
+    /// Dynamic library filename packaged inside the plugin bundle (e.g. `libfoo.dylib`).
+    #[serde(default)]
+    pub library: String,
+    /// Permissions declared by the plugin and reviewed before installation.
+    #[serde(default)]
+    pub permissions: Vec<PluginPermission>,
+}
+
+/// Declarative native settings page returned by [`MaitilsPlugin::render_ui`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UiPage {
+    pub title: String,
+    pub subtitle: String,
+    pub system_image: String,
+    pub tint: String,
+    pub help_text: String,
+    pub enabled: bool,
+    pub sections: Vec<UiSection>,
+}
+
+/// Logical group of declarative rows rendered inside a native grouped form section.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UiSection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info_text: Option<String>,
+    pub rows: Vec<UiRow>,
+}
+
+/// Interactive button descriptor reused across status rows and action bars.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiActionButton {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub disabled: bool,
+}
+
+/// Single option inside a declarative [`UiRow::Picker`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiPickerOption {
+    pub value: String,
+    pub label: String,
+}
+
+/// Individual declarative row rendered by the native OS host shell.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum UiRow {
+    Status {
+        label: String,
+        value: String,
+        #[serde(default)]
+        is_warning: bool,
+        #[serde(default)]
+        monospace: bool,
+    },
+    StatusWithActions {
+        label: String,
+        value: String,
+        #[serde(default)]
+        is_warning: bool,
+        actions: Vec<UiActionButton>,
+    },
+    Toggle {
+        id: String,
+        label: String,
+        value: bool,
+    },
+    TextField {
+        id: String,
+        label: String,
+        value: String,
+        placeholder: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action_label: Option<String>,
+    },
+    IntField {
+        id: String,
+        label: String,
+        value: i64,
+        default_value: i64,
+        min: i64,
+        max: i64,
+    },
+    DoubleField {
+        id: String,
+        label: String,
+        value: f64,
+        default_value: f64,
+        min: f64,
+    },
+    Picker {
+        id: String,
+        label: String,
+        value: String,
+        #[serde(default)]
+        segmented: bool,
+        options: Vec<UiPickerOption>,
+    },
+    EditableList {
+        id: String,
+        empty_placeholder: String,
+        icon: String,
+        add_prompt: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extra_action_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extra_action_label: Option<String>,
+        items: Vec<String>,
+    },
+    ActionBar {
+        leading: Vec<UiActionButton>,
+        trailing: Vec<UiActionButton>,
+    },
+    CompactDetail {
+        title: String,
+        value: String,
+        caption: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        secondary_action_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        secondary_label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        primary_action_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        primary_label: Option<String>,
+    },
+    ErrorCaption {
+        text: String,
+    },
+}
+
+/// User interaction dispatched from the native host renderer into the pure-Rust plugin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum UiEvent {
+    SetEnabled { value: bool },
+    SetBool { id: String, value: bool },
+    SetString { id: String, value: String },
+    SetInt { id: String, value: i64 },
+    SetDouble { id: String, value: f64 },
+    AddListItem { id: String, value: String },
+    RemoveListItem { id: String, value: String },
+    TriggerAction { id: String },
+    ResetDefaults,
+}
+
+/// Declarative effect returned by a plugin telling the host shell what state or capability action to apply.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum HostEffect {
+    SetField { key: String, value: Value },
+    ListAdd { key: String, value: String },
+    ListRemove { key: String, value: String },
+    CapabilityAction { action: String },
+    ResetDefaults,
+}
+
+/// Envelope returned by [`MaitilsPlugin::handle_event`].
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct PluginActionResponse {
+    pub effects: Vec<HostEffect>,
+}
+
+impl PluginActionResponse {
+    /// Returns a response containing a single [`HostEffect`].
+    pub fn single(effect: HostEffect) -> Self {
+        Self {
+            effects: vec![effect],
+        }
+    }
+
+    /// Returns an empty response when an event produces no effect.
+    pub fn none() -> Self {
+        Self {
+            effects: Vec::new(),
+        }
+    }
+}
+
+/// Core trait implemented by every pure-Rust Maitils plugin.
+pub trait MaitilsPlugin {
+    /// Returns static manifest metadata describing this plugin.
+    fn manifest() -> PluginManifest;
+
+    /// Computes the declarative native settings page from the host's live context JSON.
+    fn render_ui(context: &Value) -> UiPage;
+
+    /// Maps a user UI event into declarative host effects.
+    fn handle_event(context: &Value, event: UiEvent) -> PluginActionResponse;
+}
+
+/// Helper to return a JSON-serialized UTF-8 C string across the plugin C ABI.
+pub fn into_c_json<T: Serialize>(value: &T) -> *mut std::ffi::c_char {
+    let raw = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string());
+    let safe = if raw.contains('\0') {
+        raw.replace('\0', "")
+    } else {
+        raw
+    };
+    std::ffi::CString::new(safe)
+        .map(std::ffi::CString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// Helper to parse an optional C JSON string pointer into a `serde_json::Value`.
+///
+/// # Safety
+/// `ptr` must be either null or a valid NUL-terminated UTF-8 C string.
+pub unsafe fn read_c_json_value(ptr: *const std::ffi::c_char) -> Value {
+    if ptr.is_null() {
+        return Value::Object(serde_json::Map::new());
+    }
+    let text = std::ffi::CStr::from_ptr(ptr).to_string_lossy();
+    serde_json::from_str(&text).unwrap_or_else(|_| Value::Object(serde_json::Map::new()))
+}
+
+/// Helper to parse an optional C JSON string pointer into a [`UiEvent`].
+///
+/// # Safety
+/// `ptr` must be either null or a valid NUL-terminated UTF-8 C string.
+pub unsafe fn read_c_event(ptr: *const std::ffi::c_char) -> Option<UiEvent> {
+    if ptr.is_null() {
+        return None;
+    }
+    let text = std::ffi::CStr::from_ptr(ptr).to_string_lossy();
+    serde_json::from_str(&text).ok()
+}
+
+/// Exports the 5 C-ABI entry points required by Maitils's `libloading` host loader.
+#[macro_export]
+macro_rules! export_maitils_plugin {
+    ($ty:ty) => {
+        #[no_mangle]
+        pub extern "C" fn maitils_plugin_abi_version() -> u32 {
+            $crate::PLUGIN_API_VERSION
+        }
+
+        #[no_mangle]
+        pub extern "C" fn maitils_plugin_manifest_json() -> *mut ::std::ffi::c_char {
+            let manifest = <$ty as $crate::MaitilsPlugin>::manifest();
+            $crate::into_c_json(&manifest)
+        }
+
+        #[no_mangle]
+        pub extern "C" fn maitils_plugin_render_ui_json(
+            context_json: *const ::std::ffi::c_char,
+        ) -> *mut ::std::ffi::c_char {
+            let context = unsafe { $crate::read_c_json_value(context_json) };
+            let page = <$ty as $crate::MaitilsPlugin>::render_ui(&context);
+            $crate::into_c_json(&page)
+        }
+
+        #[no_mangle]
+        pub extern "C" fn maitils_plugin_handle_event_json(
+            context_json: *const ::std::ffi::c_char,
+            event_json: *const ::std::ffi::c_char,
+        ) -> *mut ::std::ffi::c_char {
+            let context = unsafe { $crate::read_c_json_value(context_json) };
+            let Some(event) = (unsafe { $crate::read_c_event(event_json) }) else {
+                return $crate::into_c_json(&$crate::PluginActionResponse::none());
+            };
+            let response = <$ty as $crate::MaitilsPlugin>::handle_event(&context, event);
+            $crate::into_c_json(&response)
+        }
+
+        #[no_mangle]
+        pub extern "C" fn maitils_plugin_free_string(ptr: *mut ::std::ffi::c_char) {
+            if !ptr.is_null() {
+                unsafe {
+                    drop(::std::ffi::CString::from_raw(ptr));
+                }
+            }
+        }
+    };
+}
+
+/// Returns the platform-appropriate dynamic library filename for a crate library stem.
+pub fn platform_library_filename(lib_stem: &str) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        format!("lib{lib_stem}.dylib")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        format!("{lib_stem}.dll")
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        format!("lib{lib_stem}.so")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_row_and_event_round_trip_serde() {
+        let row = UiRow::IntField {
+            id: "tap_timeout_ms".into(),
+            label: "Tap Threshold (ms)".into(),
+            value: 250,
+            default_value: 250,
+            min: 50,
+            max: 1000,
+        };
+        let encoded = serde_json::to_string(&row).unwrap();
+        assert!(encoded.contains("\"type\":\"int_field\""));
+        let decoded: UiRow = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, row);
+
+        let event = UiEvent::AddListItem {
+            id: "app_whitelist".into(),
+            value: "com.spotify.client".into(),
+        };
+        let ev_json = serde_json::to_string(&event).unwrap();
+        let ev_back: UiEvent = serde_json::from_str(&ev_json).unwrap();
+        assert_eq!(ev_back, event);
+    }
+}

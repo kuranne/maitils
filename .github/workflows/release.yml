@@ -1,0 +1,106 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.2.0; defaults to ref name)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  verify-release:
+    name: Verify Release Tag & Tests
+    runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.resolve-tag.outputs.release_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Resolve and validate release tag
+        id: resolve-tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Error: Invalid semver tag '$TAG' (expected vX.Y.Z or vX.Y.Z-prerelease)." >&2
+            exit 1
+          fi
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: $TAG"
+
+      - name: Verify manifest versions match release tag
+        env:
+          RELEASE_TAG: ${{ steps.resolve-tag.outputs.release_tag }}
+        run: |
+          python3 - <<'PY'
+          import glob
+          import os
+          import plistlib
+          import sys
+          import tomllib
+
+          tag = os.environ["RELEASE_TAG"]
+          expected = tag[1:] if tag.startswith("v") else tag
+
+          with open("platforms/macos/Resources/Info.plist", "rb") as f:
+              info_version = plistlib.load(f)["CFBundleShortVersionString"]
+
+          manifests = sorted(
+              [
+                  "core/maitils-core/Cargo.toml",
+                  "core/maitils-ffi/Cargo.toml",
+                  "core/maitils-plugin-sdk/Cargo.toml",
+                  *glob.glob("plugins/*/Cargo.toml"),
+              ]
+          )
+
+          mismatches = []
+          if info_version != expected:
+              mismatches.append(f"platforms/macos/Resources/Info.plist={info_version} (expected {expected})")
+          for path in manifests:
+              with open(path, "rb") as f:
+                  ver = tomllib.load(f)["package"]["version"]
+              if ver != expected:
+                  mismatches.append(f"{path}={ver} (expected {expected})")
+
+          if mismatches:
+              print("Release version mismatch:\n  - " + "\n  - ".join(mismatches), file=sys.stderr)
+              sys.exit(1)
+
+          print(f"All versions match tag {tag} ({expected})")
+          PY
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace tests with warnings denied
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --workspace
+
+  publish-release:
+    name: Create GitHub Release
+    needs: [verify-release]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.verify-release.outputs.release_tag }}
+          generate_release_notes: true

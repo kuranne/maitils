@@ -6,9 +6,6 @@ import UniformTypeIdentifiers
 /// Native macOS controller connecting the Rust runtime core to AppKit, MediaRemoteAdapter, and SwiftUI.
 @MainActor
 public final class MuactlnController: ObservableObject {
-    /// Bundle identifier of WallpaperMachine.app monitored when checking `wallpapermachine://` links.
-    public static let wallpaperMachineBundleID = "app.wallpapermachine"
-
     /// Shared thread-safe Rust core runtime handle.
     public let runtime: RustRuntime
 
@@ -87,6 +84,12 @@ public final class MuactlnController: ObservableObject {
     /// Lowercased browser domain substrings allowed to trigger links.
     @Published public private(set) var websiteWhitelist: [String] = []
 
+    /// Optional watch list: trigger links only fire when at least one listed app is running.
+    @Published public private(set) var requiredRunningApps: [String] = []
+
+    /// Entries from `requiredRunningApps` that are currently running.
+    @Published public private(set) var activeWatchedApps: [String] = []
+
     /// Path to `mediaremote-adapter.pl`.
     @Published public var adapterScript: String = "" {
         didSet {
@@ -114,9 +117,6 @@ public final class MuactlnController: ObservableObject {
 
     /// Whether the MediaRemoteAdapter streaming subprocess is currently running.
     @Published public private(set) var isStreamRunning: Bool = false
-
-    /// Whether `WallpaperMachine.app` is currently running.
-    @Published public private(set) var isWallpaperMachineRunning: Bool = false
 
     /// Short status badge text displayed in Feature Hub cards.
     public var statusBadgeText: String {
@@ -162,7 +162,7 @@ public final class MuactlnController: ObservableObject {
             applySnapshot(initial)
         }
 
-        refreshWallpaperMachineStatus()
+        refreshWatchedAppsStatus()
         observeWorkspaceApps()
         startConfigWatcherIfNeeded()
 
@@ -183,12 +183,12 @@ public final class MuactlnController: ObservableObject {
         runtime.searchModules(query: query)
     }
 
-    /// Refreshes WallpaperMachine status and latest Rust runtime snapshot.
+    /// Refreshes watched-app running status and latest Rust runtime snapshot.
     public func refreshStatus() {
-        refreshWallpaperMachineStatus()
         if let state = runtime.getState() {
             applySnapshot(state)
         }
+        refreshWatchedAppsStatus()
     }
 
     /// Immediately commits any debounced text/number edits to disk and applies them right away.
@@ -201,6 +201,16 @@ public final class MuactlnController: ObservableObject {
         pendingSaveTask?.cancel()
         pendingSaveTask = nil
         guard let result = runtime.reloadConfig() else { return }
+        applyOperationResult(result, isExternalReload: true)
+    }
+
+    /// Applies a reload result dispatched by an external shared `ConfigFileWatcher`.
+    public func applyExternalReload(_ result: OperationResultDTO) {
+        if !result.changed && result.ok && lastConfigError == nil {
+            return
+        }
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
         applyOperationResult(result, isExternalReload: true)
     }
 
@@ -281,6 +291,48 @@ public final class MuactlnController: ObservableObject {
         }
     }
 
+    /// Adds an app bundle ID or name to the `Run Only When Running` watch list and persists immediately.
+    public func addRequiredRunningApp(_ entry: String) {
+        let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard !requiredRunningApps.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) else {
+            return
+        }
+        flushPendingSave()
+        requiredRunningApps.append(trimmed)
+        refreshWatchedAppsStatus()
+        persistNow()
+    }
+
+    /// Removes an app entry from the `Run Only When Running` watch list and persists immediately.
+    public func removeRequiredRunningApp(_ entry: String) {
+        let before = requiredRunningApps.count
+        requiredRunningApps.removeAll { $0 == entry }
+        guard requiredRunningApps.count != before else { return }
+        flushPendingSave()
+        refreshWatchedAppsStatus()
+        persistNow()
+    }
+
+    /// Opens an application picker panel and adds the selected app to `requiredRunningApps`.
+    public func pickAppForWatchList() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.prompt = "Watch App"
+
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            if let bundleID = Bundle(url: url)?.bundleIdentifier {
+                addRequiredRunningApp(bundleID)
+            } else {
+                addRequiredRunningApp(url.deletingPathExtension().lastPathComponent)
+            }
+        }
+    }
+
     /// Restores default `Muactln` settings (preserving `enabled`) through Rust and applies immediately.
     public func resetDefaults() {
         pendingSaveTask?.cancel()
@@ -350,6 +402,8 @@ public final class MuactlnController: ObservableObject {
             descriptors = result.state.descriptors
             appWhitelist = result.state.muactlnConfig.appWhitelist
             websiteWhitelist = result.state.muactlnConfig.websiteWhitelist
+            requiredRunningApps = result.state.muactlnConfig.requiredRunningApps
+            refreshWatchedAppsStatus()
             currentSourceLabel = result.state.muactlnStatus.currentSourceLabel
             isPlayingNow = result.state.muactlnStatus.isPlayingNow
             lastActionNote = result.state.muactlnStatus.lastActionNote
@@ -405,8 +459,10 @@ public final class MuactlnController: ObservableObject {
         pauseDelay = cfg.pauseDelay
         appWhitelist = cfg.appWhitelist
         websiteWhitelist = cfg.websiteWhitelist
+        requiredRunningApps = cfg.requiredRunningApps
         adapterScript = cfg.adapterScript
         adapterFramework = cfg.adapterFramework
+        refreshWatchedAppsStatus()
 
         let status = snapshot.muactlnStatus
         currentSourceLabel = status.currentSourceLabel
@@ -468,6 +524,7 @@ public final class MuactlnController: ObservableObject {
             pauseDelay: pauseDelay,
             appWhitelist: appWhitelist,
             websiteWhitelist: websiteWhitelist,
+            requiredRunningApps: requiredRunningApps,
             adapterScript: adapterScript,
             adapterFramework: adapterFramework
         )
@@ -487,11 +544,28 @@ public final class MuactlnController: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 
-    /// Updates `isWallpaperMachineRunning` from `NSRunningApplication`.
-    private func refreshWallpaperMachineStatus() {
-        isWallpaperMachineRunning = !NSRunningApplication.runningApplications(
-            withBundleIdentifier: Self.wallpaperMachineBundleID
-        ).isEmpty
+    /// Updates `activeWatchedApps` by matching running macOS apps against `requiredRunningApps`.
+    private func refreshWatchedAppsStatus() {
+        activeWatchedApps = matchingRunningApps(for: requiredRunningApps)
+    }
+
+    /// Returns watch-list entries that match any currently running app by bundle ID or localized name.
+    private func matchingRunningApps(for entries: [String]) -> [String] {
+        guard !entries.isEmpty else { return [] }
+        let running = NSWorkspace.shared.runningApplications
+        return entries.filter { entry in
+            running.contains { app in
+                if let bundleID = app.bundleIdentifier,
+                   bundleID.caseInsensitiveCompare(entry) == .orderedSame {
+                    return true
+                }
+                if let name = app.localizedName,
+                   name.caseInsensitiveCompare(entry) == .orderedSame {
+                    return true
+                }
+                return false
+            }
+        }
     }
 
     /// Observes workspace app launch and termination notifications.
@@ -503,7 +577,7 @@ public final class MuactlnController: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.refreshWallpaperMachineStatus()
+                self?.refreshWatchedAppsStatus()
             }
         }
         let terminateObserver = center.addObserver(
@@ -512,7 +586,7 @@ public final class MuactlnController: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.refreshWallpaperMachineStatus()
+                self?.refreshWatchedAppsStatus()
             }
         }
         workspaceObservers = [launchObserver, terminateObserver]
@@ -683,7 +757,7 @@ public final class MuactlnController: ObservableObject {
         case .error(let note):
             cancelPendingTrigger()
             lastActionNote = note
-        case .schedule(let urlString, let delayMs, let label, let requiresRunningBundleID):
+        case .schedule(let urlString, let delayMs, let label, let requiresAnyRunningApps):
             cancelPendingTrigger()
             guard let targetURL = URL(string: urlString) else {
                 lastActionNote = "Invalid URL"
@@ -699,27 +773,23 @@ public final class MuactlnController: ObservableObject {
                     targetURL,
                     rawURL: urlString,
                     label: label,
-                    requiresRunningBundleID: requiresRunningBundleID
+                    requiresAnyRunningApps: requiresAnyRunningApps
                 )
             }
         }
     }
 
-    /// Opens `targetURL` without stealing focus, honoring optional running-app guards.
+    /// Opens `targetURL` without stealing focus, honoring the optional watched-app guard.
     private func openTriggerURL(
         _ targetURL: URL,
         rawURL: String,
         label: String,
-        requiresRunningBundleID: String?
+        requiresAnyRunningApps: [String]
     ) {
-        if let requiredBundleID = requiresRunningBundleID {
-            let isRunning = !NSRunningApplication.runningApplications(
-                withBundleIdentifier: requiredBundleID
-            ).isEmpty
-            if requiredBundleID == Self.wallpaperMachineBundleID {
-                isWallpaperMachineRunning = isRunning
-            }
-            guard isRunning else {
+        if !requiresAnyRunningApps.isEmpty {
+            let active = matchingRunningApps(for: requiresAnyRunningApps)
+            activeWatchedApps = active
+            guard !active.isEmpty else {
                 runtime.recordTriggerOutcome(
                     url: rawURL,
                     label: label,

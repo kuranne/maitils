@@ -47,8 +47,8 @@ pub enum MuactlnDecision {
         delay_ms: u64,
         /// Status label recorded when the trigger succeeds.
         label: String,
-        /// Optional app bundle identifier that must already be running before opening `url`.
-        requires_running_bundle_id: Option<String>,
+        /// Optional watch list: at least one app must be running before opening `url` (empty = always run).
+        requires_any_running_apps: Vec<String>,
     },
     /// Report an invalid configuration or trigger error without opening any link.
     Error {

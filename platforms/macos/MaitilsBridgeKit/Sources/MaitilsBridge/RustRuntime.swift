@@ -1,0 +1,1567 @@
+import CMaitilsFFI
+import Foundation
+
+/// Static display and search metadata returned by the Rust core registry.
+public struct ModuleDescriptorDTO: Identifiable, Codable, Equatable, Sendable {
+    /// Stable module identifier (`"muactln"`, `"superkey"`, `"clipboard"`).
+    public let id: String
+
+    /// Human-readable module name.
+    public let name: String
+
+    /// Category label used in the Feature Hub.
+    public let category: String
+
+    /// Concise summary explaining what the module does.
+    public let summary: String
+
+    /// SF Symbol identifier for macOS.
+    public let systemImage: String
+
+    /// Search keywords matched during sidebar search.
+    public let searchKeywords: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case category
+        case summary
+        case systemImage = "system_image"
+        case searchKeywords = "search_keywords"
+    }
+}
+
+/// Configuration for the `Muactln` (*Music activate link*) module.
+public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
+    /// Whether `Muactln` is actively listening for media events.
+    public var enabled: Bool
+
+    /// Trigger URL or bare WallpaperMachine numeric ID opened when playback starts.
+    public var playURL: String
+
+    /// Trigger URL or bare WallpaperMachine numeric ID opened when playback pauses or stops.
+    public var pauseURL: String
+
+    /// Delay in seconds before firing `playURL`.
+    public var playDelay: Double
+
+    /// Delay in seconds before firing `pauseURL`.
+    public var pauseDelay: Double
+
+    /// Application bundle identifiers or localized names allowed to trigger links.
+    public var appWhitelist: [String]
+
+    /// Lowercased browser domain substrings allowed to trigger links.
+    public var websiteWhitelist: [String]
+
+    /// Optional watch list: triggers only fire if at least one listed app is currently running.
+    public var requiredRunningApps: [String]
+
+    /// Path to `mediaremote-adapter.pl`.
+    public var adapterScript: String
+
+    /// Path to `MediaRemoteAdapter.framework`.
+    public var adapterFramework: String
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case playURL = "play_url"
+        case pauseURL = "pause_url"
+        case playDelay = "play_delay"
+        case pauseDelay = "pause_delay"
+        case appWhitelist = "app_whitelist"
+        case websiteWhitelist = "website_whitelist"
+        case requiredRunningApps = "required_running_apps"
+        case adapterScript = "adapter_script"
+        case adapterFramework = "adapter_framework"
+    }
+
+    /// Creates a `MuactlnConfigDTO`.
+    public init(
+        enabled: Bool,
+        playURL: String,
+        pauseURL: String,
+        playDelay: Double,
+        pauseDelay: Double,
+        appWhitelist: [String],
+        websiteWhitelist: [String],
+        requiredRunningApps: [String] = [],
+        adapterScript: String,
+        adapterFramework: String
+    ) {
+        self.enabled = enabled
+        self.playURL = playURL
+        self.pauseURL = pauseURL
+        self.playDelay = playDelay
+        self.pauseDelay = pauseDelay
+        self.appWhitelist = appWhitelist
+        self.websiteWhitelist = websiteWhitelist
+        self.requiredRunningApps = requiredRunningApps
+        self.adapterScript = adapterScript
+        self.adapterFramework = adapterFramework
+    }
+}
+
+/// Live runtime status reported by `MuactlnEngine` in Rust.
+public struct MuactlnStatusDTO: Codable, Equatable, Sendable {
+    /// Whether the module is enabled.
+    public let enabled: Bool
+
+    /// Display label of the most recent active or matched media source.
+    public let currentSourceLabel: String
+
+    /// Whether media playback is currently active.
+    public let isPlayingNow: Bool
+
+    /// Human-readable description of the latest event or action.
+    public let lastActionNote: String
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case currentSourceLabel = "current_source_label"
+        case isPlayingNow = "is_playing_now"
+        case lastActionNote = "last_action_note"
+    }
+}
+
+/// Configuration for the `Super Key` module stored in `modules/superkey.toml`.
+public struct SuperKeyConfigDTO: Codable, Equatable, Sendable {
+    /// Whether `Super Key` actively intercepts keyboard events.
+    public var enabled: Bool
+
+    /// Physical trigger key identifier.
+    public var triggerKey: String
+
+    /// Include Shift (`⇧`) in the injected modifier chord.
+    public var includeShift: Bool
+
+    /// Action emitted on quick tap.
+    public var tapAction: String
+
+    /// Quick-tap press threshold in milliseconds.
+    public var tapTimeoutMs: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case triggerKey = "trigger_key"
+        case includeShift = "include_shift"
+        case tapAction = "tap_action"
+        case tapTimeoutMs = "tap_timeout_ms"
+    }
+
+    /// Creates a `SuperKeyConfigDTO`.
+    public init(
+        enabled: Bool,
+        triggerKey: String,
+        includeShift: Bool,
+        tapAction: String,
+        tapTimeoutMs: UInt64
+    ) {
+        self.enabled = enabled
+        self.triggerKey = triggerKey
+        self.includeShift = includeShift
+        self.tapAction = tapAction
+        self.tapTimeoutMs = tapTimeoutMs
+    }
+}
+
+/// Live runtime status reported by `SuperKeyEngine` in Rust.
+public struct SuperKeyStatusDTO: Codable, Equatable, Sendable {
+    /// Whether the module is enabled.
+    public let enabled: Bool
+
+    /// True while the trigger key is held down.
+    public let isHeld: Bool
+
+    /// True when another key has been pressed during the current hold.
+    public let isChordActive: Bool
+
+    /// Human-readable status description.
+    public let lastEventNote: String
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case isHeld = "is_held"
+        case isChordActive = "is_chord_active"
+        case lastEventNote = "last_event_note"
+    }
+}
+
+/// Configurable global hotkey binding mirroring Rust `HotkeyBinding`.
+public struct HotkeyBindingDTO: Codable, Equatable, Sendable {
+    /// Default `⌥V` binding for the clipboard history popup.
+    public static let popupDefault = HotkeyBindingDTO(keyCode: 9, modifiers: 2, display: "⌥V", enabled: true)
+
+    /// Default `⌥⇧V` binding for Always-on FIFO sequential paste.
+    public static let fifoPasteDefault = HotkeyBindingDTO(keyCode: 9, modifiers: 10, display: "⌥⇧V", enabled: true)
+
+    /// Default `⌥⇧R` binding for clearing the FIFO queue.
+    public static let fifoClearDefault = HotkeyBindingDTO(keyCode: 15, modifiers: 10, display: "⌥⇧R", enabled: true)
+
+    /// macOS virtual key code.
+    public var keyCode: UInt16
+
+    /// Modifier bitmask (`CTRL=1, ALT=2, CMD=4, SHIFT=8`).
+    public var modifiers: UInt8
+
+    /// Human-readable display text (e.g. `"⌥V"`).
+    public var display: String
+
+    /// Whether the global hotkey is active.
+    public var enabled: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case keyCode = "key_code"
+        case modifiers
+        case display
+        case enabled
+    }
+
+    /// Creates a `HotkeyBindingDTO`.
+    public init(keyCode: UInt16, modifiers: UInt8, display: String, enabled: Bool) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+        self.display = display
+        self.enabled = enabled
+    }
+}
+
+/// Configuration for the `Clipboard` module stored in `modules/clipboard.toml`.
+public struct ClipboardConfigDTO: Codable, Equatable, Sendable {
+    /// Whether clipboard monitoring and hotkeys are active.
+    public var enabled: Bool
+
+    /// Sequential paste dequeue order (`"fifo"` or `"lifo"`).
+    public var sequentialMode: String
+
+    /// Maximum unpinned entries kept in history.
+    public var maxHistory: Int
+
+    /// Maximum inline UTF-8 bytes stored for text entries.
+    public var maxTextBytes: Int
+
+    /// Maximum image bytes saved under `blobs/`.
+    public var maxImageBytes: Int
+
+    /// Whether images under `maxImageBytes` are stored.
+    public var storeImages: Bool
+
+    /// Whether history metadata is persisted on disk.
+    public var persistHistory: Bool
+
+    /// Polling interval in milliseconds for `NSPasteboard.changeCount`.
+    public var pollIntervalMs: UInt64
+
+    /// Source bundle IDs excluded from recording.
+    public var ignoredApps: [String]
+
+    /// Global hotkey toggling the Maccy-style history popup.
+    public var popupHotkey: HotkeyBindingDTO
+
+    /// Global hotkey pasting the next item in FIFO order.
+    public var fifoPasteHotkey: HotkeyBindingDTO
+
+    /// Global hotkey clearing the pending FIFO queue.
+    public var fifoClearHotkey: HotkeyBindingDTO
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case sequentialMode = "sequential_mode"
+        case maxHistory = "max_history"
+        case maxTextBytes = "max_text_bytes"
+        case maxImageBytes = "max_image_bytes"
+        case storeImages = "store_images"
+        case persistHistory = "persist_history"
+        case pollIntervalMs = "poll_interval_ms"
+        case ignoredApps = "ignored_apps"
+        case popupHotkey = "popup_hotkey"
+        case fifoPasteHotkey = "fifo_paste_hotkey"
+        case fifoClearHotkey = "fifo_clear_hotkey"
+    }
+
+    /// Creates a `ClipboardConfigDTO`.
+    public init(
+        enabled: Bool,
+        sequentialMode: String = "fifo",
+        maxHistory: Int,
+        maxTextBytes: Int,
+        maxImageBytes: Int,
+        storeImages: Bool,
+        persistHistory: Bool,
+        pollIntervalMs: UInt64,
+        ignoredApps: [String],
+        popupHotkey: HotkeyBindingDTO,
+        fifoPasteHotkey: HotkeyBindingDTO,
+        fifoClearHotkey: HotkeyBindingDTO
+    ) {
+        self.enabled = enabled
+        self.sequentialMode = sequentialMode
+        self.maxHistory = maxHistory
+        self.maxTextBytes = maxTextBytes
+        self.maxImageBytes = maxImageBytes
+        self.storeImages = storeImages
+        self.persistHistory = persistHistory
+        self.pollIntervalMs = pollIntervalMs
+        self.ignoredApps = ignoredApps
+        self.popupHotkey = popupHotkey
+        self.fifoPasteHotkey = fifoPasteHotkey
+        self.fifoClearHotkey = fifoClearHotkey
+    }
+}
+
+/// Live summary status reported by `ClipboardEngine` in Rust.
+public struct ClipboardStatusDTO: Codable, Equatable, Sendable {
+    /// Whether the module is enabled.
+    public let enabled: Bool
+
+    /// Active sequential paste mode (`"fifo"` or `"lifo"`).
+    public let sequentialMode: String
+
+    /// Total history entry count.
+    public let itemCount: Int
+
+    /// Pinned entry count.
+    public let pinnedCount: Int
+
+    /// Pending Always-on FIFO item count.
+    public let fifoCount: Int
+
+    /// Human-readable description of the most recent clipboard event.
+    public let lastEventNote: String
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case sequentialMode = "sequential_mode"
+        case itemCount = "item_count"
+        case pinnedCount = "pinned_count"
+        case fifoCount = "fifo_count"
+        case lastEventNote = "last_event_note"
+    }
+}
+
+/// Result envelope returned by clipboard reordering calls.
+public struct ClipboardReorderResultDTO: Codable, Equatable, Sendable {
+    /// True when history or queue order changed.
+    public let changed: Bool
+
+    /// Updated status counters.
+    public let status: ClipboardStatusDTO
+}
+
+/// Lightweight record envelope returned by clipboard write calls.
+public struct ClipboardRecordResultDTO: Codable, Equatable, Sendable {
+    /// True when the item was added or deduplicated into history.
+    public let recorded: Bool
+
+    /// Updated status counters.
+    public let status: ClipboardStatusDTO
+}
+
+/// Lightweight view model displayed in the Maccy-style clipboard popup.
+public struct ClipboardEntryViewDTO: Identifiable, Codable, Equatable, Sendable {
+    /// Unique entry identifier.
+    public let id: UInt64
+
+    /// Creation/update timestamp as Unix epoch milliseconds.
+    public let createdUnixMs: UInt64
+
+    /// Optional source app bundle identifier.
+    public let sourceApp: String?
+
+    /// Whether the entry is pinned.
+    public let pinned: Bool
+
+    /// Single-line display summary.
+    public let preview: String
+
+    /// Kind label (`"text"`, `"files"`, or `"image"`).
+    public let kindLabel: String
+
+    /// Payload size in bytes (`0` for file references).
+    public let byteLen: Int
+
+    /// 1-based FIFO queue badge position (`#1`, `#2`, ...), if queued.
+    public let fifoPosition: Int?
+
+    /// Absolute file paths when `kindLabel == "files"`.
+    public let filePaths: [String]
+
+    /// Cached image blob path when `kindLabel == "image"`.
+    public let imagePath: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case createdUnixMs = "created_unix_ms"
+        case sourceApp = "source_app"
+        case pinned
+        case preview
+        case kindLabel = "kind_label"
+        case byteLen = "byte_len"
+        case fifoPosition = "fifo_position"
+        case filePaths = "file_paths"
+        case imagePath = "image_path"
+    }
+}
+
+/// Stored payload decoded when pasting an entry.
+public enum ClipboardPayloadDTO: Codable, Equatable, Sendable {
+    case text(content: String, byteLen: Int)
+    case files(paths: [String])
+    case image(blobFile: String, mime: String, byteLen: Int)
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case content
+        case byteLen = "byte_len"
+        case paths
+        case blobFile = "blob_file"
+        case mime
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "text":
+            self = .text(
+                content: try container.decode(String.self, forKey: .content),
+                byteLen: try container.decode(Int.self, forKey: .byteLen)
+            )
+        case "files":
+            self = .files(paths: try container.decode([String].self, forKey: .paths))
+        case "image":
+            self = .image(
+                blobFile: try container.decode(String.self, forKey: .blobFile),
+                mime: try container.decode(String.self, forKey: .mime),
+                byteLen: try container.decode(Int.self, forKey: .byteLen)
+            )
+        default:
+            self = .text(content: "", byteLen: 0)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .text(let content, let byteLen):
+            try container.encode("text", forKey: .kind)
+            try container.encode(content, forKey: .content)
+            try container.encode(byteLen, forKey: .byteLen)
+        case .files(let paths):
+            try container.encode("files", forKey: .kind)
+            try container.encode(paths, forKey: .paths)
+        case .image(let blobFile, let mime, let byteLen):
+            try container.encode("image", forKey: .kind)
+            try container.encode(blobFile, forKey: .blobFile)
+            try container.encode(mime, forKey: .mime)
+            try container.encode(byteLen, forKey: .byteLen)
+        }
+    }
+}
+
+/// Full clipboard entry decoded for paste restoration.
+public struct ClipboardEntryDTO: Codable, Equatable, Sendable {
+    public let id: UInt64
+    public let preview: String
+    public let payload: ClipboardPayloadDTO
+}
+
+/// Action envelope returned by FIFO dequeue or popup paste lookup.
+public enum ClipboardActionDTO: Codable, Equatable, Sendable {
+    case paste(entry: ClipboardEntryDTO, resolvedImagePath: String?, note: String)
+    case empty(note: String)
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case entry
+        case resolvedImagePath = "resolved_image_path"
+        case note
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "paste":
+            self = .paste(
+                entry: try container.decode(ClipboardEntryDTO.self, forKey: .entry),
+                resolvedImagePath: try container.decodeIfPresent(String.self, forKey: .resolvedImagePath),
+                note: try container.decode(String.self, forKey: .note)
+            )
+        default:
+            self = .empty(note: try container.decode(String.self, forKey: .note))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .paste(let entry, let resolvedImagePath, let note):
+            try container.encode("paste", forKey: .kind)
+            try container.encode(entry, forKey: .entry)
+            try container.encodeIfPresent(resolvedImagePath, forKey: .resolvedImagePath)
+            try container.encode(note, forKey: .note)
+        case .empty(let note):
+            try container.encode("empty", forKey: .kind)
+            try container.encode(note, forKey: .note)
+        }
+    }
+}
+
+/// Keyboard event kinds forwarded across the zero-allocation Super Key C ABI.
+public enum SuperKeyEventKind: UInt8, Sendable {
+    case triggerDown = 0
+    case triggerUp = 1
+    case otherKeyDown = 2
+    case otherKeyUp = 3
+    case otherModifierChanged = 4
+}
+
+/// Value-type decision returned by Rust `maitils_superkey_handle_key`.
+public enum SuperKeyAction: Equatable, Sendable {
+    case passThrough
+    case suppress
+    case injectModifiers(UInt8)
+    case emitTapKey(UInt16)
+
+    init(raw: MaitilsSuperKeyAction) {
+        switch raw.kind {
+        case 1:
+            self = .suppress
+        case 2:
+            self = .injectModifiers(raw.modifier_mask)
+        case 3:
+            self = .emitTapKey(raw.tap_key_code)
+        default:
+            self = .passThrough
+        }
+    }
+}
+
+/// Permission declared by a plugin and presented to the user before installation.
+public struct PluginPermissionDTO: Identifiable, Codable, Equatable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let reason: String
+
+    public init(id: String, title: String, reason: String) {
+        self.id = id
+        self.title = title
+        self.reason = reason
+    }
+}
+
+/// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml`.
+public struct PluginManifestDTO: Codable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let category: String
+    public let version: String
+    public let pluginAPIVersion: Int
+    public let summary: String
+    public let systemImage: String
+    public let tint: String
+    public let library: String
+    public let permissions: [PluginPermissionDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case category
+        case version
+        case pluginAPIVersion = "plugin_api_version"
+        case summary
+        case systemImage = "system_image"
+        case tint
+        case library
+        case permissions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.category = try container.decode(String.self, forKey: .category)
+        self.version = try container.decode(String.self, forKey: .version)
+        self.pluginAPIVersion = try container.decode(Int.self, forKey: .pluginAPIVersion)
+        self.summary = try container.decode(String.self, forKey: .summary)
+        self.systemImage = try container.decode(String.self, forKey: .systemImage)
+        self.tint = try container.decode(String.self, forKey: .tint)
+        self.library = try container.decodeIfPresent(String.self, forKey: .library) ?? ""
+        self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
+    }
+}
+
+/// Error returned by native pure-Rust plugin calls.
+public struct PluginBridgeError: Error, Sendable, Equatable {
+    public let message: String
+    public init(_ message: String) {
+        self.message = message
+    }
+}
+
+/// Envelope returned by Rust `maitils_plugin_*` native loader calls.
+public struct NativePluginCallResultDTO: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let error: String?
+    public let payload: String?
+}
+
+/// Button descriptor used inside declarative plugin UI rows.
+public struct PluginUiActionButtonDTO: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let label: String
+    public let disabled: Bool
+
+    enum CodingKeys: String, CodingKey { case id, label, disabled }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.disabled = try c.decodeIfPresent(Bool.self, forKey: .disabled) ?? false
+    }
+}
+
+/// Picker option used inside declarative plugin picker rows.
+public struct PluginUiPickerOptionDTO: Identifiable, Codable, Equatable, Sendable {
+    public var id: String { value }
+    public let value: String
+    public let label: String
+}
+
+/// Declarative row emitted by a pure-Rust plugin's `render_ui`.
+public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
+    case status(label: String, value: String, isWarning: Bool, monospace: Bool)
+    case statusWithActions(label: String, value: String, isWarning: Bool, actions: [PluginUiActionButtonDTO])
+    case toggle(id: String, label: String, value: Bool)
+    case textField(id: String, label: String, value: String, placeholder: String, actionID: String?, actionLabel: String?)
+    case intField(id: String, label: String, value: Int, defaultValue: Int, min: Int, max: Int)
+    case doubleField(id: String, label: String, value: Double, defaultValue: Double, min: Double)
+    case picker(id: String, label: String, value: String, segmented: Bool, options: [PluginUiPickerOptionDTO])
+    case editableList(id: String, emptyPlaceholder: String, icon: String, addPrompt: String, extraActionID: String?, extraActionLabel: String?, items: [String])
+    case actionBar(leading: [PluginUiActionButtonDTO], trailing: [PluginUiActionButtonDTO])
+    case compactDetail(title: String, value: String, caption: String, secondaryActionID: String?, secondaryLabel: String?, primaryActionID: String?, primaryLabel: String?)
+    case errorCaption(text: String)
+
+    enum CodingKeys: String, CodingKey {
+        case type, id, label, value, placeholder, options, segmented, items, icon, title, caption, text, leading, trailing, actions, min, max
+        case isWarning = "is_warning"
+        case monospace
+        case actionID = "action_id"
+        case actionLabel = "action_label"
+        case defaultValue = "default_value"
+        case emptyPlaceholder = "empty_placeholder"
+        case addPrompt = "add_prompt"
+        case extraActionID = "extra_action_id"
+        case extraActionLabel = "extra_action_label"
+        case secondaryActionID = "secondary_action_id"
+        case secondaryLabel = "secondary_label"
+        case primaryActionID = "primary_action_id"
+        case primaryLabel = "primary_label"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try c.decode(String.self, forKey: .type)
+        switch type {
+        case "status":
+            self = .status(
+                label: try c.decode(String.self, forKey: .label),
+                value: try c.decode(String.self, forKey: .value),
+                isWarning: try c.decodeIfPresent(Bool.self, forKey: .isWarning) ?? false,
+                monospace: try c.decodeIfPresent(Bool.self, forKey: .monospace) ?? false
+            )
+        case "status_with_actions":
+            self = .statusWithActions(
+                label: try c.decode(String.self, forKey: .label),
+                value: try c.decode(String.self, forKey: .value),
+                isWarning: try c.decodeIfPresent(Bool.self, forKey: .isWarning) ?? false,
+                actions: try c.decode([PluginUiActionButtonDTO].self, forKey: .actions)
+            )
+        case "toggle":
+            self = .toggle(
+                id: try c.decode(String.self, forKey: .id),
+                label: try c.decode(String.self, forKey: .label),
+                value: try c.decode(Bool.self, forKey: .value)
+            )
+        case "text_field":
+            self = .textField(
+                id: try c.decode(String.self, forKey: .id),
+                label: try c.decode(String.self, forKey: .label),
+                value: try c.decode(String.self, forKey: .value),
+                placeholder: try c.decode(String.self, forKey: .placeholder),
+                actionID: try c.decodeIfPresent(String.self, forKey: .actionID),
+                actionLabel: try c.decodeIfPresent(String.self, forKey: .actionLabel)
+            )
+        case "int_field":
+            self = .intField(
+                id: try c.decode(String.self, forKey: .id),
+                label: try c.decode(String.self, forKey: .label),
+                value: try c.decode(Int.self, forKey: .value),
+                defaultValue: try c.decode(Int.self, forKey: .defaultValue),
+                min: try c.decode(Int.self, forKey: .min),
+                max: try c.decode(Int.self, forKey: .max)
+            )
+        case "double_field":
+            self = .doubleField(
+                id: try c.decode(String.self, forKey: .id),
+                label: try c.decode(String.self, forKey: .label),
+                value: try c.decode(Double.self, forKey: .value),
+                defaultValue: try c.decode(Double.self, forKey: .defaultValue),
+                min: try c.decode(Double.self, forKey: .min)
+            )
+        case "picker":
+            self = .picker(
+                id: try c.decode(String.self, forKey: .id),
+                label: try c.decode(String.self, forKey: .label),
+                value: try c.decode(String.self, forKey: .value),
+                segmented: try c.decodeIfPresent(Bool.self, forKey: .segmented) ?? false,
+                options: try c.decode([PluginUiPickerOptionDTO].self, forKey: .options)
+            )
+        case "editable_list":
+            self = .editableList(
+                id: try c.decode(String.self, forKey: .id),
+                emptyPlaceholder: try c.decode(String.self, forKey: .emptyPlaceholder),
+                icon: try c.decode(String.self, forKey: .icon),
+                addPrompt: try c.decode(String.self, forKey: .addPrompt),
+                extraActionID: try c.decodeIfPresent(String.self, forKey: .extraActionID),
+                extraActionLabel: try c.decodeIfPresent(String.self, forKey: .extraActionLabel),
+                items: try c.decode([String].self, forKey: .items)
+            )
+        case "action_bar":
+            self = .actionBar(
+                leading: try c.decode([PluginUiActionButtonDTO].self, forKey: .leading),
+                trailing: try c.decode([PluginUiActionButtonDTO].self, forKey: .trailing)
+            )
+        case "compact_detail":
+            self = .compactDetail(
+                title: try c.decode(String.self, forKey: .title),
+                value: try c.decode(String.self, forKey: .value),
+                caption: try c.decode(String.self, forKey: .caption),
+                secondaryActionID: try c.decodeIfPresent(String.self, forKey: .secondaryActionID),
+                secondaryLabel: try c.decodeIfPresent(String.self, forKey: .secondaryLabel),
+                primaryActionID: try c.decodeIfPresent(String.self, forKey: .primaryActionID),
+                primaryLabel: try c.decodeIfPresent(String.self, forKey: .primaryLabel)
+            )
+        case "error_caption":
+            self = .errorCaption(text: try c.decode(String.self, forKey: .text))
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type,
+                in: c,
+                debugDescription: "Unknown declarative UI row type: \(type)"
+            )
+        }
+    }
+}
+
+/// Logical grouped section inside a declarative plugin UI page.
+public struct PluginUiSectionDTO: Decodable, Equatable, Sendable {
+    public let title: String?
+    public let infoText: String?
+    public let rows: [PluginUiRowDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case infoText = "info_text"
+        case rows
+    }
+}
+
+/// Declarative native settings page emitted by a pure-Rust plugin.
+public struct PluginUiPageDTO: Decodable, Equatable, Sendable {
+    public let title: String
+    public let subtitle: String
+    public let systemImage: String
+    public let tint: String
+    public let helpText: String
+    public let enabled: Bool
+    public let sections: [PluginUiSectionDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case title, subtitle, tint, enabled, sections
+        case systemImage = "system_image"
+        case helpText = "help_text"
+    }
+}
+
+/// Declarative event sent from the native host renderer to a pure-Rust plugin.
+public enum PluginUiEventDTO: Encodable, Sendable {
+    case setEnabled(Bool)
+    case setBool(id: String, value: Bool)
+    case setString(id: String, value: String)
+    case setInt(id: String, value: Int)
+    case setDouble(id: String, value: Double)
+    case addListItem(id: String, value: String)
+    case removeListItem(id: String, value: String)
+    case triggerAction(id: String)
+    case resetDefaults
+
+    enum CodingKeys: String, CodingKey { case type, id, value }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .setEnabled(let value):
+            try c.encode("set_enabled", forKey: .type)
+            try c.encode(value, forKey: .value)
+        case .setBool(let id, let value):
+            try c.encode("set_bool", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(value, forKey: .value)
+        case .setString(let id, let value):
+            try c.encode("set_string", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(value, forKey: .value)
+        case .setInt(let id, let value):
+            try c.encode("set_int", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(value, forKey: .value)
+        case .setDouble(let id, let value):
+            try c.encode("set_double", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(value, forKey: .value)
+        case .addListItem(let id, let value):
+            try c.encode("add_list_item", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(value, forKey: .value)
+        case .removeListItem(let id, let value):
+            try c.encode("remove_list_item", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(value, forKey: .value)
+        case .triggerAction(let id):
+            try c.encode("trigger_action", forKey: .type)
+            try c.encode(id, forKey: .id)
+        case .resetDefaults:
+            try c.encode("reset_defaults", forKey: .type)
+        }
+    }
+}
+
+/// JSON value wrapper for declarative `HostEffect.setField`.
+public enum PluginJSONValueDTO: Decodable, Equatable, Sendable {
+    case bool(Bool)
+    case int(Int)
+    case double(Double)
+    case string(String)
+    case null
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let i = try? c.decode(Int.self) { self = .int(i) }
+        else if let d = try? c.decode(Double.self) { self = .double(d) }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else { self = .null }
+    }
+}
+
+/// Declarative effect returned by a pure-Rust plugin's `handle_event`.
+public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
+    case setField(key: String, value: PluginJSONValueDTO)
+    case listAdd(key: String, value: String)
+    case listRemove(key: String, value: String)
+    case capabilityAction(action: String)
+    case resetDefaults
+
+    enum CodingKeys: String, CodingKey { case type, key, value, action }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try c.decode(String.self, forKey: .type)
+        switch type {
+        case "set_field":
+            self = .setField(
+                key: try c.decode(String.self, forKey: .key),
+                value: try c.decode(PluginJSONValueDTO.self, forKey: .value)
+            )
+        case "list_add":
+            self = .listAdd(
+                key: try c.decode(String.self, forKey: .key),
+                value: try c.decode(String.self, forKey: .value)
+            )
+        case "list_remove":
+            self = .listRemove(
+                key: try c.decode(String.self, forKey: .key),
+                value: try c.decode(String.self, forKey: .value)
+            )
+        case "capability_action":
+            self = .capabilityAction(action: try c.decode(String.self, forKey: .action))
+        case "reset_defaults":
+            self = .resetDefaults
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type,
+                in: c,
+                debugDescription: "Unknown host effect type: \(type)"
+            )
+        }
+    }
+}
+
+/// Envelope returned by a pure-Rust plugin's `handle_event`.
+public struct PluginActionResponseDTO: Decodable, Equatable, Sendable {
+    public let effects: [PluginHostEffectDTO]
+}
+
+/// Summary of an installed `.maitilsplugin` bundle discovered on disk.
+public struct InstalledPluginDTO: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let version: String
+    public let pluginAPIVersion: Int
+    public let bundlePath: String
+    public let manifest: PluginManifestDTO
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case version
+        case pluginAPIVersion = "plugin_api_version"
+        case bundlePath = "bundle_path"
+        case manifest
+    }
+}
+
+/// Result envelope returned by Rust plugin install/uninstall operations.
+public struct PluginOperationResultDTO: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let error: String?
+    public let installed: InstalledPluginDTO?
+    public let removed: Bool
+}
+
+/// Entry inside a local or remote plugin `catalog.json`.
+public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let category: String
+    public let version: String
+    public let pluginAPIVersion: Int
+    public let summary: String
+    public let systemImage: String
+    public let tint: String
+    public let downloadURL: String
+    public let sha256: String
+    public let permissions: [PluginPermissionDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case category
+        case version
+        case pluginAPIVersion = "plugin_api_version"
+        case summary
+        case systemImage = "system_image"
+        case tint
+        case downloadURL = "download_url"
+        case sha256
+        case permissions
+    }
+
+    public init(
+        id: String,
+        name: String,
+        category: String,
+        version: String,
+        pluginAPIVersion: Int,
+        summary: String,
+        systemImage: String,
+        tint: String,
+        downloadURL: String,
+        sha256: String,
+        permissions: [PluginPermissionDTO] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.category = category
+        self.version = version
+        self.pluginAPIVersion = pluginAPIVersion
+        self.summary = summary
+        self.systemImage = systemImage
+        self.tint = tint
+        self.downloadURL = downloadURL
+        self.sha256 = sha256
+        self.permissions = permissions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.category = try container.decode(String.self, forKey: .category)
+        self.version = try container.decode(String.self, forKey: .version)
+        self.pluginAPIVersion = try container.decode(Int.self, forKey: .pluginAPIVersion)
+        self.summary = try container.decode(String.self, forKey: .summary)
+        self.systemImage = try container.decode(String.self, forKey: .systemImage)
+        self.tint = try container.decode(String.self, forKey: .tint)
+        self.downloadURL = try container.decode(String.self, forKey: .downloadURL)
+        self.sha256 = try container.decode(String.self, forKey: .sha256)
+        self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
+    }
+}
+
+/// Top-level JSON document published as `catalog.json`.
+public struct PluginCatalogDTO: Codable, Equatable, Sendable {
+    public let pluginAPIVersion: Int
+    public let plugins: [PluginCatalogEntryDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case pluginAPIVersion = "plugin_api_version"
+        case plugins
+    }
+}
+
+/// Full runtime snapshot serialized by `maitils-ffi`.
+public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
+    public let configDir: String
+    public let generalConfigPath: String
+    public let muactlnConfigPath: String
+    public let superKeyConfigPath: String
+    public let clipboardConfigPath: String
+    public let pluginsDir: String
+    public let pluginRegistryURL: String
+    public let pluginAPIVersion: Int
+    public let lastConfigError: String?
+    public let lastSavedUnixMs: UInt64?
+    public let descriptors: [ModuleDescriptorDTO]
+    public let muactlnConfig: MuactlnConfigDTO
+    public let muactlnStatus: MuactlnStatusDTO
+    public let superKeyConfig: SuperKeyConfigDTO
+    public let superKeyStatus: SuperKeyStatusDTO
+    public let clipboardConfig: ClipboardConfigDTO
+    public let clipboardStatus: ClipboardStatusDTO
+
+    enum CodingKeys: String, CodingKey {
+        case configDir = "config_dir"
+        case generalConfigPath = "general_config_path"
+        case muactlnConfigPath = "muactln_config_path"
+        case superKeyConfigPath = "superkey_config_path"
+        case clipboardConfigPath = "clipboard_config_path"
+        case pluginsDir = "plugins_dir"
+        case pluginRegistryURL = "plugin_registry_url"
+        case pluginAPIVersion = "plugin_api_version"
+        case lastConfigError = "last_config_error"
+        case lastSavedUnixMs = "last_saved_unix_ms"
+        case descriptors
+        case muactlnConfig = "muactln_config"
+        case muactlnStatus = "muactln_status"
+        case superKeyConfig = "superkey_config"
+        case superKeyStatus = "superkey_status"
+        case clipboardConfig = "clipboard_config"
+        case clipboardStatus = "clipboard_status"
+    }
+}
+
+/// Result envelope returned by mutating and reload Rust FFI calls.
+public struct OperationResultDTO: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let changed: Bool
+    public let error: String?
+    public let adapterRestartNeeded: Bool
+    public let superKeyReconfigureNeeded: Bool
+    public let clipboardReconfigureNeeded: Bool
+    public let browserLookupBundleID: String?
+    public let decision: MuactlnDecisionDTO?
+    public let state: RuntimeStateSnapshot
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case changed
+        case error
+        case adapterRestartNeeded = "adapter_restart_needed"
+        case superKeyReconfigureNeeded = "superkey_reconfigure_needed"
+        case clipboardReconfigureNeeded = "clipboard_reconfigure_needed"
+        case browserLookupBundleID = "browser_lookup_bundle_id"
+        case decision
+        case state
+    }
+}
+
+/// Response indicating whether the OS shell must query an active browser tab URL.
+public struct BrowserLookupDTO: Codable, Equatable, Sendable {
+    public let browserBundleID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case browserBundleID = "browser_bundle_id"
+    }
+}
+
+/// Action decision returned by Rust `MuactlnEngine`.
+public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
+    case noOp
+    case cancel(note: String)
+    case schedule(url: String, delayMs: UInt64, label: String, requiresAnyRunningApps: [String])
+    case error(note: String)
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case note
+        case url
+        case delayMs = "delay_ms"
+        case label
+        case requiresAnyRunningApps = "requires_any_running_apps"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "no_op":
+            self = .noOp
+        case "cancel":
+            self = .cancel(note: try container.decode(String.self, forKey: .note))
+        case "schedule":
+            self = .schedule(
+                url: try container.decode(String.self, forKey: .url),
+                delayMs: try container.decode(UInt64.self, forKey: .delayMs),
+                label: try container.decode(String.self, forKey: .label),
+                requiresAnyRunningApps: try container.decodeIfPresent([String].self, forKey: .requiresAnyRunningApps) ?? []
+            )
+        case "error":
+            self = .error(note: try container.decode(String.self, forKey: .note))
+        default:
+            self = .error(note: "Unknown decision kind: \(kind)")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .noOp:
+            try container.encode("no_op", forKey: .kind)
+        case .cancel(let note):
+            try container.encode("cancel", forKey: .kind)
+            try container.encode(note, forKey: .note)
+        case .schedule(let url, let delayMs, let label, let requiresAnyRunningApps):
+            try container.encode("schedule", forKey: .kind)
+            try container.encode(url, forKey: .url)
+            try container.encode(delayMs, forKey: .delayMs)
+            try container.encode(label, forKey: .label)
+            try container.encode(requiresAnyRunningApps, forKey: .requiresAnyRunningApps)
+        case .error(let note):
+            try container.encode("error", forKey: .kind)
+            try container.encode(note, forKey: .note)
+        }
+    }
+}
+
+/// Thread-safe Swift wrapper around the Rust `MaitilsRuntime` C ABI handle.
+public final class RustRuntime: @unchecked Sendable {
+    private let handle: OpaquePointer
+    private let decoder = JSONDecoder()
+    private let encoder = JSONEncoder()
+
+    /// Opens a Rust runtime rooted at `configDir`, or the default XDG directory when nil.
+    public init?(configDir: String? = nil) {
+        let ptr: OpaquePointer?
+        if let configDir {
+            ptr = configDir.withCString { maitils_runtime_new($0) }
+        } else {
+            ptr = maitils_runtime_new(nil)
+        }
+        guard let ptr else { return nil }
+        self.handle = ptr
+    }
+
+    deinit {
+        maitils_runtime_free(handle)
+    }
+
+    /// Fetches the current runtime snapshot from Rust.
+    public func getState() -> RuntimeStateSnapshot? {
+        decodeJSON(maitils_get_state_json(handle), as: RuntimeStateSnapshot.self)
+    }
+
+    /// Reloads all per-module TOML files from disk inside Rust.
+    public func reloadConfig() -> OperationResultDTO? {
+        decodeJSON(maitils_reload_config(handle), as: OperationResultDTO.self)
+    }
+
+    /// Saves a `MuactlnConfigDTO` through Rust's atomic per-module TOML store.
+    public func saveMuactlnConfig(_ config: MuactlnConfigDTO) -> OperationResultDTO? {
+        encodeAndCall(config) { json in
+            json.withCString { maitils_save_muactln_config_json(handle, $0) }
+        }
+    }
+
+    /// Adds an app whitelist entry via Rust and saves `modules/muactln.toml`.
+    public func addApp(_ entry: String) -> OperationResultDTO? {
+        entry.withCString { decodeJSON(maitils_muactln_add_app(handle, $0), as: OperationResultDTO.self) }
+    }
+
+    /// Removes an app whitelist entry via Rust and saves `modules/muactln.toml`.
+    public func removeApp(_ entry: String) -> OperationResultDTO? {
+        entry.withCString { decodeJSON(maitils_muactln_remove_app(handle, $0), as: OperationResultDTO.self) }
+    }
+
+    /// Normalizes and adds a website whitelist entry via Rust and saves `modules/muactln.toml`.
+    public func addWebsite(_ entry: String) -> OperationResultDTO? {
+        entry.withCString { decodeJSON(maitils_muactln_add_website(handle, $0), as: OperationResultDTO.self) }
+    }
+
+    /// Removes a website whitelist entry via Rust and saves `modules/muactln.toml`.
+    public func removeWebsite(_ entry: String) -> OperationResultDTO? {
+        entry.withCString { decodeJSON(maitils_muactln_remove_website(handle, $0), as: OperationResultDTO.self) }
+    }
+
+    /// Restores default `Muactln` settings (preserving `enabled`) via Rust.
+    public func resetDefaults() -> OperationResultDTO? {
+        decodeJSON(maitils_muactln_reset_defaults(handle), as: OperationResultDTO.self)
+    }
+
+    /// Requests an immediate manual play/pause decision from Rust.
+    public func prepareManualTrigger(isPlay: Bool) -> MuactlnDecisionDTO? {
+        decodeJSON(maitils_muactln_prepare_manual_trigger(handle, isPlay), as: MuactlnDecisionDTO.self)
+    }
+
+    /// Checks whether the OS shell needs to inspect an active browser tab URL for `rawMediaJSON`.
+    public func checkBrowserLookup(rawMediaJSON: String, localizedNames: [String]) -> BrowserLookupDTO? {
+        let namesJSON = encodeStringArray(localizedNames)
+        return rawMediaJSON.withCString { mediaPtr in
+            namesJSON.withCString { namesPtr in
+                decodeJSON(maitils_muactln_check_browser_lookup(handle, mediaPtr, namesPtr), as: BrowserLookupDTO.self)
+            }
+        }
+    }
+
+    /// Evaluates a raw media JSON line and returns the resulting decision.
+    public func processMediaLine(
+        rawMediaJSON: String,
+        localizedNames: [String],
+        browserTabURL: String?
+    ) -> MuactlnDecisionDTO? {
+        let namesJSON = encodeStringArray(localizedNames)
+        return rawMediaJSON.withCString { mediaPtr in
+            namesJSON.withCString { namesPtr in
+                if let browserTabURL {
+                    return browserTabURL.withCString { tabPtr in
+                        decodeJSON(
+                            maitils_muactln_process_media_line(handle, mediaPtr, namesPtr, tabPtr),
+                            as: MuactlnDecisionDTO.self
+                        )
+                    }
+                }
+                return decodeJSON(
+                    maitils_muactln_process_media_line(handle, mediaPtr, namesPtr, nil),
+                    as: MuactlnDecisionDTO.self
+                )
+            }
+        }
+    }
+
+    /// Re-evaluates the cached media event immediately using a freshly queried browser tab URL.
+    public func reevaluateWithBrowserTab(_ browserTabURL: String?) -> MuactlnDecisionDTO? {
+        if let browserTabURL {
+            return browserTabURL.withCString { tabPtr in
+                decodeJSON(maitils_muactln_reevaluate_with_browser_tab(handle, tabPtr), as: MuactlnDecisionDTO.self)
+            }
+        }
+        return decodeJSON(maitils_muactln_reevaluate_with_browser_tab(handle, nil), as: MuactlnDecisionDTO.self)
+    }
+
+    /// Reports the OS outcome of opening (or skipping) a scheduled trigger link back to Rust.
+    public func recordTriggerOutcome(
+        url: String,
+        label: String,
+        errorMessage: String?,
+        skippedNotRunning: Bool
+    ) {
+        url.withCString { urlPtr in
+            label.withCString { labelPtr in
+                if let errorMessage {
+                    errorMessage.withCString { errPtr in
+                        maitils_muactln_record_trigger_outcome(handle, urlPtr, labelPtr, errPtr, skippedNotRunning)
+                    }
+                } else {
+                    maitils_muactln_record_trigger_outcome(handle, urlPtr, labelPtr, nil, skippedNotRunning)
+                }
+            }
+        }
+    }
+
+    /// Processes a single Super Key event synchronously with zero heap allocation.
+    public func handleSuperKeyEvent(_ kind: SuperKeyEventKind, timestampMs: UInt64) -> SuperKeyAction {
+        let raw = maitils_superkey_handle_key(handle, kind.rawValue, timestampMs)
+        return SuperKeyAction(raw: raw)
+    }
+
+    /// Clears any stuck Super Key hold/chord state inside Rust.
+    public func resetSuperKeyState() {
+        maitils_superkey_reset_state(handle)
+    }
+
+    /// Saves a `SuperKeyConfigDTO` through Rust's atomic per-module TOML store.
+    public func saveSuperKeyConfig(_ config: SuperKeyConfigDTO) -> OperationResultDTO? {
+        encodeAndCall(config) { json in
+            json.withCString { maitils_save_superkey_config_json(handle, $0) }
+        }
+    }
+
+    /// Restores default `Super Key` settings (preserving `enabled`) via Rust.
+    public func resetSuperKeyDefaults() -> OperationResultDTO? {
+        decodeJSON(maitils_superkey_reset_defaults(handle), as: OperationResultDTO.self)
+    }
+
+    /// Saves a `ClipboardConfigDTO` through Rust's atomic per-module TOML store.
+    public func saveClipboardConfig(_ config: ClipboardConfigDTO) -> OperationResultDTO? {
+        encodeAndCall(config) { json in
+            json.withCString { maitils_save_clipboard_config_json(handle, $0) }
+        }
+    }
+
+    /// Restores default `Clipboard` settings (preserving `enabled`) via Rust.
+    public func resetClipboardDefaults() -> OperationResultDTO? {
+        decodeJSON(maitils_clipboard_reset_defaults(handle), as: OperationResultDTO.self)
+    }
+
+    /// Records plain text into clipboard history and the Always-on FIFO queue.
+    public func recordClipboardText(text: String, sourceApp: String?, nowMs: UInt64) -> ClipboardRecordResultDTO? {
+        text.withCString { textPtr in
+            if let sourceApp {
+                return sourceApp.withCString { srcPtr in
+                    decodeJSON(maitils_clipboard_record_text(handle, textPtr, srcPtr, nowMs), as: ClipboardRecordResultDTO.self)
+                }
+            }
+            return decodeJSON(maitils_clipboard_record_text(handle, textPtr, nil, nowMs), as: ClipboardRecordResultDTO.self)
+        }
+    }
+
+    /// Records zero-copy file URL references into clipboard history and FIFO queue.
+    public func recordClipboardFiles(paths: [String], sourceApp: String?, nowMs: UInt64) -> ClipboardRecordResultDTO? {
+        let pathsJSON = encodeStringArray(paths)
+        return pathsJSON.withCString { pathsPtr in
+            if let sourceApp {
+                return sourceApp.withCString { srcPtr in
+                    decodeJSON(maitils_clipboard_record_files_json(handle, pathsPtr, srcPtr, nowMs), as: ClipboardRecordResultDTO.self)
+                }
+            }
+            return decodeJSON(maitils_clipboard_record_files_json(handle, pathsPtr, nil, nowMs), as: ClipboardRecordResultDTO.self)
+        }
+    }
+
+    /// Records capped image bytes into `blobs/` when enabled and within size cap.
+    public func recordClipboardImage(
+        data: Data,
+        mime: String,
+        ext: String,
+        sourceApp: String?,
+        nowMs: UInt64
+    ) -> ClipboardRecordResultDTO? {
+        data.withUnsafeBytes { rawBuffer in
+            let bytePtr = rawBuffer.bindMemory(to: UInt8.self).baseAddress
+            return mime.withCString { mimePtr in
+                ext.withCString { extPtr in
+                    if let sourceApp {
+                        return sourceApp.withCString { srcPtr in
+                            decodeJSON(
+                                maitils_clipboard_record_image(handle, bytePtr, data.count, mimePtr, extPtr, srcPtr, nowMs),
+                                as: ClipboardRecordResultDTO.self
+                            )
+                        }
+                    }
+                    return decodeJSON(
+                        maitils_clipboard_record_image(handle, bytePtr, data.count, mimePtr, extPtr, nil, nowMs),
+                        as: ClipboardRecordResultDTO.self
+                    )
+                }
+            }
+        }
+    }
+
+    /// Searches clipboard history entries inside Rust.
+    public func searchClipboard(query: String) -> [ClipboardEntryViewDTO] {
+        query.withCString { queryPtr in
+            decodeJSON(maitils_clipboard_search_json(handle, queryPtr), as: [ClipboardEntryViewDTO].self) ?? []
+        }
+    }
+
+    /// Pops and returns the oldest queued unpasted item in FIFO order.
+    public func fifoPasteNext() -> ClipboardActionDTO? {
+        decodeJSON(maitils_clipboard_fifo_next_json(handle), as: ClipboardActionDTO.self)
+    }
+
+    /// Clears the pending Always-on FIFO queue without deleting history.
+    public func clearClipboardFIFO() -> ClipboardStatusDTO? {
+        decodeJSON(maitils_clipboard_clear_fifo(handle), as: ClipboardStatusDTO.self)
+    }
+
+    /// Moves `sourceID` to `targetID`'s slot in both history order and sequential paste queue.
+    public func moveClipboardEntry(sourceID: UInt64, targetID: UInt64) -> ClipboardReorderResultDTO? {
+        decodeJSON(maitils_clipboard_move_entry(handle, sourceID, targetID), as: ClipboardReorderResultDTO.self)
+    }
+
+    /// Promotes `ids` to `#1, #2, ...` in the sequential paste queue and to the top of history.
+    public func setClipboardCustomOrder(ids: [UInt64]) -> ClipboardReorderResultDTO? {
+        guard let data = try? encoder.encode(ids),
+              let json = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return json.withCString { ptr in
+            decodeJSON(maitils_clipboard_set_custom_order_json(handle, ptr), as: ClipboardReorderResultDTO.self)
+        }
+    }
+
+    /// Looks up a single clipboard entry by ID for pasting.
+    public func getClipboardEntry(id: UInt64) -> ClipboardActionDTO? {
+        decodeJSON(maitils_clipboard_get_entry_json(handle, id), as: ClipboardActionDTO.self)
+    }
+
+    /// Toggles pin state for `id`.
+    public func toggleClipboardPin(id: UInt64) -> ClipboardStatusDTO? {
+        decodeJSON(maitils_clipboard_toggle_pin(handle, id), as: ClipboardStatusDTO.self)
+    }
+
+    /// Deletes a single entry from history and FIFO queue.
+    public func deleteClipboardEntry(id: UInt64) -> ClipboardStatusDTO? {
+        decodeJSON(maitils_clipboard_delete_entry(handle, id), as: ClipboardStatusDTO.self)
+    }
+
+    /// Clears clipboard history (keeping pinned items when `keepPinned` is true).
+    public func clearClipboardHistory(keepPinned: Bool) -> ClipboardStatusDTO? {
+        decodeJSON(maitils_clipboard_clear_history(handle, keepPinned), as: ClipboardStatusDTO.self)
+    }
+
+    /// Flushes dirty clipboard history metadata to disk.
+    public func flushClipboard() {
+        maitils_clipboard_flush(handle)
+    }
+
+    /// Searches built-in module descriptors inside Rust.
+    public func searchModules(query: String) -> [ModuleDescriptorDTO] {
+        query.withCString { queryPtr in
+            decodeJSON(maitils_search_modules_json(handle, queryPtr), as: [ModuleDescriptorDTO].self) ?? []
+        }
+    }
+
+    /// Lists all installed `.maitilsplugin` bundles discovered on disk by Rust.
+    public func listInstalledPlugins() -> [InstalledPluginDTO] {
+        decodeJSON(maitils_plugins_list_installed_json(handle), as: [InstalledPluginDTO].self) ?? []
+    }
+
+    /// Verifies SHA-256, extracts, and installs a `.tar.gz` plugin archive via Rust.
+    public func installPluginArchive(
+        id: String,
+        archivePath: String,
+        expectedSHA256: String
+    ) -> PluginOperationResultDTO? {
+        id.withCString { idPtr in
+            archivePath.withCString { archivePtr in
+                expectedSHA256.withCString { shaPtr in
+                    decodeJSON(
+                        maitils_plugins_install_archive_json(handle, idPtr, archivePtr, shaPtr),
+                        as: PluginOperationResultDTO.self
+                    )
+                }
+            }
+        }
+    }
+
+    /// Uninstalls `<id>.maitilsplugin` from disk while preserving user TOML config files.
+    public func uninstallPlugin(id: String) -> PluginOperationResultDTO? {
+        id.withCString { idPtr in
+            decodeJSON(maitils_plugins_uninstall_json(handle, idPtr), as: PluginOperationResultDTO.self)
+        }
+    }
+
+    /// Loads an installed pure-Rust `cdylib` plugin via Rust `libloading`.
+    public func loadNativePlugin(id: String) -> NativePluginCallResultDTO? {
+        id.withCString { idPtr in
+            decodeJSON(maitils_plugin_load_json(handle, idPtr), as: NativePluginCallResultDTO.self)
+        }
+    }
+
+    /// Unloads a previously loaded pure-Rust `cdylib` plugin handle.
+    public func unloadNativePlugin(id: String) -> NativePluginCallResultDTO? {
+        id.withCString { idPtr in
+            decodeJSON(maitils_plugin_unload_json(handle, idPtr), as: NativePluginCallResultDTO.self)
+        }
+    }
+
+    /// Calls `maitils_plugin_render_ui_json` and decodes the declarative native UI page.
+    public func renderPluginUI(id: String, contextJSON: String) -> Result<PluginUiPageDTO, PluginBridgeError> {
+        let envelope = id.withCString { idPtr in
+            contextJSON.withCString { ctxPtr in
+                decodeJSON(
+                    maitils_plugin_render_ui_json(handle, idPtr, ctxPtr),
+                    as: NativePluginCallResultDTO.self
+                )
+            }
+        }
+        guard let envelope else {
+            return .failure(PluginBridgeError("Failed to invoke native plugin render_ui"))
+        }
+        guard envelope.ok, let payload = envelope.payload, let data = payload.data(using: .utf8) else {
+            return .failure(PluginBridgeError(envelope.error ?? "Plugin returned no UI payload"))
+        }
+        do {
+            return .success(try decoder.decode(PluginUiPageDTO.self, from: data))
+        } catch {
+            return .failure(PluginBridgeError("Failed to decode plugin UI JSON: \(error.localizedDescription)"))
+        }
+    }
+
+    /// Calls `maitils_plugin_handle_event_json` and decodes returned declarative host effects.
+    public func handlePluginEvent(
+        id: String,
+        contextJSON: String,
+        event: PluginUiEventDTO
+    ) -> Result<[PluginHostEffectDTO], PluginBridgeError> {
+        guard let eventData = try? encoder.encode(event),
+              let eventJSON = String(data: eventData, encoding: .utf8) else {
+            return .failure(PluginBridgeError("Failed to encode plugin UI event"))
+        }
+        let envelope = id.withCString { idPtr in
+            contextJSON.withCString { ctxPtr in
+                eventJSON.withCString { evPtr in
+                    decodeJSON(
+                        maitils_plugin_handle_event_json(handle, idPtr, ctxPtr, evPtr),
+                        as: NativePluginCallResultDTO.self
+                    )
+                }
+            }
+        }
+        guard let envelope else {
+            return .failure(PluginBridgeError("Failed to invoke native plugin handle_event"))
+        }
+        guard envelope.ok, let payload = envelope.payload, let data = payload.data(using: .utf8) else {
+            return .failure(PluginBridgeError(envelope.error ?? "Plugin returned no event payload"))
+        }
+        do {
+            let response = try decoder.decode(PluginActionResponseDTO.self, from: data)
+            return .success(response.effects)
+        } catch {
+            return .failure(PluginBridgeError("Failed to decode plugin response JSON: \(error.localizedDescription)"))
+        }
+    }
+
+    /// Encodes a config DTO as JSON and forwards it to a Rust C-ABI save function.
+    private func encodeAndCall<T: Encodable>(
+        _ value: T,
+        _ body: (String) -> UnsafeMutablePointer<CChar>?
+    ) -> OperationResultDTO? {
+        guard let data = try? encoder.encode(value),
+              let json = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return decodeJSON(body(json), as: OperationResultDTO.self)
+    }
+
+    /// Encodes string arrays as JSON.
+    private func encodeStringArray(_ items: [String]) -> String {
+        guard let data = try? encoder.encode(items),
+              let string = String(data: data, encoding: .utf8) else {
+            return "[]"
+        }
+        return string
+    }
+
+    /// Copies, frees, and JSON-decodes a heap-allocated C string returned by Rust.
+    private func decodeJSON<T: Decodable>(_ ptr: UnsafeMutablePointer<CChar>?, as type: T.Type) -> T? {
+        guard let ptr else { return nil }
+        defer { maitils_string_free(ptr) }
+        let string = String(cString: ptr)
+        guard let data = string.data(using: .utf8) else { return nil }
+        return try? decoder.decode(T.self, from: data)
+    }
+}

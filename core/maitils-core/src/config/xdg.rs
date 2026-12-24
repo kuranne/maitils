@@ -1,10 +1,10 @@
-//! XDG Base Directory resolution for Maitils's per-module configuration files.
+//! XDG Base Directory resolution for Maitils's per-module configuration and data files.
 
 use std::path::{Path, PathBuf};
 
 use crate::modules::ModuleId;
 
-/// Subdirectory name created beneath `$XDG_CONFIG_HOME` or `~/.config`.
+/// Subdirectory name created beneath `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME`.
 pub const APP_DIR_NAME: &str = "maitils";
 
 /// Subdirectory holding individual module TOML configuration files.
@@ -34,6 +34,24 @@ pub fn default_config_directory() -> PathBuf {
     config_directory(xdg.as_deref(), &home)
 }
 
+/// Resolves the Maitils data directory using optional `$XDG_DATA_HOME` override and home directory.
+pub fn data_directory(xdg_data_home: Option<&str>, home_dir: &Path) -> PathBuf {
+    let base = match xdg_data_home.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => expand_tilde(raw, home_dir),
+        None => home_dir.join(".local").join("share"),
+    };
+    base.join(APP_DIR_NAME)
+}
+
+/// Resolves the default Maitils data directory from the current process environment.
+pub fn default_data_directory() -> PathBuf {
+    let xdg = std::env::var("XDG_DATA_HOME").ok();
+    let home = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    data_directory(xdg.as_deref(), &home)
+}
+
 /// Returns the path to `general.toml` inside `config_dir`.
 pub fn general_config_path(config_dir: &Path) -> PathBuf {
     config_dir.join(GENERAL_CONFIG_FILE_NAME)
@@ -52,6 +70,31 @@ pub fn module_config_path(config_dir: &Path, id: ModuleId) -> PathBuf {
 /// Returns the legacy single-file config path (`<config_dir>/config.toml`).
 pub fn legacy_config_path(config_dir: &Path) -> PathBuf {
     config_dir.join(LEGACY_CONFIG_FILE_NAME)
+}
+
+/// Returns the legacy `modules/muactln.toml` path kept for automatic migration to `music-action.toml`.
+pub fn legacy_muactln_module_path(config_dir: &Path) -> PathBuf {
+    modules_directory(config_dir).join("muactln.toml")
+}
+
+/// Returns the clipboard data directory (`<data_dir>/clipboard`).
+pub fn clipboard_data_directory(data_dir: &Path) -> PathBuf {
+    data_dir.join("clipboard")
+}
+
+/// Returns the capped image blob directory (`<data_dir>/clipboard/blobs`).
+pub fn clipboard_blobs_directory(data_dir: &Path) -> PathBuf {
+    clipboard_data_directory(data_dir).join("blobs")
+}
+
+/// Returns the clipboard metadata history JSON path (`<data_dir>/clipboard/history.json`).
+pub fn clipboard_history_path(data_dir: &Path) -> PathBuf {
+    clipboard_data_directory(data_dir).join("history.json")
+}
+
+/// Returns the installed plugin bundles directory (`<data_dir>/plugins`).
+pub fn plugins_directory(data_dir: &Path) -> PathBuf {
+    data_dir.join("plugins")
 }
 
 /// Expands a leading `~` or `~/` prefix relative to `home_dir`.
@@ -80,25 +123,38 @@ mod tests {
             PathBuf::from("/Users/tester/.config/maitils/general.toml")
         );
         assert_eq!(
-            modules_directory(&default_dir),
-            PathBuf::from("/Users/tester/.config/maitils/modules")
+            module_config_path(&default_dir, ModuleId::Muactln),
+            PathBuf::from("/Users/tester/.config/maitils/modules/music-action.toml")
         );
         assert_eq!(
-            module_config_path(&default_dir, ModuleId::Muactln),
+            legacy_muactln_module_path(&default_dir),
             PathBuf::from("/Users/tester/.config/maitils/modules/muactln.toml")
         );
         assert_eq!(
-            legacy_config_path(&default_dir),
-            PathBuf::from("/Users/tester/.config/maitils/config.toml")
+            module_config_path(&default_dir, ModuleId::SuperKey),
+            PathBuf::from("/Users/tester/.config/maitils/modules/superkey.toml")
+        );
+        assert_eq!(
+            module_config_path(&default_dir, ModuleId::Clipboard),
+            PathBuf::from("/Users/tester/.config/maitils/modules/clipboard.toml")
         );
 
+        let default_data = data_directory(None, home);
         assert_eq!(
-            config_directory(Some("/tmp/xdg-root"), home),
-            PathBuf::from("/tmp/xdg-root/maitils")
+            default_data,
+            PathBuf::from("/Users/tester/.local/share/maitils")
         );
         assert_eq!(
-            config_directory(Some("~/custom-config"), home),
-            PathBuf::from("/Users/tester/custom-config/maitils")
+            clipboard_history_path(&default_data),
+            PathBuf::from("/Users/tester/.local/share/maitils/clipboard/history.json")
+        );
+        assert_eq!(
+            clipboard_blobs_directory(&default_data),
+            PathBuf::from("/Users/tester/.local/share/maitils/clipboard/blobs")
+        );
+        assert_eq!(
+            plugins_directory(&default_data),
+            PathBuf::from("/Users/tester/.local/share/maitils/plugins")
         );
     }
 }

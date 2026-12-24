@@ -1,34 +1,38 @@
 import AppKit
+import ApplicationServices
 import MaitilsBridge
 import SwiftUI
 
-/// Application-wide settings pane covering launch behavior, XDG TOML config management, and quitting.
+/// Application-wide settings pane modeled after Apple System Settings → General.
 struct GeneralSettingsView: View {
     @ObservedObject var appModel: AppModel
-    @ObservedObject var muactln: MuactlnController
+    @ObservedObject var plugins: PluginHostManager
 
     private var versionString: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return "\(short) (\(build))"
+    }
+
+    private var hasAccessibility: Bool {
+        AXIsProcessTrusted()
     }
 
     var body: some View {
         Form {
             startupSection
+            permissionsSection
+            pluginsSection
             configurationSection
             applicationSection
         }
         .formStyle(.grouped)
-        .navigationTitle("General")
-        .onAppear {
-            appModel.refreshLoginItemStatus()
-        }
+        .scrollContentBackground(.hidden)
+        .background(SettingsCanvasBackground().ignoresSafeArea())
     }
 
-    /// Launch-at-login switch and window-close behavior note.
     private var startupSection: some View {
-        Section {
+        Section("Startup") {
             Toggle(
                 "Launch at Login",
                 isOn: Binding(
@@ -37,78 +41,90 @@ struct GeneralSettingsView: View {
                 )
             )
 
+            Text("Closing the window hides Maitils from the Dock while keeping it running in the background. Reopen Maitils from Spotlight or Applications, or press ⌘Q to quit.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
             if let error = appModel.launchAtLoginError {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        } header: {
-            Text("Startup & Background")
-        } footer: {
-            Text("Closing the window keeps Maitils running in the background. Click the Dock icon to reopen, or press ⌘Q to quit.")
         }
     }
 
-    /// Per-module XDG TOML config directory display, error banner, and open/reveal/reload controls.
+    private var permissionsSection: some View {
+        Section("Permissions") {
+            HStack(spacing: 8) {
+                Text("Accessibility")
+                HoverInfoButton(
+                    text: "Required for Super Key event interception and Clipboard auto-paste (⌘V).",
+                    arrowEdge: .trailing,
+                    iconSize: 13
+                )
+                Spacer()
+                if hasAccessibility {
+                    SettingsStatusText(text: "Granted")
+                } else {
+                    HStack(spacing: 6) {
+                        SettingsStatusText(text: "Required", isWarning: true)
+                        Button("Grant…") {
+                            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+                            _ = AXIsProcessTrustedWithOptions(options)
+                            plugins.refreshPermissions()
+                        }
+                        .controlSize(.small)
+                        Button("Open Settings") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+        }
+    }
+
+    private var pluginsSection: some View {
+        Section("Plugins") {
+            SettingsCompactDetailRows(
+                title: "Plugins directory",
+                value: plugins.pluginsDir,
+                caption: "\(plugins.installedInfo.count) installed. Uninstalling removes the bundle from disk while keeping its TOML settings.",
+                secondaryButtonTitle: "Refresh",
+                onSecondaryAction: {
+                    Task { await plugins.refreshCatalog() }
+                },
+                primaryButtonTitle: "Open…",
+                onPrimaryAction: { plugins.openPluginsDirectory() }
+            )
+        }
+    }
+
     private var configurationSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Config Directory")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(muactln.configDir)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        Section("Configuration") {
+            SettingsCompactDetailRows(
+                title: "Config directory",
+                value: appModel.configDir,
+                caption: "Each module stores its own TOML file and reloads automatically when edited.",
+                secondaryButtonTitle: "Reload",
+                onSecondaryAction: { appModel.reloadAllConfigs() },
+                primaryButtonTitle: "Open…",
+                onPrimaryAction: { appModel.openConfigDirectory() }
+            )
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("General Config")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(muactln.generalConfigPath)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if let error = muactln.lastConfigError {
+            if let error = appModel.lastConfigError {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if let savedAt = muactln.lastSavedDate {
-                LabeledContent("Last Saved") {
-                    Text(savedAt.formatted(date: .omitted, time: .standard))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
             }
-
-            HStack(spacing: 8) {
-                Button("Open Config Folder") {
-                    muactln.openConfigDirectory()
-                }
-                Button("Open general.toml") {
-                    muactln.openGeneralConfigFile()
-                }
-                Button("Reveal in Finder") {
-                    muactln.revealGeneralConfigInFinder()
-                }
-                Button("Reload All Configs") {
-                    muactln.reloadFromDisk()
-                }
-            }
-            .controlSize(.small)
-        } header: {
-            Text("Configuration (Per-Module XDG TOML)")
-        } footer: {
-            Text("Each module stores its own TOML file under modules/. Edits on disk are watched and applied immediately.")
         }
     }
 
-    /// Application version readout and explicit quit control.
     private var applicationSection: some View {
         Section("Application") {
             LabeledContent("Version") {

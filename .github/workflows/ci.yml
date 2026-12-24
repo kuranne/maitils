@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - release
+      - "release/**"
+      - main
+  push:
+    branches:
+      - dev
+      - release
+      - "release/**"
+      - main
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  rust-checks:
+    name: Rust Checks & UI Rules
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace tests with warnings denied
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --workspace
+
+      - name: Lint macOS Info.plist and build script syntax
+        run: |
+          bash -n platforms/macos/scripts/build-app.sh
+          python3 -c 'import plistlib; plistlib.load(open("platforms/macos/Resources/Info.plist", "rb"))'
+
+      - name: Ensure no menu bar extra or LSUIElement UI
+        run: |
+          if grep -rnE --exclude-dir=.build --exclude-dir=target "MenuBarExtra|LSUIElement" core platforms; then
+            echo "Error: MenuBarExtra or LSUIElement is forbidden in Maitils." >&2
+            exit 1
+          fi
+
+  release-gate:
+    name: Release to Main Gate
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Enforce release branch promotion into main
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [[ "$HEAD_REF" != "release" && "$HEAD_REF" != release/* ]]; then
+            echo "Error: Pull requests into 'main' must originate from 'release' or 'release/*' (got '$HEAD_REF')." >&2
+            exit 1
+          fi
+          echo "Verified promotion branch: $HEAD_REF -> main"
+
+      - name: Verify Cargo and Info.plist version parity
+        run: |
+          python3 - <<'PY'
+          import glob
+          import plistlib
+          import sys
+          import tomllib
+
+          with open("platforms/macos/Resources/Info.plist", "rb") as f:
+              info_version = plistlib.load(f)["CFBundleShortVersionString"]
+
+          manifests = sorted(
+              [
+                  "core/maitils-core/Cargo.toml",
+                  "core/maitils-ffi/Cargo.toml",
+                  "core/maitils-plugin-sdk/Cargo.toml",
+                  *glob.glob("plugins/*/Cargo.toml"),
+              ]
+          )
+
+          mismatches = []
+          for path in manifests:
+              with open(path, "rb") as f:
+                  ver = tomllib.load(f)["package"]["version"]
+              if ver != info_version:
+                  mismatches.append(f"{path}={ver} (expected {info_version})")
+
+          if mismatches:
+              print("Version mismatch detected:\n  - " + "\n  - ".join(mismatches), file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Version parity verified: {info_version} across {len(manifests)} Cargo manifests and Info.plist")
+          PY
