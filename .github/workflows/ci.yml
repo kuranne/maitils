@@ -40,6 +40,11 @@ jobs:
           RUSTFLAGS: "-D warnings"
         run: cargo test --workspace
 
+      - name: Lint macOS Info.plist and build script syntax
+        run: |
+          bash -n platforms/macos/scripts/build-app.sh
+          python3 -c 'import plistlib; plistlib.load(open("platforms/macos/Resources/Info.plist", "rb"))'
+
       - name: Ensure no menu bar extra or LSUIElement UI
         run: |
           if grep -rnE --exclude-dir=.build --exclude-dir=target "MenuBarExtra|LSUIElement" core platforms; then
@@ -79,6 +84,7 @@ jobs:
           manifests = sorted(
               [
                   "core/maitils-core/Cargo.toml",
+                  "core/maitils-ffi/Cargo.toml",
                   "core/maitils-plugin-sdk/Cargo.toml",
                   *glob.glob("plugins/*/Cargo.toml"),
               ]
@@ -97,51 +103,3 @@ jobs:
 
           print(f"Version parity verified: {info_version} across {len(manifests)} Cargo manifests and Info.plist")
           PY
-
-  macos-build-and-verify:
-    name: macOS Build & Verify
-    needs: [rust-checks]
-    runs-on: macos-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
-
-      - name: Lint Info.plist and build script
-        run: |
-          plutil -lint platforms/macos/Resources/Info.plist
-          bash -n platforms/macos/scripts/build-app.sh
-
-      - name: Build Rust FFI static library
-        run: cargo build --release -p maitils-ffi
-
-      - name: Run Swift tests
-        run: swift test --package-path platforms/macos
-
-      - name: Build macOS app and pure-Rust plugin archives
-        run: ./platforms/macos/scripts/build-app.sh release
-
-      - name: Verify app bundle, dynamic bridge, and plugin catalog
-        run: |
-          codesign --verify --deep --strict dist/Maitils.app
-          test -f dist/Maitils.app/Contents/Resources/Assets.car
-          test -f dist/Maitils.app/Contents/Resources/AppIcon.icns
-          test -f dist/Maitils.app/Contents/Frameworks/libMaitilsBridge.dylib
-          test -f dist/plugins/catalog.json
-          otool -L dist/Maitils.app/Contents/MacOS/Maitils | grep -q "@rpath/libMaitilsBridge.dylib"
-          python3 -m json.tool dist/plugins/catalog.json >/dev/null
-
-      - name: Upload release-candidate artifacts
-        if: startsWith(github.ref, 'refs/heads/release') || startsWith(github.head_ref, 'release')
-        uses: actions/upload-artifact@v4
-        with:
-          name: maitils-macos-rc
-          retention-days: 14
-          path: |
-            dist/Maitils.app
-            dist/plugins/

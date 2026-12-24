@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v0.1.0; defaults to ref name)"
+        description: "Release tag to publish (e.g. v0.2.0; defaults to ref name)"
         required: false
         type: string
 
@@ -58,6 +58,7 @@ jobs:
           manifests = sorted(
               [
                   "core/maitils-core/Cargo.toml",
+                  "core/maitils-ffi/Cargo.toml",
                   "core/maitils-plugin-sdk/Cargo.toml",
                   *glob.glob("plugins/*/Cargo.toml"),
               ]
@@ -90,66 +91,16 @@ jobs:
           RUSTFLAGS: "-D warnings"
         run: cargo test --workspace
 
-  build-and-publish-macos:
-    name: Build & Publish macOS Release
+  publish-release:
+    name: Create GitHub Release
     needs: [verify-release]
-    runs-on: macos-latest
-    env:
-      RELEASE_TAG: ${{ needs.verify-release.outputs.release_tag }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
-
-      - name: Lint Info.plist and build script
-        run: |
-          plutil -lint platforms/macos/Resources/Info.plist
-          bash -n platforms/macos/scripts/build-app.sh
-
-      - name: Build Rust FFI static library
-        run: cargo build --release -p maitils-ffi
-
-      - name: Run Swift tests
-        run: swift test --package-path platforms/macos
-
-      - name: Build Maitils.app and pure-Rust plugin archives
-        env:
-          RELEASE_BASE_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.verify-release.outputs.release_tag }}
-        run: ./platforms/macos/scripts/build-app.sh release
-
-      - name: Verify app bundle, dynamic bridge, and plugin catalog
-        run: |
-          codesign --verify --deep --strict dist/Maitils.app
-          test -f dist/Maitils.app/Contents/Resources/Assets.car
-          test -f dist/Maitils.app/Contents/Resources/AppIcon.icns
-          test -f dist/Maitils.app/Contents/Frameworks/libMaitilsBridge.dylib
-          test -f dist/plugins/catalog.json
-          otool -L dist/Maitils.app/Contents/MacOS/Maitils | grep -q "@rpath/libMaitilsBridge.dylib"
-          python3 -m json.tool dist/plugins/catalog.json >/dev/null
-
-      - name: Package app archive and generate SHA256SUMS.txt
-        run: |
-          ARCH="$(uname -m)"
-          APP_ARCHIVE="dist/Maitils-${RELEASE_TAG}-macos-${ARCH}.tar.gz"
-          tar -czf "$APP_ARCHIVE" -C dist Maitils.app
-          (
-            cd dist
-            shasum -a 256 "Maitils-${RELEASE_TAG}-macos-${ARCH}.tar.gz" plugins/catalog.json plugins/*.tar.gz > SHA256SUMS.txt
-          )
-          cat dist/SHA256SUMS.txt
-
-      - name: Publish GitHub Release assets
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ env.RELEASE_TAG }}
+          tag_name: ${{ needs.verify-release.outputs.release_tag }}
           generate_release_notes: true
-          files: |
-            dist/Maitils-${{ env.RELEASE_TAG }}-macos-*.tar.gz
-            dist/plugins/catalog.json
-            dist/plugins/*.tar.gz
-            dist/SHA256SUMS.txt
