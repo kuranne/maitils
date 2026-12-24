@@ -561,7 +561,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let summary: String
     public let systemImage: String
     public let tint: String
-    public let principalClass: String
+    public let library: String
     public let permissions: [PluginPermissionDTO]
 
     enum CodingKeys: String, CodingKey {
@@ -573,7 +573,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         case summary
         case systemImage = "system_image"
         case tint
-        case principalClass = "principal_class"
+        case library
         case permissions
     }
 
@@ -587,9 +587,323 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         self.summary = try container.decode(String.self, forKey: .summary)
         self.systemImage = try container.decode(String.self, forKey: .systemImage)
         self.tint = try container.decode(String.self, forKey: .tint)
-        self.principalClass = try container.decode(String.self, forKey: .principalClass)
+        self.library = try container.decodeIfPresent(String.self, forKey: .library) ?? ""
         self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
     }
+}
+
+/// Error returned by native pure-Rust plugin calls.
+public struct PluginBridgeError: Error, Sendable, Equatable {
+    public let message: String
+    public init(_ message: String) {
+        self.message = message
+    }
+}
+
+/// Envelope returned by Rust `maitils_plugin_*` native loader calls.
+public struct NativePluginCallResultDTO: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let error: String?
+    public let payload: String?
+}
+
+/// Button descriptor used inside declarative plugin UI rows.
+public struct PluginUiActionButtonDTO: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let label: String
+    public let disabled: Bool
+
+    enum CodingKeys: String, CodingKey { case id, label, disabled }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.disabled = try c.decodeIfPresent(Bool.self, forKey: .disabled) ?? false
+    }
+}
+
+/// Picker option used inside declarative plugin picker rows.
+public struct PluginUiPickerOptionDTO: Identifiable, Codable, Equatable, Sendable {
+    public var id: String { value }
+    public let value: String
+    public let label: String
+}
+
+/// Declarative row emitted by a pure-Rust plugin's `render_ui`.
+public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
+    case status(label: String, value: String, isWarning: Bool, monospace: Bool)
+    case statusWithActions(label: String, value: String, isWarning: Bool, actions: [PluginUiActionButtonDTO])
+    case toggle(id: String, label: String, value: Bool)
+    case textField(id: String, label: String, value: String, placeholder: String, actionID: String?, actionLabel: String?)
+    case intField(id: String, label: String, value: Int, defaultValue: Int, min: Int, max: Int)
+    case doubleField(id: String, label: String, value: Double, defaultValue: Double, min: Double)
+    case picker(id: String, label: String, value: String, segmented: Bool, options: [PluginUiPickerOptionDTO])
+    case editableList(id: String, emptyPlaceholder: String, icon: String, addPrompt: String, extraActionID: String?, extraActionLabel: String?, items: [String])
+    case actionBar(leading: [PluginUiActionButtonDTO], trailing: [PluginUiActionButtonDTO])
+    case compactDetail(title: String, value: String, caption: String, secondaryActionID: String?, secondaryLabel: String?, primaryActionID: String?, primaryLabel: String?)
+    case errorCaption(text: String)
+
+    enum CodingKeys: String, CodingKey {
+        case type, id, label, value, placeholder, options, segmented, items, icon, title, caption, text, leading, trailing, actions, min, max
+        case isWarning = "is_warning"
+        case monospace
+        case actionID = "action_id"
+        case actionLabel = "action_label"
+        case defaultValue = "default_value"
+        case emptyPlaceholder = "empty_placeholder"
+        case addPrompt = "add_prompt"
+        case extraActionID = "extra_action_id"
+        case extraActionLabel = "extra_action_label"
+        case secondaryActionID = "secondary_action_id"
+        case secondaryLabel = "secondary_label"
+        case primaryActionID = "primary_action_id"
+        case primaryLabel = "primary_label"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try c.decode(String.self, forKey: .type)
+        switch type {
+        case "status":
+            self = .status(
+                label: try c.decode(String.self, forKey: .label),
+                value: try c.decode(String.self, forKey: .value),
+                isWarning: try c.decodeIfPresent(Bool.self, forKey: .isWarning) ?? false,
+                monospace: try c.decodeIfPresent(Bool.self, forKey: .monospace) ?? false
+            )
+        case "status_with_actions":
+            self = .statusWithActions(
+                label: try c.decode(String.self, forKey: .label),
+                value: try c.decode(String.self, forKey: .value),
+                isWarning: try c.decodeIfPresent(Bool.self, forKey: .isWarning) ?? false,
+                actions: try c.decode([PluginUiActionButtonDTO].self, forKey: .actions)
+            )
+        case "toggle":
+            self = .toggle(
+                id: try c.decode(String.self, forKey: .id),
+                label: try c.decode(String.self, forKey: .label),
+                value: try c.decode(Bool.self, forKey: .value)
+            )
+        case "text_field":
+            self = .textField(
+                id: try c.decode(String.self, forKey: .id),
+                label: try c.decode(String.self, forKey: .label),
+                value: try c.decode(String.self, forKey: .value),
+                placeholder: try c.decode(String.self, forKey: .placeholder),
+                actionID: try c.decodeIfPresent(String.self, forKey: .actionID),
+                actionLabel: try c.decodeIfPresent(String.self, forKey: .actionLabel)
+            )
+        case "int_field":
+            self = .intField(
+                id: try c.decode(String.self, forKey: .id),
+                label: try c.decode(String.self, forKey: .label),
+                value: try c.decode(Int.self, forKey: .value),
+                defaultValue: try c.decode(Int.self, forKey: .defaultValue),
+                min: try c.decode(Int.self, forKey: .min),
+                max: try c.decode(Int.self, forKey: .max)
+            )
+        case "double_field":
+            self = .doubleField(
+                id: try c.decode(String.self, forKey: .id),
+                label: try c.decode(String.self, forKey: .label),
+                value: try c.decode(Double.self, forKey: .value),
+                defaultValue: try c.decode(Double.self, forKey: .defaultValue),
+                min: try c.decode(Double.self, forKey: .min)
+            )
+        case "picker":
+            self = .picker(
+                id: try c.decode(String.self, forKey: .id),
+                label: try c.decode(String.self, forKey: .label),
+                value: try c.decode(String.self, forKey: .value),
+                segmented: try c.decodeIfPresent(Bool.self, forKey: .segmented) ?? false,
+                options: try c.decode([PluginUiPickerOptionDTO].self, forKey: .options)
+            )
+        case "editable_list":
+            self = .editableList(
+                id: try c.decode(String.self, forKey: .id),
+                emptyPlaceholder: try c.decode(String.self, forKey: .emptyPlaceholder),
+                icon: try c.decode(String.self, forKey: .icon),
+                addPrompt: try c.decode(String.self, forKey: .addPrompt),
+                extraActionID: try c.decodeIfPresent(String.self, forKey: .extraActionID),
+                extraActionLabel: try c.decodeIfPresent(String.self, forKey: .extraActionLabel),
+                items: try c.decode([String].self, forKey: .items)
+            )
+        case "action_bar":
+            self = .actionBar(
+                leading: try c.decode([PluginUiActionButtonDTO].self, forKey: .leading),
+                trailing: try c.decode([PluginUiActionButtonDTO].self, forKey: .trailing)
+            )
+        case "compact_detail":
+            self = .compactDetail(
+                title: try c.decode(String.self, forKey: .title),
+                value: try c.decode(String.self, forKey: .value),
+                caption: try c.decode(String.self, forKey: .caption),
+                secondaryActionID: try c.decodeIfPresent(String.self, forKey: .secondaryActionID),
+                secondaryLabel: try c.decodeIfPresent(String.self, forKey: .secondaryLabel),
+                primaryActionID: try c.decodeIfPresent(String.self, forKey: .primaryActionID),
+                primaryLabel: try c.decodeIfPresent(String.self, forKey: .primaryLabel)
+            )
+        case "error_caption":
+            self = .errorCaption(text: try c.decode(String.self, forKey: .text))
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type,
+                in: c,
+                debugDescription: "Unknown declarative UI row type: \(type)"
+            )
+        }
+    }
+}
+
+/// Logical grouped section inside a declarative plugin UI page.
+public struct PluginUiSectionDTO: Decodable, Equatable, Sendable {
+    public let title: String?
+    public let infoText: String?
+    public let rows: [PluginUiRowDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case infoText = "info_text"
+        case rows
+    }
+}
+
+/// Declarative native settings page emitted by a pure-Rust plugin.
+public struct PluginUiPageDTO: Decodable, Equatable, Sendable {
+    public let title: String
+    public let subtitle: String
+    public let systemImage: String
+    public let tint: String
+    public let helpText: String
+    public let enabled: Bool
+    public let sections: [PluginUiSectionDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case title, subtitle, tint, enabled, sections
+        case systemImage = "system_image"
+        case helpText = "help_text"
+    }
+}
+
+/// Declarative event sent from the native host renderer to a pure-Rust plugin.
+public enum PluginUiEventDTO: Encodable, Sendable {
+    case setEnabled(Bool)
+    case setBool(id: String, value: Bool)
+    case setString(id: String, value: String)
+    case setInt(id: String, value: Int)
+    case setDouble(id: String, value: Double)
+    case addListItem(id: String, value: String)
+    case removeListItem(id: String, value: String)
+    case triggerAction(id: String)
+    case resetDefaults
+
+    enum CodingKeys: String, CodingKey { case type, id, value }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .setEnabled(let value):
+            try c.encode("set_enabled", forKey: .type)
+            try c.encode(value, forKey: .value)
+        case .setBool(let id, let value):
+            try c.encode("set_bool", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(value, forKey: .value)
+        case .setString(let id, let value):
+            try c.encode("set_string", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(value, forKey: .value)
+        case .setInt(let id, let value):
+            try c.encode("set_int", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(value, forKey: .value)
+        case .setDouble(let id, let value):
+            try c.encode("set_double", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(value, forKey: .value)
+        case .addListItem(let id, let value):
+            try c.encode("add_list_item", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(value, forKey: .value)
+        case .removeListItem(let id, let value):
+            try c.encode("remove_list_item", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(value, forKey: .value)
+        case .triggerAction(let id):
+            try c.encode("trigger_action", forKey: .type)
+            try c.encode(id, forKey: .id)
+        case .resetDefaults:
+            try c.encode("reset_defaults", forKey: .type)
+        }
+    }
+}
+
+/// JSON value wrapper for declarative `HostEffect.setField`.
+public enum PluginJSONValueDTO: Decodable, Equatable, Sendable {
+    case bool(Bool)
+    case int(Int)
+    case double(Double)
+    case string(String)
+    case null
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let i = try? c.decode(Int.self) { self = .int(i) }
+        else if let d = try? c.decode(Double.self) { self = .double(d) }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else { self = .null }
+    }
+}
+
+/// Declarative effect returned by a pure-Rust plugin's `handle_event`.
+public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
+    case setField(key: String, value: PluginJSONValueDTO)
+    case listAdd(key: String, value: String)
+    case listRemove(key: String, value: String)
+    case capabilityAction(action: String)
+    case resetDefaults
+
+    enum CodingKeys: String, CodingKey { case type, key, value, action }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try c.decode(String.self, forKey: .type)
+        switch type {
+        case "set_field":
+            self = .setField(
+                key: try c.decode(String.self, forKey: .key),
+                value: try c.decode(PluginJSONValueDTO.self, forKey: .value)
+            )
+        case "list_add":
+            self = .listAdd(
+                key: try c.decode(String.self, forKey: .key),
+                value: try c.decode(String.self, forKey: .value)
+            )
+        case "list_remove":
+            self = .listRemove(
+                key: try c.decode(String.self, forKey: .key),
+                value: try c.decode(String.self, forKey: .value)
+            )
+        case "capability_action":
+            self = .capabilityAction(action: try c.decode(String.self, forKey: .action))
+        case "reset_defaults":
+            self = .resetDefaults
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type,
+                in: c,
+                debugDescription: "Unknown host effect type: \(type)"
+            )
+        }
+    }
+}
+
+/// Envelope returned by a pure-Rust plugin's `handle_event`.
+public struct PluginActionResponseDTO: Decodable, Equatable, Sendable {
+    public let effects: [PluginHostEffectDTO]
 }
 
 /// Summary of an installed `.maitilsplugin` bundle discovered on disk.
@@ -1147,6 +1461,77 @@ public final class RustRuntime: @unchecked Sendable {
     public func uninstallPlugin(id: String) -> PluginOperationResultDTO? {
         id.withCString { idPtr in
             decodeJSON(maitils_plugins_uninstall_json(handle, idPtr), as: PluginOperationResultDTO.self)
+        }
+    }
+
+    /// Loads an installed pure-Rust `cdylib` plugin via Rust `libloading`.
+    public func loadNativePlugin(id: String) -> NativePluginCallResultDTO? {
+        id.withCString { idPtr in
+            decodeJSON(maitils_plugin_load_json(handle, idPtr), as: NativePluginCallResultDTO.self)
+        }
+    }
+
+    /// Unloads a previously loaded pure-Rust `cdylib` plugin handle.
+    public func unloadNativePlugin(id: String) -> NativePluginCallResultDTO? {
+        id.withCString { idPtr in
+            decodeJSON(maitils_plugin_unload_json(handle, idPtr), as: NativePluginCallResultDTO.self)
+        }
+    }
+
+    /// Calls `maitils_plugin_render_ui_json` and decodes the declarative native UI page.
+    public func renderPluginUI(id: String, contextJSON: String) -> Result<PluginUiPageDTO, PluginBridgeError> {
+        let envelope = id.withCString { idPtr in
+            contextJSON.withCString { ctxPtr in
+                decodeJSON(
+                    maitils_plugin_render_ui_json(handle, idPtr, ctxPtr),
+                    as: NativePluginCallResultDTO.self
+                )
+            }
+        }
+        guard let envelope else {
+            return .failure(PluginBridgeError("Failed to invoke native plugin render_ui"))
+        }
+        guard envelope.ok, let payload = envelope.payload, let data = payload.data(using: .utf8) else {
+            return .failure(PluginBridgeError(envelope.error ?? "Plugin returned no UI payload"))
+        }
+        do {
+            return .success(try decoder.decode(PluginUiPageDTO.self, from: data))
+        } catch {
+            return .failure(PluginBridgeError("Failed to decode plugin UI JSON: \(error.localizedDescription)"))
+        }
+    }
+
+    /// Calls `maitils_plugin_handle_event_json` and decodes returned declarative host effects.
+    public func handlePluginEvent(
+        id: String,
+        contextJSON: String,
+        event: PluginUiEventDTO
+    ) -> Result<[PluginHostEffectDTO], PluginBridgeError> {
+        guard let eventData = try? encoder.encode(event),
+              let eventJSON = String(data: eventData, encoding: .utf8) else {
+            return .failure(PluginBridgeError("Failed to encode plugin UI event"))
+        }
+        let envelope = id.withCString { idPtr in
+            contextJSON.withCString { ctxPtr in
+                eventJSON.withCString { evPtr in
+                    decodeJSON(
+                        maitils_plugin_handle_event_json(handle, idPtr, ctxPtr, evPtr),
+                        as: NativePluginCallResultDTO.self
+                    )
+                }
+            }
+        }
+        guard let envelope else {
+            return .failure(PluginBridgeError("Failed to invoke native plugin handle_event"))
+        }
+        guard envelope.ok, let payload = envelope.payload, let data = payload.data(using: .utf8) else {
+            return .failure(PluginBridgeError(envelope.error ?? "Plugin returned no event payload"))
+        }
+        do {
+            let response = try decoder.decode(PluginActionResponseDTO.self, from: data)
+            return .success(response.effects)
+        } catch {
+            return .failure(PluginBridgeError("Failed to decode plugin response JSON: \(error.localizedDescription)"))
         }
     }
 

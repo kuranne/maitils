@@ -16,7 +16,9 @@ use maitils_core::config::{
 };
 use maitils_core::modules::{builtin_descriptors, ModuleDescriptor};
 use maitils_core::muactln::{parse_media_event, MuactlnDecision, MuactlnEngine, MuactlnStatus};
-use maitils_core::plugins::{InstalledPluginInfo, PluginManager, PLUGIN_API_VERSION};
+use maitils_core::plugins::{
+    InstalledPluginInfo, NativePluginLoader, PluginManager, PLUGIN_API_VERSION,
+};
 use maitils_core::superkey::{
     SuperKeyActionKind, SuperKeyConfig, SuperKeyEngine, SuperKeyEventKind, SuperKeyStatus,
 };
@@ -50,6 +52,7 @@ struct RuntimeInner {
     superkey: SuperKeyEngine,
     clipboard: ClipboardEngine,
     plugins: PluginManager,
+    plugin_loader: NativePluginLoader,
 }
 
 /// Opaque handle exported across the C ABI.
@@ -251,6 +254,7 @@ pub extern "C" fn maitils_runtime_new(config_dir: *const c_char) -> *mut Maitils
                 superkey,
                 clipboard,
                 plugins,
+                plugin_loader: NativePluginLoader::new(),
             }),
         }))
     });
@@ -1011,6 +1015,14 @@ pub extern "C" fn maitils_plugins_install_archive_json(
     })
 }
 
+/// Result envelope returned by `maitils_plugin_load_json` / `maitils_plugin_unload_json`.
+#[derive(Serialize)]
+struct NativePluginCallResult {
+    ok: bool,
+    error: Option<String>,
+    payload: Option<String>,
+}
+
 /// Uninstalls `<plugin_id>.maitilsplugin` from disk without deleting user config TOML files.
 #[no_mangle]
 pub extern "C" fn maitils_plugins_uninstall_json(
@@ -1026,6 +1038,7 @@ pub extern "C" fn maitils_plugins_uninstall_json(
                 removed: false,
             });
         };
+        let _ = inner.plugin_loader.unload(&id);
         match inner.plugins.uninstall(&id) {
             Ok(removed) => to_json(&PluginOperationResult {
                 ok: true,
@@ -1038,6 +1051,132 @@ pub extern "C" fn maitils_plugins_uninstall_json(
                 error: Some(message),
                 installed: None,
                 removed: false,
+            }),
+        }
+    })
+}
+
+/// Loads an installed pure-Rust `cdylib` plugin via `libloading`, verifying its ABI version.
+#[no_mangle]
+pub extern "C" fn maitils_plugin_load_json(
+    runtime: *mut MaitilsRuntime,
+    plugin_id: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(id) = read_optional_str(plugin_id) else {
+            return to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some("Missing plugin_id".into()),
+                payload: None,
+            });
+        };
+        let Some(info) = inner.plugins.list_installed().into_iter().find(|p| p.id == id) else {
+            return to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some(format!("Plugin {id} is not installed")),
+                payload: None,
+            });
+        };
+        match inner
+            .plugin_loader
+            .load(&PathBuf::from(&info.bundle_path), &info.manifest)
+        {
+            Ok(()) => to_json(&NativePluginCallResult {
+                ok: true,
+                error: None,
+                payload: None,
+            }),
+            Err(err) => to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some(err),
+                payload: None,
+            }),
+        }
+    })
+}
+
+/// Unloads a loaded pure-Rust `cdylib` plugin handle.
+#[no_mangle]
+pub extern "C" fn maitils_plugin_unload_json(
+    runtime: *mut MaitilsRuntime,
+    plugin_id: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(id) = read_optional_str(plugin_id) else {
+            return to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some("Missing plugin_id".into()),
+                payload: None,
+            });
+        };
+        let _ = inner.plugin_loader.unload(&id);
+        to_json(&NativePluginCallResult {
+            ok: true,
+            error: None,
+            payload: None,
+        })
+    })
+}
+
+/// Invokes `maitils_plugin_render_ui_json` on a loaded pure-Rust plugin.
+#[no_mangle]
+pub extern "C" fn maitils_plugin_render_ui_json(
+    runtime: *mut MaitilsRuntime,
+    plugin_id: *const c_char,
+    context_json: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(id) = read_optional_str(plugin_id) else {
+            return to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some("Missing plugin_id".into()),
+                payload: None,
+            });
+        };
+        let ctx = read_optional_str(context_json).unwrap_or_else(|| "{}".into());
+        match inner.plugin_loader.render_ui_json(&id, &ctx) {
+            Ok(payload) => to_json(&NativePluginCallResult {
+                ok: true,
+                error: None,
+                payload: Some(payload),
+            }),
+            Err(err) => to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some(err),
+                payload: None,
+            }),
+        }
+    })
+}
+
+/// Invokes `maitils_plugin_handle_event_json` on a loaded pure-Rust plugin.
+#[no_mangle]
+pub extern "C" fn maitils_plugin_handle_event_json(
+    runtime: *mut MaitilsRuntime,
+    plugin_id: *const c_char,
+    context_json: *const c_char,
+    event_json: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(id) = read_optional_str(plugin_id) else {
+            return to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some("Missing plugin_id".into()),
+                payload: None,
+            });
+        };
+        let ctx = read_optional_str(context_json).unwrap_or_else(|| "{}".into());
+        let ev = read_optional_str(event_json).unwrap_or_else(|| "{}".into());
+        match inner.plugin_loader.handle_event_json(&id, &ctx, &ev) {
+            Ok(payload) => to_json(&NativePluginCallResult {
+                ok: true,
+                error: None,
+                payload: Some(payload),
+            }),
+            Err(err) => to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some(err),
+                payload: None,
             }),
         }
     })

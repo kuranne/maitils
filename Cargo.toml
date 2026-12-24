@@ -1,8 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
+    "core/maitils-plugin-sdk",
     "core/maitils-core",
     "core/maitils-ffi",
+    "plugins/music-action",
+    "plugins/superkey",
+    "plugins/clipboard",
 ]
 
 [profile.release]

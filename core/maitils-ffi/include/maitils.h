@@ -191,6 +191,27 @@ char *maitils_plugins_install_archive_json(
 /** Uninstalls `<plugin_id>.maitilsplugin` from disk without deleting user config TOML files. */
 char *maitils_plugins_uninstall_json(MaitilsRuntime *runtime, const char *plugin_id);
 
+/** Loads an installed pure-Rust `cdylib` plugin via `libloading`, verifying its ABI version. */
+char *maitils_plugin_load_json(MaitilsRuntime *runtime, const char *plugin_id);
+
+/** Unloads a loaded pure-Rust `cdylib` plugin handle. */
+char *maitils_plugin_unload_json(MaitilsRuntime *runtime, const char *plugin_id);
+
+/** Invokes `maitils_plugin_render_ui_json` on a loaded pure-Rust plugin. */
+char *maitils_plugin_render_ui_json(
+    MaitilsRuntime *runtime,
+    const char *plugin_id,
+    const char *context_json
+);
+
+/** Invokes `maitils_plugin_handle_event_json` on a loaded pure-Rust plugin. */
+char *maitils_plugin_handle_event_json(
+    MaitilsRuntime *runtime,
+    const char *plugin_id,
+    const char *context_json,
+    const char *event_json
+);
+
 #ifdef __cplusplus
 }
 #endif

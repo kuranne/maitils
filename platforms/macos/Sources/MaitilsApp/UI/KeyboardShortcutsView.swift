@@ -20,7 +20,7 @@ struct KeyboardShortcutsView: View {
                     VStack(spacing: 6) {
                         Text("No shortcuts available")
                             .font(.headline)
-                        Text("Install Clipboard or Super Key from Features to configure shortcuts.")
+                        Text("Install Clipboard or Super Key from Store to configure shortcuts.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

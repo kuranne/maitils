@@ -70,6 +70,45 @@ struct FeatureHubView: View {
                                         ),
                                         onInspect: { router.openFeatureSheet(entry.id) }
                                     )
+                                } else {
+                                    HStack(spacing: 12) {
+                                        SettingsIconBadge(
+                                            systemImage: entry.systemImage,
+                                            tint: settingsTintColor(for: entry.tint).opacity(0.6),
+                                            size: 28
+                                        )
+
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(entry.name)
+                                                .font(.body)
+                                            Text(plugins.loadErrors[entry.id] ?? "Incompatible plugin version")
+                                                .font(.caption)
+                                                .foregroundStyle(.orange)
+                                                .lineLimit(2)
+                                        }
+
+                                        Spacer(minLength: 8)
+
+                                        if plugins.busyPluginIDs.contains(entry.id) {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                        } else {
+                                            if let latest = plugins.catalogEntry(for: entry.id),
+                                               latest.pluginAPIVersion == MaitilsPluginABI.currentVersion {
+                                                Button("Update") {
+                                                    Task { await plugins.install(entry: latest) }
+                                                }
+                                                .buttonStyle(.borderedProminent)
+                                                .controlSize(.small)
+                                            }
+
+                                            Button("Remove", role: .destructive) {
+                                                plugins.uninstall(pluginID: entry.id)
+                                            }
+                                            .controlSize(.small)
+                                        }
+                                    }
+                                    .padding(.vertical, 2)
                                 }
                             }
                         } header: {

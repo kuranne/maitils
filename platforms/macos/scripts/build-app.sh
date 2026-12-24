@@ -14,17 +14,14 @@ BUNDLE_RESOURCES_DIR="$CONTENTS_DIR/Resources"
 PLUGINS_DIST_DIR="$ROOT_DIR/dist/plugins"
 ICON_BUNDLE="$MACOS_DIR/Resources/AppIcon.icon"
 APP_VERSION="$(plutil -extract CFBundleShortVersionString raw "$MACOS_DIR/Resources/Info.plist")"
-PLUGIN_API_VERSION="1"
+PLUGIN_API_VERSION="2"
 RELEASE_BASE_URL="${RELEASE_BASE_URL:-}"
 ARCH="$(uname -m)"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi
+cargo build --release -p maitils-ffi -p maitils-plugin-music-action -p maitils-plugin-superkey -p maitils-plugin-clipboard
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
-swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product MusicActionPlugin
-swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product SuperKeyPlugin
-swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product ClipboardPlugin
 
 BIN_PATH="$(swift build --package-path "$MACOS_DIR" -c "$CONFIG" --show-bin-path)"
 EXECUTABLE="$BIN_PATH/$APP_NAME"
@@ -93,20 +90,20 @@ fi
 
 codesign --force --deep --sign - "$APP_BUNDLE"
 
-package_plugin() {
+package_rust_plugin() {
     local id="$1"
-    local product="$2"
+    local lib_stem="$2"
     local name="$3"
     local category="$4"
     local summary="$5"
     local symbol="$6"
     local tint="$7"
-    local principal="$8"
-    local permissions_json="${9:-[]}"
+    local permissions_json="${8:-[]}"
 
-    local dylib="$BIN_PATH/lib${product}.dylib"
-    if [[ ! -f "$dylib" ]]; then
-        echo "Error: Built plugin dylib not found at $dylib" >&2
+    local lib_file="lib${lib_stem}.dylib"
+    local built_dylib="$ROOT_DIR/target/release/$lib_file"
+    if [[ ! -f "$built_dylib" ]]; then
+        echo "Error: Built pure-Rust plugin dylib not found at $built_dylib" >&2
         exit 1
     fi
 
@@ -114,14 +111,13 @@ package_plugin() {
     local contents="$bundle_dir/Contents"
     mkdir -p "$contents/MacOS" "$contents/Resources"
 
-    cp "$dylib" "$contents/MacOS/$product"
-    chmod +x "$contents/MacOS/$product"
-    install_name_tool -id "@loader_path/$product" "$contents/MacOS/$product"
-    rewrite_bridge_ref "$contents/MacOS/$product"
-    ensure_rpath "$contents/MacOS/$product" "@executable_path/../Frameworks"
-    if ! otool -L "$contents/MacOS/$product" | grep -q "@rpath/libMaitilsBridge.dylib"; then
-        echo "Error: $product does not dynamically link @rpath/libMaitilsBridge.dylib" >&2
-        otool -L "$contents/MacOS/$product" >&2
+    cp "$built_dylib" "$contents/MacOS/$lib_file"
+    chmod +x "$contents/MacOS/$lib_file"
+    install_name_tool -id "@loader_path/$lib_file" "$contents/MacOS/$lib_file"
+
+    if otool -L "$contents/MacOS/$lib_file" | grep -q "libswiftCore"; then
+        echo "Error: Pure-Rust plugin $lib_file unexpectedly links libswiftCore" >&2
+        otool -L "$contents/MacOS/$lib_file" >&2
         exit 1
     fi
 
@@ -133,7 +129,7 @@ package_plugin() {
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleExecutable</key>
-    <string>${product}</string>
+    <string>${lib_file}</string>
     <key>CFBundleIdentifier</key>
     <string>local.kuranne.maitils.plugin.${id}</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -148,8 +144,6 @@ package_plugin() {
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
     <string>27.0</string>
-    <key>NSPrincipalClass</key>
-    <string>${principal}</string>
 </dict>
 </plist>
 EOF
@@ -163,7 +157,7 @@ plugin_api_version = ${PLUGIN_API_VERSION}
 summary = "${summary}"
 system_image = "${symbol}"
 tint = "${tint}"
-principal_class = "${principal}"
+library = "${lib_file}"
 EOF
 
     python3 -c '
@@ -194,40 +188,37 @@ for p in json.loads(sys.argv[1]):
 }
 
 PLUGIN_RECORDS=()
-package_plugin \
+package_rust_plugin \
     "music-action" \
-    "MusicActionPlugin" \
+    "maitils_plugin_music_action" \
     "Music Action" \
     "Media & Automation" \
     "Runs configurable links when whitelisted media apps or browser tabs play or pause." \
     "music.note" \
     "orange" \
-    "MusicActionPluginEntry" \
     '[{"id":"media_remote","title":"Media Playback Events","reason":"Reads currently playing app and playback state via MediaRemoteAdapter to trigger configured links."},{"id":"automation","title":"Browser Tab URLs (Optional)","reason":"Reads the active browser tab domain only when a browser is added to your website whitelist."}]'
 
-package_plugin \
+package_rust_plugin \
     "superkey" \
-    "SuperKeyPlugin" \
+    "maitils_plugin_superkey" \
     "Super Key" \
     "Input & Productivity" \
     "Turns a single key (Right Option by default) into a Super modifier chord when held, or Escape when tapped." \
     "command" \
     "indigo" \
-    "SuperKeyPluginEntry" \
     '[{"id":"accessibility","title":"Accessibility (Input Monitoring)","reason":"Intercepts the configured trigger key via CGEventTap to emit Super modifier chords or tap actions."}]'
 
-package_plugin \
+package_rust_plugin \
     "clipboard" \
-    "ClipboardPlugin" \
+    "maitils_plugin_clipboard" \
     "Clipboard" \
     "Input & Productivity" \
     "Maccy-style searchable history with FIFO/LIFO sequential paste and Command-hold reordering." \
     "doc.on.clipboard" \
     "cyan" \
-    "ClipboardPluginEntry" \
     '[{"id":"accessibility","title":"Accessibility (Auto-Paste)","reason":"Synthesizes ⌘V into the previously active app when pasting from clipboard history or sequential queue."},{"id":"clipboard","title":"Clipboard History","reason":"Monitors system pasteboard changes to record text, images, and file references locally."}]'
 
 python3 -c 'import json,sys; print(json.dumps({"plugin_api_version":int(sys.argv[1]),"plugins":[json.loads(x) for x in sys.argv[2:]]}, indent=2))' \
     "$PLUGIN_API_VERSION" "${PLUGIN_RECORDS[@]}" > "$PLUGINS_DIST_DIR/catalog.json"
 
-echo "Built $APP_BUNDLE and plugins catalog at $PLUGINS_DIST_DIR/catalog.json"
+echo "Built $APP_BUNDLE and pure-Rust plugins catalog at $PLUGINS_DIST_DIR/catalog.json"
