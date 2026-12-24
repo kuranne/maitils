@@ -143,6 +143,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
+name = "libloading"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+dependencies = [
+ "cfg-if",
+ "windows-link 0.2.1",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -153,6 +163,8 @@ name = "maitils-core"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "libloading",
+ "maitils-plugin-sdk",
  "serde",
  "serde_json",
  "sha2",
@@ -166,6 +178,38 @@ version = "0.1.0"
 dependencies = [
  "maitils-core",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "maitils-plugin-clipboard"
+version = "0.1.0"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
+name = "maitils-plugin-music-action"
+version = "0.1.0"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
+name = "maitils-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "maitils-plugin-superkey"
+version = "0.1.0"
+dependencies = [
+ "maitils-plugin-sdk",
  "serde_json",
 ]
 

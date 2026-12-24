@@ -1,0 +1,306 @@
+//! Pure-Rust `Music Action` plugin declaring its native settings UI and event handlers.
+
+use maitils_plugin_sdk::{
+    export_maitils_plugin, platform_library_filename, HostEffect, MaitilsPlugin,
+    PluginActionResponse, PluginManifest, PluginPermission, UiEvent, UiPage,
+    UiRow, UiSection, PLUGIN_API_VERSION,
+};
+use serde_json::{json, Value};
+
+/// Pure-Rust implementation of the `Music Action` Maitils plugin.
+pub struct MusicActionPlugin;
+
+fn ctx_bool(ctx: &Value, key: &str, default: bool) -> bool {
+    ctx.get(key).and_then(Value::as_bool).unwrap_or(default)
+}
+
+fn ctx_str(ctx: &Value, key: &str, default: &str) -> String {
+    ctx.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or(default)
+        .to_string()
+}
+
+fn ctx_f64(ctx: &Value, key: &str, default: f64) -> f64 {
+    ctx.get(key).and_then(Value::as_f64).unwrap_or(default)
+}
+
+fn ctx_str_vec(ctx: &Value, key: &str) -> Vec<String> {
+    ctx.get(key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+impl MaitilsPlugin for MusicActionPlugin {
+    fn manifest() -> PluginManifest {
+        PluginManifest {
+            id: "music-action".into(),
+            name: "Music Action".into(),
+            category: "Media & Automation".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            plugin_api_version: PLUGIN_API_VERSION,
+            summary: "Runs configurable links when whitelisted media apps or browser tabs play or pause.".into(),
+            system_image: "music.note".into(),
+            tint: "orange".into(),
+            library: platform_library_filename("maitils_plugin_music_action"),
+            permissions: vec![
+                PluginPermission {
+                    id: "media_remote".into(),
+                    title: "Media Playback Events".into(),
+                    reason: "Reads currently playing app and playback state via MediaRemoteAdapter to trigger configured links.".into(),
+                },
+                PluginPermission {
+                    id: "automation".into(),
+                    title: "Browser Tab URLs (Optional)".into(),
+                    reason: "Reads the active browser tab domain only when a browser is added to your website whitelist.".into(),
+                },
+            ],
+        }
+    }
+
+    fn render_ui(ctx: &Value) -> UiPage {
+        let enabled = ctx_bool(ctx, "enabled", false);
+        let is_playing = ctx_bool(ctx, "is_playing_now", false);
+        let source = ctx_str(ctx, "current_source_label", "Idle");
+        let stream_running = ctx_bool(ctx, "is_stream_running", false);
+        let required_apps = ctx_str_vec(ctx, "required_running_apps");
+        let active_watched = ctx_str_vec(ctx, "active_watched_apps");
+        let last_note = ctx_str(ctx, "last_action_note", "Idle");
+        let play_url = ctx_str(ctx, "play_url", "");
+        let pause_url = ctx_str(ctx, "pause_url", "");
+        let play_delay = ctx_f64(ctx, "play_delay", 3.0);
+        let pause_delay = ctx_f64(ctx, "pause_delay", 3.0);
+        let app_whitelist = ctx_str_vec(ctx, "app_whitelist");
+        let website_whitelist = ctx_str_vec(ctx, "website_whitelist");
+        let config_path = ctx_str(ctx, "config_path", "");
+        let last_config_error = ctx
+            .get("last_config_error")
+            .and_then(Value::as_str)
+            .filter(|s| s.contains("music-action.toml"))
+            .map(String::from);
+
+        let (watched_value, watched_warning) = if required_apps.is_empty() {
+            ("Any (Always)".to_string(), false)
+        } else if !active_watched.is_empty() {
+            (
+                format!("Active ({}/{})", active_watched.len(), required_apps.len()),
+                false,
+            )
+        } else {
+            (format!("Waiting (0/{})", required_apps.len()), true)
+        };
+
+        let mut config_rows = vec![UiRow::CompactDetail {
+            title: "music-action.toml".into(),
+            value: config_path,
+            caption: "Edits on disk reload automatically.".into(),
+            secondary_action_id: Some("reveal_config".into()),
+            secondary_label: Some("Reveal".into()),
+            primary_action_id: Some("open_config".into()),
+            primary_label: Some("Open…".into()),
+        }];
+        if let Some(error) = last_config_error {
+            config_rows.push(UiRow::ErrorCaption { text: error });
+        }
+
+        UiPage {
+            title: "Music Action".into(),
+            subtitle: "Runs custom links when whitelisted music apps or browser tabs play or pause.".into(),
+            system_image: "music.note".into(),
+            tint: "orange".into(),
+            help_text: "Listens to system media playback via MediaRemoteAdapter and opens any URL scheme (shortcuts://, https://, custom://). Add apps to Run Only When Running to prevent firing unless at least one watched app is open.".into(),
+            enabled,
+            sections: vec![
+                UiSection {
+                    title: Some("Status".into()),
+                    info_text: None,
+                    rows: vec![
+                        UiRow::Status {
+                            label: "Media State".into(),
+                            value: format!("{} • {source}", if is_playing { "Playing" } else { "Paused" }),
+                            is_warning: false,
+                            monospace: false,
+                        },
+                        UiRow::Status {
+                            label: "Adapter Stream".into(),
+                            value: if stream_running { "Active".into() } else { "Stopped".into() },
+                            is_warning: enabled && !stream_running,
+                            monospace: false,
+                        },
+                        UiRow::Status {
+                            label: "Watched Apps".into(),
+                            value: watched_value,
+                            is_warning: watched_warning,
+                            monospace: false,
+                        },
+                        UiRow::Status {
+                            label: "Last Event".into(),
+                            value: last_note,
+                            is_warning: false,
+                            monospace: false,
+                        },
+                    ],
+                },
+                UiSection {
+                    title: Some("Trigger Links".into()),
+                    info_text: Some("Accepts any valid URL scheme (for example https://, shortcuts://, or a custom app scheme). Leave blank to skip triggering that state.".into()),
+                    rows: vec![
+                        UiRow::TextField {
+                            id: "play_url".into(),
+                            label: "Play Link".into(),
+                            value: play_url,
+                            placeholder: "shortcuts://... or https://...".into(),
+                            action_id: Some("test_play".into()),
+                            action_label: Some("Test".into()),
+                        },
+                        UiRow::TextField {
+                            id: "pause_url".into(),
+                            label: "Pause Link".into(),
+                            value: pause_url,
+                            placeholder: "shortcuts://... or https://...".into(),
+                            action_id: Some("test_pause".into()),
+                            action_label: Some("Test".into()),
+                        },
+                        UiRow::DoubleField {
+                            id: "play_delay".into(),
+                            label: "Play Delay (sec)".into(),
+                            value: play_delay,
+                            default_value: 3.0,
+                            min: 0.0,
+                        },
+                        UiRow::DoubleField {
+                            id: "pause_delay".into(),
+                            label: "Pause Delay (sec)".into(),
+                            value: pause_delay,
+                            default_value: 3.0,
+                            min: 0.0,
+                        },
+                    ],
+                },
+                UiSection {
+                    title: Some("Run Only When Running".into()),
+                    info_text: Some("Trigger links only fire when at least one app in this watch list is currently running (bundle ID or app name). Leave empty to always run.".into()),
+                    rows: vec![UiRow::EditableList {
+                        id: "required_running_apps".into(),
+                        empty_placeholder: "Always run (no watched apps)".into(),
+                        icon: "eye".into(),
+                        add_prompt: "e.g. app.example.target".into(),
+                        extra_action_id: Some("pick_watch_app".into()),
+                        extra_action_label: Some("Pick App…".into()),
+                        items: required_apps,
+                    }],
+                },
+                UiSection {
+                    title: Some("Whitelisted Apps".into()),
+                    info_text: Some("Matches either bundle identifiers or localized application names.".into()),
+                    rows: vec![UiRow::EditableList {
+                        id: "app_whitelist".into(),
+                        empty_placeholder: "No apps whitelisted".into(),
+                        icon: "app".into(),
+                        add_prompt: "e.g. com.spotify.client".into(),
+                        extra_action_id: Some("pick_whitelist_app".into()),
+                        extra_action_label: Some("Pick App…".into()),
+                        items: app_whitelist,
+                    }],
+                },
+                UiSection {
+                    title: Some("Whitelisted Websites".into()),
+                    info_text: Some("Supported browsers: Safari, Safari TP, Chrome, Chrome Canary, Arc, Brave, Edge, Vivaldi, and Opera.".into()),
+                    rows: vec![UiRow::EditableList {
+                        id: "website_whitelist".into(),
+                        empty_placeholder: "No websites whitelisted".into(),
+                        icon: "globe".into(),
+                        add_prompt: "e.g. youtube.com".into(),
+                        extra_action_id: None,
+                        extra_action_label: None,
+                        items: website_whitelist,
+                    }],
+                },
+                UiSection {
+                    title: Some("Configuration".into()),
+                    info_text: None,
+                    rows: config_rows,
+                },
+            ],
+        }
+    }
+
+    fn handle_event(_ctx: &Value, event: UiEvent) -> PluginActionResponse {
+        match event {
+            UiEvent::SetEnabled { value } => PluginActionResponse::single(HostEffect::SetField {
+                key: "enabled".into(),
+                value: json!(value),
+            }),
+            UiEvent::SetBool { id, value } => PluginActionResponse::single(HostEffect::SetField {
+                key: id,
+                value: json!(value),
+            }),
+            UiEvent::SetString { id, value } => PluginActionResponse::single(HostEffect::SetField {
+                key: id,
+                value: json!(value),
+            }),
+            UiEvent::SetInt { id, value } => PluginActionResponse::single(HostEffect::SetField {
+                key: id,
+                value: json!(value),
+            }),
+            UiEvent::SetDouble { id, value } => PluginActionResponse::single(HostEffect::SetField {
+                key: id,
+                value: json!(value.max(0.0)),
+            }),
+            UiEvent::AddListItem { id, value } => {
+                PluginActionResponse::single(HostEffect::ListAdd { key: id, value })
+            }
+            UiEvent::RemoveListItem { id, value } => {
+                PluginActionResponse::single(HostEffect::ListRemove { key: id, value })
+            }
+            UiEvent::TriggerAction { id } => {
+                PluginActionResponse::single(HostEffect::CapabilityAction { action: id })
+            }
+            UiEvent::ResetDefaults => PluginActionResponse::single(HostEffect::ResetDefaults),
+        }
+    }
+}
+
+export_maitils_plugin!(MusicActionPlugin);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_music_action_page_and_handles_events() {
+        let manifest = MusicActionPlugin::manifest();
+        assert_eq!(manifest.id, "music-action");
+        assert_eq!(manifest.plugin_api_version, PLUGIN_API_VERSION);
+        assert_eq!(manifest.permissions.len(), 2);
+
+        let page = MusicActionPlugin::render_ui(&json!({
+            "enabled": true,
+            "is_playing_now": true,
+            "current_source_label": "com.spotify.client",
+            "required_running_apps": ["app.example.target"],
+            "active_watched_apps": []
+        }));
+        assert_eq!(page.title, "Music Action");
+        assert_eq!(page.sections.len(), 6);
+
+        let resp = MusicActionPlugin::handle_event(
+            &json!({}),
+            UiEvent::TriggerAction {
+                id: "test_play".into(),
+            },
+        );
+        assert_eq!(
+            resp.effects,
+            vec![HostEffect::CapabilityAction {
+                action: "test_play".into()
+            }]
+        );
+    }
+}

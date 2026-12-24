@@ -1,0 +1,12 @@
+[package]
+name = "maitils-plugin-superkey"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "maitils_plugin_superkey"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+maitils-plugin-sdk = { path = "../../core/maitils-plugin-sdk" }
+serde_json = "1"

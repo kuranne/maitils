@@ -8,7 +8,7 @@ use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 use tar::Archive;
 
-use super::model::{InstalledPluginInfo, PluginManifest, PLUGIN_API_VERSION};
+use super::model::{parse_manifest_toml, InstalledPluginInfo, PLUGIN_API_VERSION};
 
 /// Manages installed `.maitilsplugin` bundles inside a dedicated data directory.
 #[derive(Debug, Clone)]
@@ -43,7 +43,7 @@ impl PluginManager {
             let Ok(raw) = fs::read_to_string(&manifest_path) else {
                 continue;
             };
-            let Ok(manifest) = PluginManifest::from_toml_str(&raw) else {
+            let Ok(manifest) = parse_manifest_toml(&raw) else {
                 continue;
             };
             if validate_plugin_id(&manifest.id).is_err() {
@@ -104,7 +104,7 @@ impl PluginManager {
             let manifest_path = staged_bundle.join("Contents/Resources/manifest.toml");
             let raw_manifest = fs::read_to_string(&manifest_path)
                 .map_err(|err| format!("Missing plugin manifest.toml: {err}"))?;
-            let manifest = PluginManifest::from_toml_str(&raw_manifest)
+            let manifest = parse_manifest_toml(&raw_manifest)
                 .map_err(|err| format!("Invalid plugin manifest.toml: {err}"))?;
 
             if manifest.id != plugin_id {
@@ -274,7 +274,7 @@ mod tests {
         let mut builder = tar::Builder::new(encoder);
 
         let manifest = format!(
-            "id = \"{id}\"\nname = \"Demo\"\ncategory = \"Media\"\nversion = \"0.1.0\"\nplugin_api_version = {api_version}\nsummary = \"Demo plugin.\"\nsystem_image = \"star\"\ntint = \"orange\"\nprincipal_class = \"DemoEntry\"\n"
+            "id = \"{id}\"\nname = \"Demo\"\ncategory = \"Media\"\nversion = \"0.1.0\"\nplugin_api_version = {api_version}\nsummary = \"Demo plugin.\"\nsystem_image = \"star\"\ntint = \"orange\"\nlibrary = \"libdemo.dylib\"\n"
         );
         let bytes = manifest.as_bytes();
         let mut header = tar::Header::new_gnu();

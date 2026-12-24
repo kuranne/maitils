@@ -1,0 +1,335 @@
+//! Pure-Rust `Clipboard` plugin declaring its native settings UI and event handlers.
+
+use maitils_plugin_sdk::{
+    export_maitils_plugin, platform_library_filename, HostEffect, MaitilsPlugin,
+    PluginActionResponse, PluginManifest, PluginPermission, UiActionButton, UiEvent, UiPage,
+    UiPickerOption, UiRow, UiSection, PLUGIN_API_VERSION,
+};
+use serde_json::{json, Value};
+
+/// Pure-Rust implementation of the `Clipboard` Maitils plugin.
+pub struct ClipboardPlugin;
+
+fn ctx_bool(ctx: &Value, key: &str, default: bool) -> bool {
+    ctx.get(key).and_then(Value::as_bool).unwrap_or(default)
+}
+
+fn ctx_str(ctx: &Value, key: &str, default: &str) -> String {
+    ctx.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or(default)
+        .to_string()
+}
+
+fn ctx_i64(ctx: &Value, key: &str, default: i64) -> i64 {
+    ctx.get(key).and_then(Value::as_i64).unwrap_or(default)
+}
+
+fn ctx_str_vec(ctx: &Value, key: &str) -> Vec<String> {
+    ctx.get(key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+impl MaitilsPlugin for ClipboardPlugin {
+    fn manifest() -> PluginManifest {
+        PluginManifest {
+            id: "clipboard".into(),
+            name: "Clipboard".into(),
+            category: "Input & Productivity".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            plugin_api_version: PLUGIN_API_VERSION,
+            summary: "Maccy-style searchable history with FIFO/LIFO sequential paste and Command-hold reordering.".into(),
+            system_image: "doc.on.clipboard".into(),
+            tint: "cyan".into(),
+            library: platform_library_filename("maitils_plugin_clipboard"),
+            permissions: vec![
+                PluginPermission {
+                    id: "accessibility".into(),
+                    title: "Accessibility (Auto-Paste)".into(),
+                    reason: "Synthesizes ⌘V into the previously active app when pasting from clipboard history or sequential queue.".into(),
+                },
+                PluginPermission {
+                    id: "clipboard".into(),
+                    title: "Clipboard History".into(),
+                    reason: "Monitors system pasteboard changes to record text, images, and file references locally.".into(),
+                },
+            ],
+        }
+    }
+
+    fn render_ui(ctx: &Value) -> UiPage {
+        let enabled = ctx_bool(ctx, "enabled", false);
+        let has_ax = ctx_bool(ctx, "has_accessibility", false);
+        let mode = ctx_str(ctx, "sequential_mode", "fifo");
+        let mode_label = if mode == "lifo" { "LIFO" } else { "FIFO" };
+        let fifo_count = ctx_i64(ctx, "fifo_count", 0);
+        let item_count = ctx_i64(ctx, "item_count", 0);
+        let persist_history = ctx_bool(ctx, "persist_history", true);
+        let store_images = ctx_bool(ctx, "store_images", true);
+        let max_image_mb = ctx_i64(ctx, "max_image_mb", 5);
+        let max_history = ctx_i64(ctx, "max_history", 200);
+        let max_text_kb = ctx_i64(ctx, "max_text_kb", 256);
+        let poll_interval_ms = ctx_i64(ctx, "poll_interval_ms", 400);
+        let ignored_apps = ctx_str_vec(ctx, "ignored_apps");
+        let config_path = ctx_str(ctx, "config_path", "");
+        let last_config_error = ctx
+            .get("last_config_error")
+            .and_then(Value::as_str)
+            .filter(|s| s.contains("clipboard.toml"))
+            .map(String::from);
+
+        let ax_row = if has_ax {
+            UiRow::Status {
+                label: "Accessibility".into(),
+                value: "Granted".into(),
+                is_warning: false,
+                monospace: false,
+            }
+        } else {
+            UiRow::StatusWithActions {
+                label: "Accessibility".into(),
+                value: "Required".into(),
+                is_warning: true,
+                actions: vec![
+                    UiActionButton {
+                        id: "request_accessibility".into(),
+                        label: "Grant…".into(),
+                        disabled: false,
+                    },
+                    UiActionButton {
+                        id: "open_accessibility_settings".into(),
+                        label: "Settings".into(),
+                        disabled: false,
+                    },
+                ],
+            }
+        };
+
+        let queue_text = if fifo_count > 0 {
+            format!("{fifo_count} queued · {item_count} saved")
+        } else {
+            format!("Empty · {item_count} saved")
+        };
+
+        let mut config_rows = vec![UiRow::CompactDetail {
+            title: "clipboard.toml".into(),
+            value: config_path,
+            caption: "Edits on disk reload automatically.".into(),
+            secondary_action_id: Some("reveal_config".into()),
+            secondary_label: Some("Reveal".into()),
+            primary_action_id: Some("open_config".into()),
+            primary_label: Some("Open…".into()),
+        }];
+        if let Some(error) = last_config_error {
+            config_rows.push(UiRow::ErrorCaption { text: error });
+        }
+
+        UiPage {
+            title: "Clipboard".into(),
+            subtitle: "Maccy-style searchable history with Always-on FIFO/LIFO sequential paste and Command-hold reordering.".into(),
+            system_image: "doc.on.clipboard".into(),
+            tint: "cyan".into(),
+            help_text: "Shortcuts are configured in Shortcuts. Inside the history popup, hold ⌘ to drag, press ⌘↑↓, or click rows to pick #1, #2… order. Press ⌘M to toggle FIFO/LIFO.".into(),
+            enabled,
+            sections: vec![
+                UiSection {
+                    title: Some("Status & Queue".into()),
+                    info_text: None,
+                    rows: vec![
+                        ax_row,
+                        UiRow::Picker {
+                            id: "sequential_mode".into(),
+                            label: "Sequential Order".into(),
+                            value: mode,
+                            segmented: true,
+                            options: vec![
+                                UiPickerOption { value: "fifo".into(), label: "FIFO (Oldest First)".into() },
+                                UiPickerOption { value: "lifo".into(), label: "LIFO (Newest First)".into() },
+                            ],
+                        },
+                        UiRow::Status {
+                            label: format!("{mode_label} Queue"),
+                            value: queue_text,
+                            is_warning: false,
+                            monospace: false,
+                        },
+                        UiRow::ActionBar {
+                            leading: vec![
+                                UiActionButton {
+                                    id: "open_popup".into(),
+                                    label: "Open Popup".into(),
+                                    disabled: false,
+                                },
+                                UiActionButton {
+                                    id: "paste_next".into(),
+                                    label: "Paste Next".into(),
+                                    disabled: fifo_count == 0,
+                                },
+                                UiActionButton {
+                                    id: "clear_fifo".into(),
+                                    label: "Clear Queue".into(),
+                                    disabled: fifo_count == 0,
+                                },
+                            ],
+                            trailing: vec![UiActionButton {
+                                id: "clear_history".into(),
+                                label: "Clear History".into(),
+                                disabled: item_count == 0,
+                            }],
+                        },
+                    ],
+                },
+                UiSection {
+                    title: Some("Storage & Limits".into()),
+                    info_text: Some("Copied files store path references only (zero file copying). Images above Max Image Size are skipped to protect disk space.".into()),
+                    rows: vec![
+                        UiRow::Toggle {
+                            id: "persist_history".into(),
+                            label: "Persist History to Disk".into(),
+                            value: persist_history,
+                        },
+                        UiRow::Toggle {
+                            id: "store_images".into(),
+                            label: "Store Images (under size limit)".into(),
+                            value: store_images,
+                        },
+                        UiRow::IntField {
+                            id: "max_image_mb".into(),
+                            label: "Max Image Size (MB)".into(),
+                            value: max_image_mb,
+                            default_value: 5,
+                            min: 0,
+                            max: 50,
+                        },
+                        UiRow::IntField {
+                            id: "max_history".into(),
+                            label: "Max History Items".into(),
+                            value: max_history,
+                            default_value: 200,
+                            min: 10,
+                            max: 2000,
+                        },
+                        UiRow::IntField {
+                            id: "max_text_kb".into(),
+                            label: "Max Text Size (KB)".into(),
+                            value: max_text_kb,
+                            default_value: 256,
+                            min: 1,
+                            max: 10_240,
+                        },
+                        UiRow::IntField {
+                            id: "poll_interval_ms".into(),
+                            label: "Check Interval (ms)".into(),
+                            value: poll_interval_ms,
+                            default_value: 400,
+                            min: 150,
+                            max: 5000,
+                        },
+                    ],
+                },
+                UiSection {
+                    title: Some("Ignored Apps".into()),
+                    info_text: Some("Concealed and transient password-manager items are always skipped automatically.".into()),
+                    rows: vec![UiRow::EditableList {
+                        id: "ignored_apps".into(),
+                        empty_placeholder: "No ignored apps".into(),
+                        icon: "eye.slash".into(),
+                        add_prompt: "e.g. com.1password.1password".into(),
+                        extra_action_id: None,
+                        extra_action_label: None,
+                        items: ignored_apps,
+                    }],
+                },
+                UiSection {
+                    title: Some("Configuration".into()),
+                    info_text: None,
+                    rows: config_rows,
+                },
+            ],
+        }
+    }
+
+    fn handle_event(_ctx: &Value, event: UiEvent) -> PluginActionResponse {
+        match event {
+            UiEvent::SetEnabled { value } => PluginActionResponse::single(HostEffect::SetField {
+                key: "enabled".into(),
+                value: json!(value),
+            }),
+            UiEvent::SetBool { id, value } => PluginActionResponse::single(HostEffect::SetField {
+                key: id,
+                value: json!(value),
+            }),
+            UiEvent::SetString { id, value } => PluginActionResponse::single(HostEffect::SetField {
+                key: id,
+                value: json!(value),
+            }),
+            UiEvent::SetInt { id, value } => {
+                let clamped = match id.as_str() {
+                    "max_image_mb" => value.clamp(0, 50),
+                    "max_history" => value.clamp(10, 2000),
+                    "max_text_kb" => value.clamp(1, 10_240),
+                    "poll_interval_ms" => value.clamp(150, 5000),
+                    _ => value,
+                };
+                PluginActionResponse::single(HostEffect::SetField {
+                    key: id,
+                    value: json!(clamped),
+                })
+            }
+            UiEvent::AddListItem { id, value } => {
+                PluginActionResponse::single(HostEffect::ListAdd { key: id, value })
+            }
+            UiEvent::RemoveListItem { id, value } => {
+                PluginActionResponse::single(HostEffect::ListRemove { key: id, value })
+            }
+            UiEvent::TriggerAction { id } => {
+                PluginActionResponse::single(HostEffect::CapabilityAction { action: id })
+            }
+            UiEvent::ResetDefaults => PluginActionResponse::single(HostEffect::ResetDefaults),
+            _ => PluginActionResponse::none(),
+        }
+    }
+}
+
+export_maitils_plugin!(ClipboardPlugin);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_clipboard_page_and_handles_fifo_clear() {
+        let manifest = ClipboardPlugin::manifest();
+        assert_eq!(manifest.id, "clipboard");
+        assert_eq!(manifest.plugin_api_version, PLUGIN_API_VERSION);
+        assert_eq!(manifest.permissions.len(), 2);
+
+        let page = ClipboardPlugin::render_ui(&json!({
+            "enabled": true,
+            "sequential_mode": "lifo",
+            "fifo_count": 3,
+            "item_count": 10
+        }));
+        assert_eq!(page.sections.len(), 4);
+
+        let resp = ClipboardPlugin::handle_event(
+            &json!({}),
+            UiEvent::TriggerAction {
+                id: "clear_fifo".into(),
+            },
+        );
+        assert_eq!(
+            resp.effects,
+            vec![HostEffect::CapabilityAction {
+                action: "clear_fifo".into()
+            }]
+        );
+    }
+}

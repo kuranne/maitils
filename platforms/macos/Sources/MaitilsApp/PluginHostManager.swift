@@ -2,8 +2,100 @@ import AppKit
 import Combine
 import Foundation
 import MaitilsBridge
+import SwiftUI
 
-/// Loads, installs (SHA-256 verified), updates, and uninstalls `.maitilsplugin` bundles at runtime.
+/// Observable revision token shared between `NativeHostedPlugin` and `DeclarativePluginView`.
+@MainActor
+final class PluginStateProxy: ObservableObject {
+    @Published var revision: UInt64 = 0
+}
+
+/// Live pure-Rust `.maitilsplugin` loaded by Rust `libloading` and rendered natively via `DeclarativePluginView`.
+@MainActor
+final class NativeHostedPlugin: MaitilsLoadedPlugin {
+    let id: String
+    let runtime: RustRuntime
+    let capability: any HostPluginCapability
+    let stateProxy = PluginStateProxy()
+
+    private let changeSubject = PassthroughSubject<Void, Never>()
+    private var cancellable: AnyCancellable?
+
+    var isEnabled: Bool {
+        get { capability.isEnabled }
+        set {
+            capability.isEnabled = newValue
+            bumpRevision()
+        }
+    }
+
+    var needsAttention: Bool {
+        capability.needsAttention
+    }
+
+    var stateChangedPublisher: AnyPublisher<Void, Never> {
+        changeSubject.eraseToAnyPublisher()
+    }
+
+    init(id: String, runtime: RustRuntime, capability: any HostPluginCapability) {
+        self.id = id
+        self.runtime = runtime
+        self.capability = capability
+        self.cancellable = capability.stateChangedPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in
+                self?.bumpRevision()
+            }
+    }
+
+    func renderPage() -> Result<PluginUiPageDTO, PluginBridgeError> {
+        runtime.renderPluginUI(id: id, contextJSON: capability.contextJSON())
+    }
+
+    func dispatch(_ event: PluginUiEventDTO) {
+        let contextJSON = capability.contextJSON()
+        switch runtime.handlePluginEvent(id: id, contextJSON: contextJSON, event: event) {
+        case .success(let effects):
+            capability.applyEffects(effects)
+            bumpRevision()
+        case .failure:
+            bumpRevision()
+        }
+    }
+
+    func makeSettingsSheetView(onUninstall: @escaping @MainActor () -> Void) -> AnyView {
+        AnyView(DeclarativePluginView(plugin: self, onUninstall: onUninstall))
+    }
+
+    func makeShortcutsSectionView() -> AnyView? {
+        capability.makeShortcutsSectionView()
+    }
+
+    func makeToolbarActionView() -> AnyView? {
+        capability.makeToolbarActionView()
+    }
+
+    func applyExternalReload(_ result: OperationResultDTO) {
+        capability.applyExternalReload(result)
+        bumpRevision()
+    }
+
+    func refreshPermissionStatus() {
+        capability.refreshPermissionStatus()
+        bumpRevision()
+    }
+
+    func shutdown() {
+        capability.shutdown()
+    }
+
+    private func bumpRevision() {
+        stateProxy.revision &+= 1
+        changeSubject.send()
+    }
+}
+
+/// Loads, installs (SHA-256 verified), updates, and uninstalls pure-Rust `.maitilsplugin` bundles at runtime.
 @MainActor
 public final class PluginHostManager: ObservableObject {
     /// Shared Rust core runtime handle.
@@ -12,7 +104,7 @@ public final class PluginHostManager: ObservableObject {
     /// Available plugins discovered from local `dist/plugins/catalog.json` or `plugin_registry_url`.
     @Published public private(set) var catalog: [PluginCatalogEntryDTO] = []
 
-    /// Currently loaded live plugin instances keyed by plugin ID.
+    /// Currently loaded live pure-Rust plugin instances keyed by plugin ID.
     @Published public private(set) var loadedPlugins: [String: any MaitilsLoadedPlugin] = [:]
 
     /// Installed plugin metadata discovered on disk keyed by plugin ID.
@@ -33,13 +125,11 @@ public final class PluginHostManager: ObservableObject {
     /// Incrementing revision bumped whenever any plugin's visible host state changes.
     @Published public private(set) var stateRevision: UInt64 = 0
 
-    /// Cached factory classes so uninstalling and reinstalling in one session reuses the loaded Mach-O image.
-    private var loadedFactories: [String: MaitilsPluginFactory.Type] = [:]
     private var pluginCancellables: [String: AnyCancellable] = [:]
     private var activeCatalogURL: URL?
     private let openFeatureSheet: @MainActor (String) -> Void
 
-    /// Creates a plugin host manager and loads every already-installed `.maitilsplugin` bundle.
+    /// Creates a plugin host manager and loads every compatible installed pure-Rust `.maitilsplugin`.
     public init(
         runtime: RustRuntime,
         openFeatureSheet: @escaping @MainActor (String) -> Void
@@ -59,7 +149,7 @@ public final class PluginHostManager: ObservableObject {
         }
     }
 
-    /// Scans `pluginsDir` and loads every valid installed `.maitilsplugin` bundle.
+    /// Scans `pluginsDir` and loads every valid ABI-compatible pure-Rust `.maitilsplugin` bundle.
     public func loadAllInstalled() {
         let installed = runtime.listInstalledPlugins()
         installedInfo = Dictionary(uniqueKeysWithValues: installed.map { ($0.id, $0) })
@@ -79,7 +169,6 @@ public final class PluginHostManager: ObservableObject {
         for entry in catalog {
             byID[entry.id] = entry
         }
-        // Keep installed plugins visible even when offline or missing from the remote catalog.
         for info in installedInfo.values where byID[info.id] == nil {
             byID[info.id] = makeEntry(from: info)
         }
@@ -154,7 +243,6 @@ public final class PluginHostManager: ObservableObject {
             pluginsDir = state.pluginsDir
         }
 
-        // Prefer a local sibling plugins/catalog.json when running dist/Maitils.app during development.
         if let localURL = localCatalogURL(),
            let data = try? Data(contentsOf: localURL),
            let decoded = try? JSONDecoder().decode(PluginCatalogDTO.self, from: data) {
@@ -177,14 +265,13 @@ public final class PluginHostManager: ObservableObject {
             activeCatalogURL = remoteURL
             catalog = decoded.plugins
         } catch {
-            // Keep installed plugins usable offline; only surface error if catalog is empty.
             if catalog.isEmpty {
                 lastError = "Could not reach plugin catalog: \(error.localizedDescription)"
             }
         }
     }
 
-    /// Downloads, verifies SHA-256, installs, and live-loads a plugin without restarting Maitils.
+    /// Downloads, verifies SHA-256, installs, and live-loads a pure-Rust plugin without restarting Maitils.
     public func install(entry: PluginCatalogEntryDTO) async {
         guard !busyPluginIDs.contains(entry.id) else { return }
         busyPluginIDs.insert(entry.id)
@@ -221,6 +308,12 @@ public final class PluginHostManager: ObservableObject {
                 }
             }
 
+            if let existing = loadedPlugins.removeValue(forKey: entry.id) {
+                existing.shutdown()
+            }
+            pluginCancellables.removeValue(forKey: entry.id)
+            _ = runtime.unloadNativePlugin(id: entry.id)
+
             guard let result = runtime.installPluginArchive(
                 id: entry.id,
                 archivePath: archivePath,
@@ -243,13 +336,14 @@ public final class PluginHostManager: ObservableObject {
         }
     }
 
-    /// Stops all hooks/timers and removes `<pluginID>.maitilsplugin` from disk (keeping TOML config).
+    /// Stops all hooks/timers, unloads the `libloading` handle, and removes `<pluginID>.maitilsplugin` from disk.
     public func uninstall(pluginID: String) {
         lastError = nil
         if let plugin = loadedPlugins.removeValue(forKey: pluginID) {
             plugin.shutdown()
         }
         pluginCancellables.removeValue(forKey: pluginID)
+        _ = runtime.unloadNativePlugin(id: pluginID)
 
         guard let result = runtime.uninstallPlugin(id: pluginID) else {
             lastError = "Failed to invoke Rust plugin uninstaller"
@@ -289,16 +383,16 @@ public final class PluginHostManager: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
-    /// Shuts down every loaded plugin cleanly before app exit.
+    /// Shuts down every loaded plugin and unloads all dynamic libraries cleanly before app exit.
     public func shutdownAll() {
-        for plugin in loadedPlugins.values {
+        for (id, plugin) in loadedPlugins {
             plugin.shutdown()
+            _ = runtime.unloadNativePlugin(id: id)
         }
         loadedPlugins.removeAll()
         pluginCancellables.removeAll()
     }
 
-    /// Resolves absolute URLs or relative archive filenames against `activeCatalogURL` or sibling `plugins/`.
     private func resolveDownloadURL(for raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -315,66 +409,48 @@ public final class PluginHostManager: ObservableObject {
         return nil
     }
 
-    /// Finds `dist/plugins/catalog.json` next to `dist/Maitils.app` when running locally.
     private func localCatalogURL() -> URL? {
         let appParent = Bundle.main.bundleURL.deletingLastPathComponent()
         let candidate = appParent.appendingPathComponent("plugins/catalog.json")
         return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
     }
 
-    /// Dynamically loads a `.maitilsplugin` bundle via `NSBundle` and instantiates its factory.
+    /// Loads a pure-Rust `cdylib` plugin via Rust `libloading` and attaches its matching host capability.
     private func loadPluginBundle(_ info: InstalledPluginDTO) throws {
-        let factoryType: MaitilsPluginFactory.Type
-        if let cached = loadedFactories[info.id] {
-            factoryType = cached
-        } else {
-            let url = URL(fileURLWithPath: info.bundlePath)
-            guard let bundle = Bundle(url: url) else {
-                throw NSError(
-                    domain: "MaitilsPluginHost",
-                    code: 1,
-                    userInfo: [NSLocalizedDescriptionKey: "Could not open bundle at \(info.bundlePath)"]
-                )
-            }
-            var loadError: NSError?
-            if !bundle.isLoaded {
-                do {
-                    try bundle.loadAndReturnError()
-                } catch let error as NSError {
-                    loadError = error
-                }
-            }
-            if let loadError {
-                throw loadError
-            }
-            guard let principal = bundle.principalClass as? MaitilsPluginFactory.Type else {
-                throw NSError(
-                    domain: "MaitilsPluginHost",
-                    code: 2,
-                    userInfo: [NSLocalizedDescriptionKey: "Plugin \(info.id) has invalid principal class"]
-                )
-            }
-            loadedFactories[info.id] = principal
-            factoryType = principal
-        }
-
-        let factory = factoryType.init()
-        guard factory.pluginAPIVersion == MaitilsPluginABI.currentVersion else {
+        guard info.pluginAPIVersion == MaitilsPluginABI.currentVersion else {
             throw NSError(
                 domain: "MaitilsPluginHost",
                 code: 3,
                 userInfo: [
                     NSLocalizedDescriptionKey:
-                        "Plugin \(info.id) requires ABI v\(factory.pluginAPIVersion), host supports v\(MaitilsPluginABI.currentVersion)"
+                        "Plugin \(info.id) requires ABI v\(info.pluginAPIVersion), host supports v\(MaitilsPluginABI.currentVersion). Reinstall from Store."
                 ]
             )
         }
 
-        let context = MaitilsPluginHostContext(
-            runtime: runtime,
-            openFeatureSheet: openFeatureSheet
-        )
-        let instance = factory.createPlugin(context: context)
+        let loadResult = runtime.loadNativePlugin(id: info.id)
+        guard let loadResult, loadResult.ok else {
+            let reason = loadResult?.error ?? "Failed to load native plugin \(info.id)"
+            throw NSError(
+                domain: "MaitilsPluginHost",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: reason]
+            )
+        }
+
+        let capability: any HostPluginCapability
+        switch info.id {
+        case "music-action":
+            capability = MusicActionCapability(runtime: runtime)
+        case "superkey":
+            capability = SuperKeyCapability(runtime: runtime, openPluginPage: openFeatureSheet)
+        case "clipboard":
+            capability = ClipboardCapability(runtime: runtime)
+        default:
+            capability = GenericPureRustCapability(id: info.id)
+        }
+
+        let instance = NativeHostedPlugin(id: info.id, runtime: runtime, capability: capability)
         loadedPlugins[info.id] = instance
         pluginCancellables[info.id] = instance.stateChangedPublisher
             .sink { [weak self] in
