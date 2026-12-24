@@ -34,6 +34,7 @@ struct MainWindowView: View {
         detailView
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(SettingsCanvasBackground().ignoresSafeArea())
+            .navigationTitle("")
             .toolbar {
                 ToolbarItem(placement: .navigation) {
                     HStack(spacing: 7) {
@@ -53,7 +54,8 @@ struct MainWindowView: View {
 
                 ToolbarItem(placement: .principal) {
                     Picker("Section", selection: $router.selection) {
-                        Text("Features").tag(SidebarDestination.features)
+                        Text("Installed").tag(SidebarDestination.installed)
+                        Text("Store").tag(SidebarDestination.store)
                         Text("Shortcuts").tag(SidebarDestination.shortcuts)
                         Text("General").tag(SidebarDestination.general)
                     }
@@ -74,21 +76,16 @@ struct MainWindowView: View {
                     .help("Reload Config Files")
                 }
             }
-            .frame(minWidth: 620, minHeight: 460)
-            .sheet(item: $router.activeFeatureSheet) { item in
-                if let plugin = plugins.loadedPlugins[item.id] {
-                    plugin.makeSettingsSheetView {
-                        plugins.uninstall(pluginID: item.id)
-                    }
-                }
-            }
+            .frame(minWidth: 660, minHeight: 480)
     }
 
     @ViewBuilder
     private var detailView: some View {
         switch router.selection {
-        case .features:
+        case .installed:
             FeatureHubView(plugins: plugins, router: router)
+        case .store:
+            PluginStoreView(plugins: plugins, router: router)
         case .shortcuts:
             KeyboardShortcutsView(plugins: plugins)
         case .general:

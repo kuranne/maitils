@@ -284,9 +284,10 @@ public struct SettingsStatusText: View {
     }
 }
 
-/// Installed feature row matching Apple System Settings (icon + title + toggle + `ⓘ` button).
+/// Installed feature row matching Apple System Settings (icon + title/subtitle + toggle + `›` chevron).
 public struct SettingsFeatureRow: View {
     public let title: String
+    public var subtitle: String?
     public let systemImage: String
     public let tint: Color
     public var needsAttention: Bool
@@ -297,6 +298,7 @@ public struct SettingsFeatureRow: View {
 
     public init(
         title: String,
+        subtitle: String? = nil,
         systemImage: String,
         tint: Color,
         needsAttention: Bool = false,
@@ -306,6 +308,7 @@ public struct SettingsFeatureRow: View {
         onInspect: @escaping () -> Void
     ) {
         self.title = title
+        self.subtitle = subtitle
         self.systemImage = systemImage
         self.tint = tint
         self.needsAttention = needsAttention
@@ -317,28 +320,45 @@ public struct SettingsFeatureRow: View {
 
     public var body: some View {
         HStack(spacing: 12) {
-            SettingsIconBadge(systemImage: systemImage, tint: tint, size: 28)
+            Button(action: onInspect) {
+                HStack(spacing: 12) {
+                    SettingsIconBadge(systemImage: systemImage, tint: tint, size: 28)
 
-            Text(title)
-                .font(.body)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                        if let subtitle, !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
 
-            Spacer()
+                    Spacer(minLength: 8)
 
-            if needsAttention {
-                Text(attentionLabel)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .help(attentionHelp)
+                    if needsAttention {
+                        Text(attentionLabel)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .help(attentionHelp)
+                    }
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
             Toggle("Enable \(title)", isOn: $isEnabled)
                 .labelsHidden()
                 .toggleStyle(.switch)
 
             Button(action: onInspect) {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 14, height: 20)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Configure \(title)")
@@ -419,7 +439,13 @@ public struct SettingsSectionHeader: View {
     }
 }
 
-/// Native macOS sheet wrapper matching Apple System Settings detail popups (`Header + Grouped Form + Footer`).
+/// Presentation style for `SettingsSheetContainer` (`page` fills a `NavigationStack`; `sheet` is a fixed modal).
+public enum SettingsPresentationMode: Sendable {
+    case page
+    case sheet
+}
+
+/// Native macOS settings container supporting both `NavigationStack` drill-down pages and modal `.sheet` popups.
 public struct SettingsSheetContainer<Content: View>: View {
     public let title: String
     public let subtitle: String
@@ -427,6 +453,7 @@ public struct SettingsSheetContainer<Content: View>: View {
     public let tint: Color
     public let helpText: String
     @Binding public var isEnabled: Bool
+    public var presentationMode: SettingsPresentationMode
     public var onResetDefaults: (() -> Void)?
     public var onUninstall: (() -> Void)?
     public let onDone: () -> Void
@@ -439,6 +466,7 @@ public struct SettingsSheetContainer<Content: View>: View {
         tint: Color,
         helpText: String,
         isEnabled: Binding<Bool>,
+        presentationMode: SettingsPresentationMode = .page,
         onResetDefaults: (() -> Void)? = nil,
         onUninstall: (() -> Void)? = nil,
         onDone: @escaping () -> Void,
@@ -450,6 +478,7 @@ public struct SettingsSheetContainer<Content: View>: View {
         self.tint = tint
         self.helpText = helpText
         self._isEnabled = isEnabled
+        self.presentationMode = presentationMode
         self.onResetDefaults = onResetDefaults
         self.onUninstall = onUninstall
         self.onDone = onDone
@@ -457,7 +486,7 @@ public struct SettingsSheetContainer<Content: View>: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
+        let base = VStack(spacing: 0) {
             Form {
                 Section {
                     HStack(alignment: .top, spacing: 12) {
@@ -509,15 +538,22 @@ public struct SettingsSheetContainer<Content: View>: View {
 
                 Spacer()
 
-                Button("Done", action: onDone)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                if presentationMode == .sheet {
+                    Button("Done", action: onDone)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
         }
-        .frame(width: 520, height: 560)
         .background(SettingsCanvasBackground())
+
+        if presentationMode == .sheet {
+            base.frame(width: 520, height: 560)
+        } else {
+            base.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }
 

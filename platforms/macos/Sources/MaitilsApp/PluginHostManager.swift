@@ -36,6 +36,7 @@ public final class PluginHostManager: ObservableObject {
     /// Cached factory classes so uninstalling and reinstalling in one session reuses the loaded Mach-O image.
     private var loadedFactories: [String: MaitilsPluginFactory.Type] = [:]
     private var pluginCancellables: [String: AnyCancellable] = [:]
+    private var activeCatalogURL: URL?
     private let openFeatureSheet: @MainActor (String) -> Void
 
     /// Creates a plugin host manager and loads every already-installed `.maitilsplugin` bundle.
@@ -80,25 +81,69 @@ public final class PluginHostManager: ObservableObject {
         }
         // Keep installed plugins visible even when offline or missing from the remote catalog.
         for info in installedInfo.values where byID[info.id] == nil {
-            byID[info.id] = PluginCatalogEntryDTO(
-                id: info.id,
-                name: info.manifest.name,
-                category: info.manifest.category,
-                version: info.version,
-                pluginAPIVersion: info.pluginAPIVersion,
-                summary: info.manifest.summary,
-                systemImage: info.manifest.systemImage,
-                tint: info.manifest.tint,
-                downloadURL: "",
-                sha256: ""
-            )
+            byID[info.id] = makeEntry(from: info)
         }
-        return byID.values.sorted {
-            if $0.category == $1.category {
-                return $0.name < $1.name
+        return byID.values.sorted(by: Self.sortEntries)
+    }
+
+    /// Returns only currently installed plugins, enriched with catalog metadata when available.
+    public func installedEntries() -> [PluginCatalogEntryDTO] {
+        let catalogByID = Dictionary(uniqueKeysWithValues: catalog.map { ($0.id, $0) })
+        return installedInfo.values.map { info in
+            catalogByID[info.id] ?? makeEntry(from: info)
+        }
+        .sorted(by: Self.sortEntries)
+    }
+
+    /// Returns unique sorted categories declared by available plugins (no hardcoded categories).
+    public func dynamicCategories() -> [String] {
+        let categories = Set(
+            catalog
+                .map { $0.category.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        return categories.sorted()
+    }
+
+    /// Returns catalog entries matching an optional search query and dynamic category filter.
+    public func storeEntries(search: String, category: String?) -> [PluginCatalogEntryDTO] {
+        let trimmedQuery = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let selectedCategory = category?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return catalog
+            .filter { entry in
+                if let selectedCategory, !selectedCategory.isEmpty, entry.category != selectedCategory {
+                    return false
+                }
+                guard !trimmedQuery.isEmpty else { return true }
+                return entry.name.lowercased().contains(trimmedQuery)
+                    || entry.summary.lowercased().contains(trimmedQuery)
+                    || entry.category.lowercased().contains(trimmedQuery)
+                    || entry.id.lowercased().contains(trimmedQuery)
             }
-            return $0.category < $1.category
+            .sorted(by: Self.sortEntries)
+    }
+
+    private func makeEntry(from info: InstalledPluginDTO) -> PluginCatalogEntryDTO {
+        PluginCatalogEntryDTO(
+            id: info.id,
+            name: info.manifest.name,
+            category: info.manifest.category,
+            version: info.version,
+            pluginAPIVersion: info.pluginAPIVersion,
+            summary: info.manifest.summary,
+            systemImage: info.manifest.systemImage,
+            tint: info.manifest.tint,
+            downloadURL: "",
+            sha256: "",
+            permissions: info.manifest.permissions
+        )
+    }
+
+    private static func sortEntries(_ lhs: PluginCatalogEntryDTO, _ rhs: PluginCatalogEntryDTO) -> Bool {
+        if lhs.category == rhs.category {
+            return lhs.name < rhs.name
         }
+        return lhs.category < rhs.category
     }
 
     /// Refreshes the plugin catalog from a sibling `dist/plugins/catalog.json` (dev) or `registryURL`.
@@ -113,6 +158,7 @@ public final class PluginHostManager: ObservableObject {
         if let localURL = localCatalogURL(),
            let data = try? Data(contentsOf: localURL),
            let decoded = try? JSONDecoder().decode(PluginCatalogDTO.self, from: data) {
+            activeCatalogURL = localURL
             catalog = decoded.plugins
             return
         }
@@ -128,6 +174,7 @@ public final class PluginHostManager: ObservableObject {
                 return
             }
             let decoded = try JSONDecoder().decode(PluginCatalogDTO.self, from: data)
+            activeCatalogURL = remoteURL
             catalog = decoded.plugins
         } catch {
             // Keep installed plugins usable offline; only surface error if catalog is empty.
@@ -251,12 +298,16 @@ public final class PluginHostManager: ObservableObject {
         pluginCancellables.removeAll()
     }
 
-    /// Resolves `local://` or relative filenames beside the sibling `plugins/catalog.json`.
+    /// Resolves absolute URLs or relative archive filenames against `activeCatalogURL` or sibling `plugins/`.
     private func resolveDownloadURL(for raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if let direct = URL(string: trimmed), direct.scheme != nil {
             return direct
+        }
+        if let activeCatalogURL,
+           let resolved = URL(string: trimmed, relativeTo: activeCatalogURL)?.absoluteURL {
+            return resolved
         }
         if let catalogDir = localCatalogURL()?.deletingLastPathComponent() {
             return catalogDir.appendingPathComponent(trimmed)

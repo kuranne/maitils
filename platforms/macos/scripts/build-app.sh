@@ -102,6 +102,7 @@ package_plugin() {
     local symbol="$6"
     local tint="$7"
     local principal="$8"
+    local permissions_json="${9:-[]}"
 
     local dylib="$BIN_PATH/lib${product}.dylib"
     if [[ ! -f "$dylib" ]]; then
@@ -165,6 +166,15 @@ tint = "${tint}"
 principal_class = "${principal}"
 EOF
 
+    python3 -c '
+import json, sys
+for p in json.loads(sys.argv[1]):
+    print("\n[[permissions]]")
+    print("id = " + json.dumps(p["id"]))
+    print("title = " + json.dumps(p["title"]))
+    print("reason = " + json.dumps(p["reason"]))
+' "$permissions_json" >> "$contents/Resources/manifest.toml"
+
     codesign --force --deep --sign - "$bundle_dir"
 
     local archive_name="${id}-${APP_VERSION}-macos-${ARCH}.tar.gz"
@@ -179,8 +189,8 @@ EOF
         download_url="${RELEASE_BASE_URL%/}/${archive_name}"
     fi
 
-    PLUGIN_RECORDS+=("$(python3 -c 'import json,sys; print(json.dumps({"id":sys.argv[1],"name":sys.argv[2],"category":sys.argv[3],"version":sys.argv[4],"plugin_api_version":int(sys.argv[5]),"summary":sys.argv[6],"system_image":sys.argv[7],"tint":sys.argv[8],"download_url":sys.argv[9],"sha256":sys.argv[10]}))' \
-        "$id" "$name" "$category" "$APP_VERSION" "$PLUGIN_API_VERSION" "$summary" "$symbol" "$tint" "$download_url" "$sha256")")
+    PLUGIN_RECORDS+=("$(python3 -c 'import json,sys; print(json.dumps({"id":sys.argv[1],"name":sys.argv[2],"category":sys.argv[3],"version":sys.argv[4],"plugin_api_version":int(sys.argv[5]),"summary":sys.argv[6],"system_image":sys.argv[7],"tint":sys.argv[8],"download_url":sys.argv[9],"sha256":sys.argv[10],"permissions":json.loads(sys.argv[11])}))' \
+        "$id" "$name" "$category" "$APP_VERSION" "$PLUGIN_API_VERSION" "$summary" "$symbol" "$tint" "$download_url" "$sha256" "$permissions_json")")
 }
 
 PLUGIN_RECORDS=()
@@ -192,7 +202,8 @@ package_plugin \
     "Runs configurable links when whitelisted media apps or browser tabs play or pause." \
     "music.note" \
     "orange" \
-    "MusicActionPluginEntry"
+    "MusicActionPluginEntry" \
+    '[{"id":"media_remote","title":"Media Playback Events","reason":"Reads currently playing app and playback state via MediaRemoteAdapter to trigger configured links."},{"id":"automation","title":"Browser Tab URLs (Optional)","reason":"Reads the active browser tab domain only when a browser is added to your website whitelist."}]'
 
 package_plugin \
     "superkey" \
@@ -202,7 +213,8 @@ package_plugin \
     "Turns a single key (Right Option by default) into a Super modifier chord when held, or Escape when tapped." \
     "command" \
     "indigo" \
-    "SuperKeyPluginEntry"
+    "SuperKeyPluginEntry" \
+    '[{"id":"accessibility","title":"Accessibility (Input Monitoring)","reason":"Intercepts the configured trigger key via CGEventTap to emit Super modifier chords or tap actions."}]'
 
 package_plugin \
     "clipboard" \
@@ -212,7 +224,8 @@ package_plugin \
     "Maccy-style searchable history with FIFO/LIFO sequential paste and Command-hold reordering." \
     "doc.on.clipboard" \
     "cyan" \
-    "ClipboardPluginEntry"
+    "ClipboardPluginEntry" \
+    '[{"id":"accessibility","title":"Accessibility (Auto-Paste)","reason":"Synthesizes ⌘V into the previously active app when pasting from clipboard history or sequential queue."},{"id":"clipboard","title":"Clipboard History","reason":"Monitors system pasteboard changes to record text, images, and file references locally."}]'
 
 python3 -c 'import json,sys; print(json.dumps({"plugin_api_version":int(sys.argv[1]),"plugins":[json.loads(x) for x in sys.argv[2:]]}, indent=2))' \
     "$PLUGIN_API_VERSION" "${PLUGIN_RECORDS[@]}" > "$PLUGINS_DIST_DIR/catalog.json"

@@ -1,36 +1,26 @@
 import Foundation
 
-/// Top-level sidebar destination matching Apple System Settings structure.
+/// Top-level toolbar destination (`Installed` | `Store` | `Shortcuts` | `General`).
 public enum SidebarDestination: Hashable, Sendable {
-    case features
+    case installed
+    case store
     case shortcuts
     case general
 }
 
-/// Identifies which feature's configuration `.sheet` popup is currently presented.
-public struct FeatureSheetItem: Identifiable, Hashable, Sendable {
-    /// Stable module ID (`"muactln"`, `"superkey"`, or `"clipboard"`).
-    public let id: String
-
-    /// Creates a sheet presentation item for `id`.
-    public init(id: String) {
-        self.id = id
-    }
-}
-
-/// Coordinates unified toolbar tab selection, search, and modal feature sheet presentation.
+/// Coordinates unified toolbar tab selection, search, and `Installed` drill-down navigation.
 @MainActor
 public final class SettingsRouter: ObservableObject {
     /// Currently selected top-level toolbar tab.
-    @Published public var selection: SidebarDestination = .features
+    @Published public var selection: SidebarDestination = .installed
 
-    /// Currently presented feature configuration `.sheet`, if any.
-    @Published public var activeFeatureSheet: FeatureSheetItem? = nil
+    /// `NavigationStack` path for drilled-down plugin settings pages inside `Installed`.
+    @Published public var installedPath: [String] = []
 
-    /// Active query entered into the sidebar search field.
+    /// Active query entered into the search field.
     @Published public var searchText: String = ""
 
-    /// Creates a router focused on the Features pane.
+    /// Creates a router focused on the `Installed` pane.
     public init() {}
 
     /// Navigates directly to `destination`.
@@ -38,8 +28,16 @@ public final class SettingsRouter: ObservableObject {
         selection = destination
     }
 
-    /// Presents the modal configuration `.sheet` for the given `moduleID`.
+    /// Switches to `Installed` and drills into the settings page for `moduleID`.
     public func openFeatureSheet(_ moduleID: String) {
-        activeFeatureSheet = FeatureSheetItem(id: moduleID)
+        selection = .installed
+        if installedPath.last != moduleID {
+            installedPath = [moduleID]
+        }
+    }
+
+    /// Removes `moduleID` from the navigation stack (for example, after uninstalling).
+    public func popInstalledPlugin(_ moduleID: String) {
+        installedPath.removeAll { $0 == moduleID }
     }
 }

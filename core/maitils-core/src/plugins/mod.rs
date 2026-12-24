@@ -4,4 +4,4 @@ mod manager;
 mod model;
 
 pub use manager::PluginManager;
-pub use model::{InstalledPluginInfo, PluginManifest, PLUGIN_API_VERSION};
+pub use model::{InstalledPluginInfo, PluginManifest, PluginPermission, PLUGIN_API_VERSION};

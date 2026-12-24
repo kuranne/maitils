@@ -538,6 +538,19 @@ public enum SuperKeyAction: Equatable, Sendable {
     }
 }
 
+/// Permission declared by a plugin and presented to the user before installation.
+public struct PluginPermissionDTO: Identifiable, Codable, Equatable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let reason: String
+
+    public init(id: String, title: String, reason: String) {
+        self.id = id
+        self.title = title
+        self.reason = reason
+    }
+}
+
 /// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml`.
 public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let id: String
@@ -549,6 +562,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let systemImage: String
     public let tint: String
     public let principalClass: String
+    public let permissions: [PluginPermissionDTO]
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -560,6 +574,21 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         case systemImage = "system_image"
         case tint
         case principalClass = "principal_class"
+        case permissions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.category = try container.decode(String.self, forKey: .category)
+        self.version = try container.decode(String.self, forKey: .version)
+        self.pluginAPIVersion = try container.decode(Int.self, forKey: .pluginAPIVersion)
+        self.summary = try container.decode(String.self, forKey: .summary)
+        self.systemImage = try container.decode(String.self, forKey: .systemImage)
+        self.tint = try container.decode(String.self, forKey: .tint)
+        self.principalClass = try container.decode(String.self, forKey: .principalClass)
+        self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
     }
 }
 
@@ -600,6 +629,7 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
     public let tint: String
     public let downloadURL: String
     public let sha256: String
+    public let permissions: [PluginPermissionDTO]
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -612,6 +642,7 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         case tint
         case downloadURL = "download_url"
         case sha256
+        case permissions
     }
 
     public init(
@@ -624,7 +655,8 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         systemImage: String,
         tint: String,
         downloadURL: String,
-        sha256: String
+        sha256: String,
+        permissions: [PluginPermissionDTO] = []
     ) {
         self.id = id
         self.name = name
@@ -636,6 +668,22 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         self.tint = tint
         self.downloadURL = downloadURL
         self.sha256 = sha256
+        self.permissions = permissions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.category = try container.decode(String.self, forKey: .category)
+        self.version = try container.decode(String.self, forKey: .version)
+        self.pluginAPIVersion = try container.decode(Int.self, forKey: .pluginAPIVersion)
+        self.summary = try container.decode(String.self, forKey: .summary)
+        self.systemImage = try container.decode(String.self, forKey: .systemImage)
+        self.tint = try container.decode(String.self, forKey: .tint)
+        self.downloadURL = try container.decode(String.self, forKey: .downloadURL)
+        self.sha256 = try container.decode(String.self, forKey: .sha256)
+        self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
     }
 }
 
