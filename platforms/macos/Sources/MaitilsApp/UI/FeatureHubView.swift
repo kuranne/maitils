@@ -89,21 +89,48 @@ struct FeatureHubView: View {
             .background(SettingsCanvasBackground().ignoresSafeArea())
             .navigationTitle("")
             .navigationDestination(for: String.self) { pluginID in
-                if let plugin = plugins.loadedPlugins[pluginID] {
-                    let displayName = plugins.installedInfo[pluginID]?.manifest.name ?? pluginID
-                    plugin.makeSettingsSheetView {
-                        plugins.uninstall(pluginID: pluginID)
-                        router.popInstalledPlugin(pluginID)
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Button {
+                            router.popInstalledPlugin(pluginID)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text("Installed")
+                                    .font(.callout.weight(.medium))
+                            }
+                            .foregroundStyle(.secondary)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut("[", modifiers: .command)
+                        .help("Back to Installed (⌘[)")
+
+                        Spacer()
                     }
-                    .navigationTitle(displayName)
-                } else {
-                    ContentUnavailableView(
-                        "Plugin Unavailable",
-                        systemImage: "puzzlepiece.extension",
-                        description: Text("This plugin is no longer installed.")
-                    )
-                    .background(SettingsCanvasBackground().ignoresSafeArea())
+                    .padding(.horizontal, 20)
+                    .padding(.top, 10)
+                    .padding(.bottom, 4)
+                    .background(SettingsCanvasBackground())
+
+                    if let plugin = plugins.loadedPlugins[pluginID] {
+                        plugin.makeSettingsSheetView {
+                            plugins.uninstall(pluginID: pluginID)
+                            router.popInstalledPlugin(pluginID)
+                        }
+                    } else {
+                        ContentUnavailableView(
+                            "Plugin Unavailable",
+                            systemImage: "puzzlepiece.extension",
+                            description: Text("This plugin is no longer installed.")
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(SettingsCanvasBackground())
+                    }
                 }
+                .navigationBarBackButtonHidden(true)
+                .navigationTitle("")
             }
         }
     }

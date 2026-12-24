@@ -53,7 +53,16 @@ struct MainWindowView: View {
                 .sharedBackgroundVisibility(.hidden)
 
                 ToolbarItem(placement: .principal) {
-                    Picker("Section", selection: $router.selection) {
+                    Picker(
+                        "Section",
+                        selection: Binding(
+                            get: { router.selection },
+                            set: { newTab in
+                                router.installedPath.removeAll()
+                                router.selection = newTab
+                            }
+                        )
+                    ) {
                         Text("Installed").tag(SidebarDestination.installed)
                         Text("Store").tag(SidebarDestination.store)
                         Text("Shortcuts").tag(SidebarDestination.shortcuts)
@@ -61,6 +70,13 @@ struct MainWindowView: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                    .simultaneousGesture(
+                        TapGesture().onEnded {
+                            if !router.installedPath.isEmpty {
+                                router.installedPath.removeAll()
+                            }
+                        }
+                    )
                 }
 
                 ToolbarItemGroup(placement: .primaryAction) {
