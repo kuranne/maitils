@@ -78,9 +78,12 @@ struct PluginStoreView: View {
         }
         .background(SettingsCanvasBackground().ignoresSafeArea())
         .sheet(item: $inspectedEntry) { entry in
+            let installed = plugins.installedInfo[entry.id]
+            let isIncompatible = installed.map { $0.pluginAPIVersion != MaitilsPluginABI.currentVersion } ?? false
             StorePluginDetailSheet(
                 entry: entry,
-                isInstalled: plugins.installedInfo[entry.id] != nil,
+                isInstalled: installed != nil,
+                isIncompatible: isIncompatible,
                 isInstalling: plugins.busyPluginIDs.contains(entry.id),
                 onInstall: {
                     inspectedEntry = nil
@@ -168,7 +171,9 @@ struct PluginStoreView: View {
     }
 
     private func storeRow(for entry: PluginCatalogEntryDTO) -> some View {
-        let isInstalled = plugins.installedInfo[entry.id] != nil
+        let installed = plugins.installedInfo[entry.id]
+        let isInstalled = installed != nil
+        let isIncompatible = installed.map { $0.pluginAPIVersion != MaitilsPluginABI.currentVersion } ?? false
         let isInstalling = plugins.busyPluginIDs.contains(entry.id)
 
         return HStack(alignment: .center, spacing: 12) {
@@ -223,6 +228,12 @@ struct PluginStoreView: View {
                 ProgressView()
                     .controlSize(.small)
                     .frame(width: 60)
+            } else if isInstalled && isIncompatible {
+                Button("Update") {
+                    requestInstall(for: entry)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
             } else if isInstalled {
                 Button("Open") {
                     router.openFeatureSheet(entry.id)
@@ -252,6 +263,7 @@ struct PluginStoreView: View {
 private struct StorePluginDetailSheet: View {
     let entry: PluginCatalogEntryDTO
     let isInstalled: Bool
+    let isIncompatible: Bool
     let isInstalling: Bool
     let onInstall: () -> Void
     let onConfigure: () -> Void
@@ -338,7 +350,15 @@ private struct StorePluginDetailSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
 
-                if isInstalled {
+                if isInstalled && isIncompatible {
+                    Button(isInstalling ? "Updating…" : "Update") {
+                        dismiss()
+                        onInstall()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isInstalling)
+                    .keyboardShortcut(.defaultAction)
+                } else if isInstalled {
                     Button("Configure") {
                         dismiss()
                         onConfigure()

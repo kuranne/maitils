@@ -116,6 +116,9 @@ public final class PluginHostManager: ObservableObject {
     /// Most recent catalog or plugin install/uninstall error message, if any.
     @Published public private(set) var lastError: String?
 
+    /// Per-plugin load error messages (e.g. ABI mismatch) keyed by plugin ID.
+    @Published public private(set) var loadErrors: [String: String] = [:]
+
     /// Directory where `.maitilsplugin` bundles are installed on disk.
     @Published public private(set) var pluginsDir: String = ""
 
@@ -156,11 +159,17 @@ public final class PluginHostManager: ObservableObject {
         for info in installed where loadedPlugins[info.id] == nil {
             do {
                 try loadPluginBundle(info)
+                loadErrors.removeValue(forKey: info.id)
             } catch {
-                lastError = error.localizedDescription
+                loadErrors[info.id] = error.localizedDescription
             }
         }
         stateRevision &+= 1
+    }
+
+    /// Looks up a catalog entry by plugin identifier, if present in the loaded catalog.
+    public func catalogEntry(for id: String) -> PluginCatalogEntryDTO? {
+        catalog.first { $0.id == id }
     }
 
     /// Returns merged catalog + installed entries ordered cleanly by category and name.
@@ -329,7 +338,13 @@ public final class PluginHostManager: ObservableObject {
             }
 
             installedInfo[info.id] = info
-            try loadPluginBundle(info)
+            do {
+                try loadPluginBundle(info)
+                loadErrors.removeValue(forKey: info.id)
+            } catch {
+                loadErrors[info.id] = error.localizedDescription
+                lastError = error.localizedDescription
+            }
             stateRevision &+= 1
         } catch {
             lastError = "Failed to install \(entry.name): \(error.localizedDescription)"
@@ -351,6 +366,7 @@ public final class PluginHostManager: ObservableObject {
         }
         if result.ok {
             installedInfo.removeValue(forKey: pluginID)
+            loadErrors.removeValue(forKey: pluginID)
         } else {
             lastError = result.error ?? "Failed to uninstall \(pluginID)"
         }
