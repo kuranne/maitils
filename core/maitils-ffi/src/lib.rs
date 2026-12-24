@@ -1,5 +1,6 @@
 //! C ABI bridge exposing `maitils-core` to native macOS (Swift) and Windows (C# .NET) shells.
 
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -10,6 +11,7 @@ use std::sync::Mutex;
 
 use maitils_core::clipboard::{
     ClipboardAction, ClipboardConfig, ClipboardEngine, ClipboardEntryView, ClipboardStatus,
+    HotkeyBinding,
 };
 use maitils_core::config::{
     default_config_directory, default_data_directory, plugins_directory, ConfigStore,
@@ -72,6 +74,7 @@ struct RuntimeStateSnapshot {
     plugins_dir: String,
     plugin_registry_url: String,
     plugin_registry_urls: Vec<String>,
+    plugin_toggle_hotkeys: BTreeMap<String, HotkeyBinding>,
     plugin_api_version: u32,
     last_config_error: Option<String>,
     last_saved_unix_ms: Option<u64>,
@@ -132,6 +135,7 @@ impl RuntimeInner {
             plugins_dir: self.plugins.plugins_dir().to_string_lossy().into_owned(),
             plugin_registry_url: self.store.general().plugin_registry_url.clone(),
             plugin_registry_urls: self.store.general().effective_registry_urls(),
+            plugin_toggle_hotkeys: self.store.general().plugin_toggle_hotkeys.clone(),
             plugin_api_version: PLUGIN_API_VERSION,
             last_config_error: self.store.last_error().map(String::from),
             last_saved_unix_ms: self.store.last_saved_unix_ms(),

@@ -38,6 +38,28 @@ struct DeclarativePluginView: View {
                 ForEach(Array(page.sections.enumerated()), id: \.offset) { _, section in
                     sectionView(section)
                 }
+
+                Section {
+                    Button {
+                        plugin.openShortcuts()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text("Shortcuts")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            if let shortcutSummary = plugin.toggleBindingSummary() {
+                                Text(shortcutSummary)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         case .failure(let error):
             VStack(spacing: 12) {

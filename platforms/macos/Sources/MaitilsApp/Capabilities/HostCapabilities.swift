@@ -685,7 +685,7 @@ private struct SuperKeyShortcutsSection: View {
     }
 
     var body: some View {
-        Section("Super Key") {
+        Section("Key Mapping") {
             SettingsCompactDetailRows(
                 title: "Trigger & Chord",
                 value: "\(triggerDisplayName) → \(controller.includeShift ? "⌃ ⌥ ⇧ ⌘" : "⌃ ⌥ ⌘")",
@@ -701,25 +701,42 @@ private struct SuperKeyShortcutsSection: View {
 private struct ClipboardShortcutsSection: View {
     @ObservedObject var controller: ClipboardController
 
+    private var sequentialGroupEnabled: Binding<Bool> {
+        Binding(
+            get: { controller.fifoPasteHotkey.enabled || controller.fifoClearHotkey.enabled },
+            set: { newValue in
+                controller.fifoPasteHotkey.enabled = newValue
+                controller.fifoClearHotkey.enabled = newValue
+            }
+        )
+    }
+
     var body: some View {
         Section {
-            ShortcutRecorderRow(
-                title: "History Popup",
-                infoText: "Opens the non-activating clipboard popup. Hold ⌘ inside the popup to drag, press ⌘↑↓, or click items to reorder. Press ⌘M to toggle FIFO/LIFO.",
-                binding: $controller.popupHotkey
-            )
+            ShortcutDisclosureGroup(title: "History & Popup") {
+                ShortcutRecorderRow(
+                    title: "History Popup",
+                    infoText: "Opens the non-activating clipboard popup. Hold ⌘ inside the popup to drag, press ⌘↑↓, or click items to reorder. Press ⌘M to toggle FIFO/LIFO.",
+                    binding: $controller.popupHotkey
+                )
+            }
 
-            ShortcutRecorderRow(
+            ShortcutDisclosureGroup(
                 title: "Sequential Paste",
-                infoText: "Pastes the next queued item in FIFO or LIFO order. When Super Key uses Right Option (⌥), use Left Option (⌥) or re-record with Super Key.",
-                binding: $controller.fifoPasteHotkey
-            )
+                groupToggle: sequentialGroupEnabled
+            ) {
+                ShortcutRecorderRow(
+                    title: "Paste Next Item",
+                    infoText: "Pastes the next queued item in FIFO or LIFO order. When Super Key uses Right Option (⌥), use Left Option (⌥) or re-record with Super Key.",
+                    binding: $controller.fifoPasteHotkey
+                )
 
-            ShortcutRecorderRow(
-                title: "Clear Queue",
-                infoText: "Clears pending sequential paste badges without deleting saved clipboard history.",
-                binding: $controller.fifoClearHotkey
-            )
+                ShortcutRecorderRow(
+                    title: "Clear Queue",
+                    infoText: "Clears pending sequential paste badges without deleting saved clipboard history.",
+                    binding: $controller.fifoClearHotkey
+                )
+            }
 
             if let error = controller.hotkeyRegistrationError {
                 Text(error)

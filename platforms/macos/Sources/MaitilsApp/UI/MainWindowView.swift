@@ -101,7 +101,7 @@ struct MainWindowView: View {
         case .store:
             PluginStoreView(plugins: plugins, router: router)
         case .shortcuts:
-            KeyboardShortcutsView(plugins: plugins)
+            KeyboardShortcutsView(plugins: plugins, router: router)
         case .general:
             GeneralSettingsView(appModel: appModel, plugins: plugins)
         }

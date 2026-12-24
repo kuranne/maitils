@@ -17,6 +17,8 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
     let runtime: RustRuntime
     let capability: any HostPluginCapability
     let stateProxy = PluginStateProxy()
+    private let openShortcutsAction: @MainActor () -> Void
+    private let toggleBindingProvider: @MainActor () -> HotkeyBindingDTO
 
     private let changeSubject = PassthroughSubject<Void, Never>()
     private var cancellable: AnyCancellable?
@@ -37,15 +39,35 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
         changeSubject.eraseToAnyPublisher()
     }
 
-    init(id: String, runtime: RustRuntime, capability: any HostPluginCapability) {
+    init(
+        id: String,
+        runtime: RustRuntime,
+        capability: any HostPluginCapability,
+        openShortcutsAction: @escaping @MainActor () -> Void,
+        toggleBindingProvider: @escaping @MainActor () -> HotkeyBindingDTO
+    ) {
         self.id = id
         self.runtime = runtime
         self.capability = capability
+        self.openShortcutsAction = openShortcutsAction
+        self.toggleBindingProvider = toggleBindingProvider
         self.cancellable = capability.stateChangedPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
                 self?.bumpRevision()
             }
+    }
+
+    func openShortcuts() {
+        openShortcutsAction()
+    }
+
+    func toggleBindingSummary() -> String? {
+        let binding = toggleBindingProvider()
+        guard binding.enabled, binding.modifiers != 0, !binding.display.isEmpty else {
+            return nil
+        }
+        return binding.display
     }
 
     func renderPage() -> Result<PluginUiPageDTO, PluginBridgeError> {
@@ -128,25 +150,36 @@ public final class PluginHostManager: ObservableObject {
     /// Effective deduplicated catalog URLs (primary + custom/community registries).
     @Published public private(set) var registryURLs: [String] = []
 
+    /// Configured global shortcuts toggling installed plugins on/off (`plugin_id -> HotkeyBindingDTO`).
+    @Published public private(set) var pluginToggleHotkeys: [String: HotkeyBindingDTO] = [:]
+
+    /// Most recent Carbon hotkey registration error for plugin toggle shortcuts, if any.
+    @Published public private(set) var toggleHotkeyError: String?
+
     /// Incrementing revision bumped whenever any plugin's visible host state changes.
     @Published public private(set) var stateRevision: UInt64 = 0
 
     private var pluginCancellables: [String: AnyCancellable] = [:]
     private var catalogBaseURLByPluginID: [String: URL] = [:]
+    private let toggleHotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C50) // 'MTLP'
     private let openFeatureSheet: @MainActor (String) -> Void
+    private let openPluginShortcuts: @MainActor (String) -> Void
 
     /// Creates a plugin host manager and loads every compatible installed pure-Rust `.maitilsplugin`.
     public init(
         runtime: RustRuntime,
-        openFeatureSheet: @escaping @MainActor (String) -> Void
+        openFeatureSheet: @escaping @MainActor (String) -> Void,
+        openPluginShortcuts: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self.runtime = runtime
         self.openFeatureSheet = openFeatureSheet
+        self.openPluginShortcuts = openPluginShortcuts
 
         if let state = runtime.getState() {
             self.pluginsDir = state.pluginsDir
             self.registryURL = state.pluginRegistryURL
             self.registryURLs = state.pluginRegistryURLs
+            self.pluginToggleHotkeys = state.pluginToggleHotkeys
         }
 
         loadAllInstalled()
@@ -168,6 +201,7 @@ public final class PluginHostManager: ObservableObject {
                 loadErrors[info.id] = error.localizedDescription
             }
         }
+        syncToggleHotkeys()
         stateRevision &+= 1
     }
 
@@ -198,7 +232,13 @@ public final class PluginHostManager: ObservableObject {
         var extras = state.pluginRegistryURLs.filter { $0 != primary }
         guard trimmed != primary, !extras.contains(trimmed) else { return }
         extras.append(trimmed)
-        if let res = runtime.saveGeneralConfig(GeneralConfigDTO(pluginRegistryURL: primary, pluginRegistryURLs: extras)) {
+        if let res = runtime.saveGeneralConfig(
+            GeneralConfigDTO(
+                pluginRegistryURL: primary,
+                pluginRegistryURLs: extras,
+                pluginToggleHotkeys: state.pluginToggleHotkeys
+            )
+        ) {
             registryURL = res.state.pluginRegistryURL
             registryURLs = res.state.pluginRegistryURLs
             Task { await refreshCatalog() }
@@ -211,10 +251,86 @@ public final class PluginHostManager: ObservableObject {
         let primary = state.pluginRegistryURL
         guard url != primary else { return }
         let extras = state.pluginRegistryURLs.filter { $0 != primary && $0 != url }
-        if let res = runtime.saveGeneralConfig(GeneralConfigDTO(pluginRegistryURL: primary, pluginRegistryURLs: extras)) {
+        if let res = runtime.saveGeneralConfig(
+            GeneralConfigDTO(
+                pluginRegistryURL: primary,
+                pluginRegistryURLs: extras,
+                pluginToggleHotkeys: state.pluginToggleHotkeys
+            )
+        ) {
             registryURL = res.state.pluginRegistryURL
             registryURLs = res.state.pluginRegistryURLs
             Task { await refreshCatalog() }
+        }
+    }
+
+    /// Returns the assigned global toggle shortcut for `pluginID`, or `.unassigned`.
+    public func bindingForPluginToggle(_ pluginID: String) -> HotkeyBindingDTO {
+        pluginToggleHotkeys[pluginID] ?? .unassigned
+    }
+
+    /// Persists and immediately registers a global toggle shortcut for `pluginID`.
+    public func setPluginToggleHotkey(pluginID: String, binding: HotkeyBindingDTO) {
+        guard let state = runtime.getState() else { return }
+        var updated = pluginToggleHotkeys
+        if binding.modifiers == 0 {
+            updated.removeValue(forKey: pluginID)
+        } else {
+            updated[pluginID] = binding
+        }
+        pluginToggleHotkeys = updated
+        let primary = state.pluginRegistryURL
+        let extras = state.pluginRegistryURLs.filter { $0 != primary }
+        if let res = runtime.saveGeneralConfig(
+            GeneralConfigDTO(
+                pluginRegistryURL: primary,
+                pluginRegistryURLs: extras,
+                pluginToggleHotkeys: updated
+            )
+        ) {
+            pluginToggleHotkeys = res.state.pluginToggleHotkeys
+        }
+        syncToggleHotkeys()
+    }
+
+    /// Clears and unregisters the global toggle shortcut for `pluginID`.
+    public func clearPluginToggleHotkey(pluginID: String) {
+        setPluginToggleHotkey(pluginID: pluginID, binding: .unassigned)
+    }
+
+    /// Re-registers Carbon global hotkeys for all loaded plugins with enabled toggle bindings.
+    private func syncToggleHotkeys() {
+        var registrations: [(id: UInt32, binding: HotkeyBindingDTO, handler: GlobalHotkeyManager.Handler)] = []
+        var idToPlugin: [UInt32: String] = [:]
+        var nextID: UInt32 = 1
+
+        for pluginID in loadedPlugins.keys.sorted() {
+            guard let binding = pluginToggleHotkeys[pluginID],
+                  binding.enabled,
+                  binding.modifiers != 0 else {
+                continue
+            }
+            let currentID = nextID
+            nextID &+= 1
+            idToPlugin[currentID] = pluginID
+            registrations.append((
+                id: currentID,
+                binding: binding,
+                handler: { [weak self] in
+                    self?.loadedPlugins[pluginID]?.isEnabled.toggle()
+                }
+            ))
+        }
+
+        let failed = toggleHotkeyManager.replaceBindings(registrations)
+        if failed.isEmpty {
+            toggleHotkeyError = nil
+        } else {
+            let names = failed.keys.sorted().compactMap { key -> String? in
+                guard let id = idToPlugin[key] else { return nil }
+                return installedInfo[id]?.manifest.name ?? id
+            }
+            toggleHotkeyError = "Could not register toggle shortcut for: \(names.joined(separator: ", ")) (already in use by another app)."
         }
     }
 
@@ -455,6 +571,7 @@ public final class PluginHostManager: ObservableObject {
                 loadErrors[info.id] = error.localizedDescription
                 lastError = error.localizedDescription
             }
+            syncToggleHotkeys()
             stateRevision &+= 1
         } catch {
             lastError = "Failed to install \(entry.name): \(error.localizedDescription)"
@@ -480,6 +597,7 @@ public final class PluginHostManager: ObservableObject {
         } else {
             lastError = result.error ?? "Failed to uninstall \(pluginID)"
         }
+        syncToggleHotkeys()
         stateRevision &+= 1
     }
 
@@ -487,10 +605,12 @@ public final class PluginHostManager: ObservableObject {
     public func reloadAllConfigs(_ result: OperationResultDTO) {
         registryURL = result.state.pluginRegistryURL
         registryURLs = result.state.pluginRegistryURLs
+        pluginToggleHotkeys = result.state.pluginToggleHotkeys
         pluginsDir = result.state.pluginsDir
         for plugin in loadedPlugins.values {
             plugin.applyExternalReload(result)
         }
+        syncToggleHotkeys()
         stateRevision &+= 1
     }
 
@@ -512,6 +632,7 @@ public final class PluginHostManager: ObservableObject {
 
     /// Shuts down every loaded plugin and unloads all dynamic libraries cleanly before app exit.
     public func shutdownAll() {
+        toggleHotkeyManager.unregisterAll()
         for (id, plugin) in loadedPlugins {
             plugin.shutdown()
             _ = runtime.unloadNativePlugin(id: id)
@@ -584,7 +705,17 @@ public final class PluginHostManager: ObservableObject {
             )
         }
 
-        let instance = NativeHostedPlugin(id: info.id, runtime: runtime, capability: capability)
+        let instance = NativeHostedPlugin(
+            id: info.id,
+            runtime: runtime,
+            capability: capability,
+            openShortcutsAction: { [weak self] in
+                self?.openPluginShortcuts(info.id)
+            },
+            toggleBindingProvider: { [weak self] in
+                self?.bindingForPluginToggle(info.id) ?? .unassigned
+            }
+        )
         loadedPlugins[info.id] = instance
         pluginCancellables[info.id] = instance.stateChangedPublisher
             .sink { [weak self] in

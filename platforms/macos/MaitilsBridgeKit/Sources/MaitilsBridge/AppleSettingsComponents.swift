@@ -794,6 +794,7 @@ public struct ShortcutRecorderRow: View {
     public let title: String
     public var infoText: String?
     @Binding public var binding: HotkeyBindingDTO
+    public var onClear: (() -> Void)?
 
     @State private var isRecording = false
     @State private var monitor: Any?
@@ -801,11 +802,17 @@ public struct ShortcutRecorderRow: View {
     public init(
         title: String,
         infoText: String? = nil,
-        binding: Binding<HotkeyBindingDTO>
+        binding: Binding<HotkeyBindingDTO>,
+        onClear: (() -> Void)? = nil
     ) {
         self.title = title
         self.infoText = infoText
         self._binding = binding
+        self.onClear = onClear
+    }
+
+    private var hasBinding: Bool {
+        binding.modifiers != 0 && !binding.display.isEmpty
     }
 
     public var body: some View {
@@ -813,8 +820,9 @@ public struct ShortcutRecorderRow: View {
             Toggle(
                 title,
                 isOn: Binding(
-                    get: { binding.enabled },
+                    get: { hasBinding && binding.enabled },
                     set: { newValue in
+                        guard hasBinding else { return }
                         var updated = binding
                         updated.enabled = newValue
                         binding = updated
@@ -822,6 +830,7 @@ public struct ShortcutRecorderRow: View {
                 )
             )
             .toggleStyle(.checkbox)
+            .disabled(!hasBinding)
 
             if let infoText {
                 HoverInfoButton(text: infoText, arrowEdge: .trailing, iconSize: 13)
@@ -829,29 +838,50 @@ public struct ShortcutRecorderRow: View {
 
             Spacer()
 
-            Button {
-                if isRecording {
-                    stopRecording()
-                } else {
-                    startRecording()
+            HStack(spacing: 6) {
+                if hasBinding && !isRecording, let onClear {
+                    Button(action: onClear) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Clear shortcut")
+                    .accessibilityLabel("Clear shortcut for \(title)")
                 }
-            } label: {
-                Text(isRecording ? "Type Shortcut…" : binding.display)
-                    .font(.system(.caption, design: .monospaced).weight(.medium))
-                    .foregroundStyle(isRecording ? Color.accentColor : (binding.enabled ? Color.primary : Color.secondary))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(isRecording ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.07))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(isRecording ? Color.accentColor : Color.primary.opacity(0.14), lineWidth: 1)
-                    )
+
+                Button {
+                    if isRecording {
+                        stopRecording()
+                    } else {
+                        startRecording()
+                    }
+                } label: {
+                    let pillText = isRecording ? "Type Shortcut…" : (hasBinding ? binding.display : "none")
+                    Text(pillText)
+                        .font(.system(.caption, design: .monospaced).weight(.medium))
+                        .foregroundStyle(
+                            isRecording
+                                ? Color.accentColor
+                                : (hasBinding ? (binding.enabled ? Color.primary : Color.secondary) : Color.secondary.opacity(0.55))
+                        )
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isRecording ? Color.accentColor.opacity(0.14) : (hasBinding ? Color.primary.opacity(0.07) : Color.clear))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(
+                                    isRecording ? Color.accentColor : (hasBinding ? Color.primary.opacity(0.14) : Color.clear),
+                                    lineWidth: 1
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Click and press a key combination. Press Esc to cancel.")
             }
-            .buttonStyle(.plain)
-            .help("Click and press a key combination. Press Esc to cancel.")
         }
         .onDisappear {
             stopRecording()
@@ -914,6 +944,82 @@ public struct ShortcutRecorderRow: View {
                 return chars.uppercased()
             }
             return "K\(keyCode)"
+        }
+    }
+}
+
+/// Collapsible parent-child shortcut group matching Apple System Settings → Keyboard Shortcuts.
+public struct ShortcutDisclosureGroup<Content: View>: View {
+    public let title: String
+    public var infoText: String?
+    public var groupToggle: Binding<Bool>?
+    @State private var isExpanded: Bool
+    @ViewBuilder public let content: () -> Content
+
+    public init(
+        title: String,
+        infoText: String? = nil,
+        isExpanded: Bool = true,
+        groupToggle: Binding<Bool>? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.infoText = infoText
+        self._isExpanded = State(initialValue: isExpanded)
+        self.groupToggle = groupToggle
+        self.content = content
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 14, height: 14)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if let groupToggle {
+                    Toggle("", isOn: groupToggle)
+                        .labelsHidden()
+                        .toggleStyle(.checkbox)
+                }
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    Text(title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.primary)
+                }
+                .buttonStyle(.plain)
+
+                if let infoText {
+                    HoverInfoButton(text: infoText, arrowEdge: .trailing, iconSize: 12)
+                }
+
+                Spacer()
+            }
+            .padding(.vertical, 3)
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    content()
+                }
+                .padding(.leading, 22)
+                .padding(.top, 6)
+                .padding(.bottom, 2)
+            }
         }
     }
 }

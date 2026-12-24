@@ -1,40 +1,158 @@
 import MaitilsBridge
 import SwiftUI
 
-/// Dynamic Shortcuts tab aggregating shortcut sections contributed by installed plugins.
+/// Apple System Settings-style split `Shortcuts` pane with per-plugin icons and collapsible groups.
 struct KeyboardShortcutsView: View {
     @ObservedObject var plugins: PluginHostManager
+    @ObservedObject var router: SettingsRouter
 
-    private var sections: [(id: String, view: AnyView)] {
-        plugins.loadedPlugins
-            .sorted { $0.key < $1.key }
-            .compactMap { id, plugin in
-                plugin.makeShortcutsSectionView().map { (id: id, view: $0) }
-            }
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var installedEntries: [PluginCatalogEntryDTO] {
+        plugins.installedEntries()
+    }
+
+    private var selectedPluginEntry: PluginCatalogEntryDTO? {
+        installedEntries.first { $0.id == router.selectedShortcutScope } ?? installedEntries.first
     }
 
     var body: some View {
-        Form {
-            if sections.isEmpty {
-                Section {
-                    VStack(spacing: 6) {
-                        Text("No shortcuts available")
-                            .font(.headline)
-                        Text("Install Clipboard or Super Key from Store to configure shortcuts.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 32)
+        Group {
+            if installedEntries.isEmpty {
+                VStack(spacing: 6) {
+                    Text("No plugins installed")
+                        .font(.headline)
+                    Text("Install plugins from Store to configure shortcuts.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ForEach(sections, id: \.id) { section in
-                    section.view
+                HStack(spacing: 0) {
+                    sidebar
+                    Divider()
+                    detailPane
                 }
+            }
+        }
+        .background(SettingsCanvasBackground().ignoresSafeArea())
+        .onAppear {
+            syncSelectedScope(with: installedEntries.map(\.id))
+        }
+        .onChange(of: plugins.installedInfo.keys.sorted()) { _, _ in
+            syncSelectedScope(with: installedEntries.map(\.id))
+        }
+    }
+
+    private func syncSelectedScope(with ids: [String]) {
+        if router.selectedShortcutScope.isEmpty || !ids.contains(router.selectedShortcutScope) {
+            router.selectedShortcutScope = ids.first ?? ""
+        }
+    }
+
+    private var sidebar: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(installedEntries) { entry in
+                    sidebarRow(
+                        id: entry.id,
+                        title: entry.name,
+                        systemImage: entry.systemImage,
+                        tint: settingsTintColor(for: entry.tint)
+                    )
+                }
+            }
+            .padding(10)
+        }
+        .frame(width: 204)
+        .background(
+            colorScheme == .dark
+                ? Color.black.opacity(0.16)
+                : Color.black.opacity(0.03)
+        )
+    }
+
+    private func sidebarRow(
+        id: String,
+        title: String,
+        systemImage: String,
+        tint: Color
+    ) -> some View {
+        let isSelected = selectedPluginEntry?.id == id
+
+        return Button {
+            router.selectedShortcutScope = id
+        } label: {
+            HStack(spacing: 9) {
+                SettingsIconBadge(
+                    systemImage: systemImage,
+                    tint: isSelected ? .white : tint,
+                    size: 22
+                )
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(isSelected ? .white : .primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isSelected ? Color.accentColor : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var detailPane: some View {
+        Form {
+            Section {
+                Text("To change a shortcut, click the key combination, and then type the new keys. Press Esc to cancel.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let entry = selectedPluginEntry {
+                pluginDetailSections(for: entry)
             }
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .background(SettingsCanvasBackground().ignoresSafeArea())
+        .background(SettingsCanvasBackground())
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func pluginDetailSections(for entry: PluginCatalogEntryDTO) -> some View {
+        Section {
+            ShortcutDisclosureGroup(title: "General") {
+                ShortcutRecorderRow(
+                    title: "Toggle \(entry.name)",
+                    infoText: "Turns \(entry.name) on or off globally from any app.",
+                    binding: Binding(
+                        get: { plugins.bindingForPluginToggle(entry.id) },
+                        set: { plugins.setPluginToggleHotkey(pluginID: entry.id, binding: $0) }
+                    ),
+                    onClear: {
+                        plugins.clearPluginToggleHotkey(pluginID: entry.id)
+                    }
+                )
+            }
+
+            if let error = plugins.toggleHotkeyError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+
+        if let loaded = plugins.loadedPlugins[entry.id],
+           let pluginShortcuts = loaded.makeShortcutsSectionView() {
+            pluginShortcuts
+        }
     }
 }
