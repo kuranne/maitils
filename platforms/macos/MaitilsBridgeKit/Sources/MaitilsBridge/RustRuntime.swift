@@ -872,9 +872,10 @@ public enum PluginUiEventDTO: Encodable, Sendable {
     case removeListItem(id: String, value: String)
     case triggerAction(id: String)
     case selectOverlayItem(id: String)
+    case transformText(id: String, text: String)
     case resetDefaults
 
-    enum CodingKeys: String, CodingKey { case type, id, value }
+    enum CodingKeys: String, CodingKey { case type, id, value, text }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -912,6 +913,10 @@ public enum PluginUiEventDTO: Encodable, Sendable {
         case .selectOverlayItem(let id):
             try c.encode("select_overlay_item", forKey: .type)
             try c.encode(id, forKey: .id)
+        case .transformText(let id, let text):
+            try c.encode("transform_text", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(text, forKey: .text)
         case .resetDefaults:
             try c.encode("reset_defaults", forKey: .type)
         }
@@ -948,11 +953,13 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
     case openPath(path: String)
     case revealPath(path: String)
     case keepAwake(active: Bool, minutes: Int?, allowDisplaySleep: Bool)
+    case replaceSelectedText(text: String, switchInputSource: String?)
     case resetDefaults
 
     enum CodingKeys: String, CodingKey {
-        case type, key, value, action, list, url, path, active, minutes
+        case type, key, value, action, list, url, path, active, minutes, text
         case allowDisplaySleep = "allow_display_sleep"
+        case switchInputSource = "switch_input_source"
     }
 
     public init(from decoder: Decoder) throws {
@@ -989,6 +996,11 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
                 active: try c.decode(Bool.self, forKey: .active),
                 minutes: try c.decodeIfPresent(Int.self, forKey: .minutes),
                 allowDisplaySleep: try c.decodeIfPresent(Bool.self, forKey: .allowDisplaySleep) ?? true
+            )
+        case "replace_selected_text":
+            self = .replaceSelectedText(
+                text: try c.decode(String.self, forKey: .text),
+                switchInputSource: try c.decodeIfPresent(String.self, forKey: .switchInputSource)
             )
         case "reset_defaults":
             self = .resetDefaults

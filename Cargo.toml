@@ -8,6 +8,7 @@ members = [
     "plugins/superkey",
     "plugins/clipboard",
     "plugins/keep-awake",
+    "plugins/layout-fixer",
 ]
 
 [profile.release]
