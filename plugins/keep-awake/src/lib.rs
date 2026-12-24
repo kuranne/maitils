@@ -120,6 +120,8 @@ impl MaitilsPlugin for KeepAwakePlugin {
             system_image: "cup.and.saucer".into(),
             tint: "green".into(),
             library: platform_library_filename("maitils_plugin_keep_awake"),
+            platforms: vec!["macos".into()],
+            native_ui: Default::default(),
             permissions: vec![PluginPermission {
                 id: "power_assertion".into(),
                 title: "Prevent System Sleep".into(),

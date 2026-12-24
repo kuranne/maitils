@@ -240,4 +240,119 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertEqual(controller.playURL, "https://example.com/watched")
         XCTAssertEqual(controller.playDelay, 1.25)
     }
+
+    /// Verifies per-OS catalog target resolution and legacy fallback behavior.
+    func testCatalogEntryTargetResolutionAndPlatformFiltering() throws {
+        let currentTarget = PluginCatalogEntryDTO.currentPlatformTarget
+        let targetedJSON = """
+        {
+          "id": "demo",
+          "name": "Demo",
+          "category": "Utilities",
+          "version": "0.2.0",
+          "plugin_api_version": 2,
+          "summary": "Targeted plugin",
+          "system_image": "star",
+          "tint": "blue",
+          "download_url": "legacy.tar.gz",
+          "sha256": "legacy",
+          "platforms": ["macos", "linux"],
+          "targets": {
+            "\(currentTarget)": { "download_url": "target.tar.gz", "sha256": "targetsha" }
+          }
+        }
+        """
+        let targeted = try JSONDecoder().decode(PluginCatalogEntryDTO.self, from: Data(targetedJSON.utf8))
+        XCTAssertTrue(targeted.isSupportedOnCurrentPlatform)
+        XCTAssertEqual(targeted.resolvedArtifact()?.downloadURL, "target.tar.gz")
+        XCTAssertEqual(targeted.resolvedArtifact()?.sha256, "targetsha")
+
+        let legacyJSON = """
+        {
+          "id": "legacy",
+          "name": "Legacy",
+          "category": "Utilities",
+          "version": "0.2.0",
+          "plugin_api_version": 2,
+          "summary": "Legacy plugin",
+          "system_image": "star",
+          "tint": "blue",
+          "download_url": "legacy.tar.gz",
+          "sha256": "abc123"
+        }
+        """
+        let legacy = try JSONDecoder().decode(PluginCatalogEntryDTO.self, from: Data(legacyJSON.utf8))
+        XCTAssertTrue(legacy.isSupportedOnCurrentPlatform)
+        XCTAssertEqual(legacy.resolvedArtifact()?.downloadURL, "legacy.tar.gz")
+
+        let windowsOnlyJSON = """
+        {
+          "id": "win-only",
+          "name": "Win Only",
+          "category": "Utilities",
+          "version": "0.2.0",
+          "plugin_api_version": 2,
+          "summary": "Windows plugin",
+          "system_image": "star",
+          "tint": "blue",
+          "platforms": ["windows"],
+          "targets": {
+            "windows-x86_64": { "download_url": "win.tar.gz", "sha256": "winsha" }
+          }
+        }
+        """
+        let winOnly = try JSONDecoder().decode(PluginCatalogEntryDTO.self, from: Data(windowsOnlyJSON.utf8))
+        XCTAssertFalse(winOnly.isSupportedOnCurrentPlatform)
+        XCTAssertNil(winOnly.resolvedArtifact())
+    }
+
+    /// Verifies manifest native_ui decoding and crash-guard quarantine round-trip across the C ABI.
+    func testManifestNativeUIAndCrashGuardQuarantineFFI() throws {
+        let manifestJSON = """
+        {
+          "id": "hybrid",
+          "name": "Hybrid",
+          "category": "Utilities",
+          "version": "0.2.0",
+          "plugin_api_version": 2,
+          "summary": "Hybrid plugin",
+          "system_image": "sparkles",
+          "tint": "purple",
+          "library": "libhybrid.dylib",
+          "platforms": ["macos"],
+          "native_ui": { "macos": "libhybrid_ui.dylib" }
+        }
+        """
+        let manifest = try JSONDecoder().decode(PluginManifestDTO.self, from: Data(manifestJSON.utf8))
+        XCTAssertTrue(manifest.supportsCurrentOS)
+        XCTAssertEqual(manifest.nativeUILibraryForCurrentOS, "libhybrid_ui.dylib")
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("maitils-crash-guard-ffi-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        do {
+            guard let runtime1 = RustRuntime(configDir: tempDir.path) else {
+                return XCTFail("Failed to create runtime1")
+            }
+            XCTAssertTrue(runtime1.listQuarantinedPlugins().isEmpty)
+            XCTAssertTrue(runtime1.beginPluginCrashGuard(id: "hybrid", phase: "native_ui"))
+            // Simulate crash by dropping runtime1 without calling endPluginCrashGuard.
+        }
+
+        guard let runtime2 = RustRuntime(configDir: tempDir.path) else {
+            return XCTFail("Failed to create runtime2")
+        }
+        let quarantined = runtime2.listQuarantinedPlugins()
+        XCTAssertEqual(quarantined.count, 1)
+        XCTAssertEqual(quarantined.first?.pluginID, "hybrid")
+        XCTAssertEqual(quarantined.first?.phase, "native_ui")
+
+        let loadBlocked = runtime2.loadNativePlugin(id: "hybrid")
+        XCTAssertEqual(loadBlocked?.ok, false)
+        XCTAssertTrue(loadBlocked?.error?.contains("Disabled after previous crash") == true)
+
+        XCTAssertTrue(runtime2.clearPluginQuarantine(id: "hybrid"))
+        XCTAssertTrue(runtime2.listQuarantinedPlugins().isEmpty)
+    }
 }

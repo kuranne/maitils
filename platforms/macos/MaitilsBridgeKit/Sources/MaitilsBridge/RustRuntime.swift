@@ -554,7 +554,7 @@ public struct PluginPermissionDTO: Identifiable, Codable, Equatable, Hashable, S
     }
 }
 
-/// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml`.
+/// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml` (or root `manifest.toml`).
 public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let id: String
     public let name: String
@@ -565,6 +565,8 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let systemImage: String
     public let tint: String
     public let library: String
+    public let platforms: [String]
+    public let nativeUI: [String: String]
     public let permissions: [PluginPermissionDTO]
 
     enum CodingKeys: String, CodingKey {
@@ -577,7 +579,23 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         case systemImage = "system_image"
         case tint
         case library
+        case platforms
+        case nativeUI = "native_ui"
         case permissions
+    }
+
+    /// Returns `true` when this manifest supports macOS (empty `platforms` means all OSes).
+    public var supportsCurrentOS: Bool {
+        platforms.isEmpty || platforms.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "macos" }
+    }
+
+    /// Returns the optional native UI library filename configured for macOS, if any.
+    public var nativeUILibraryForCurrentOS: String? {
+        for (key, value) in nativeUI where key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "macos" {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return nil
     }
 
     public init(from decoder: Decoder) throws {
@@ -591,6 +609,8 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         self.systemImage = try container.decode(String.self, forKey: .systemImage)
         self.tint = try container.decode(String.self, forKey: .tint)
         self.library = try container.decodeIfPresent(String.self, forKey: .library) ?? ""
+        self.platforms = try container.decodeIfPresent([String].self, forKey: .platforms) ?? []
+        self.nativeUI = try container.decodeIfPresent([String: String].self, forKey: .nativeUI) ?? [:]
         self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
     }
 }
@@ -1012,8 +1032,49 @@ public struct PluginOperationResultDTO: Codable, Equatable, Sendable {
     public let removed: Bool
 }
 
+/// Per-target artifact entry inside a plugin catalog's `targets` map (e.g. `"macos-arm64"`).
+public struct PluginTargetArtifactDTO: Codable, Equatable, Sendable {
+    public let downloadURL: String
+    public let sha256: String
+
+    enum CodingKeys: String, CodingKey {
+        case downloadURL = "download_url"
+        case sha256
+    }
+
+    public init(downloadURL: String, sha256: String) {
+        self.downloadURL = downloadURL
+        self.sha256 = sha256
+    }
+}
+
+/// Quarantine record created when Maitils crashed while loading or rendering a plugin.
+public struct QuarantinedPluginDTO: Identifiable, Codable, Equatable, Sendable {
+    public var id: String { pluginID }
+    public let pluginID: String
+    public let phase: String
+    public let reason: String
+    public let crashedAtUnixMs: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case pluginID = "plugin_id"
+        case phase
+        case reason
+        case crashedAtUnixMs = "crashed_at_unix_ms"
+    }
+}
+
 /// Entry inside a local or remote plugin `catalog.json`.
 public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable {
+    /// Canonical target identifier for this macOS host binary (e.g. `"macos-arm64"`).
+    public static var currentPlatformTarget: String {
+        #if arch(arm64)
+        return "macos-arm64"
+        #else
+        return "macos-x86_64"
+        #endif
+    }
+
     public let id: String
     public let name: String
     public let category: String
@@ -1024,6 +1085,8 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
     public let tint: String
     public let downloadURL: String
     public let sha256: String
+    public let platforms: [String]
+    public let targets: [String: PluginTargetArtifactDTO]
     public let permissions: [PluginPermissionDTO]
 
     enum CodingKeys: String, CodingKey {
@@ -1037,7 +1100,32 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         case tint
         case downloadURL = "download_url"
         case sha256
+        case platforms
+        case targets
         case permissions
+    }
+
+    /// Resolves the download artifact for `target`, falling back to legacy top-level fields.
+    public func resolvedArtifact(
+        for target: String = PluginCatalogEntryDTO.currentPlatformTarget
+    ) -> PluginTargetArtifactDTO? {
+        if let specific = targets[target],
+           !specific.downloadURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return specific
+        }
+        let legacyURL = downloadURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if targets.isEmpty && !legacyURL.isEmpty {
+            return PluginTargetArtifactDTO(downloadURL: legacyURL, sha256: sha256)
+        }
+        return nil
+    }
+
+    /// Returns `true` when this catalog entry supports macOS and provides an artifact for this arch.
+    public var isSupportedOnCurrentPlatform: Bool {
+        let osMatches = platforms.isEmpty || platforms.contains {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "macos"
+        }
+        return osMatches && resolvedArtifact() != nil
     }
 
     public init(
@@ -1051,6 +1139,8 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         tint: String,
         downloadURL: String,
         sha256: String,
+        platforms: [String] = [],
+        targets: [String: PluginTargetArtifactDTO] = [:],
         permissions: [PluginPermissionDTO] = []
     ) {
         self.id = id
@@ -1063,6 +1153,8 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         self.tint = tint
         self.downloadURL = downloadURL
         self.sha256 = sha256
+        self.platforms = platforms
+        self.targets = targets
         self.permissions = permissions
     }
 
@@ -1076,8 +1168,10 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         self.summary = try container.decode(String.self, forKey: .summary)
         self.systemImage = try container.decode(String.self, forKey: .systemImage)
         self.tint = try container.decode(String.self, forKey: .tint)
-        self.downloadURL = try container.decode(String.self, forKey: .downloadURL)
-        self.sha256 = try container.decode(String.self, forKey: .sha256)
+        self.downloadURL = try container.decodeIfPresent(String.self, forKey: .downloadURL) ?? ""
+        self.sha256 = try container.decodeIfPresent(String.self, forKey: .sha256) ?? ""
+        self.platforms = try container.decodeIfPresent([String].self, forKey: .platforms) ?? []
+        self.targets = try container.decodeIfPresent([String: PluginTargetArtifactDTO].self, forKey: .targets) ?? [:]
         self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
     }
 }
@@ -1543,6 +1637,49 @@ public final class RustRuntime: @unchecked Sendable {
         }
     }
 
+    /// Lists plugins quarantined after a previous Maitils crash during load or native UI init.
+    public func listQuarantinedPlugins() -> [QuarantinedPluginDTO] {
+        decodeJSON(maitils_plugins_quarantined_json(handle), as: [QuarantinedPluginDTO].self) ?? []
+    }
+
+    /// Writes an atomic in-flight crash-guard marker before risky native plugin operations.
+    @discardableResult
+    public func beginPluginCrashGuard(id: String, phase: String) -> Bool {
+        let res = id.withCString { idPtr in
+            phase.withCString { phasePtr in
+                decodeJSON(
+                    maitils_plugin_crash_guard_begin_json(handle, idPtr, phasePtr),
+                    as: NativePluginCallResultDTO.self
+                )
+            }
+        }
+        return res?.ok ?? false
+    }
+
+    /// Clears the in-flight crash-guard marker after a plugin operation completes cleanly.
+    @discardableResult
+    public func endPluginCrashGuard(id: String) -> Bool {
+        let res = id.withCString { idPtr in
+            decodeJSON(
+                maitils_plugin_crash_guard_end_json(handle, idPtr),
+                as: NativePluginCallResultDTO.self
+            )
+        }
+        return res?.ok ?? false
+    }
+
+    /// Clears crash quarantine for `id` so the user can retry loading it.
+    @discardableResult
+    public func clearPluginQuarantine(id: String) -> Bool {
+        let res = id.withCString { idPtr in
+            decodeJSON(
+                maitils_plugin_clear_quarantine_json(handle, idPtr),
+                as: NativePluginCallResultDTO.self
+            )
+        }
+        return res?.ok ?? false
+    }
+
     /// Lists all installed `.maitilsplugin` bundles discovered on disk by Rust.
     public func listInstalledPlugins() -> [InstalledPluginDTO] {
         decodeJSON(maitils_plugins_list_installed_json(handle), as: [InstalledPluginDTO].self) ?? []
@@ -1620,6 +1757,15 @@ public final class RustRuntime: @unchecked Sendable {
               let eventJSON = String(data: eventData, encoding: .utf8) else {
             return .failure(PluginBridgeError("Failed to encode plugin UI event"))
         }
+        return handlePluginEventJSON(id: id, contextJSON: contextJSON, eventJSON: eventJSON)
+    }
+
+    /// Calls `maitils_plugin_handle_event_json` directly with pre-encoded event JSON (used by native UI bridges).
+    public func handlePluginEventJSON(
+        id: String,
+        contextJSON: String,
+        eventJSON: String
+    ) -> Result<[PluginHostEffectDTO], PluginBridgeError> {
         let envelope = id.withCString { idPtr in
             contextJSON.withCString { ctxPtr in
                 eventJSON.withCString { evPtr in

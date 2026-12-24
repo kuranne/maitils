@@ -14,11 +14,15 @@ final class PluginStateProxy: ObservableObject {
 @MainActor
 final class NativeHostedPlugin: MaitilsLoadedPlugin {
     let id: String
+    let bundlePath: String
+    let manifest: PluginManifestDTO
     let runtime: RustRuntime
     let capability: any HostPluginCapability
     let stateProxy = PluginStateProxy()
     private let openShortcutsAction: @MainActor () -> Void
     private let toggleBindingProvider: @MainActor () -> HotkeyBindingDTO
+    private var loadedNativeUI: LoadedNativePluginUI?
+    private var nativeUIAttempted = false
 
     private let changeSubject = PassthroughSubject<Void, Never>()
     private var cancellable: AnyCancellable?
@@ -41,12 +45,16 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
 
     init(
         id: String,
+        bundlePath: String,
+        manifest: PluginManifestDTO,
         runtime: RustRuntime,
         capability: any HostPluginCapability,
         openShortcutsAction: @escaping @MainActor () -> Void,
         toggleBindingProvider: @escaping @MainActor () -> HotkeyBindingDTO
     ) {
         self.id = id
+        self.bundlePath = bundlePath
+        self.manifest = manifest
         self.runtime = runtime
         self.capability = capability
         self.openShortcutsAction = openShortcutsAction
@@ -85,8 +93,41 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
         }
     }
 
+    func dispatchEventJSON(_ eventJSON: String) {
+        let contextJSON = capability.contextJSON()
+        switch runtime.handlePluginEventJSON(id: id, contextJSON: contextJSON, eventJSON: eventJSON) {
+        case .success(let effects):
+            capability.applyEffects(effects)
+            bumpRevision()
+        case .failure:
+            bumpRevision()
+        }
+    }
+
     func makeSettingsSheetView(onUninstall: @escaping @MainActor () -> Void) -> AnyView {
-        AnyView(DeclarativePluginView(plugin: self, onUninstall: onUninstall))
+        if let nativeUILib = manifest.nativeUILibraryForCurrentOS {
+            if !nativeUIAttempted {
+                nativeUIAttempted = true
+                loadedNativeUI = NativePluginUILoader.tryLoad(
+                    pluginID: id,
+                    bundlePath: bundlePath,
+                    libraryName: nativeUILib,
+                    contextJSON: capability.contextJSON(),
+                    runtime: runtime,
+                    onEventJSON: { [weak self] json in
+                        self?.dispatchEventJSON(json)
+                    }
+                )
+            }
+            if let loadedNativeUI {
+                return AnyView(HybridNativePluginHostView(
+                    plugin: self,
+                    loadedUI: loadedNativeUI,
+                    onUninstall: onUninstall
+                ))
+            }
+        }
+        return AnyView(DeclarativePluginView(plugin: self, onUninstall: onUninstall))
     }
 
     func makeShortcutsSectionView() -> AnyView? {
@@ -108,6 +149,8 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
     }
 
     func shutdown() {
+        loadedNativeUI?.destroy()
+        loadedNativeUI = nil
         capability.shutdown()
     }
 
@@ -138,8 +181,11 @@ public final class PluginHostManager: ObservableObject {
     /// Most recent catalog or plugin install/uninstall error message, if any.
     @Published public private(set) var lastError: String?
 
-    /// Per-plugin load error messages (e.g. ABI mismatch) keyed by plugin ID.
+    /// Per-plugin load error messages (e.g. ABI mismatch or crash quarantine) keyed by plugin ID.
     @Published public private(set) var loadErrors: [String: String] = [:]
+
+    /// Plugins quarantined after a previous Maitils crash during load or native UI init.
+    @Published public private(set) var quarantinedPlugins: [String: QuarantinedPluginDTO] = [:]
 
     /// Directory where `.maitilsplugin` bundles are installed on disk.
     @Published public private(set) var pluginsDir: String = ""
@@ -191,9 +237,17 @@ public final class PluginHostManager: ObservableObject {
 
     /// Scans `pluginsDir` and loads every valid ABI-compatible pure-Rust `.maitilsplugin` bundle.
     public func loadAllInstalled() {
+        let quarantined = runtime.listQuarantinedPlugins()
+        quarantinedPlugins = Dictionary(uniqueKeysWithValues: quarantined.map { ($0.pluginID, $0) })
+
         let installed = runtime.listInstalledPlugins()
         installedInfo = Dictionary(uniqueKeysWithValues: installed.map { ($0.id, $0) })
         for info in installed where loadedPlugins[info.id] == nil {
+            if let q = quarantinedPlugins[info.id] {
+                disableModuleAfterCrash(info.id)
+                loadErrors[info.id] = "Disabled after crash: \(q.reason)"
+                continue
+            }
             do {
                 try loadPluginBundle(info)
                 loadErrors.removeValue(forKey: info.id)
@@ -203,6 +257,48 @@ public final class PluginHostManager: ObservableObject {
         }
         syncToggleHotkeys()
         stateRevision &+= 1
+    }
+
+    /// Clears crash quarantine for `pluginID` and attempts to load the plugin again.
+    public func reenableQuarantinedPlugin(_ pluginID: String) {
+        _ = runtime.clearPluginQuarantine(id: pluginID)
+        quarantinedPlugins.removeValue(forKey: pluginID)
+        loadErrors.removeValue(forKey: pluginID)
+        loadAllInstalled()
+    }
+
+    private func disableModuleAfterCrash(_ pluginID: String) {
+        if let state = runtime.getState() {
+            switch pluginID {
+            case "music-action":
+                if state.muactlnConfig.enabled {
+                    var cfg = state.muactlnConfig
+                    cfg.enabled = false
+                    _ = runtime.saveMuactlnConfig(cfg)
+                }
+                return
+            case "superkey":
+                if state.superKeyConfig.enabled {
+                    var cfg = state.superKeyConfig
+                    cfg.enabled = false
+                    _ = runtime.saveSuperKeyConfig(cfg)
+                }
+                return
+            case "clipboard":
+                if state.clipboardConfig.enabled {
+                    var cfg = state.clipboardConfig
+                    cfg.enabled = false
+                    _ = runtime.saveClipboardConfig(cfg)
+                }
+                return
+            default:
+                break
+            }
+        }
+        if var existing = runtime.readPluginConfig(id: pluginID)?.config {
+            existing["enabled"] = false
+            runtime.writePluginConfig(id: pluginID, config: existing)
+        }
     }
 
     /// Looks up a catalog entry by plugin identifier, if present in the loaded catalog.
@@ -408,6 +504,7 @@ public final class PluginHostManager: ObservableObject {
             tint: info.manifest.tint,
             downloadURL: "",
             sha256: "",
+            platforms: info.manifest.platforms,
             permissions: info.manifest.permissions
         )
     }
@@ -513,7 +610,12 @@ public final class PluginHostManager: ObservableObject {
         lastError = nil
         defer { busyPluginIDs.remove(entry.id) }
 
-        guard let url = resolveDownloadURL(for: entry.downloadURL, pluginID: entry.id) else {
+        guard entry.isSupportedOnCurrentPlatform, let artifact = entry.resolvedArtifact() else {
+            lastError = "\(entry.name) is not available for \(PluginCatalogEntryDTO.currentPlatformTarget)."
+            return
+        }
+
+        guard let url = resolveDownloadURL(for: artifact.downloadURL, pluginID: entry.id) else {
             lastError = "Invalid download URL for \(entry.name)"
             return
         }
@@ -552,7 +654,7 @@ public final class PluginHostManager: ObservableObject {
             guard let result = runtime.installPluginArchive(
                 id: entry.id,
                 archivePath: archivePath,
-                expectedSHA256: entry.sha256
+                expectedSHA256: artifact.sha256
             ) else {
                 lastError = "Failed to invoke Rust plugin installer"
                 return
@@ -563,6 +665,7 @@ public final class PluginHostManager: ObservableObject {
                 return
             }
 
+            quarantinedPlugins.removeValue(forKey: info.id)
             installedInfo[info.id] = info
             do {
                 try loadPluginBundle(info)
@@ -594,6 +697,7 @@ public final class PluginHostManager: ObservableObject {
         if result.ok {
             installedInfo.removeValue(forKey: pluginID)
             loadErrors.removeValue(forKey: pluginID)
+            quarantinedPlugins.removeValue(forKey: pluginID)
         } else {
             lastError = result.error ?? "Failed to uninstall \(pluginID)"
         }
@@ -707,6 +811,8 @@ public final class PluginHostManager: ObservableObject {
 
         let instance = NativeHostedPlugin(
             id: info.id,
+            bundlePath: info.bundlePath,
+            manifest: info.manifest,
             runtime: runtime,
             capability: capability,
             openShortcutsAction: { [weak self] in

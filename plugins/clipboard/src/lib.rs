@@ -49,6 +49,8 @@ impl MaitilsPlugin for ClipboardPlugin {
             system_image: "doc.on.clipboard".into(),
             tint: "cyan".into(),
             library: platform_library_filename("maitils_plugin_clipboard"),
+            platforms: vec!["macos".into()],
+            native_ui: Default::default(),
             permissions: vec![
                 PluginPermission {
                     id: "accessibility".into(),

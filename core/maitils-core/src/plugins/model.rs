@@ -67,4 +67,32 @@ reason = "Intercepts the configured trigger key via CGEventTap."
         assert_eq!(manifest.permissions.len(), 1);
         assert_eq!(manifest.permissions[0].id, "accessibility");
     }
+
+    #[test]
+    fn manifest_parses_platforms_and_native_ui() {
+        let toml_str = r#"
+id = "custom"
+name = "Custom"
+category = "Utilities"
+version = "0.2.0"
+plugin_api_version = 2
+summary = "Hybrid native UI plugin"
+system_image = "sparkles"
+tint = "blue"
+library = "libcustom.dylib"
+platforms = ["macos", "linux"]
+
+[native_ui]
+macos = "libcustom_ui.dylib"
+linux = "libcustom_ui.so"
+"#;
+        let manifest = parse_manifest_toml(toml_str).unwrap();
+        assert_eq!(manifest.platforms, vec!["macos", "linux"]);
+        assert!(manifest.supports_os("macos"));
+        assert!(!manifest.supports_os("windows"));
+        assert_eq!(
+            manifest.native_ui_library_for_os("macos"),
+            Some("libcustom_ui.dylib")
+        );
+    }
 }
