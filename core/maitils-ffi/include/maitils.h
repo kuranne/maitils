@@ -212,6 +212,19 @@ char *maitils_plugin_handle_event_json(
     const char *event_json
 );
 
+/** Replaces and saves `GeneralConfig` (including multiple plugin registries) to `general.toml`. */
+char *maitils_save_general_config_json(MaitilsRuntime *runtime, const char *config_json);
+
+/** Reads generic per-plugin TOML storage (`modules/<plugin_id>.toml`) as JSON. */
+char *maitils_plugin_config_read_json(MaitilsRuntime *runtime, const char *plugin_id);
+
+/** Atomically writes a JSON object to generic per-plugin TOML storage (`modules/<plugin_id>.toml`). */
+char *maitils_plugin_config_write_json(
+    MaitilsRuntime *runtime,
+    const char *plugin_id,
+    const char *config_json
+);
+
 #ifdef __cplusplus
 }
 #endif

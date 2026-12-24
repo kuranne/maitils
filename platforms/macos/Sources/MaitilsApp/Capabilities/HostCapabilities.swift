@@ -1,5 +1,7 @@
+import AppKit
 import Combine
 import Foundation
+import IOKit.pwr_mgt
 import MaitilsBridge
 import SwiftUI
 
@@ -149,6 +151,8 @@ final class MusicActionCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
+            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake:
+                break
             }
         }
         subject.send()
@@ -242,7 +246,7 @@ final class SuperKeyCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
-            case .listAdd, .listRemove:
+            case .listAdd, .listRemove, .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake:
                 break
             }
         }
@@ -371,6 +375,8 @@ final class ClipboardCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
+            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake:
+                break
             }
         }
         subject.send()
@@ -405,18 +411,112 @@ final class ClipboardCapability: HostPluginCapability {
     }
 }
 
-/// Fallback capability for third-party pure-Rust plugins that only declare declarative settings UI.
+/// Manages a single native macOS `IOPMAssertion` with optional auto-expiry timer (zero polling).
+@MainActor
+final class KeepAwakeService {
+    private var assertionID: IOPMAssertionID = 0
+    private var hasAssertion = false
+    private var expiryTimer: DispatchSourceTimer?
+    private var expiryDate: Date?
+    private let onStateChange: @MainActor () -> Void
+
+    init(onStateChange: @escaping @MainActor () -> Void) {
+        self.onStateChange = onStateChange
+    }
+
+    var isActive: Bool { hasAssertion }
+
+    var statusSummary: String {
+        guard hasAssertion else { return "Inactive" }
+        guard let expiryDate else { return "Active · Indefinite" }
+        let remaining = max(0, expiryDate.timeIntervalSinceNow)
+        let minutes = Int(ceil(remaining / 60.0))
+        if minutes >= 60 {
+            let hours = minutes / 60
+            let mins = minutes % 60
+            return mins > 0 ? "Active · \(hours)h \(mins)m left" : "Active · \(hours)h left"
+        }
+        return "Active · \(max(1, minutes)) min left"
+    }
+
+    func update(active: Bool, minutes: Int?, allowDisplaySleep: Bool) {
+        release()
+        guard active else {
+            onStateChange()
+            return
+        }
+
+        let assertionType = (allowDisplaySleep ? kIOPMAssertionTypePreventUserIdleSystemSleep : kIOPMAssertionTypePreventUserIdleDisplaySleep) as CFString
+        let reason = "Maitils Keep Awake" as CFString
+        var createdID: IOPMAssertionID = 0
+        let status = IOPMAssertionCreateWithName(
+            assertionType,
+            IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            reason,
+            &createdID
+        )
+        guard status == kIOReturnSuccess else {
+            onStateChange()
+            return
+        }
+
+        assertionID = createdID
+        hasAssertion = true
+
+        if let minutes, minutes > 0 {
+            expiryDate = Date().addingTimeInterval(Double(minutes) * 60.0)
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            timer.schedule(deadline: .now() + .seconds(minutes * 60))
+            timer.setEventHandler { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.release()
+                    self?.onStateChange()
+                }
+            }
+            timer.resume()
+            expiryTimer = timer
+        } else {
+            expiryDate = nil
+        }
+
+        onStateChange()
+    }
+
+    func release() {
+        expiryTimer?.cancel()
+        expiryTimer = nil
+        expiryDate = nil
+        if hasAssertion {
+            IOPMAssertionRelease(assertionID)
+            assertionID = 0
+            hasAssertion = false
+        }
+    }
+}
+
+/// Generic capability for pure-Rust plugins backed by TOML storage, `UiOverlayList`, URL/path actions, and `KeepAwakeService`.
 @MainActor
 final class GenericPureRustCapability: HostPluginCapability {
     let id: String
-    private var enabled: Bool = true
+    private let runtime: RustRuntime
+    private let onDispatchEvent: @MainActor (PluginUiEventDTO) -> Void
+    private var configPath: String = ""
+    private var enabled: Bool = false
     private var values: [String: Any] = [:]
+    private let overlayController = OverlayListController()
+    private var keepAwakeService: KeepAwakeService!
     private let subject = PassthroughSubject<Void, Never>()
 
     var isEnabled: Bool {
-        get { enabled }
+        get { id == "keep-awake" ? keepAwakeService.isActive : enabled }
         set {
             enabled = newValue
+            if id == "keep-awake" {
+                let mins = (values["duration_minutes"] as? Int) ?? 0
+                let allowDisplay = (values["allow_display_sleep"] as? Bool) ?? true
+                keepAwakeService.update(active: newValue, minutes: mins > 0 ? mins : nil, allowDisplaySleep: allowDisplay)
+            }
+            persistConfig()
             subject.send()
         }
     }
@@ -427,17 +527,44 @@ final class GenericPureRustCapability: HostPluginCapability {
         subject.eraseToAnyPublisher()
     }
 
-    init(id: String) {
+    init(
+        id: String,
+        runtime: RustRuntime,
+        onDispatchEvent: @escaping @MainActor (PluginUiEventDTO) -> Void
+    ) {
         self.id = id
+        self.runtime = runtime
+        self.onDispatchEvent = onDispatchEvent
+        if let loaded = runtime.readPluginConfig(id: id) {
+            self.configPath = loaded.path
+            self.values = loaded.config
+            if let persistedEnabled = loaded.config["enabled"] as? Bool {
+                self.enabled = persistedEnabled
+            }
+        }
+        self.keepAwakeService = KeepAwakeService { [weak self] in
+            guard let self else { return }
+            if !self.keepAwakeService.isActive && self.id == "keep-awake" {
+                self.enabled = false
+                self.persistConfig()
+            }
+            self.subject.send()
+        }
     }
 
     func contextJSON() -> String {
         var dict = values
         dict["enabled"] = enabled
+        dict["config_path"] = configPath
+        if id == "keep-awake" {
+            dict["keep_awake_active"] = keepAwakeService.isActive
+            dict["keep_awake_status"] = keepAwakeService.statusSummary
+        }
         return encodeContextDict(dict)
     }
 
     func applyEffects(_ effects: [PluginHostEffectDTO]) {
+        var dirty = false
         for effect in effects {
             switch effect {
             case .setField(let key, let value):
@@ -449,28 +576,85 @@ final class GenericPureRustCapability: HostPluginCapability {
                 case .string(let v): values[key] = v
                 case .null: values.removeValue(forKey: key)
                 }
+                dirty = true
             case .listAdd(let key, let value):
                 var list = values[key] as? [String] ?? []
                 if !list.contains(value) { list.append(value) }
                 values[key] = list
+                dirty = true
             case .listRemove(let key, let value):
                 var list = values[key] as? [String] ?? []
                 list.removeAll { $0 == value }
                 values[key] = list
+                dirty = true
+            case .showOverlayList(let list):
+                overlayController.show(list: list) { [weak self] itemID in
+                    Task { @MainActor [weak self] in
+                        self?.onDispatchEvent(.selectOverlayItem(id: itemID))
+                    }
+                }
+            case .openUrl(let rawURL):
+                if let url = URL(string: rawURL) {
+                    NSWorkspace.shared.open(url)
+                }
+            case .openPath(let path):
+                NSWorkspace.shared.open(URL(fileURLWithPath: path))
+            case .revealPath(let path):
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            case .keepAwake(let active, let minutes, let allowDisplaySleep):
+                keepAwakeService.update(active: active, minutes: minutes, allowDisplaySleep: allowDisplaySleep)
             case .resetDefaults:
                 values.removeAll()
+                enabled = false
+                dirty = true
             case .capabilityAction:
                 break
             }
+        }
+        if dirty {
+            persistConfig()
         }
         subject.send()
     }
 
     func makeShortcutsSectionView() -> AnyView? { nil }
-    func makeToolbarActionView() -> AnyView? { nil }
-    func applyExternalReload(_ result: OperationResultDTO) {}
+
+    func makeToolbarActionView() -> AnyView? {
+        guard id == "keep-awake" else { return nil }
+        return AnyView(
+            Button { [weak self] in
+                guard let self else { return }
+                self.onDispatchEvent(.triggerAction(id: "open_quick_picker"))
+            } label: {
+                Image(systemName: keepAwakeService.isActive ? "cup.and.saucer.fill" : "cup.and.saucer")
+            }
+            .help("Keep Awake Duration")
+        )
+    }
+
+    func applyExternalReload(_ result: OperationResultDTO) {
+        if let loaded = runtime.readPluginConfig(id: id) {
+            configPath = loaded.path
+            values = loaded.config
+            if let persistedEnabled = loaded.config["enabled"] as? Bool {
+                enabled = persistedEnabled
+            }
+            subject.send()
+        }
+    }
+
     func refreshPermissionStatus() {}
-    func shutdown() {}
+
+    func shutdown() {
+        overlayController.hide()
+        keepAwakeService.release()
+    }
+
+    private func persistConfig() {
+        var toSave = values
+        toSave["enabled"] = enabled
+        runtime.writePluginConfig(id: id, config: toSave)
+    }
 }
 
 /// Summary section contributed to the host `Shortcuts` tab when `superkey` is installed.

@@ -12,7 +12,8 @@ use maitils_core::clipboard::{
     ClipboardAction, ClipboardConfig, ClipboardEngine, ClipboardEntryView, ClipboardStatus,
 };
 use maitils_core::config::{
-    default_config_directory, default_data_directory, plugins_directory, ConfigStore, MuactlnConfig,
+    default_config_directory, default_data_directory, plugins_directory, ConfigStore,
+    GeneralConfig, MuactlnConfig,
 };
 use maitils_core::modules::{builtin_descriptors, ModuleDescriptor};
 use maitils_core::muactln::{parse_media_event, MuactlnDecision, MuactlnEngine, MuactlnStatus};
@@ -70,6 +71,7 @@ struct RuntimeStateSnapshot {
     clipboard_config_path: String,
     plugins_dir: String,
     plugin_registry_url: String,
+    plugin_registry_urls: Vec<String>,
     plugin_api_version: u32,
     last_config_error: Option<String>,
     last_saved_unix_ms: Option<u64>,
@@ -129,6 +131,7 @@ impl RuntimeInner {
             clipboard_config_path: self.store.clipboard_path().to_string_lossy().into_owned(),
             plugins_dir: self.plugins.plugins_dir().to_string_lossy().into_owned(),
             plugin_registry_url: self.store.general().plugin_registry_url.clone(),
+            plugin_registry_urls: self.store.general().effective_registry_urls(),
             plugin_api_version: PLUGIN_API_VERSION,
             last_config_error: self.store.last_error().map(String::from),
             last_saved_unix_ms: self.store.last_saved_unix_ms(),
@@ -1177,6 +1180,134 @@ pub extern "C" fn maitils_plugin_handle_event_json(
                 ok: false,
                 error: Some(err),
                 payload: None,
+            }),
+        }
+    })
+}
+
+/// Envelope returned by generic per-plugin TOML storage operations.
+#[derive(Serialize)]
+struct PluginConfigEnvelope {
+    ok: bool,
+    path: String,
+    config: String,
+    error: Option<String>,
+}
+
+/// Replaces and saves `GeneralConfig` (including multiple plugin registries) to `general.toml`.
+#[no_mangle]
+pub extern "C" fn maitils_save_general_config_json(
+    runtime: *mut MaitilsRuntime,
+    config_json: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(raw) = read_optional_str(config_json) else {
+            return inner.operation_json(
+                false,
+                false,
+                Some("Missing GeneralConfig JSON".into()),
+                false,
+                false,
+                false,
+                None,
+                None,
+            );
+        };
+        let parsed: GeneralConfig = match serde_json::from_str(&raw) {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                return inner.operation_json(
+                    false,
+                    false,
+                    Some(format!("Invalid GeneralConfig JSON: {err}")),
+                    false,
+                    false,
+                    false,
+                    None,
+                    None,
+                );
+            }
+        };
+        let changed = &parsed != inner.store.general();
+        match inner.store.save_general(parsed) {
+            Ok(()) => inner.operation_json(true, changed, None, false, false, false, None, None),
+            Err(err) => inner.operation_json(false, false, Some(err), false, false, false, None, None),
+        }
+    })
+}
+
+/// Reads `<config_dir>/modules/<plugin_id>.toml` as a JSON object string.
+#[no_mangle]
+pub extern "C" fn maitils_plugin_config_read_json(
+    runtime: *mut MaitilsRuntime,
+    plugin_id: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(id) = read_optional_str(plugin_id) else {
+            return to_json(&PluginConfigEnvelope {
+                ok: false,
+                path: String::new(),
+                config: "{}".into(),
+                error: Some("Missing plugin_id".into()),
+            });
+        };
+        match inner.store.read_plugin_config_json(&id) {
+            Ok((path, val)) => to_json(&PluginConfigEnvelope {
+                ok: true,
+                path: path.to_string_lossy().into_owned(),
+                config: to_json(&val),
+                error: None,
+            }),
+            Err(err) => to_json(&PluginConfigEnvelope {
+                ok: false,
+                path: String::new(),
+                config: "{}".into(),
+                error: Some(err),
+            }),
+        }
+    })
+}
+
+/// Atomically writes a JSON object string into `<config_dir>/modules/<plugin_id>.toml`.
+#[no_mangle]
+pub extern "C" fn maitils_plugin_config_write_json(
+    runtime: *mut MaitilsRuntime,
+    plugin_id: *const c_char,
+    config_json: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(id) = read_optional_str(plugin_id) else {
+            return to_json(&PluginConfigEnvelope {
+                ok: false,
+                path: String::new(),
+                config: "{}".into(),
+                error: Some("Missing plugin_id".into()),
+            });
+        };
+        let raw = read_optional_str(config_json).unwrap_or_else(|| "{}".into());
+        let val: serde_json::Value = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(err) => {
+                return to_json(&PluginConfigEnvelope {
+                    ok: false,
+                    path: String::new(),
+                    config: "{}".into(),
+                    error: Some(format!("Invalid plugin config JSON: {err}")),
+                });
+            }
+        };
+        match inner.store.write_plugin_config_json(&id, &val) {
+            Ok(path) => to_json(&PluginConfigEnvelope {
+                ok: true,
+                path: path.to_string_lossy().into_owned(),
+                config: raw,
+                error: None,
+            }),
+            Err(err) => to_json(&PluginConfigEnvelope {
+                ok: false,
+                path: String::new(),
+                config: "{}".into(),
+                error: Some(err),
             }),
         }
     })

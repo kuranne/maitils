@@ -34,7 +34,7 @@ RELEASE_BASE_URL="${RELEASE_BASE_URL:-}"
 ARCH="$(uname -m)"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi -p maitils-plugin-music-action -p maitils-plugin-superkey -p maitils-plugin-clipboard
+cargo build --release -p maitils-ffi -p maitils-plugin-music-action -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
 
@@ -237,6 +237,16 @@ package_rust_plugin \
     "doc.on.clipboard" \
     "cyan" \
     '[{"id":"accessibility","title":"Accessibility (Auto-Paste)","reason":"Synthesizes ⌘V into the previously active app when pasting from clipboard history or sequential queue."},{"id":"clipboard","title":"Clipboard History","reason":"Monitors system pasteboard changes to record text, images, and file references locally."}]'
+
+package_rust_plugin \
+    "keep-awake" \
+    "maitils_plugin_keep_awake" \
+    "Keep Awake" \
+    "System & Power" \
+    "Prevents your Mac from sleeping indefinitely or for a timed duration using native power assertions." \
+    "cup.and.saucer" \
+    "green" \
+    '[{"id":"power_assertion","title":"Prevent System Sleep","reason":"Creates a macOS IOPMAssertion to keep your Mac awake until turned off or the timer expires."}]'
 
 python3 -c 'import json,sys; print(json.dumps({"plugin_api_version":int(sys.argv[1]),"plugins":[json.loads(x) for x in sys.argv[2:]]}, indent=2))' \
     "$PLUGIN_API_VERSION" "${PLUGIN_RECORDS[@]}" > "$PLUGINS_DIST_DIR/catalog.json"

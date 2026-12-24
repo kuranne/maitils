@@ -122,14 +122,17 @@ public final class PluginHostManager: ObservableObject {
     /// Directory where `.maitilsplugin` bundles are installed on disk.
     @Published public private(set) var pluginsDir: String = ""
 
-    /// Configured remote registry JSON URL loaded from `general.toml`.
+    /// Configured remote registry JSON URLs loaded from `general.toml`.
     @Published public private(set) var registryURL: String = ""
+
+    /// Effective deduplicated catalog URLs (primary + custom/community registries).
+    @Published public private(set) var registryURLs: [String] = []
 
     /// Incrementing revision bumped whenever any plugin's visible host state changes.
     @Published public private(set) var stateRevision: UInt64 = 0
 
     private var pluginCancellables: [String: AnyCancellable] = [:]
-    private var activeCatalogURL: URL?
+    private var catalogBaseURLByPluginID: [String: URL] = [:]
     private let openFeatureSheet: @MainActor (String) -> Void
 
     /// Creates a plugin host manager and loads every compatible installed pure-Rust `.maitilsplugin`.
@@ -143,6 +146,7 @@ public final class PluginHostManager: ObservableObject {
         if let state = runtime.getState() {
             self.pluginsDir = state.pluginsDir
             self.registryURL = state.pluginRegistryURL
+            self.registryURLs = state.pluginRegistryURLs
         }
 
         loadAllInstalled()
@@ -170,6 +174,61 @@ public final class PluginHostManager: ObservableObject {
     /// Looks up a catalog entry by plugin identifier, if present in the loaded catalog.
     public func catalogEntry(for id: String) -> PluginCatalogEntryDTO? {
         catalog.first { $0.id == id }
+    }
+
+    /// Returns true when the installed plugin has an incompatible ABI or a newer catalog version.
+    public func isUpdateAvailable(for id: String) -> Bool {
+        guard let installed = installedInfo[id] else { return false }
+        if installed.pluginAPIVersion != MaitilsPluginABI.currentVersion {
+            return true
+        }
+        guard let latest = catalogEntry(for: id),
+              latest.pluginAPIVersion == MaitilsPluginABI.currentVersion else {
+            return false
+        }
+        return Self.compareSemver(latest.version, installed.version) == .orderedDescending
+    }
+
+    /// Adds a custom/community `catalog.json` URL to `general.toml` and refreshes all catalogs.
+    public func addRegistryURL(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, URL(string: trimmed) != nil else { return }
+        guard let state = runtime.getState() else { return }
+        let primary = state.pluginRegistryURL
+        var extras = state.pluginRegistryURLs.filter { $0 != primary }
+        guard trimmed != primary, !extras.contains(trimmed) else { return }
+        extras.append(trimmed)
+        if let res = runtime.saveGeneralConfig(GeneralConfigDTO(pluginRegistryURL: primary, pluginRegistryURLs: extras)) {
+            registryURL = res.state.pluginRegistryURL
+            registryURLs = res.state.pluginRegistryURLs
+            Task { await refreshCatalog() }
+        }
+    }
+
+    /// Removes a custom/community catalog URL from `general.toml` and refreshes catalogs.
+    public func removeRegistryURL(_ url: String) {
+        guard let state = runtime.getState() else { return }
+        let primary = state.pluginRegistryURL
+        guard url != primary else { return }
+        let extras = state.pluginRegistryURLs.filter { $0 != primary && $0 != url }
+        if let res = runtime.saveGeneralConfig(GeneralConfigDTO(pluginRegistryURL: primary, pluginRegistryURLs: extras)) {
+            registryURL = res.state.pluginRegistryURL
+            registryURLs = res.state.pluginRegistryURLs
+            Task { await refreshCatalog() }
+        }
+    }
+
+    private static func compareSemver(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        let lParts = lhs.split(separator: ".").map { Int($0.prefix(while: { $0.isNumber })) ?? 0 }
+        let rParts = rhs.split(separator: ".").map { Int($0.prefix(while: { $0.isNumber })) ?? 0 }
+        let count = max(lParts.count, rParts.count)
+        for i in 0..<count {
+            let l = i < lParts.count ? lParts[i] : 0
+            let r = i < rParts.count ? rParts[i] : 0
+            if l < r { return .orderedAscending }
+            if l > r { return .orderedDescending }
+        }
+        return .orderedSame
     }
 
     /// Returns merged catalog + installed entries ordered cleanly by category and name.
@@ -244,39 +303,90 @@ public final class PluginHostManager: ObservableObject {
         return lhs.category < rhs.category
     }
 
-    /// Refreshes the plugin catalog from a sibling `dist/plugins/catalog.json` (dev) or `registryURL`.
+    /// Refreshes and merges catalogs from sibling `dist/plugins/catalog.json` (dev) and all `registryURLs`.
     public func refreshCatalog() async {
         lastError = nil
         if let state = runtime.getState() {
             registryURL = state.pluginRegistryURL
+            registryURLs = state.pluginRegistryURLs
             pluginsDir = state.pluginsDir
         }
 
+        var merged: [String: PluginCatalogEntryDTO] = [:]
+        var sources: [String: URL] = [:]
+        var localIDs: Set<String> = []
+        var errors: [String] = []
+
+        // Prefer sibling dist/plugins/catalog.json entries during local dev builds.
         if let localURL = localCatalogURL(),
            let data = try? Data(contentsOf: localURL),
            let decoded = try? JSONDecoder().decode(PluginCatalogDTO.self, from: data) {
-            activeCatalogURL = localURL
-            catalog = decoded.plugins
-            return
+            for entry in decoded.plugins {
+                merged[entry.id] = entry
+                sources[entry.id] = localURL
+                localIDs.insert(entry.id)
+            }
         }
 
-        guard let remoteURL = URL(string: registryURL), !registryURL.isEmpty else {
-            return
+        // Fetch all configured remote/file catalogs concurrently (skipping primary GitHub URL when all local?).
+        let urlsToFetch = registryURLs.compactMap { raw -> URL? in
+            guard let url = URL(string: raw), !raw.isEmpty else { return nil }
+            // In dev builds with a sibling catalog, only fetch extra custom registries to stay fast offline.
+            if !localIDs.isEmpty && raw == registryURL {
+                return nil
+            }
+            return url
         }
 
-        do {
-            let (data, response) = try await URLSession.shared.data(from: remoteURL)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                lastError = "Catalog request failed (HTTP \(http.statusCode))"
-                return
+        await withTaskGroup(of: (URL, Result<[PluginCatalogEntryDTO], Error>).self) { group in
+            for url in urlsToFetch {
+                group.addTask {
+                    do {
+                        let (data, response) = try await URLSession.shared.data(from: url)
+                        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                            throw NSError(
+                                domain: "MaitilsCatalog",
+                                code: http.statusCode,
+                                userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"]
+                            )
+                        }
+                        let decoded = try JSONDecoder().decode(PluginCatalogDTO.self, from: data)
+                        return (url, .success(decoded.plugins))
+                    } catch {
+                        return (url, .failure(error))
+                    }
+                }
             }
-            let decoded = try JSONDecoder().decode(PluginCatalogDTO.self, from: data)
-            activeCatalogURL = remoteURL
-            catalog = decoded.plugins
-        } catch {
-            if catalog.isEmpty {
-                lastError = "Could not reach plugin catalog: \(error.localizedDescription)"
+
+            for await (url, result) in group {
+                switch result {
+                case .success(let entries):
+                    for entry in entries {
+                        if localIDs.contains(entry.id) { continue }
+                        if let existing = merged[entry.id] {
+                            let existingCompat = existing.pluginAPIVersion == MaitilsPluginABI.currentVersion
+                            let nextCompat = entry.pluginAPIVersion == MaitilsPluginABI.currentVersion
+                            if (nextCompat && !existingCompat)
+                                || (nextCompat == existingCompat
+                                    && Self.compareSemver(entry.version, existing.version) == .orderedDescending) {
+                                merged[entry.id] = entry
+                                sources[entry.id] = url
+                            }
+                        } else {
+                            merged[entry.id] = entry
+                            sources[entry.id] = url
+                        }
+                    }
+                case .failure(let error):
+                    errors.append("\(url.host ?? url.lastPathComponent): \(error.localizedDescription)")
+                }
             }
+        }
+
+        catalogBaseURLByPluginID = sources
+        catalog = merged.values.sorted(by: Self.sortEntries)
+        if !errors.isEmpty && catalog.isEmpty {
+            lastError = "Catalog request failed (\(errors.joined(separator: "; ")))"
         }
     }
 
@@ -287,7 +397,7 @@ public final class PluginHostManager: ObservableObject {
         lastError = nil
         defer { busyPluginIDs.remove(entry.id) }
 
-        guard let url = resolveDownloadURL(for: entry.downloadURL) else {
+        guard let url = resolveDownloadURL(for: entry.downloadURL, pluginID: entry.id) else {
             lastError = "Invalid download URL for \(entry.name)"
             return
         }
@@ -376,6 +486,7 @@ public final class PluginHostManager: ObservableObject {
     /// Fans out an external TOML reload to every loaded plugin.
     public func reloadAllConfigs(_ result: OperationResultDTO) {
         registryURL = result.state.pluginRegistryURL
+        registryURLs = result.state.pluginRegistryURLs
         pluginsDir = result.state.pluginsDir
         for plugin in loadedPlugins.values {
             plugin.applyExternalReload(result)
@@ -409,14 +520,14 @@ public final class PluginHostManager: ObservableObject {
         pluginCancellables.removeAll()
     }
 
-    private func resolveDownloadURL(for raw: String) -> URL? {
+    private func resolveDownloadURL(for raw: String, pluginID: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if let direct = URL(string: trimmed), direct.scheme != nil {
             return direct
         }
-        if let activeCatalogURL,
-           let resolved = URL(string: trimmed, relativeTo: activeCatalogURL)?.absoluteURL {
+        if let sourceURL = catalogBaseURLByPluginID[pluginID],
+           let resolved = URL(string: trimmed, relativeTo: sourceURL)?.absoluteURL {
             return resolved
         }
         if let catalogDir = localCatalogURL()?.deletingLastPathComponent() {
@@ -463,7 +574,14 @@ public final class PluginHostManager: ObservableObject {
         case "clipboard":
             capability = ClipboardCapability(runtime: runtime)
         default:
-            capability = GenericPureRustCapability(id: info.id)
+            capability = GenericPureRustCapability(
+                id: info.id,
+                runtime: runtime,
+                onDispatchEvent: { [weak self] event in
+                    guard let hosted = self?.loadedPlugins[info.id] as? NativeHostedPlugin else { return }
+                    hosted.dispatch(event)
+                }
+            )
         }
 
         let instance = NativeHostedPlugin(id: info.id, runtime: runtime, capability: capability)

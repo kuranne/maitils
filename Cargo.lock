@@ -190,6 +190,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "maitils-plugin-keep-awake"
+version = "0.2.0"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
 name = "maitils-plugin-music-action"
 version = "0.2.0"
 dependencies = [

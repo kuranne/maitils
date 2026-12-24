@@ -11,6 +11,7 @@ use crate::superkey::SuperKeyConfig;
 use super::model::{GeneralConfig, LegacyConfigFile, MuactlnConfig};
 use super::xdg::{
     general_config_path, legacy_config_path, legacy_muactln_module_path, module_config_path,
+    modules_directory,
 };
 
 /// Manages independent TOML files (`general.toml`, `modules/<id>.toml`) with atomic writes.
@@ -188,6 +189,50 @@ impl ConfigStore {
         self.last_error = None;
         self.last_saved_unix_ms = current_unix_ms();
         Ok(())
+    }
+
+    /// Returns the validated TOML path for a generic plugin (`<config_dir>/modules/<plugin_id>.toml`).
+    pub fn plugin_config_path(&self, plugin_id: &str) -> Result<PathBuf, String> {
+        validate_plugin_slug(plugin_id)?;
+        Ok(modules_directory(&self.config_dir).join(format!("{plugin_id}.toml")))
+    }
+
+    /// Reads `<config_dir>/modules/<plugin_id>.toml` as a JSON object (returning `{}` when absent).
+    pub fn read_plugin_config_json(
+        &self,
+        plugin_id: &str,
+    ) -> Result<(PathBuf, serde_json::Value), String> {
+        let path = self.plugin_config_path(plugin_id)?;
+        if !path.exists() {
+            return Ok((path, serde_json::Value::Object(serde_json::Map::new())));
+        }
+        let raw = fs::read_to_string(&path)
+            .map_err(|err| format!("Failed to read {}: {err}", path.display()))?;
+        let toml_val: toml::Value = toml::from_str(&raw)
+            .map_err(|err| format!("Invalid TOML in {}: {err}", path.display()))?;
+        let json_val = serde_json::to_value(toml_val)
+            .map_err(|err| format!("Failed to convert TOML to JSON for {plugin_id}: {err}"))?;
+        Ok((path, json_val))
+    }
+
+    /// Atomically writes a JSON object (stripping nulls) into `<config_dir>/modules/<plugin_id>.toml`.
+    pub fn write_plugin_config_json(
+        &mut self,
+        plugin_id: &str,
+        value: &serde_json::Value,
+    ) -> Result<PathBuf, String> {
+        let path = self.plugin_config_path(plugin_id)?;
+        let cleaned = strip_json_nulls(value);
+        let toml_val: toml::Value = serde_json::from_value(cleaned)
+            .map_err(|err| format!("Failed to convert config to TOML for {plugin_id}: {err}"))?;
+        let body = toml::to_string_pretty(&toml_val)
+            .map_err(|err| format!("Failed to serialize {plugin_id}.toml: {err}"))?;
+        let content = format!(
+            "# Maitils plugin configuration for {plugin_id}.\n# Edits saved to this file take effect immediately.\n\n{body}"
+        );
+        atomic_write(&path, &content)?;
+        self.last_saved_unix_ms = current_unix_ms();
+        Ok(path)
     }
 
     /// Sanitizes and atomically writes `modules/music-action.toml` without touching other files.
@@ -395,6 +440,41 @@ fn atomic_write(target: &Path, content: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Restricts generic plugin config identifiers to safe lowercase slugs (`[a-z0-9-]+`).
+fn validate_plugin_slug(plugin_id: &str) -> Result<(), String> {
+    if plugin_id.is_empty()
+        || !plugin_id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(format!("Invalid plugin config identifier: {plugin_id:?}"));
+    }
+    Ok(())
+}
+
+/// Removes `null` entries from JSON objects/arrays so `toml::Value` serialization succeeds cleanly.
+fn strip_json_nulls(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut next = serde_json::Map::new();
+            for (key, val) in map {
+                if !val.is_null() {
+                    next.insert(key.clone(), strip_json_nulls(val));
+                }
+            }
+            serde_json::Value::Object(next)
+        }
+        serde_json::Value::Array(items) => serde_json::Value::Array(
+            items
+                .iter()
+                .filter(|item| !item.is_null())
+                .map(strip_json_nulls)
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 /// Returns the current wall-clock time as Unix epoch milliseconds.
 fn current_unix_ms() -> Option<u64> {
     let duration = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
@@ -418,6 +498,44 @@ mod tests {
         let dir = temp_dir("bootstrap");
         let mut store = ConfigStore::open(dir.clone());
         assert!(store.general_path().exists());
+        assert_eq!(store.general().effective_registry_urls().len(), 1);
+
+        let mut gen = store.general().clone();
+        gen.plugin_registry_urls = vec![
+            "https://example.com/custom.json".into(),
+            gen.plugin_registry_url.clone(),
+            "  ".into(),
+        ];
+        assert_eq!(
+            gen.effective_registry_urls(),
+            vec![
+                gen.plugin_registry_url.clone(),
+                "https://example.com/custom.json".to_string(),
+            ]
+        );
+
+        let (_, empty_cfg) = store
+            .read_plugin_config_json("keep-awake")
+            .expect("missing returns empty object");
+        assert_eq!(empty_cfg, serde_json::json!({}));
+
+        let sample = serde_json::json!({
+            "enabled": true,
+            "duration_minutes": 30,
+            "ignored": null,
+            "tags": ["work", null]
+        });
+        let saved_path = store
+            .write_plugin_config_json("keep-awake", &sample)
+            .expect("write plugin config");
+        assert!(saved_path.exists());
+        let (_, loaded) = store
+            .read_plugin_config_json("keep-awake")
+            .expect("read back");
+        assert_eq!(loaded["enabled"], serde_json::json!(true));
+        assert_eq!(loaded["duration_minutes"], serde_json::json!(30));
+        assert_eq!(loaded["tags"], serde_json::json!(["work"]));
+        assert!(store.plugin_config_path("../escape").is_err());
         assert!(store.muactln_path().exists());
         assert!(store.superkey_path().exists());
         assert!(store.clipboard_path().exists());

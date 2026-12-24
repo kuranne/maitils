@@ -58,18 +58,34 @@ struct FeatureHubView: View {
                         Section {
                             ForEach(group.items) { entry in
                                 if let loaded = plugins.loadedPlugins[entry.id] {
-                                    SettingsFeatureRow(
-                                        title: entry.name,
-                                        subtitle: "v\(entry.version)",
-                                        systemImage: entry.systemImage,
-                                        tint: settingsTintColor(for: entry.tint),
-                                        needsAttention: loaded.needsAttention,
-                                        isEnabled: Binding(
-                                            get: { loaded.isEnabled },
-                                            set: { loaded.isEnabled = $0 }
-                                        ),
-                                        onInspect: { router.openFeatureSheet(entry.id) }
-                                    )
+                                    let installedVersion = plugins.installedInfo[entry.id]?.version ?? entry.version
+                                    let hasUpdate = plugins.isUpdateAvailable(for: entry.id)
+                                    let subtitle = hasUpdate ? "v\(installedVersion) → v\(entry.version)" : "v\(installedVersion)"
+                                    HStack(spacing: 8) {
+                                        SettingsFeatureRow(
+                                            title: entry.name,
+                                            subtitle: subtitle,
+                                            systemImage: entry.systemImage,
+                                            tint: settingsTintColor(for: entry.tint),
+                                            needsAttention: loaded.needsAttention,
+                                            isEnabled: Binding(
+                                                get: { loaded.isEnabled },
+                                                set: { loaded.isEnabled = $0 }
+                                            ),
+                                            onInspect: { router.openFeatureSheet(entry.id) }
+                                        )
+                                        if hasUpdate, let latest = plugins.catalogEntry(for: entry.id) {
+                                            if plugins.busyPluginIDs.contains(entry.id) {
+                                                ProgressView().controlSize(.small)
+                                            } else {
+                                                Button("Update") {
+                                                    Task { await plugins.install(entry: latest) }
+                                                }
+                                                .buttonStyle(.borderedProminent)
+                                                .controlSize(.small)
+                                            }
+                                        }
+                                    }
                                 } else {
                                     HStack(spacing: 12) {
                                         SettingsIconBadge(
