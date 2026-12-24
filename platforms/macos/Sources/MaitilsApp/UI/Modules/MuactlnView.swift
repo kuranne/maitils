@@ -6,14 +6,6 @@ struct MuactlnView: View {
     @ObservedObject var controller: MuactlnController
     @Environment(\.dismiss) private var dismiss
 
-    private static let delayFormatter: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.minimum = 0
-        formatter.maximumFractionDigits = 2
-        return formatter
-    }()
-
     var body: some View {
         SettingsSheetContainer(
             title: "Music Action",
@@ -108,19 +100,23 @@ struct MuactlnView: View {
             }
 
             LabeledContent("Play Delay (sec)") {
-                TextField("", value: $controller.playDelay, formatter: Self.delayFormatter, prompt: Text("3"))
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 80)
-                    .onSubmit { controller.commitPendingEditsImmediately() }
+                SettingsDoubleField(
+                    value: $controller.playDelay,
+                    defaultValue: 3.0,
+                    minimum: 0
+                ) {
+                    controller.commitPendingEditsImmediately()
+                }
             }
 
             LabeledContent("Pause Delay (sec)") {
-                TextField("", value: $controller.pauseDelay, formatter: Self.delayFormatter, prompt: Text("3"))
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 80)
-                    .onSubmit { controller.commitPendingEditsImmediately() }
+                SettingsDoubleField(
+                    value: $controller.pauseDelay,
+                    defaultValue: 3.0,
+                    minimum: 0
+                ) {
+                    controller.commitPendingEditsImmediately()
+                }
             }
         } header: {
             SettingsSectionHeader(

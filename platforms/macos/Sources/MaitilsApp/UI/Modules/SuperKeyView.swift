@@ -6,14 +6,6 @@ struct SuperKeyView: View {
     @ObservedObject var controller: SuperKeyController
     @Environment(\.dismiss) private var dismiss
 
-    private static let timeoutFormatter: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .none
-        formatter.minimum = 50
-        formatter.maximum = 1000
-        return formatter
-    }()
-
     private var modifierPreview: String {
         controller.includeShift ? "⌃ ⌥ ⇧ ⌘" : "⌃ ⌥ ⌘"
     }
@@ -99,11 +91,13 @@ struct SuperKeyView: View {
             }
 
             LabeledContent("Tap Threshold (ms)") {
-                TextField("", value: $controller.tapTimeoutMs, formatter: Self.timeoutFormatter, prompt: Text("250"))
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 80)
-                    .onSubmit { controller.commitPendingEditsImmediately() }
+                SettingsIntField(
+                    value: $controller.tapTimeoutMs,
+                    defaultValue: 250,
+                    range: 50...1000
+                ) {
+                    controller.commitPendingEditsImmediately()
+                }
             }
         } header: {
             SettingsSectionHeader(

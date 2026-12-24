@@ -7,12 +7,6 @@ struct ClipboardView: View {
     let onOpenPopup: () -> Void
     @Environment(\.dismiss) private var dismiss
 
-    private static let integerFormatter: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .none
-        return formatter
-    }()
-
     var body: some View {
         SettingsSheetContainer(
             title: "Clipboard",
@@ -97,35 +91,43 @@ struct ClipboardView: View {
             Toggle("Store Images (under size limit)", isOn: $controller.storeImages)
 
             LabeledContent("Max Image Size (MB)") {
-                TextField("", value: $controller.maxImageMB, formatter: Self.integerFormatter, prompt: Text("5"))
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 80)
-                    .onSubmit { controller.commitPendingEditsImmediately() }
+                SettingsIntField(
+                    value: $controller.maxImageMB,
+                    defaultValue: 5,
+                    range: 0...50
+                ) {
+                    controller.commitPendingEditsImmediately()
+                }
             }
 
             LabeledContent("Max History Items") {
-                TextField("", value: $controller.maxHistory, formatter: Self.integerFormatter, prompt: Text("200"))
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 80)
-                    .onSubmit { controller.commitPendingEditsImmediately() }
+                SettingsIntField(
+                    value: $controller.maxHistory,
+                    defaultValue: 200,
+                    range: 10...2000
+                ) {
+                    controller.commitPendingEditsImmediately()
+                }
             }
 
             LabeledContent("Max Text Size (KB)") {
-                TextField("", value: $controller.maxTextKB, formatter: Self.integerFormatter, prompt: Text("256"))
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 80)
-                    .onSubmit { controller.commitPendingEditsImmediately() }
+                SettingsIntField(
+                    value: $controller.maxTextKB,
+                    defaultValue: 256,
+                    range: 1...10_240
+                ) {
+                    controller.commitPendingEditsImmediately()
+                }
             }
 
             LabeledContent("Check Interval (ms)") {
-                TextField("", value: $controller.pollIntervalMs, formatter: Self.integerFormatter, prompt: Text("400"))
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 80)
-                    .onSubmit { controller.commitPendingEditsImmediately() }
+                SettingsIntField(
+                    value: $controller.pollIntervalMs,
+                    defaultValue: 400,
+                    range: 150...5000
+                ) {
+                    controller.commitPendingEditsImmediately()
+                }
             }
         } header: {
             SettingsSectionHeader(

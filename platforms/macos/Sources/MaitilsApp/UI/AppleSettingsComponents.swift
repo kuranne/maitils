@@ -694,3 +694,195 @@ struct ShortcutRecorderRow: View {
         }
     }
 }
+
+/// Numeric integer field that stays blank when empty, showing `defaultValue` as faint placeholder text.
+struct SettingsIntField: View {
+    @Binding var value: Int
+    let defaultValue: Int
+    let range: ClosedRange<Int>
+    let onCommit: () -> Void
+
+    @State private var text: String
+    @FocusState private var isFocused: Bool
+
+    init(
+        value: Binding<Int>,
+        defaultValue: Int,
+        range: ClosedRange<Int>,
+        onCommit: @escaping () -> Void
+    ) {
+        self._value = value
+        self.defaultValue = defaultValue
+        self.range = range
+        self.onCommit = onCommit
+        self._text = State(
+            initialValue: value.wrappedValue == defaultValue ? "" : String(value.wrappedValue)
+        )
+    }
+
+    var body: some View {
+        TextField("", text: $text, prompt: Text(String(defaultValue)))
+            .labelsHidden()
+            .multilineTextAlignment(.trailing)
+            .frame(width: 80)
+            .focused($isFocused)
+            .onChange(of: text) { _, newText in
+                let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    if value != defaultValue {
+                        value = defaultValue
+                    }
+                } else if let parsed = Int(trimmed) {
+                    let clamped = min(range.upperBound, max(range.lowerBound, parsed))
+                    if value != clamped {
+                        value = clamped
+                    }
+                }
+            }
+            .onChange(of: value) { _, newValue in
+                guard !isFocused else { return }
+                syncTextFromValue(newValue)
+            }
+            .onChange(of: isFocused) { _, focused in
+                if !focused {
+                    finalizeEditing()
+                }
+            }
+            .onSubmit {
+                finalizeEditing()
+                onCommit()
+            }
+    }
+
+    /// Commits typed bounds while leaving blank inputs empty so the faint placeholder remains visible.
+    private func finalizeEditing() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if value != defaultValue {
+                value = defaultValue
+            }
+            if !text.isEmpty {
+                text = ""
+            }
+        } else if let parsed = Int(trimmed) {
+            let clamped = min(range.upperBound, max(range.lowerBound, parsed))
+            if value != clamped {
+                value = clamped
+            }
+            text = String(clamped)
+        } else {
+            syncTextFromValue(value)
+        }
+    }
+
+    private func syncTextFromValue(_ newValue: Int) {
+        text = (newValue == defaultValue) ? "" : String(newValue)
+    }
+}
+
+/// Numeric decimal field that stays blank when empty, showing `defaultValue` as faint placeholder text.
+struct SettingsDoubleField: View {
+    @Binding var value: Double
+    let defaultValue: Double
+    var minimum: Double = 0
+    let onCommit: () -> Void
+
+    @State private var text: String
+    @FocusState private var isFocused: Bool
+
+    private static let formatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = 2
+        return formatter
+    }()
+
+    init(
+        value: Binding<Double>,
+        defaultValue: Double,
+        minimum: Double = 0,
+        onCommit: @escaping () -> Void
+    ) {
+        self._value = value
+        self.defaultValue = defaultValue
+        self.minimum = minimum
+        self.onCommit = onCommit
+        if abs(value.wrappedValue - defaultValue) < 1e-9 {
+            self._text = State(initialValue: "")
+        } else {
+            self._text = State(initialValue: Self.format(value.wrappedValue))
+        }
+    }
+
+    var body: some View {
+        TextField("", text: $text, prompt: Text(Self.format(defaultValue)))
+            .labelsHidden()
+            .multilineTextAlignment(.trailing)
+            .frame(width: 80)
+            .focused($isFocused)
+            .onChange(of: text) { _, newText in
+                let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    if abs(value - defaultValue) >= 1e-9 {
+                        value = defaultValue
+                    }
+                } else if let parsed = Self.parse(trimmed) {
+                    let clamped = max(minimum, parsed)
+                    if abs(value - clamped) >= 1e-9 {
+                        value = clamped
+                    }
+                }
+            }
+            .onChange(of: value) { _, newValue in
+                guard !isFocused else { return }
+                syncTextFromValue(newValue)
+            }
+            .onChange(of: isFocused) { _, focused in
+                if !focused {
+                    finalizeEditing()
+                }
+            }
+            .onSubmit {
+                finalizeEditing()
+                onCommit()
+            }
+    }
+
+    /// Commits typed bounds while leaving blank inputs empty so the faint placeholder remains visible.
+    private func finalizeEditing() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if abs(value - defaultValue) >= 1e-9 {
+                value = defaultValue
+            }
+            if !text.isEmpty {
+                text = ""
+            }
+        } else if let parsed = Self.parse(trimmed) {
+            let clamped = max(minimum, parsed)
+            if abs(value - clamped) >= 1e-9 {
+                value = clamped
+            }
+            text = Self.format(clamped)
+        } else {
+            syncTextFromValue(value)
+        }
+    }
+
+    private func syncTextFromValue(_ newValue: Double) {
+        text = abs(newValue - defaultValue) < 1e-9 ? "" : Self.format(newValue)
+    }
+
+    private static func format(_ value: Double) -> String {
+        formatter.string(from: NSNumber(value: value)) ?? String(value)
+    }
+
+    private static func parse(_ raw: String) -> Double? {
+        if let direct = Double(raw) {
+            return direct
+        }
+        return formatter.number(from: raw)?.doubleValue
+    }
+}
