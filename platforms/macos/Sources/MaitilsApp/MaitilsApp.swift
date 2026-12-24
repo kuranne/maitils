@@ -104,25 +104,60 @@ final class AppModel: ObservableObject {
     }
 }
 
-/// Manages background lifetime when the window closes, Dock reopen, and graceful shutdown.
+/// Manages background lifetime, dynamic Dock visibility when closed, reopen, and graceful shutdown.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var appModel: AppModel?
     var reopenMainWindow: (() -> Void)?
+    private nonisolated(unsafe) var windowCloseObserver: NSObjectProtocol?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        windowCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let closingWindow = note.object as? NSWindow,
+                  !(closingWindow is NSPanel),
+                  closingWindow.sheetParent == nil else {
+                return
+            }
+            Task { @MainActor [weak self] in
+                guard self != nil else { return }
+                // Wait one tick so the closing window finishes updating its visibility state.
+                await Task.yield()
+                let hasVisibleMainWindow = NSApp.windows.contains {
+                    !($0 is NSPanel) && $0.sheetParent == nil && $0.isVisible && $0.canBecomeMain
+                }
+                if !hasVisibleMainWindow && NSApp.activationPolicy() != .accessory {
+                    NSApp.setActivationPolicy(.accessory)
+                }
+            }
+        }
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if sender.activationPolicy() != .regular {
+            sender.setActivationPolicy(.regular)
+        }
         if !flag {
             reopenMainWindow?()
+        }
+        DispatchQueue.main.async {
             sender.activate(ignoringOtherApps: true)
         }
         return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let windowCloseObserver {
+            NotificationCenter.default.removeObserver(windowCloseObserver)
+            self.windowCloseObserver = nil
+        }
         appModel?.shutdown()
     }
 }
@@ -144,6 +179,9 @@ struct MaitilsApp: App {
                 clipboard: appModel.clipboard
             )
             .onAppear {
+                if NSApp.activationPolicy() != .regular {
+                    NSApp.setActivationPolicy(.regular)
+                }
                 appDelegate.appModel = appModel
                 appDelegate.reopenMainWindow = {
                     openWindow(id: "main")
