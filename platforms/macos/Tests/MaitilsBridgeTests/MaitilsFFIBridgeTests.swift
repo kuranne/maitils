@@ -355,4 +355,32 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertTrue(runtime2.clearPluginQuarantine(id: "hybrid"))
         XCTAssertTrue(runtime2.listQuarantinedPlugins().isEmpty)
     }
+
+    /// Verifies `GeneralConfigDTO.language` defaults to `"system"` and persists changes to `general.toml`.
+    func testGeneralConfigLanguagePersistence() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("maitils-i18n-ffi-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        guard let runtime = RustRuntime(configDir: tempDir.path) else {
+            return XCTFail("Failed to create runtime")
+        }
+
+        let initial = try XCTUnwrap(runtime.getState())
+        XCTAssertEqual(initial.language, "system")
+
+        let saved = try XCTUnwrap(runtime.saveGeneralConfig(
+            GeneralConfigDTO(
+                language: "th-TH",
+                pluginRegistryURL: initial.pluginRegistryURL,
+                pluginRegistryURLs: initial.pluginRegistryURLs.filter { $0 != initial.pluginRegistryURL },
+                pluginToggleHotkeys: initial.pluginToggleHotkeys
+            )
+        ))
+        XCTAssertTrue(saved.ok)
+        XCTAssertEqual(saved.state.language, "th")
+
+        let reloaded = try XCTUnwrap(runtime.reloadConfig())
+        XCTAssertEqual(reloaded.state.language, "th")
+    }
 }

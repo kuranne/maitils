@@ -21,6 +21,7 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
     let stateProxy = PluginStateProxy()
     private let openShortcutsAction: @MainActor () -> Void
     private let toggleBindingProvider: @MainActor () -> HotkeyBindingDTO
+    private let localeProvider: @MainActor () -> String
     private var loadedNativeUI: LoadedNativePluginUI?
     private var nativeUIAttempted = false
 
@@ -50,7 +51,8 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
         runtime: RustRuntime,
         capability: any HostPluginCapability,
         openShortcutsAction: @escaping @MainActor () -> Void,
-        toggleBindingProvider: @escaping @MainActor () -> HotkeyBindingDTO
+        toggleBindingProvider: @escaping @MainActor () -> HotkeyBindingDTO,
+        localeProvider: @escaping @MainActor () -> String = { "en" }
     ) {
         self.id = id
         self.bundlePath = bundlePath
@@ -59,6 +61,7 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
         self.capability = capability
         self.openShortcutsAction = openShortcutsAction
         self.toggleBindingProvider = toggleBindingProvider
+        self.localeProvider = localeProvider
         self.cancellable = capability.stateChangedPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
@@ -78,12 +81,29 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
         return binding.display
     }
 
+    func enrichedContextJSON() -> String {
+        Self.injectLocale(localeProvider(), intoContextJSON: capability.contextJSON())
+    }
+
+    private static func injectLocale(_ locale: String, intoContextJSON raw: String) -> String {
+        guard let data = raw.data(using: .utf8),
+              var dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return raw
+        }
+        dict["locale"] = locale
+        guard let merged = try? JSONSerialization.data(withJSONObject: dict),
+              let text = String(data: merged, encoding: .utf8) else {
+            return raw
+        }
+        return text
+    }
+
     func renderPage() -> Result<PluginUiPageDTO, PluginBridgeError> {
-        runtime.renderPluginUI(id: id, contextJSON: capability.contextJSON())
+        runtime.renderPluginUI(id: id, contextJSON: enrichedContextJSON())
     }
 
     func dispatch(_ event: PluginUiEventDTO) {
-        let contextJSON = capability.contextJSON()
+        let contextJSON = enrichedContextJSON()
         switch runtime.handlePluginEvent(id: id, contextJSON: contextJSON, event: event) {
         case .success(let effects):
             capability.applyEffects(effects)
@@ -94,7 +114,7 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
     }
 
     func dispatchEventJSON(_ eventJSON: String) {
-        let contextJSON = capability.contextJSON()
+        let contextJSON = enrichedContextJSON()
         switch runtime.handlePluginEventJSON(id: id, contextJSON: contextJSON, eventJSON: eventJSON) {
         case .success(let effects):
             capability.applyEffects(effects)
@@ -112,7 +132,7 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
                     pluginID: id,
                     bundlePath: bundlePath,
                     libraryName: nativeUILib,
-                    contextJSON: capability.contextJSON(),
+                    contextJSON: enrichedContextJSON(),
                     runtime: runtime,
                     onEventJSON: { [weak self] json in
                         self?.dispatchEventJSON(json)
@@ -145,6 +165,10 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
 
     func refreshPermissionStatus() {
         capability.refreshPermissionStatus()
+        bumpRevision()
+    }
+
+    func notifyLocaleChanged() {
         bumpRevision()
     }
 
@@ -190,6 +214,14 @@ public final class PluginHostManager: ObservableObject {
     /// Directory where `.maitilsplugin` bundles are installed on disk.
     @Published public private(set) var pluginsDir: String = ""
 
+    /// Configured UI language preference stored in `general.toml` (`"system"`, `"en"`, `"th"`, ...).
+    @Published public private(set) var languageSetting: String = "system"
+
+    /// Resolved primary language code passed to UI localization and plugin `contextJSON`.
+    public var effectiveLocale: String {
+        AppLocale.effectiveLanguageCode(setting: languageSetting)
+    }
+
     /// Configured remote registry JSON URLs loaded from `general.toml`.
     @Published public private(set) var registryURL: String = ""
 
@@ -223,6 +255,7 @@ public final class PluginHostManager: ObservableObject {
 
         if let state = runtime.getState() {
             self.pluginsDir = state.pluginsDir
+            self.languageSetting = state.language
             self.registryURL = state.pluginRegistryURL
             self.registryURLs = state.pluginRegistryURLs
             self.pluginToggleHotkeys = state.pluginToggleHotkeys
@@ -319,6 +352,27 @@ public final class PluginHostManager: ObservableObject {
         return Self.compareSemver(latest.version, installed.version) == .orderedDescending
     }
 
+    /// Persists the preferred UI language (`"system"`, `"en"`, `"th"`, ...) and refreshes all views/plugins.
+    public func setLanguage(_ code: String) {
+        guard let state = runtime.getState() else { return }
+        let primary = state.pluginRegistryURL
+        let extras = state.pluginRegistryURLs.filter { $0 != primary }
+        if let res = runtime.saveGeneralConfig(
+            GeneralConfigDTO(
+                language: code,
+                pluginRegistryURL: primary,
+                pluginRegistryURLs: extras,
+                pluginToggleHotkeys: state.pluginToggleHotkeys
+            )
+        ) {
+            languageSetting = res.state.language
+            for plugin in loadedPlugins.values {
+                (plugin as? NativeHostedPlugin)?.notifyLocaleChanged()
+            }
+            stateRevision &+= 1
+        }
+    }
+
     /// Adds a custom/community `catalog.json` URL to `general.toml` and refreshes all catalogs.
     public func addRegistryURL(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -330,6 +384,7 @@ public final class PluginHostManager: ObservableObject {
         extras.append(trimmed)
         if let res = runtime.saveGeneralConfig(
             GeneralConfigDTO(
+                language: state.language,
                 pluginRegistryURL: primary,
                 pluginRegistryURLs: extras,
                 pluginToggleHotkeys: state.pluginToggleHotkeys
@@ -349,6 +404,7 @@ public final class PluginHostManager: ObservableObject {
         let extras = state.pluginRegistryURLs.filter { $0 != primary && $0 != url }
         if let res = runtime.saveGeneralConfig(
             GeneralConfigDTO(
+                language: state.language,
                 pluginRegistryURL: primary,
                 pluginRegistryURLs: extras,
                 pluginToggleHotkeys: state.pluginToggleHotkeys
@@ -379,6 +435,7 @@ public final class PluginHostManager: ObservableObject {
         let extras = state.pluginRegistryURLs.filter { $0 != primary }
         if let res = runtime.saveGeneralConfig(
             GeneralConfigDTO(
+                language: state.language,
                 pluginRegistryURL: primary,
                 pluginRegistryURLs: extras,
                 pluginToggleHotkeys: updated
@@ -707,12 +764,14 @@ public final class PluginHostManager: ObservableObject {
 
     /// Fans out an external TOML reload to every loaded plugin.
     public func reloadAllConfigs(_ result: OperationResultDTO) {
+        languageSetting = result.state.language
         registryURL = result.state.pluginRegistryURL
         registryURLs = result.state.pluginRegistryURLs
         pluginToggleHotkeys = result.state.pluginToggleHotkeys
         pluginsDir = result.state.pluginsDir
         for plugin in loadedPlugins.values {
             plugin.applyExternalReload(result)
+            (plugin as? NativeHostedPlugin)?.notifyLocaleChanged()
         }
         syncToggleHotkeys()
         stateRevision &+= 1
@@ -820,6 +879,9 @@ public final class PluginHostManager: ObservableObject {
             },
             toggleBindingProvider: { [weak self] in
                 self?.bindingForPluginToggle(info.id) ?? .unassigned
+            },
+            localeProvider: { [weak self] in
+                self?.effectiveLocale ?? "en"
             }
         )
         loadedPlugins[info.id] = instance

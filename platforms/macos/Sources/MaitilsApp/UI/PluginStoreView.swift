@@ -35,7 +35,7 @@ struct PluginStoreView: View {
                                 .foregroundStyle(.orange)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer()
-                            Button("Retry") {
+                            Button(L10n.tr("Retry", locale: plugins.effectiveLocale)) {
                                 Task { await plugins.refreshCatalog() }
                             }
                             .controlSize(.small)
@@ -49,10 +49,10 @@ struct PluginStoreView: View {
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 24))
                                 .foregroundStyle(.secondary)
-                            Text(plugins.catalog.isEmpty ? "No plugins found" : "No matching plugins")
+                            Text(plugins.catalog.isEmpty ? L10n.tr("No plugins found", locale: plugins.effectiveLocale) : L10n.tr("No matching plugins", locale: plugins.effectiveLocale))
                                 .foregroundStyle(.secondary)
                             if plugins.catalog.isEmpty {
-                                Button("Refresh Catalog") {
+                                Button(L10n.tr("Refresh Catalog", locale: plugins.effectiveLocale)) {
                                     Task { await plugins.refreshCatalog() }
                                 }
                                 .controlSize(.small)
@@ -67,7 +67,7 @@ struct PluginStoreView: View {
                             storeRow(for: entry)
                         }
                     } footer: {
-                        Text("Click the magnifying glass to inspect details, or Install to review permissions and add a plugin.")
+                        Text(L10n.tr("Click the magnifying glass to inspect details, or Install to review permissions and add a plugin.", locale: plugins.effectiveLocale))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -116,7 +116,7 @@ struct PluginStoreView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                TextField("Search plugins…", text: $searchText)
+                TextField(L10n.tr("Search plugins…", locale: plugins.effectiveLocale), text: $searchText)
                     .textFieldStyle(.plain)
                 if !searchText.isEmpty {
                     Button {
@@ -142,7 +142,7 @@ struct PluginStoreView: View {
             if !categories.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        categoryButton(title: "All", value: nil)
+                        categoryButton(title: L10n.tr("All", locale: plugins.effectiveLocale), value: nil)
                         ForEach(categories, id: \.self) { category in
                             categoryButton(title: category, value: category)
                         }
@@ -229,22 +229,22 @@ struct PluginStoreView: View {
                     .controlSize(.small)
                     .frame(width: 60)
             } else if !entry.isSupportedOnCurrentPlatform && !isInstalled {
-                Text("Not on macOS")
+                Text(L10n.tr("Not on macOS", locale: plugins.effectiveLocale))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if isInstalled && isIncompatible && entry.isSupportedOnCurrentPlatform {
-                Button("Update") {
+                Button(L10n.tr("Update", locale: plugins.effectiveLocale)) {
                     requestInstall(for: entry)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
             } else if isInstalled {
-                Button("Open") {
+                Button(L10n.tr("Open", locale: plugins.effectiveLocale)) {
                     router.openFeatureSheet(entry.id)
                 }
                 .controlSize(.small)
             } else {
-                Button("Install") {
+                Button(L10n.tr("Install", locale: plugins.effectiveLocale)) {
                     requestInstall(for: entry)
                 }
                 .buttonStyle(.borderedProminent)
