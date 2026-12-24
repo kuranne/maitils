@@ -17,8 +17,8 @@ public final class SettingsRouter: ObservableObject {
     /// `NavigationStack` path for drilled-down plugin settings pages inside `Installed`.
     @Published public var installedPath: [String] = []
 
-    /// Active left-sidebar selection in `Shortcuts` (`"toggles"` or an installed plugin ID).
-    @Published public var selectedShortcutScope: String = "toggles"
+    /// Active left-sidebar plugin ID selected in Shortcuts (empty auto-selects the first installed plugin).
+    @Published public var selectedShortcutScope: String = ""
 
     /// Active query entered into the search field.
     @Published public var searchText: String = ""

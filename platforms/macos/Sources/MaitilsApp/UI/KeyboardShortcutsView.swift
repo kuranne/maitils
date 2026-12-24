@@ -12,55 +12,54 @@ struct KeyboardShortcutsView: View {
         plugins.installedEntries()
     }
 
-    private var groupedInstalled: [(category: String, items: [PluginCatalogEntryDTO])] {
-        let grouped = Dictionary(grouping: installedEntries, by: \.category)
-        return grouped.keys.sorted().map { category in
-            (category: category, items: grouped[category] ?? [])
-        }
-    }
-
     private var selectedPluginEntry: PluginCatalogEntryDTO? {
-        guard router.selectedShortcutScope != "toggles" else { return nil }
-        return installedEntries.first { $0.id == router.selectedShortcutScope }
+        installedEntries.first { $0.id == router.selectedShortcutScope } ?? installedEntries.first
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Divider()
-            detailPane
+        Group {
+            if installedEntries.isEmpty {
+                VStack(spacing: 6) {
+                    Text("No plugins installed")
+                        .font(.headline)
+                    Text("Install plugins from Store to configure shortcuts.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                HStack(spacing: 0) {
+                    sidebar
+                    Divider()
+                    detailPane
+                }
+            }
         }
         .background(SettingsCanvasBackground().ignoresSafeArea())
-        .onChange(of: plugins.installedInfo.keys.sorted()) { _, ids in
-            if router.selectedShortcutScope != "toggles" && !ids.contains(router.selectedShortcutScope) {
-                router.selectedShortcutScope = "toggles"
-            }
+        .onAppear {
+            syncSelectedScope(with: installedEntries.map(\.id))
+        }
+        .onChange(of: plugins.installedInfo.keys.sorted()) { _, _ in
+            syncSelectedScope(with: installedEntries.map(\.id))
+        }
+    }
+
+    private func syncSelectedScope(with ids: [String]) {
+        if router.selectedShortcutScope.isEmpty || !ids.contains(router.selectedShortcutScope) {
+            router.selectedShortcutScope = ids.first ?? ""
         }
     }
 
     private var sidebar: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
-                sidebarRow(
-                    id: "toggles",
-                    title: "Plugin Toggles",
-                    systemImage: "switch.2",
-                    tint: .blue
-                )
-
-                if !installedEntries.isEmpty {
-                    Divider()
-                        .padding(.vertical, 6)
-                        .padding(.horizontal, 8)
-
-                    ForEach(installedEntries) { entry in
-                        sidebarRow(
-                            id: entry.id,
-                            title: entry.name,
-                            systemImage: entry.systemImage,
-                            tint: settingsTintColor(for: entry.tint)
-                        )
-                    }
+                ForEach(installedEntries) { entry in
+                    sidebarRow(
+                        id: entry.id,
+                        title: entry.name,
+                        systemImage: entry.systemImage,
+                        tint: settingsTintColor(for: entry.tint)
+                    )
                 }
             }
             .padding(10)
@@ -79,8 +78,7 @@ struct KeyboardShortcutsView: View {
         systemImage: String,
         tint: Color
     ) -> some View {
-        let isSelected = (router.selectedShortcutScope == id)
-            || (id == "toggles" && selectedPluginEntry == nil)
+        let isSelected = selectedPluginEntry?.id == id
 
         return Button {
             router.selectedShortcutScope = id
@@ -119,57 +117,12 @@ struct KeyboardShortcutsView: View {
 
             if let entry = selectedPluginEntry {
                 pluginDetailSections(for: entry)
-            } else {
-                allTogglesSections
             }
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .background(SettingsCanvasBackground())
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    @ViewBuilder
-    private var allTogglesSections: some View {
-        if installedEntries.isEmpty {
-            Section {
-                VStack(spacing: 6) {
-                    Text("No plugins installed")
-                        .font(.headline)
-                    Text("Install plugins from Store to assign global toggle shortcuts.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 28)
-            }
-        } else {
-            Section {
-                ForEach(groupedInstalled, id: \.category) { group in
-                    ShortcutDisclosureGroup(title: group.category) {
-                        ForEach(group.items) { entry in
-                            ShortcutRecorderRow(
-                                title: entry.name,
-                                binding: Binding(
-                                    get: { plugins.bindingForPluginToggle(entry.id) },
-                                    set: { plugins.setPluginToggleHotkey(pluginID: entry.id, binding: $0) }
-                                ),
-                                onClear: {
-                                    plugins.clearPluginToggleHotkey(pluginID: entry.id)
-                                }
-                            )
-                        }
-                    }
-                }
-
-                if let error = plugins.toggleHotkeyError {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
     }
 
     @ViewBuilder
