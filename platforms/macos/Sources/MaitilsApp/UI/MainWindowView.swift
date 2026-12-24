@@ -4,76 +4,78 @@ import SwiftUI
 
 /// Primary single-column window with a native macOS 27 Liquid Glass unified toolbar.
 struct MainWindowView: View {
-    @ObservedObject var appModel: AppModel
+    // Observe only the router here so background module events never re-render the toolbar.
+    let appModel: AppModel
     @ObservedObject var router: SettingsRouter
-    @ObservedObject var muactln: MuactlnController
-    @ObservedObject var superKey: SuperKeyController
-    @ObservedObject var clipboard: ClipboardController
+    let muactln: MuactlnController
+    let superKey: SuperKeyController
+    let clipboard: ClipboardController
 
-    private var appVersion: String {
+    /// Pre-sized toolbar icon cached once so SwiftUI never downsamples the 1024px icon repeatedly.
+    private static let toolbarAppIcon: NSImage = {
+        let size = NSSize(width: 20, height: 20)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        NSApp.applicationIconImage?.draw(in: NSRect(origin: .zero, size: size))
+        image.unlockFocus()
+        return image
+    }()
+
+    private static let appVersion: String = {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
-    }
+    }()
 
     var body: some View {
-        NavigationStack {
-            detailView
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle("")
-                .toolbarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .navigation) {
-                        HStack(spacing: 8) {
-                            Image(nsImage: NSApp.applicationIconImage)
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(width: 20, height: 20)
-                            Text("Maitils")
-                                .font(.headline)
-                            Text(appVersion)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.leading, 4)
+        detailView
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(SettingsCanvasBackground().ignoresSafeArea())
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    HStack(spacing: 7) {
+                        Image(nsImage: Self.toolbarAppIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 20, height: 20)
+                        Text("Maitils")
+                            .font(.headline)
+                        Text(Self.appVersion)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-
-                    ToolbarItem(placement: .principal) {
-                        Picker("Section", selection: $router.selection) {
-                            Text("Features").tag(SidebarDestination.features)
-                            Text("Shortcuts").tag(SidebarDestination.shortcuts)
-                            Text("General").tag(SidebarDestination.general)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 280)
-                    }
-
-                    ToolbarItemGroup(placement: .primaryAction) {
-                        Button {
-                            appModel.clipboardPopup.toggle(preferExternalApp: true)
-                        } label: {
-                            Image(systemName: "doc.on.clipboard")
-                        }
-                        .help("Open Clipboard History")
-                        .disabled(!clipboard.isEnabled)
-
-                        Button {
-                            appModel.reloadAllConfigs()
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .help("Reload Config Files")
-                    }
+                    .fixedSize()
                 }
-        }
-        .searchable(
-            text: $router.searchText,
-            placement: .toolbar,
-            prompt: "Search features"
-        )
-        .frame(minWidth: 620, minHeight: 460)
-        .sheet(item: $router.activeFeatureSheet) { item in
-            featureSheetView(for: item.id)
-        }
+                .sharedBackgroundVisibility(.hidden)
+
+                ToolbarItem(placement: .principal) {
+                    Picker("Section", selection: $router.selection) {
+                        Text("Features").tag(SidebarDestination.features)
+                        Text("Shortcuts").tag(SidebarDestination.shortcuts)
+                        Text("General").tag(SidebarDestination.general)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        appModel.clipboardPopup.toggle(preferExternalApp: true)
+                    } label: {
+                        Image(systemName: "doc.on.clipboard")
+                    }
+                    .help("Open Clipboard History")
+
+                    Button {
+                        appModel.reloadAllConfigs()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .help("Reload Config Files")
+                }
+            }
+            .frame(minWidth: 620, minHeight: 460)
+            .sheet(item: $router.activeFeatureSheet) { item in
+                featureSheetView(for: item.id)
+            }
     }
 
     /// Detail pane matching the active segmented toolbar tab.

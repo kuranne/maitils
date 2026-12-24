@@ -93,6 +93,6 @@ struct KeyboardShortcutsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .background(SettingsCanvasBackground())
+        .background(SettingsCanvasBackground().ignoresSafeArea())
     }
 }
