@@ -74,13 +74,7 @@ struct MainWindowView: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .simultaneousGesture(
-                        TapGesture().onEnded {
-                            if !router.installedPath.isEmpty {
-                                router.installedPath.removeAll()
-                            }
-                        }
-                    )
+                    .fixedSize()
                 }
 
                 ToolbarItemGroup(placement: .primaryAction) {
@@ -91,7 +85,7 @@ struct MainWindowView: View {
                     Button {
                         appModel.reloadAllConfigs()
                     } label: {
-                        Image(systemName: "arrow.clockwise")
+                        Label("Reload Config", systemImage: "arrow.clockwise")
                     }
                     .help("Reload Config Files")
                 }
