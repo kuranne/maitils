@@ -160,7 +160,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "maitils-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "libloading",
@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "maitils-core",
  "serde",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-clipboard"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",
@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-music-action"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",
@@ -199,7 +199,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-sdk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -207,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-superkey"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",

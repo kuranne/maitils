@@ -19,7 +19,7 @@ struct MainWindowView: View {
     }()
 
     private static let appVersion: String = {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.0"
     }()
 
     private var toolbarActions: [(id: String, view: AnyView)] {
