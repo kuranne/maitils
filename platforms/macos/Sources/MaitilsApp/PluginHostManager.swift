@@ -21,6 +21,7 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
     let stateProxy = PluginStateProxy()
     private let openShortcutsAction: @MainActor () -> Void
     private let toggleBindingProvider: @MainActor () -> HotkeyBindingDTO
+    private let localeProvider: @MainActor () -> String
     private var loadedNativeUI: LoadedNativePluginUI?
     private var nativeUIAttempted = false
 
@@ -50,7 +51,8 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
         runtime: RustRuntime,
         capability: any HostPluginCapability,
         openShortcutsAction: @escaping @MainActor () -> Void,
-        toggleBindingProvider: @escaping @MainActor () -> HotkeyBindingDTO
+        toggleBindingProvider: @escaping @MainActor () -> HotkeyBindingDTO,
+        localeProvider: @escaping @MainActor () -> String = { "en" }
     ) {
         self.id = id
         self.bundlePath = bundlePath
@@ -59,6 +61,7 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
         self.capability = capability
         self.openShortcutsAction = openShortcutsAction
         self.toggleBindingProvider = toggleBindingProvider
+        self.localeProvider = localeProvider
         self.cancellable = capability.stateChangedPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
@@ -78,12 +81,29 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
         return binding.display
     }
 
+    func enrichedContextJSON() -> String {
+        Self.injectLocale(localeProvider(), intoContextJSON: capability.contextJSON())
+    }
+
+    private static func injectLocale(_ locale: String, intoContextJSON raw: String) -> String {
+        guard let data = raw.data(using: .utf8),
+              var dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return raw
+        }
+        dict["locale"] = locale
+        guard let merged = try? JSONSerialization.data(withJSONObject: dict),
+              let text = String(data: merged, encoding: .utf8) else {
+            return raw
+        }
+        return text
+    }
+
     func renderPage() -> Result<PluginUiPageDTO, PluginBridgeError> {
-        runtime.renderPluginUI(id: id, contextJSON: capability.contextJSON())
+        runtime.renderPluginUI(id: id, contextJSON: enrichedContextJSON())
     }
 
     func dispatch(_ event: PluginUiEventDTO) {
-        let contextJSON = capability.contextJSON()
+        let contextJSON = enrichedContextJSON()
         switch runtime.handlePluginEvent(id: id, contextJSON: contextJSON, event: event) {
         case .success(let effects):
             capability.applyEffects(effects)
@@ -94,7 +114,7 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
     }
 
     func dispatchEventJSON(_ eventJSON: String) {
-        let contextJSON = capability.contextJSON()
+        let contextJSON = enrichedContextJSON()
         switch runtime.handlePluginEventJSON(id: id, contextJSON: contextJSON, eventJSON: eventJSON) {
         case .success(let effects):
             capability.applyEffects(effects)
@@ -112,7 +132,7 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
                     pluginID: id,
                     bundlePath: bundlePath,
                     libraryName: nativeUILib,
-                    contextJSON: capability.contextJSON(),
+                    contextJSON: enrichedContextJSON(),
                     runtime: runtime,
                     onEventJSON: { [weak self] json in
                         self?.dispatchEventJSON(json)
@@ -145,6 +165,10 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
 
     func refreshPermissionStatus() {
         capability.refreshPermissionStatus()
+        bumpRevision()
+    }
+
+    func notifyLocaleChanged() {
         bumpRevision()
     }
 
@@ -189,6 +213,11 @@ public final class PluginHostManager: ObservableObject {
 
     /// Directory where `.maitilsplugin` bundles are installed on disk.
     @Published public private(set) var pluginsDir: String = ""
+
+    /// Resolved primary language code reported by macOS Language & Region (`Bundle.main.preferredLocalizations`).
+    public var effectiveLocale: String {
+        AppLocale.effectiveLanguageCode()
+    }
 
     /// Configured remote registry JSON URLs loaded from `general.toml`.
     @Published public private(set) var registryURL: String = ""
@@ -820,6 +849,9 @@ public final class PluginHostManager: ObservableObject {
             },
             toggleBindingProvider: { [weak self] in
                 self?.bindingForPluginToggle(info.id) ?? .unassigned
+            },
+            localeProvider: { [weak self] in
+                self?.effectiveLocale ?? "en"
             }
         )
         loadedPlugins[info.id] = instance

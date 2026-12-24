@@ -28,6 +28,52 @@ pub fn current_platform_target() -> String {
     format!("{CURRENT_OS}-{arch}")
 }
 
+/// Normalizes a BCP-47 / POSIX locale string (e.g. `"th-TH"`, `"en_US"`, `"TH"`)
+/// into its lowercase primary language subtag (`"th"`, `"en"`).
+/// Returns `"en"` when empty or `"system"`.
+pub fn normalize_locale(raw: &str) -> String {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if trimmed.is_empty() || trimmed == "system" {
+        return "en".to_string();
+    }
+    let primary = trimmed
+        .split(['-', '_', '.'])
+        .next()
+        .unwrap_or("en")
+        .trim();
+    if primary.is_empty() {
+        "en".to_string()
+    } else {
+        primary.to_string()
+    }
+}
+
+/// Extracts the active locale string from a plugin context JSON object, defaulting to `"en"`.
+pub fn resolve_locale(context: &Value) -> &str {
+    context
+        .get("locale")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("system"))
+        .unwrap_or("en")
+}
+
+/// Selects a localized string for `locale` (exact match or primary subtag), falling back to `en`.
+pub fn t<'a>(locale: &str, en: &'a str, translations: &[(&str, &'a str)]) -> &'a str {
+    let target = locale.trim().to_ascii_lowercase();
+    if target.is_empty() || target == "en" || target == "system" {
+        return en;
+    }
+    let primary = target.split(['-', '_', '.']).next().unwrap_or("");
+    for (lang, text) in translations {
+        let candidate = lang.trim().to_ascii_lowercase();
+        if candidate == target || (!primary.is_empty() && candidate == primary) {
+            return text;
+        }
+    }
+    en
+}
+
 /// Permission declared by a plugin and presented to the user before installation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginPermission {
@@ -497,5 +543,24 @@ mod tests {
         );
         assert_eq!(manifest.native_ui_library_for_os("linux"), None);
         assert_eq!(manifest.native_ui_library_for_os("windows"), None);
+    }
+
+    #[test]
+    fn locale_helpers_resolve_and_fallback() {
+        assert_eq!(normalize_locale(""), "en");
+        assert_eq!(normalize_locale("system"), "en");
+        assert_eq!(normalize_locale("th-TH"), "th");
+        assert_eq!(normalize_locale("en_US.UTF-8"), "en");
+
+        let ctx = serde_json::json!({ "locale": "th-TH" });
+        assert_eq!(resolve_locale(&ctx), "th-TH");
+        assert_eq!(
+            t(resolve_locale(&ctx), "Settings", &[("th", "การตั้งค่า")]),
+            "การตั้งค่า"
+        );
+        assert_eq!(t("ja", "Settings", &[("th", "การตั้งค่า")]), "Settings");
+
+        let empty_ctx = serde_json::json!({});
+        assert_eq!(resolve_locale(&empty_ctx), "en");
     }
 }

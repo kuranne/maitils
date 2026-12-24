@@ -67,10 +67,10 @@ struct MainWindowView: View {
                             }
                         )
                     ) {
-                        Text("Installed").tag(SidebarDestination.installed)
-                        Text("Store").tag(SidebarDestination.store)
-                        Text("Shortcuts").tag(SidebarDestination.shortcuts)
-                        Text("General").tag(SidebarDestination.general)
+                        Text(L10n.tr("Installed")).tag(SidebarDestination.installed)
+                        Text(L10n.tr("Store")).tag(SidebarDestination.store)
+                        Text(L10n.tr("Shortcuts")).tag(SidebarDestination.shortcuts)
+                        Text(L10n.tr("General")).tag(SidebarDestination.general)
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
@@ -85,9 +85,9 @@ struct MainWindowView: View {
                     Button {
                         appModel.reloadAllConfigs()
                     } label: {
-                        Label("Reload Config", systemImage: "arrow.clockwise")
+                        Label(L10n.tr("Reload Config"), systemImage: "arrow.clockwise")
                     }
-                    .help("Reload Config Files")
+                    .help(L10n.tr("Reload Config Files"))
                 }
             }
             .frame(minWidth: 740, minHeight: 480)

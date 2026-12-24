@@ -24,7 +24,7 @@ struct FeatureHubView: View {
                                 .foregroundStyle(.orange)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer()
-                            Button("Retry") {
+                            Button(L10n.tr("Retry")) {
                                 Task { await plugins.refreshCatalog() }
                             }
                             .controlSize(.small)
@@ -38,12 +38,12 @@ struct FeatureHubView: View {
                             Image(systemName: "puzzlepiece.extension")
                                 .font(.system(size: 30))
                                 .foregroundStyle(.secondary)
-                            Text("No Plugins Installed")
+                            Text(L10n.tr("No Plugins Installed"))
                                 .font(.headline)
-                            Text("Browse the Store to discover and install extensions.")
+                            Text(L10n.tr("Browse the Store to discover and install extensions."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            Button("Browse Store") {
+                            Button(L10n.tr("Browse Store")) {
                                 router.navigate(to: .store)
                             }
                             .buttonStyle(.borderedProminent)
@@ -78,7 +78,7 @@ struct FeatureHubView: View {
                                             if plugins.busyPluginIDs.contains(entry.id) {
                                                 ProgressView().controlSize(.small)
                                             } else {
-                                                Button("Update") {
+                                                Button(L10n.tr("Update")) {
                                                     Task { await plugins.install(entry: latest) }
                                                 }
                                                 .buttonStyle(.borderedProminent)
@@ -110,7 +110,7 @@ struct FeatureHubView: View {
                                                 .controlSize(.small)
                                         } else {
                                             if plugins.quarantinedPlugins[entry.id] != nil {
-                                                Button("Re-enable") {
+                                                Button(L10n.tr("Re-enable")) {
                                                     plugins.reenableQuarantinedPlugin(entry.id)
                                                 }
                                                 .controlSize(.small)
@@ -118,14 +118,14 @@ struct FeatureHubView: View {
                                             if let latest = plugins.catalogEntry(for: entry.id),
                                                latest.isSupportedOnCurrentPlatform,
                                                latest.pluginAPIVersion == MaitilsPluginABI.currentVersion {
-                                                Button("Update") {
+                                                Button(L10n.tr("Update")) {
                                                     Task { await plugins.install(entry: latest) }
                                                 }
                                                 .buttonStyle(.borderedProminent)
                                                 .controlSize(.small)
                                             }
 
-                                            Button("Remove", role: .destructive) {
+                                            Button(L10n.tr("Remove"), role: .destructive) {
                                                 plugins.uninstall(pluginID: entry.id)
                                             }
                                             .controlSize(.small)
@@ -138,7 +138,7 @@ struct FeatureHubView: View {
                             Text(group.category)
                         } footer: {
                             if idx == groupedEntries.count - 1 {
-                                Text("Click a plugin row or › to configure or uninstall it. Visit Store to install more plugins.")
+                                Text(L10n.tr("Click a plugin row or › to configure or uninstall it. Visit Store to install more plugins."))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -159,7 +159,7 @@ struct FeatureHubView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "chevron.left")
                                     .font(.system(size: 12, weight: .semibold))
-                                Text("Installed")
+                                Text(L10n.tr("Installed"))
                                     .font(.callout.weight(.medium))
                             }
                             .foregroundStyle(.secondary)
@@ -183,9 +183,9 @@ struct FeatureHubView: View {
                         }
                     } else {
                         ContentUnavailableView(
-                            "Plugin Unavailable",
+                            L10n.tr("Plugin Unavailable"),
                             systemImage: "puzzlepiece.extension",
-                            description: Text("This plugin is no longer installed.")
+                            description: Text(L10n.tr("This plugin is no longer installed."))
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(SettingsCanvasBackground())

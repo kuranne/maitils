@@ -207,7 +207,7 @@ struct HybridNativePluginHostView: View {
             NativePluginUIContainer(
                 loadedUI: loadedUI,
                 stateProxy: plugin.stateProxy,
-                contextProvider: { plugin.capability.contextJSON() }
+                contextProvider: { plugin.enrichedContextJSON() }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 

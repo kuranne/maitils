@@ -1,0 +1,58 @@
+/* Toolbar tabs */
+"Installed" = "Installed";
+"Store" = "Store";
+"Shortcuts" = "Shortcuts";
+"General" = "General";
+"Reload Config" = "Reload Config";
+"Reload Config Files" = "Reload Config Files";
+
+/* Installed / FeatureHub */
+"No Plugins Installed" = "No Plugins Installed";
+"Browse the Store to discover and install extensions." = "Browse the Store to discover and install extensions.";
+"Browse Store" = "Browse Store";
+"Click a plugin row or › to configure or uninstall it. Visit Store to install more plugins." = "Click a plugin row or › to configure or uninstall it. Visit Store to install more plugins.";
+"Plugin Unavailable" = "Plugin Unavailable";
+"This plugin is no longer installed." = "This plugin is no longer installed.";
+"Retry" = "Retry";
+"Update" = "Update";
+"Remove" = "Remove";
+"Re-enable" = "Re-enable";
+
+/* Store */
+"Search plugins…" = "Search plugins…";
+"All" = "All";
+"No plugins found" = "No plugins found";
+"No matching plugins" = "No matching plugins";
+"Refresh Catalog" = "Refresh Catalog";
+"Click the magnifying glass to inspect details, or Install to review permissions and add a plugin." = "Click the magnifying glass to inspect details, or Install to review permissions and add a plugin.";
+"Install" = "Install";
+"Open" = "Open";
+"Not on macOS" = "Not on macOS";
+"Not available on macOS" = "Not available on macOS";
+
+/* Shortcuts */
+"No plugins installed" = "No plugins installed";
+"Install plugins from Store to configure shortcuts." = "Install plugins from Store to configure shortcuts.";
+"To change a shortcut, click the key combination, and then type the new keys. Press Esc to cancel." = "To change a shortcut, click the key combination, and then type the new keys. Press Esc to cancel.";
+
+/* General Settings */
+"Startup" = "Startup";
+"Launch at Login" = "Launch at Login";
+"Closing the window hides Maitils from the Dock while keeping it running in the background. Reopen Maitils from Spotlight or Applications, or press ⌘Q to quit." = "Closing the window hides Maitils from the Dock while keeping it running in the background. Reopen Maitils from Spotlight or Applications, or press ⌘Q to quit.";
+"Permissions" = "Permissions";
+"Accessibility" = "Accessibility";
+"Granted" = "Granted";
+"Required" = "Required";
+"Grant…" = "Grant…";
+"Open Settings" = "Open Settings";
+"Plugins" = "Plugins";
+"Plugins directory" = "Plugins directory";
+"Refresh" = "Refresh";
+"Open…" = "Open…";
+"Plugin Catalogs" = "Plugin Catalogs";
+"No catalogs configured" = "No catalogs configured";
+"Configuration" = "Configuration";
+"Application" = "Application";
+"Version" = "Version";
+"Quit Maitils" = "Quit Maitils";
+"Reload" = "Reload";
