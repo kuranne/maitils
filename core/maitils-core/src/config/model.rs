@@ -1,6 +1,10 @@
 //! Typed configuration structs persisted as per-module XDG TOML files.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+
+use crate::clipboard::HotkeyBinding;
 
 /// Header comments prepended when writing `general.toml`.
 pub const GENERAL_HEADER_COMMENTS: &str =
@@ -43,6 +47,9 @@ pub struct GeneralConfig {
     /// Additional custom or community `catalog.json` URLs merged into the Store.
     #[serde(default)]
     pub plugin_registry_urls: Vec<String>,
+    /// Optional global hotkeys toggling installed plugins on/off (`plugin_id -> HotkeyBinding`).
+    #[serde(default)]
+    pub plugin_toggle_hotkeys: BTreeMap<String, HotkeyBinding>,
 }
 
 impl Default for GeneralConfig {
@@ -50,6 +57,7 @@ impl Default for GeneralConfig {
         Self {
             plugin_registry_url: DEFAULT_PLUGIN_REGISTRY_URL.to_string(),
             plugin_registry_urls: Vec::new(),
+            plugin_toggle_hotkeys: BTreeMap::new(),
         }
     }
 }
@@ -209,8 +217,11 @@ mod tests {
 
     #[test]
     fn parses_general_toml() {
-        let encoded = GeneralConfig::default().to_toml_string().expect("serialize");
+        let mut cfg = GeneralConfig::default();
+        cfg.plugin_toggle_hotkeys
+            .insert("keep-awake".to_string(), HotkeyBinding::popup_default());
+        let encoded = cfg.to_toml_string().expect("serialize");
         let decoded = GeneralConfig::from_toml_str(&encoded).expect("parse");
-        assert_eq!(decoded, GeneralConfig::default());
+        assert_eq!(decoded, cfg);
     }
 }

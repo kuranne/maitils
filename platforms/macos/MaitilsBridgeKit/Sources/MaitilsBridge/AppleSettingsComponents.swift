@@ -794,6 +794,7 @@ public struct ShortcutRecorderRow: View {
     public let title: String
     public var infoText: String?
     @Binding public var binding: HotkeyBindingDTO
+    public var onClear: (() -> Void)?
 
     @State private var isRecording = false
     @State private var monitor: Any?
@@ -801,11 +802,17 @@ public struct ShortcutRecorderRow: View {
     public init(
         title: String,
         infoText: String? = nil,
-        binding: Binding<HotkeyBindingDTO>
+        binding: Binding<HotkeyBindingDTO>,
+        onClear: (() -> Void)? = nil
     ) {
         self.title = title
         self.infoText = infoText
         self._binding = binding
+        self.onClear = onClear
+    }
+
+    private var hasBinding: Bool {
+        binding.modifiers != 0 && !binding.display.isEmpty
     }
 
     public var body: some View {
@@ -813,8 +820,9 @@ public struct ShortcutRecorderRow: View {
             Toggle(
                 title,
                 isOn: Binding(
-                    get: { binding.enabled },
+                    get: { hasBinding && binding.enabled },
                     set: { newValue in
+                        guard hasBinding else { return }
                         var updated = binding
                         updated.enabled = newValue
                         binding = updated
@@ -822,6 +830,7 @@ public struct ShortcutRecorderRow: View {
                 )
             )
             .toggleStyle(.checkbox)
+            .disabled(!hasBinding)
 
             if let infoText {
                 HoverInfoButton(text: infoText, arrowEdge: .trailing, iconSize: 13)
@@ -829,29 +838,47 @@ public struct ShortcutRecorderRow: View {
 
             Spacer()
 
-            Button {
-                if isRecording {
-                    stopRecording()
-                } else {
-                    startRecording()
+            HStack(spacing: 6) {
+                if hasBinding && !isRecording, let onClear {
+                    Button(action: onClear) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Clear shortcut")
+                    .accessibilityLabel("Clear shortcut for \(title)")
                 }
-            } label: {
-                Text(isRecording ? "Type Shortcut…" : binding.display)
-                    .font(.system(.caption, design: .monospaced).weight(.medium))
-                    .foregroundStyle(isRecording ? Color.accentColor : (binding.enabled ? Color.primary : Color.secondary))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(isRecording ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.07))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(isRecording ? Color.accentColor : Color.primary.opacity(0.14), lineWidth: 1)
-                    )
+
+                Button {
+                    if isRecording {
+                        stopRecording()
+                    } else {
+                        startRecording()
+                    }
+                } label: {
+                    let pillText = isRecording ? "Type Shortcut…" : (hasBinding ? binding.display : "Record Shortcut")
+                    Text(pillText)
+                        .font(.system(.caption, design: .monospaced).weight(.medium))
+                        .foregroundStyle(
+                            isRecording
+                                ? Color.accentColor
+                                : (hasBinding ? (binding.enabled ? Color.primary : Color.secondary) : Color.secondary.opacity(0.65))
+                        )
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isRecording ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.07))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(isRecording ? Color.accentColor : Color.primary.opacity(0.14), lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Click and press a key combination. Press Esc to cancel.")
             }
-            .buttonStyle(.plain)
-            .help("Click and press a key combination. Press Esc to cancel.")
         }
         .onDisappear {
             stopRecording()

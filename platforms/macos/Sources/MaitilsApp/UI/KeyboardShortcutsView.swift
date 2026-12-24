@@ -1,9 +1,13 @@
 import MaitilsBridge
 import SwiftUI
 
-/// Dynamic Shortcuts tab aggregating shortcut sections contributed by installed plugins.
+/// Dynamic Shortcuts tab hosting global plugin toggle shortcuts and plugin-contributed shortcut sections.
 struct KeyboardShortcutsView: View {
     @ObservedObject var plugins: PluginHostManager
+
+    private var installedEntries: [PluginCatalogEntryDTO] {
+        plugins.installedEntries()
+    }
 
     private var sections: [(id: String, view: AnyView)] {
         plugins.loadedPlugins
@@ -15,12 +19,12 @@ struct KeyboardShortcutsView: View {
 
     var body: some View {
         Form {
-            if sections.isEmpty {
+            if installedEntries.isEmpty && sections.isEmpty {
                 Section {
                     VStack(spacing: 6) {
                         Text("No shortcuts available")
                             .font(.headline)
-                        Text("Install Clipboard or Super Key from Store to configure shortcuts.")
+                        Text("Install plugins from Store to configure shortcuts and global toggles.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -28,6 +32,35 @@ struct KeyboardShortcutsView: View {
                     .padding(.vertical, 32)
                 }
             } else {
+                if !installedEntries.isEmpty {
+                    Section {
+                        ForEach(installedEntries) { entry in
+                            ShortcutRecorderRow(
+                                title: entry.name,
+                                binding: Binding(
+                                    get: { plugins.bindingForPluginToggle(entry.id) },
+                                    set: { plugins.setPluginToggleHotkey(pluginID: entry.id, binding: $0) }
+                                ),
+                                onClear: {
+                                    plugins.clearPluginToggleHotkey(pluginID: entry.id)
+                                }
+                            )
+                        }
+
+                        if let error = plugins.toggleHotkeyError {
+                            Text(error)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } header: {
+                        SettingsSectionHeader(
+                            title: "Plugin Toggles",
+                            infoText: "Assign a global shortcut to turn any installed plugin on or off from anywhere. Click a pill and press a key combination, or Esc to cancel."
+                        )
+                    }
+                }
+
                 ForEach(sections, id: \.id) { section in
                     section.view
                 }

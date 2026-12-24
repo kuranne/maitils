@@ -198,6 +198,9 @@ public struct HotkeyBindingDTO: Codable, Equatable, Sendable {
     /// Default `⌥⇧R` binding for clearing the FIFO queue.
     public static let fifoClearDefault = HotkeyBindingDTO(keyCode: 15, modifiers: 10, display: "⌥⇧R", enabled: true)
 
+    /// Empty placeholder binding representing no shortcut assigned.
+    public static let unassigned = HotkeyBindingDTO(keyCode: 0, modifiers: 0, display: "", enabled: false)
+
     /// macOS virtual key code.
     public var keyCode: UInt16
 
@@ -807,19 +810,26 @@ public struct PluginUiOverlayListDTO: Codable, Equatable, Sendable {
     public let items: [PluginUiOverlayItemDTO]
 }
 
-/// Global settings persisted in `general.toml` (supports multiple plugin registries).
+/// Global settings persisted in `general.toml` (supports multiple plugin registries and toggle shortcuts).
 public struct GeneralConfigDTO: Codable, Equatable, Sendable {
     public var pluginRegistryURL: String
     public var pluginRegistryURLs: [String]
+    public var pluginToggleHotkeys: [String: HotkeyBindingDTO]
 
     enum CodingKeys: String, CodingKey {
         case pluginRegistryURL = "plugin_registry_url"
         case pluginRegistryURLs = "plugin_registry_urls"
+        case pluginToggleHotkeys = "plugin_toggle_hotkeys"
     }
 
-    public init(pluginRegistryURL: String, pluginRegistryURLs: [String]) {
+    public init(
+        pluginRegistryURL: String,
+        pluginRegistryURLs: [String],
+        pluginToggleHotkeys: [String: HotkeyBindingDTO] = [:]
+    ) {
         self.pluginRegistryURL = pluginRegistryURL
         self.pluginRegistryURLs = pluginRegistryURLs
+        self.pluginToggleHotkeys = pluginToggleHotkeys
     }
 }
 
@@ -1093,6 +1103,7 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
     public let pluginsDir: String
     public let pluginRegistryURL: String
     public let pluginRegistryURLs: [String]
+    public let pluginToggleHotkeys: [String: HotkeyBindingDTO]
     public let pluginAPIVersion: Int
     public let lastConfigError: String?
     public let lastSavedUnixMs: UInt64?
@@ -1113,6 +1124,7 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         case pluginsDir = "plugins_dir"
         case pluginRegistryURL = "plugin_registry_url"
         case pluginRegistryURLs = "plugin_registry_urls"
+        case pluginToggleHotkeys = "plugin_toggle_hotkeys"
         case pluginAPIVersion = "plugin_api_version"
         case lastConfigError = "last_config_error"
         case lastSavedUnixMs = "last_saved_unix_ms"
@@ -1136,6 +1148,7 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         let primaryURL = try c.decode(String.self, forKey: .pluginRegistryURL)
         self.pluginRegistryURL = primaryURL
         self.pluginRegistryURLs = try c.decodeIfPresent([String].self, forKey: .pluginRegistryURLs) ?? (primaryURL.isEmpty ? [] : [primaryURL])
+        self.pluginToggleHotkeys = try c.decodeIfPresent([String: HotkeyBindingDTO].self, forKey: .pluginToggleHotkeys) ?? [:]
         self.pluginAPIVersion = try c.decode(Int.self, forKey: .pluginAPIVersion)
         self.lastConfigError = try c.decodeIfPresent(String.self, forKey: .lastConfigError)
         self.lastSavedUnixMs = try c.decodeIfPresent(UInt64.self, forKey: .lastSavedUnixMs)
