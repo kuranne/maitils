@@ -303,6 +303,7 @@ pub enum UiEvent {
     RemoveListItem { id: String, value: String },
     TriggerAction { id: String },
     SelectOverlayItem { id: String },
+    TransformText { id: String, text: String },
     ResetDefaults,
 }
 
@@ -324,6 +325,11 @@ pub enum HostEffect {
         minutes: Option<u64>,
         #[serde(default)]
         allow_display_sleep: bool,
+    },
+    ReplaceSelectedText {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        switch_input_source: Option<String>,
     },
     ResetDefaults,
 }
@@ -512,6 +518,22 @@ mod tests {
         let sel_json = serde_json::to_string(&select).unwrap();
         assert!(sel_json.contains("\"type\":\"select_overlay_item\""));
         assert_eq!(serde_json::from_str::<UiEvent>(&sel_json).unwrap(), select);
+
+        let transform = UiEvent::TransformText {
+            id: "fix_layout".into(),
+            text: "l;ylfu".into(),
+        };
+        let tr_json = serde_json::to_string(&transform).unwrap();
+        assert!(tr_json.contains("\"type\":\"transform_text\""));
+        assert_eq!(serde_json::from_str::<UiEvent>(&tr_json).unwrap(), transform);
+
+        let replace = HostEffect::ReplaceSelectedText {
+            text: "สวัสดี".into(),
+            switch_input_source: Some("th".into()),
+        };
+        let rep_json = serde_json::to_string(&replace).unwrap();
+        assert!(rep_json.contains("\"type\":\"replace_selected_text\""));
+        assert_eq!(serde_json::from_str::<HostEffect>(&rep_json).unwrap(), replace);
     }
 
     #[test]
