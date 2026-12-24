@@ -1,0 +1,155 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.1.0; defaults to ref name)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  verify-release:
+    name: Verify Release Tag & Tests
+    runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.resolve-tag.outputs.release_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve and validate release tag
+        id: resolve-tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Error: Invalid semver tag '$TAG' (expected vX.Y.Z or vX.Y.Z-prerelease)." >&2
+            exit 1
+          fi
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: $TAG"
+
+      - name: Verify manifest versions match release tag
+        env:
+          RELEASE_TAG: ${{ steps.resolve-tag.outputs.release_tag }}
+        run: |
+          python3 - <<'PY'
+          import glob
+          import os
+          import plistlib
+          import sys
+          import tomllib
+
+          tag = os.environ["RELEASE_TAG"]
+          expected = tag[1:] if tag.startswith("v") else tag
+
+          with open("platforms/macos/Resources/Info.plist", "rb") as f:
+              info_version = plistlib.load(f)["CFBundleShortVersionString"]
+
+          manifests = sorted(
+              [
+                  "core/maitils-core/Cargo.toml",
+                  "core/maitils-plugin-sdk/Cargo.toml",
+                  *glob.glob("plugins/*/Cargo.toml"),
+              ]
+          )
+
+          mismatches = []
+          if info_version != expected:
+              mismatches.append(f"platforms/macos/Resources/Info.plist={info_version} (expected {expected})")
+          for path in manifests:
+              with open(path, "rb") as f:
+                  ver = tomllib.load(f)["package"]["version"]
+              if ver != expected:
+                  mismatches.append(f"{path}={ver} (expected {expected})")
+
+          if mismatches:
+              print("Release version mismatch:\n  - " + "\n  - ".join(mismatches), file=sys.stderr)
+              sys.exit(1)
+
+          print(f"All versions match tag {tag} ({expected})")
+          PY
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace tests with warnings denied
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --workspace
+
+  build-and-publish-macos:
+    name: Build & Publish macOS Release
+    needs: [verify-release]
+    runs-on: macos-latest
+    env:
+      RELEASE_TAG: ${{ needs.verify-release.outputs.release_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Lint Info.plist and build script
+        run: |
+          plutil -lint platforms/macos/Resources/Info.plist
+          bash -n platforms/macos/scripts/build-app.sh
+
+      - name: Build Rust FFI static library
+        run: cargo build --release -p maitils-ffi
+
+      - name: Run Swift tests
+        run: swift test --package-path platforms/macos
+
+      - name: Build Maitils.app and pure-Rust plugin archives
+        env:
+          RELEASE_BASE_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.verify-release.outputs.release_tag }}
+        run: ./platforms/macos/scripts/build-app.sh release
+
+      - name: Verify app bundle, dynamic bridge, and plugin catalog
+        run: |
+          codesign --verify --deep --strict dist/Maitils.app
+          test -f dist/Maitils.app/Contents/Resources/Assets.car
+          test -f dist/Maitils.app/Contents/Resources/AppIcon.icns
+          test -f dist/Maitils.app/Contents/Frameworks/libMaitilsBridge.dylib
+          test -f dist/plugins/catalog.json
+          otool -L dist/Maitils.app/Contents/MacOS/Maitils | grep -q "@rpath/libMaitilsBridge.dylib"
+          python3 -m json.tool dist/plugins/catalog.json >/dev/null
+
+      - name: Package app archive and generate SHA256SUMS.txt
+        run: |
+          ARCH="$(uname -m)"
+          APP_ARCHIVE="dist/Maitils-${RELEASE_TAG}-macos-${ARCH}.tar.gz"
+          tar -czf "$APP_ARCHIVE" -C dist Maitils.app
+          (
+            cd dist
+            shasum -a 256 "Maitils-${RELEASE_TAG}-macos-${ARCH}.tar.gz" plugins/catalog.json plugins/*.tar.gz > SHA256SUMS.txt
+          )
+          cat dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
+          files: |
+            dist/Maitils-${{ env.RELEASE_TAG }}-macos-*.tar.gz
+            dist/plugins/catalog.json
+            dist/plugins/*.tar.gz
+            dist/SHA256SUMS.txt
