@@ -56,3 +56,13 @@
 "Version" = "เวอร์ชัน";
 "Quit Maitils" = "ออกจาก Maitils";
 "Reload" = "โหลดใหม่";
+"On" = "เปิด";
+"Off" = "ปิด";
+"Reset Defaults" = "คืนค่าเริ่มต้น";
+"Uninstall" = "ถอนการติดตั้ง";
+"Done" = "เสร็จสิ้น";
+"Permission Required" = "ต้องขอสิทธิ์";
+"Config directory" = "โฟลเดอร์ไฟล์ตั้งค่า";
+"Each module stores its own TOML file and reloads automatically when edited." = "แต่ละโมดูลเก็บไฟล์ TOML แยกกัน และโหลดใหม่อัตโนมัติเมื่อมีการแก้ไข";
+"Required for Super Key, Clipboard auto-paste (⌘V), and Layout Typo Fixer." = "จำเป็นสำหรับ Super Key, การวางอัตโนมัติของ Clipboard (⌘V) และแก้คำผิดลืมสลับภาษา";
+"%d installed. Uninstalling removes the bundle from disk while keeping its TOML settings." = "ติดตั้งแล้ว %d รายการ การถอนการติดตั้งจะลบไฟล์ปลั๊กอินแต่ยังคงไฟล์ตั้งค่า TOML ไว้";

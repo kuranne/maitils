@@ -9,6 +9,7 @@ public func settingsTintColor(for name: String) -> Color {
     case "cyan": return .cyan
     case "blue": return .blue
     case "green": return .green
+    case "teal": return .teal
     case "purple": return .purple
     case "pink": return .pink
     case "red": return .red
@@ -295,6 +296,7 @@ public struct SettingsFeatureRow: View {
     public var attentionHelp: String
     @Binding public var isEnabled: Bool
     public let onInspect: () -> Void
+    @State private var isHovered = false
 
     public init(
         title: String,
@@ -356,7 +358,8 @@ public struct SettingsFeatureRow: View {
             Button(action: onInspect) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(isHovered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+                    .offset(x: isHovered ? 1.5 : 0)
                     .frame(width: 14, height: 20)
                     .contentShape(Rectangle())
             }
@@ -365,6 +368,10 @@ public struct SettingsFeatureRow: View {
             .accessibilityLabel("Configure \(title)")
         }
         .padding(.vertical, 2)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .animation(.easeOut(duration: 0.14), value: isHovered)
     }
 }
 
@@ -493,8 +500,15 @@ public struct SettingsSheetContainer<Content: View>: View {
                         SettingsIconBadge(systemImage: systemImage, tint: tint, size: 34)
 
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("\(title): \(isEnabled ? "On" : "Off")")
+                            let stateLabel = Bundle.main.localizedString(
+                                forKey: isEnabled ? "On" : "Off",
+                                value: isEnabled ? "On" : "Off",
+                                table: nil
+                            )
+                            Text("\(title): \(stateLabel)")
                                 .font(.headline)
+                                .contentTransition(.numericText())
+                                .animation(.snappy(duration: 0.18), value: isEnabled)
                             Text(subtitle)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -526,22 +540,32 @@ public struct SettingsSheetContainer<Content: View>: View {
                 )
 
                 if let onResetDefaults {
-                    Button("Reset Defaults", action: onResetDefaults)
-                        .controlSize(.small)
+                    Button(
+                        Bundle.main.localizedString(forKey: "Reset Defaults", value: "Reset Defaults", table: nil),
+                        action: onResetDefaults
+                    )
+                    .controlSize(.small)
                 }
 
                 if let onUninstall {
-                    Button("Uninstall", role: .destructive, action: onUninstall)
-                        .controlSize(.small)
-                        .foregroundStyle(.red)
+                    Button(
+                        Bundle.main.localizedString(forKey: "Uninstall", value: "Uninstall", table: nil),
+                        role: .destructive,
+                        action: onUninstall
+                    )
+                    .controlSize(.small)
+                    .foregroundStyle(.red)
                 }
 
                 Spacer()
 
                 if presentationMode == .sheet {
-                    Button("Done", action: onDone)
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
+                    Button(
+                        Bundle.main.localizedString(forKey: "Done", value: "Done", table: nil),
+                        action: onDone
+                    )
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
                 }
             }
             .padding(.horizontal, 18)
@@ -974,7 +998,7 @@ public struct ShortcutDisclosureGroup<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
+                    withAnimation(.snappy(duration: 0.22)) {
                         isExpanded.toggle()
                     }
                 } label: {
@@ -994,7 +1018,7 @@ public struct ShortcutDisclosureGroup<Content: View>: View {
                 }
 
                 Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
+                    withAnimation(.snappy(duration: 0.22)) {
                         isExpanded.toggle()
                     }
                 } label: {
@@ -1019,6 +1043,7 @@ public struct ShortcutDisclosureGroup<Content: View>: View {
                 .padding(.leading, 22)
                 .padding(.top, 6)
                 .padding(.bottom, 2)
+                .transition(.opacity)
             }
         }
     }

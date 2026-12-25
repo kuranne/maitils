@@ -56,3 +56,13 @@
 "Version" = "Version";
 "Quit Maitils" = "Quit Maitils";
 "Reload" = "Reload";
+"On" = "On";
+"Off" = "Off";
+"Reset Defaults" = "Reset Defaults";
+"Uninstall" = "Uninstall";
+"Done" = "Done";
+"Permission Required" = "Permission Required";
+"Config directory" = "Config directory";
+"Each module stores its own TOML file and reloads automatically when edited." = "Each module stores its own TOML file and reloads automatically when edited.";
+"Required for Super Key, Clipboard auto-paste (⌘V), and Layout Typo Fixer." = "Required for Super Key, Clipboard auto-paste (⌘V), and Layout Typo Fixer.";
+"%d installed. Uninstalling removes the bundle from disk while keeping its TOML settings." = "%d installed. Uninstalling removes the bundle from disk while keeping its TOML settings.";

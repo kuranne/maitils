@@ -68,8 +68,19 @@ final class OverlayListController: ObservableObject {
 
     func hide() {
         removeMonitors()
-        panel?.orderOut(nil)
+        list = nil
+        query = ""
         onSelect = nil
+        if let panel, panel.isVisible {
+            panel.orderOut(nil)
+        }
+        if panel != nil {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let current = self.panel, !current.isVisible else { return }
+                current.contentView = nil
+                self.panel = nil
+            }
+        }
     }
 
     private func positionCentered(_ panel: NSPanel) {

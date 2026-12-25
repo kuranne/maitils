@@ -290,7 +290,12 @@ impl MaitilsPlugin for LayoutFixerPlugin {
             }
             UiEvent::TriggerAction { id } => match id.as_str() {
                 "convert_test" => {
-                    let input = ctx_str(ctx, "test_input", "");
+                    let raw_input = ctx_str(ctx, "test_input", "");
+                    let input = if raw_input.trim().is_empty() {
+                        "l;ylfu"
+                    } else {
+                        raw_input
+                    };
                     let pair = ctx_str(ctx, "layout_pair", "en_th_kedmanee");
                     let dir = Direction::from_id(ctx_str(ctx, "direction", "auto"));
                     let (converted, target_lang) = convert_text(input, pair, dir);
@@ -302,6 +307,10 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                     );
                     PluginActionResponse {
                         effects: vec![
+                            HostEffect::SetField {
+                                key: "test_input".into(),
+                                value: json!(input),
+                            },
                             HostEffect::SetField {
                                 key: "test_output".into(),
                                 value: json!(converted),
@@ -392,6 +401,20 @@ mod tests {
                 text,
                 switch_input_source: Some(lang)
             } if text == "สวัสดี" && lang == "th"
+        )));
+    }
+
+    #[test]
+    fn convert_test_uses_sample_placeholder_when_input_is_empty() {
+        let resp = LayoutFixerPlugin::handle_event(
+            &json!({ "layout_pair": "en_th_kedmanee", "direction": "auto" }),
+            UiEvent::TriggerAction {
+                id: "convert_test".into(),
+            },
+        );
+        assert!(resp.effects.iter().any(|e| matches!(
+            e,
+            HostEffect::SetField { key, value } if key == "test_output" && value == "สวัสดี"
         )));
     }
 }

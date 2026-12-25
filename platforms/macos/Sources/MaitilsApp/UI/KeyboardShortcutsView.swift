@@ -81,7 +81,9 @@ struct KeyboardShortcutsView: View {
         let isSelected = selectedPluginEntry?.id == id
 
         return Button {
-            router.selectedShortcutScope = id
+            withAnimation(.snappy(duration: 0.18)) {
+                router.selectedShortcutScope = id
+            }
         } label: {
             HStack(spacing: 9) {
                 SettingsIconBadge(

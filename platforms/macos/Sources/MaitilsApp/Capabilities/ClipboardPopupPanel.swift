@@ -1,6 +1,44 @@
 import AppKit
+import ImageIO
 import MaitilsBridge
 import SwiftUI
+
+/// Bounded downsampled thumbnail cache so large clipboard screenshots never load full bitmaps into RAM.
+@MainActor
+private enum ClipboardThumbnailLoader {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 40
+        return c
+    }()
+
+    static func loadThumbnail(atPath path: String, maxPixelSize: Int = 64) -> NSImage? {
+        let key = path as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+        let url = URL(fileURLWithPath: path)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCache: false,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        cache.setObject(image, forKey: key)
+        return image
+    }
+
+    static func clearCache() {
+        cache.removeAllObjects()
+    }
+}
 
 /// Non-activating floating Maccy-style panel presenting searchable clipboard history and FIFO badges.
 @MainActor
@@ -107,8 +145,17 @@ final class ClipboardPopupController: ObservableObject {
         isCommandHeld = false
         cmdPickedIDs.removeAll()
         draggingItemID = nil
+        items.removeAll()
+        ClipboardThumbnailLoader.clearCache()
         if let panel, panel.isVisible {
             panel.orderOut(nil)
+        }
+        if panel != nil {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let current = self.panel, !current.isVisible else { return }
+                current.contentView = nil
+                self.panel = nil
+            }
         }
         if restoreFocus,
            let target = previousApp,
@@ -645,7 +692,7 @@ private struct ClipboardPopupRow: View {
     private var rowIcon: some View {
         if item.kindLabel == "image",
            let path = item.imagePath,
-           let nsImage = NSImage(contentsOfFile: path) {
+           let nsImage = ClipboardThumbnailLoader.loadThumbnail(atPath: path) {
             Image(nsImage: nsImage)
                 .resizable()
                 .aspectRatio(contentMode: .fill)

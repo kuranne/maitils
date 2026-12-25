@@ -236,6 +236,7 @@ public final class PluginHostManager: ObservableObject {
 
     private var pluginCancellables: [String: AnyCancellable] = [:]
     private var catalogBaseURLByPluginID: [String: URL] = [:]
+    private var hasLoadedCatalogOnce = false
     private let toggleHotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C50) // 'MTLP'
     private let openFeatureSheet: @MainActor (String) -> Void
     private let openPluginShortcuts: @MainActor (String) -> Void
@@ -258,10 +259,6 @@ public final class PluginHostManager: ObservableObject {
         }
 
         loadAllInstalled()
-
-        Task { @MainActor [weak self] in
-            await self?.refreshCatalog()
-        }
     }
 
     /// Scans `pluginsDir` and loads every valid ABI-compatible pure-Rust `.maitilsplugin` bundle.
@@ -545,8 +542,15 @@ public final class PluginHostManager: ObservableObject {
         return lhs.category < rhs.category
     }
 
+    /// Loads the plugin catalog lazily on first visit to `Store` to avoid initializing networking at launch.
+    public func ensureCatalogLoaded() async {
+        guard !hasLoadedCatalogOnce && catalog.isEmpty else { return }
+        await refreshCatalog()
+    }
+
     /// Refreshes and merges catalogs from sibling `dist/plugins/catalog.json` (dev) and all `registryURLs`.
     public func refreshCatalog() async {
+        hasLoadedCatalogOnce = true
         lastError = nil
         if let state = runtime.getState() {
             registryURL = state.pluginRegistryURL
@@ -580,47 +584,55 @@ public final class PluginHostManager: ObservableObject {
             return url
         }
 
-        await withTaskGroup(of: (URL, Result<[PluginCatalogEntryDTO], Error>).self) { group in
-            for url in urlsToFetch {
-                group.addTask {
-                    do {
-                        let (data, response) = try await URLSession.shared.data(from: url)
-                        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                            throw NSError(
-                                domain: "MaitilsCatalog",
-                                code: http.statusCode,
-                                userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"]
-                            )
+        if !urlsToFetch.isEmpty {
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 15
+            config.urlCache = nil
+            let session = URLSession(configuration: config)
+            defer { session.finishTasksAndInvalidate() }
+
+            await withTaskGroup(of: (URL, Result<[PluginCatalogEntryDTO], Error>).self) { group in
+                for url in urlsToFetch {
+                    group.addTask {
+                        do {
+                            let (data, response) = try await session.data(from: url)
+                            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                                throw NSError(
+                                    domain: "MaitilsCatalog",
+                                    code: http.statusCode,
+                                    userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"]
+                                )
+                            }
+                            let decoded = try JSONDecoder().decode(PluginCatalogDTO.self, from: data)
+                            return (url, .success(decoded.plugins))
+                        } catch {
+                            return (url, .failure(error))
                         }
-                        let decoded = try JSONDecoder().decode(PluginCatalogDTO.self, from: data)
-                        return (url, .success(decoded.plugins))
-                    } catch {
-                        return (url, .failure(error))
                     }
                 }
-            }
 
-            for await (url, result) in group {
-                switch result {
-                case .success(let entries):
-                    for entry in entries {
-                        if localIDs.contains(entry.id) { continue }
-                        if let existing = merged[entry.id] {
-                            let existingCompat = existing.pluginAPIVersion == MaitilsPluginABI.currentVersion
-                            let nextCompat = entry.pluginAPIVersion == MaitilsPluginABI.currentVersion
-                            if (nextCompat && !existingCompat)
-                                || (nextCompat == existingCompat
-                                    && Self.compareSemver(entry.version, existing.version) == .orderedDescending) {
+                for await (url, result) in group {
+                    switch result {
+                    case .success(let entries):
+                        for entry in entries {
+                            if localIDs.contains(entry.id) { continue }
+                            if let existing = merged[entry.id] {
+                                let existingCompat = existing.pluginAPIVersion == MaitilsPluginABI.currentVersion
+                                let nextCompat = entry.pluginAPIVersion == MaitilsPluginABI.currentVersion
+                                if (nextCompat && !existingCompat)
+                                    || (nextCompat == existingCompat
+                                        && Self.compareSemver(entry.version, existing.version) == .orderedDescending) {
+                                    merged[entry.id] = entry
+                                    sources[entry.id] = url
+                                }
+                            } else {
                                 merged[entry.id] = entry
                                 sources[entry.id] = url
                             }
-                        } else {
-                            merged[entry.id] = entry
-                            sources[entry.id] = url
                         }
+                    case .failure(let error):
+                        errors.append("\(url.host ?? url.lastPathComponent): \(error.localizedDescription)")
                     }
-                case .failure(let error):
-                    errors.append("\(url.host ?? url.lastPathComponent): \(error.localizedDescription)")
                 }
             }
         }
