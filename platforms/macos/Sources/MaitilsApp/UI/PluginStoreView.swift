@@ -75,6 +75,7 @@ struct PluginStoreView: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            .animation(.snappy(duration: 0.18), value: selectedCategory)
         }
         .background(SettingsCanvasBackground().ignoresSafeArea())
         .task {
@@ -158,7 +159,9 @@ struct PluginStoreView: View {
     private func categoryButton(title: String, value: String?) -> some View {
         let isSelected = (selectedCategory == value)
         return Button {
-            selectedCategory = value
+            withAnimation(.snappy(duration: 0.18)) {
+                selectedCategory = value
+            }
         } label: {
             Text(title)
                 .font(.caption.weight(isSelected ? .semibold : .regular))

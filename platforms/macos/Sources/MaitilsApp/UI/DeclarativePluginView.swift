@@ -44,7 +44,7 @@ struct DeclarativePluginView: View {
                         plugin.openShortcuts()
                     } label: {
                         HStack(spacing: 10) {
-                            Text("Shortcuts")
+                            Text(L10n.tr("Shortcuts"))
                                 .foregroundStyle(.primary)
                             Spacer()
                             if let shortcutSummary = plugin.toggleBindingSummary() {
@@ -125,6 +125,7 @@ struct DeclarativePluginView: View {
                             plugin.dispatch(.triggerAction(id: action.id))
                         }
                         .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
                         .disabled(action.disabled)
                     }
                 }

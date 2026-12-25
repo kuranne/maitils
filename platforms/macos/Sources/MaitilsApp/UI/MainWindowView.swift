@@ -4,10 +4,10 @@ import SwiftUI
 
 /// Primary single-column window with a native macOS 27 Liquid Glass unified toolbar.
 struct MainWindowView: View {
-    // Observe only router and plugin revisions so background events never thrash the toolbar.
+    // Observe only router so background plugin updates never rebuild or flicker the toolbar.
     let appModel: AppModel
     @ObservedObject var router: SettingsRouter
-    @ObservedObject var plugins: PluginHostManager
+    let plugins: PluginHostManager
 
     private static let toolbarAppIcon: NSImage = {
         let size = NSSize(width: 20, height: 20)
@@ -26,16 +26,11 @@ struct MainWindowView: View {
         Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
     }()
 
-    private var toolbarActions: [(id: String, view: AnyView)] {
-        plugins.loadedPlugins
-            .sorted { $0.key < $1.key }
-            .compactMap { id, plugin in
-                plugin.makeToolbarActionView().map { (id: id, view: $0) }
-            }
-    }
-
     var body: some View {
         detailView
+            .id(router.selection)
+            .transition(.opacity)
+            .animation(.snappy(duration: 0.2), value: router.selection)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(SettingsCanvasBackground().ignoresSafeArea())
             .navigationTitle("")
@@ -62,8 +57,10 @@ struct MainWindowView: View {
                         selection: Binding(
                             get: { router.selection },
                             set: { newTab in
-                                router.installedPath.removeAll()
-                                router.selection = newTab
+                                withAnimation(.snappy(duration: 0.2)) {
+                                    router.installedPath.removeAll()
+                                    router.selection = newTab
+                                }
                             }
                         )
                     ) {
@@ -78,9 +75,7 @@ struct MainWindowView: View {
                 }
 
                 ToolbarItemGroup(placement: .primaryAction) {
-                    ForEach(toolbarActions, id: \.id) { item in
-                        item.view
-                    }
+                    ToolbarPluginActionsView(plugins: plugins)
 
                     Button {
                         appModel.reloadAllConfigs()
@@ -104,6 +99,25 @@ struct MainWindowView: View {
             KeyboardShortcutsView(plugins: plugins, router: router)
         case .general:
             GeneralSettingsView(appModel: appModel, plugins: plugins)
+        }
+    }
+}
+
+/// Observes `plugins` independently so trailing toolbar buttons update without invalidating the title.
+private struct ToolbarPluginActionsView: View {
+    @ObservedObject var plugins: PluginHostManager
+
+    private var toolbarActions: [(id: String, view: AnyView)] {
+        plugins.loadedPlugins
+            .sorted { $0.key < $1.key }
+            .compactMap { id, plugin in
+                plugin.makeToolbarActionView().map { (id: id, view: $0) }
+            }
+    }
+
+    var body: some View {
+        ForEach(toolbarActions, id: \.id) { item in
+            item.view
         }
     }
 }

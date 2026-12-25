@@ -68,6 +68,7 @@ struct FeatureHubView: View {
                                             systemImage: entry.systemImage,
                                             tint: settingsTintColor(for: entry.tint),
                                             needsAttention: loaded.needsAttention,
+                                            attentionLabel: L10n.tr("Permission Required"),
                                             isEnabled: Binding(
                                                 get: { loaded.isEnabled },
                                                 set: { loaded.isEnabled = $0 }
@@ -149,7 +150,6 @@ struct FeatureHubView: View {
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
             .background(SettingsCanvasBackground().ignoresSafeArea())
-            .navigationTitle("")
             .navigationDestination(for: String.self) { pluginID in
                 VStack(spacing: 0) {
                     HStack(spacing: 8) {
@@ -173,8 +173,10 @@ struct FeatureHubView: View {
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 10)
-                    .padding(.bottom, 4)
+                    .padding(.bottom, 6)
                     .background(SettingsCanvasBackground())
+
+                    Divider()
 
                     if let plugin = plugins.loadedPlugins[pluginID] {
                         plugin.makeSettingsSheetView {

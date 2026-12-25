@@ -64,7 +64,7 @@ struct GeneralSettingsView: View {
             HStack(spacing: 8) {
                 Text(t("Accessibility"))
                 HoverInfoButton(
-                    text: "Required for Super Key event interception and Clipboard auto-paste (⌘V).",
+                    text: t("Required for Super Key, Clipboard auto-paste (⌘V), and Layout Typo Fixer."),
                     arrowEdge: .trailing,
                     iconSize: 13
                 )
@@ -97,7 +97,7 @@ struct GeneralSettingsView: View {
             SettingsCompactDetailRows(
                 title: t("Plugins directory"),
                 value: plugins.pluginsDir,
-                caption: "\(plugins.installedInfo.count) installed. Uninstalling removes the bundle from disk while keeping its TOML settings.",
+                caption: String(format: t("%d installed. Uninstalling removes the bundle from disk while keeping its TOML settings."), plugins.installedInfo.count),
                 secondaryButtonTitle: t("Refresh"),
                 onSecondaryAction: {
                     Task { await plugins.refreshCatalog() }
@@ -125,9 +125,9 @@ struct GeneralSettingsView: View {
     private var configurationSection: some View {
         Section(t("Configuration")) {
             SettingsCompactDetailRows(
-                title: "Config directory",
+                title: t("Config directory"),
                 value: appModel.configDir,
-                caption: "Each module stores its own TOML file and reloads automatically when edited.",
+                caption: t("Each module stores its own TOML file and reloads automatically when edited."),
                 secondaryButtonTitle: t("Reload"),
                 onSecondaryAction: { appModel.reloadAllConfigs() },
                 primaryButtonTitle: t("Open…"),
