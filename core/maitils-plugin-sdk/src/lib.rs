@@ -200,6 +200,28 @@ pub struct UiOverlayList {
     pub items: Vec<UiOverlayItem>,
 }
 
+/// Draggable circular floating progress ring HUD rendered natively by the host shell.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UiFloatingRing {
+    /// Progress ratio in `0.0..=1.0` (e.g. remaining quota percentage).
+    pub progress: f64,
+    /// Compact text centered inside the ring (e.g. `"72%"`, `"128k"`, `"+4.2k"`).
+    pub center_text: String,
+    /// Optional tooltip/detail string shown on hover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail_text: Option<String>,
+    /// Semantic tint token (`"green"`, `"orange"`, `"red"`, `"purple"`, etc.).
+    pub tint: String,
+    /// Idle seconds before auto-hiding and releasing the native floating panel.
+    pub auto_hide_secs: f64,
+    /// Optional persisted screen X origin (defaults to top-right when unset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos_x: Option<f64>,
+    /// Optional persisted screen Y origin (defaults to top-right when unset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos_y: Option<f64>,
+}
+
 /// Individual declarative row rendered by the native OS host shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -304,6 +326,13 @@ pub enum UiEvent {
     TriggerAction { id: String },
     SelectOverlayItem { id: String },
     TransformText { id: String, text: String },
+    MeterUpdate {
+        source: String,
+        used: u64,
+        limit: u64,
+        delta: u64,
+    },
+    SavePosition { x: f64, y: f64 },
     ResetDefaults,
 }
 
@@ -331,6 +360,10 @@ pub enum HostEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         switch_input_source: Option<String>,
     },
+    ShowFloatingRing {
+        ring: UiFloatingRing,
+    },
+    HideFloatingRing,
     ResetDefaults,
 }
 
@@ -534,6 +567,21 @@ mod tests {
         let rep_json = serde_json::to_string(&replace).unwrap();
         assert!(rep_json.contains("\"type\":\"replace_selected_text\""));
         assert_eq!(serde_json::from_str::<HostEffect>(&rep_json).unwrap(), replace);
+
+        let ring_effect = HostEffect::ShowFloatingRing {
+            ring: UiFloatingRing {
+                progress: 0.72,
+                center_text: "72%".into(),
+                detail_text: Some("claude · 56k / 200k".into()),
+                tint: "green".into(),
+                auto_hide_secs: 8.0,
+                pos_x: Some(1200.0),
+                pos_y: Some(740.0),
+            },
+        };
+        let ring_json = serde_json::to_string(&ring_effect).unwrap();
+        assert!(ring_json.contains("\"type\":\"show_floating_ring\""));
+        assert_eq!(serde_json::from_str::<HostEffect>(&ring_json).unwrap(), ring_effect);
     }
 
     #[test]

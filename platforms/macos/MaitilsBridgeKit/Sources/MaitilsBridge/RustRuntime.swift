@@ -830,6 +830,26 @@ public struct PluginUiOverlayListDTO: Codable, Equatable, Sendable {
     public let items: [PluginUiOverlayItemDTO]
 }
 
+/// Draggable circular floating progress ring HUD emitted by a pure-Rust plugin.
+public struct PluginUiFloatingRingDTO: Codable, Equatable, Sendable {
+    public let progress: Double
+    public let centerText: String
+    public let detailText: String?
+    public let tint: String
+    public let autoHideSecs: Double
+    public let posX: Double?
+    public let posY: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case progress, tint
+        case centerText = "center_text"
+        case detailText = "detail_text"
+        case autoHideSecs = "auto_hide_secs"
+        case posX = "pos_x"
+        case posY = "pos_y"
+    }
+}
+
 /// Global settings persisted in `general.toml` (supports multiple plugin registries and toggle shortcuts).
 public struct GeneralConfigDTO: Codable, Equatable, Sendable {
     public var pluginRegistryURL: String
@@ -873,9 +893,11 @@ public enum PluginUiEventDTO: Encodable, Sendable {
     case triggerAction(id: String)
     case selectOverlayItem(id: String)
     case transformText(id: String, text: String)
+    case meterUpdate(source: String, used: UInt64, limit: UInt64, delta: UInt64)
+    case savePosition(x: Double, y: Double)
     case resetDefaults
 
-    enum CodingKeys: String, CodingKey { case type, id, value, text }
+    enum CodingKeys: String, CodingKey { case type, id, value, text, source, used, limit, delta, x, y }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -917,6 +939,16 @@ public enum PluginUiEventDTO: Encodable, Sendable {
             try c.encode("transform_text", forKey: .type)
             try c.encode(id, forKey: .id)
             try c.encode(text, forKey: .text)
+        case .meterUpdate(let source, let used, let limit, let delta):
+            try c.encode("meter_update", forKey: .type)
+            try c.encode(source, forKey: .source)
+            try c.encode(used, forKey: .used)
+            try c.encode(limit, forKey: .limit)
+            try c.encode(delta, forKey: .delta)
+        case .savePosition(let x, let y):
+            try c.encode("save_position", forKey: .type)
+            try c.encode(x, forKey: .x)
+            try c.encode(y, forKey: .y)
         case .resetDefaults:
             try c.encode("reset_defaults", forKey: .type)
         }
@@ -954,10 +986,12 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
     case revealPath(path: String)
     case keepAwake(active: Bool, minutes: Int?, allowDisplaySleep: Bool)
     case replaceSelectedText(text: String, switchInputSource: String?)
+    case showFloatingRing(ring: PluginUiFloatingRingDTO)
+    case hideFloatingRing
     case resetDefaults
 
     enum CodingKeys: String, CodingKey {
-        case type, key, value, action, list, url, path, active, minutes, text
+        case type, key, value, action, list, url, path, active, minutes, text, ring
         case allowDisplaySleep = "allow_display_sleep"
         case switchInputSource = "switch_input_source"
     }
@@ -1002,6 +1036,10 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
                 text: try c.decode(String.self, forKey: .text),
                 switchInputSource: try c.decodeIfPresent(String.self, forKey: .switchInputSource)
             )
+        case "show_floating_ring":
+            self = .showFloatingRing(ring: try c.decode(PluginUiFloatingRingDTO.self, forKey: .ring))
+        case "hide_floating_ring":
+            self = .hideFloatingRing
         case "reset_defaults":
             self = .resetDefaults
         default:
