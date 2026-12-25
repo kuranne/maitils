@@ -9,6 +9,9 @@ struct MainWindowView: View {
     @ObservedObject var router: SettingsRouter
     let plugins: PluginHostManager
 
+    @State private var transitionDirection: CGFloat = 1
+    @State private var lastTabIndex: Int = 0
+
     private static let toolbarAppIcon: NSImage = {
         let size = NSSize(width: 20, height: 20)
         let image = NSImage(size: size)
@@ -27,13 +30,26 @@ struct MainWindowView: View {
     }()
 
     var body: some View {
-        detailView
-            .id(router.selection)
-            .transition(.opacity)
-            .animation(.snappy(duration: 0.2), value: router.selection)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(SettingsCanvasBackground().ignoresSafeArea())
-            .navigationTitle("")
+        ZStack {
+            detailView
+                .id(router.selection)
+                .transition(
+                    .asymmetric(
+                        insertion: .opacity.combined(with: .offset(x: transitionDirection * 18)),
+                        removal: .opacity.combined(with: .offset(x: -transitionDirection * 12))
+                    )
+                )
+        }
+        .clipped()
+        .animation(.spring(duration: 0.24, bounce: 0.0), value: router.selection)
+        .onChange(of: router.selection) { _, newValue in
+            let nextIndex = newValue.tabIndex
+            transitionDirection = nextIndex >= lastTabIndex ? 1 : -1
+            lastTabIndex = nextIndex
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SettingsCanvasBackground().ignoresSafeArea())
+        .navigationTitle("")
             .toolbar {
                 ToolbarItem(placement: .navigation) {
                     HStack(spacing: 6) {
@@ -57,7 +73,9 @@ struct MainWindowView: View {
                         selection: Binding(
                             get: { router.selection },
                             set: { newTab in
-                                withAnimation(.snappy(duration: 0.2)) {
+                                transitionDirection = newTab.tabIndex >= lastTabIndex ? 1 : -1
+                                lastTabIndex = newTab.tabIndex
+                                withAnimation(.spring(duration: 0.24, bounce: 0.0)) {
                                     router.installedPath.removeAll()
                                     router.selection = newTab
                                 }
@@ -85,7 +103,7 @@ struct MainWindowView: View {
                     .help(L10n.tr("Reload Config Files"))
                 }
             }
-            .frame(minWidth: 740, minHeight: 480)
+            .frame(minWidth: 780, minHeight: 500)
     }
 
     @ViewBuilder

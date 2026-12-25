@@ -6,6 +6,16 @@ public enum SidebarDestination: Hashable, Sendable {
     case store
     case shortcuts
     case general
+
+    /// Visual left-to-right index used for directional tab transitions.
+    public var tabIndex: Int {
+        switch self {
+        case .installed: return 0
+        case .store: return 1
+        case .shortcuts: return 2
+        case .general: return 3
+        }
+    }
 }
 
 /// Coordinates unified toolbar tab selection, search, `Installed` drill-down, and `Shortcuts` scope.

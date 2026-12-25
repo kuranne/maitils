@@ -199,6 +199,8 @@ struct MaitilsApp: App {
                     Color.clear
                 }
             }
+            .frame(minWidth: 780, minHeight: 500)
+            .background(WindowMinSizeConfigurator(minSize: NSSize(width: 780, height: 500)))
             .onAppear {
                 appModel.isMainWindowVisible = true
                 if NSApp.activationPolicy() != .regular {
@@ -211,11 +213,32 @@ struct MaitilsApp: App {
                 }
             }
         }
-        .defaultSize(width: 780, height: 560)
+        .defaultSize(width: 820, height: 580)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {}
+        }
+    }
+}
+
+/// Locks the hosting `NSWindow` minimum size to the full unified toolbar width (Activity Monitor style).
+private struct WindowMinSizeConfigurator: NSViewRepresentable {
+    let minSize: NSSize
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            guard let window = view.window else { return }
+            window.contentMinSize = minSize
+            window.toolbar?.allowsUserCustomization = false
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if let window = nsView.window, window.contentMinSize != minSize {
+            window.contentMinSize = minSize
         }
     }
 }
