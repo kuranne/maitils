@@ -268,6 +268,7 @@ final class AgentMeterWatcher {
 
             var delta: UInt64 = 0
             var latestContextUsed: UInt64 = 0
+            var detectedModel = ""
             var sourceLabel = "antigravity"
             for line in text.split(separator: "\n") {
                 guard let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else {
@@ -276,21 +277,35 @@ final class AgentMeterWatcher {
                 let inp = (obj["input_tokens"] as? NSNumber)?.uint64Value ?? 0
                 let cache = (obj["cache_read_tokens"] as? NSNumber)?.uint64Value ?? 0
                 let out = (obj["output_tokens"] as? NSNumber)?.uint64Value ?? 0
-                let stepTotal = inp + cache + out
-                if stepTotal > 0 {
-                    delta += stepTotal
-                    latestContextUsed = stepTotal
-                    if let model = obj["model"] as? String, !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        sourceLabel = "antigravity (\(model))"
+                let contextTotal = inp + cache + out
+                let fresh = inp + out
+                if contextTotal > 0 {
+                    delta += fresh > 0 ? fresh : contextTotal
+                    latestContextUsed = contextTotal
+                    if let model = obj["model"] as? String {
+                        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            detectedModel = trimmed
+                            sourceLabel = "antigravity (\(trimmed))"
+                        }
                     }
                 }
             }
             guard delta > 0 else { return }
             let used = latestContextUsed > 0 ? latestContextUsed : delta
-            onUpdate(Update(source: sourceLabel, used: used, limit: defaultLimit, delta: delta))
+            let limit = Self.inferredContextLimit(forModel: detectedModel, fallback: 1_000_000)
+            onUpdate(Update(source: sourceLabel, used: used, limit: limit, delta: delta))
         } catch {
             return
         }
+    }
+
+    private static func inferredContextLimit(forModel model: String, fallback: UInt64) -> UInt64 {
+        let lower = model.lowercased()
+        if lower.contains("gemini") || lower.contains("antigravity") || lower.contains("1m") {
+            return 1_000_000
+        }
+        return fallback
     }
 
     private func newestJSONL(under root: URL) -> URL? {
