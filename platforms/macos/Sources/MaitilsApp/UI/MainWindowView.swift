@@ -22,7 +22,7 @@ struct MainWindowView: View {
     }()
 
     private static let appVersion: String = {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.0"
     }()
 
     private static let isDevChannel: Bool = {
