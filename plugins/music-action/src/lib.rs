@@ -265,9 +265,10 @@ impl MaitilsPlugin for MusicActionPlugin {
                 PluginActionResponse::single(HostEffect::CapabilityAction { action: id })
             }
             UiEvent::ResetDefaults => PluginActionResponse::single(HostEffect::ResetDefaults),
-            UiEvent::SelectOverlayItem { .. } | UiEvent::TransformText { .. } => {
-                PluginActionResponse::none()
-            }
+            UiEvent::SelectOverlayItem { .. }
+            | UiEvent::TransformText { .. }
+            | UiEvent::MeterUpdate { .. }
+            | UiEvent::SavePosition { .. } => PluginActionResponse::none(),
         }
     }
 }

@@ -34,7 +34,7 @@ RELEASE_BASE_URL="${RELEASE_BASE_URL:-}"
 ARCH="$(uname -m)"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi -p maitils-plugin-music-action -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer
+cargo build --release -p maitils-ffi -p maitils-plugin-music-action -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-meter
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
 
@@ -264,6 +264,16 @@ package_rust_plugin \
     "character.cursor.ibeam" \
     "teal" \
     '[{"id":"accessibility","title":"Accessibility (Copy & Paste)","reason":"Captures selected text with ⌘C and replaces it with converted text via ⌘V when you press the shortcut."}]'
+
+package_rust_plugin \
+    "agent-meter" \
+    "maitils_plugin_agent_meter" \
+    "Agent Token Ring" \
+    "Developer & AI" \
+    "Shows a draggable circular Liquid Glass ring only while AI agents are actively consuming tokens." \
+    "gauge.with.dots.needle.67percent" \
+    "purple" \
+    '[{"id":"local_files","title":"Local Session Logs & Feed","reason":"Incrementally reads local Antigravity / Claude Code / Codex JSONL logs and ~/.cache/maitils/agent-meter.json (no API keys or network calls)."}]'
 
 python3 -c 'import json,sys; print(json.dumps({"plugin_api_version":int(sys.argv[1]),"plugins":[json.loads(x) for x in sys.argv[2:]]}, indent=2))' \
     "$PLUGIN_API_VERSION" "${PLUGIN_RECORDS[@]}" > "$PLUGINS_DIST_DIR/catalog.json"

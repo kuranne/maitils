@@ -153,7 +153,7 @@ final class MusicActionCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
-            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText:
+            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing:
                 break
             }
         }
@@ -248,7 +248,7 @@ final class SuperKeyCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
-            case .listAdd, .listRemove, .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText:
+            case .listAdd, .listRemove, .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing:
                 break
             }
         }
@@ -377,7 +377,7 @@ final class ClipboardCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
-            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText:
+            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing:
                 break
             }
         }
@@ -616,9 +616,11 @@ final class GenericPureRustCapability: HostPluginCapability {
     private var enabled: Bool = false
     private var values: [String: Any] = [:]
     private let overlayController = OverlayListController()
+    private let floatingRingController = FloatingRingController()
     private let textTransformService = SelectedTextTransformService()
     private let actionHotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C41) // 'MTLA'
     private var keepAwakeService: KeepAwakeService!
+    private var agentMeterWatcher: AgentMeterWatcher!
     private var actionHotkeyError: String?
     private let subject = PassthroughSubject<Void, Never>()
 
@@ -633,6 +635,7 @@ final class GenericPureRustCapability: HostPluginCapability {
             }
             persistConfig()
             syncActionHotkeys()
+            syncAgentMeterWatcher()
             subject.send()
         }
     }
@@ -699,7 +702,18 @@ final class GenericPureRustCapability: HostPluginCapability {
             }
             self.subject.send()
         }
+        self.agentMeterWatcher = AgentMeterWatcher { [weak self] update in
+            self?.onDispatchEvent(
+                .meterUpdate(
+                    source: update.source,
+                    used: update.used,
+                    limit: update.limit,
+                    delta: update.delta
+                )
+            )
+        }
         syncActionHotkeys()
+        syncAgentMeterWatcher()
     }
 
     func contextJSON() -> String {
@@ -710,6 +724,9 @@ final class GenericPureRustCapability: HostPluginCapability {
         if id == "keep-awake" {
             dict["keep_awake_active"] = keepAwakeService.isActive
             dict["keep_awake_status"] = keepAwakeService.statusSummary
+        }
+        if id == "agent-meter" {
+            dict["feed_path"] = AgentMeterWatcher.defaultFeedURL.path
         }
         return encodeContextDict(dict)
     }
@@ -756,6 +773,12 @@ final class GenericPureRustCapability: HostPluginCapability {
                 keepAwakeService.update(active: active, minutes: minutes, allowDisplaySleep: allowDisplaySleep)
             case .replaceSelectedText(let text, let switchInputSource):
                 textTransformService.replaceSelectedText(text, switchInputSource: switchInputSource)
+            case .showFloatingRing(let ring):
+                floatingRingController.show(ring: ring) { [weak self] x, y in
+                    self?.onDispatchEvent(.savePosition(x: x, y: y))
+                }
+            case .hideFloatingRing:
+                floatingRingController.hide()
             case .resetDefaults:
                 values.removeAll()
                 enabled = false
@@ -785,6 +808,7 @@ final class GenericPureRustCapability: HostPluginCapability {
         if dirty {
             persistConfig()
             syncActionHotkeys()
+            syncAgentMeterWatcher()
         }
         subject.send()
     }
@@ -818,6 +842,7 @@ final class GenericPureRustCapability: HostPluginCapability {
                 enabled = persistedEnabled
             }
             syncActionHotkeys()
+            syncAgentMeterWatcher()
             subject.send()
         }
     }
@@ -828,8 +853,27 @@ final class GenericPureRustCapability: HostPluginCapability {
 
     func shutdown() {
         actionHotkeyManager.unregisterAll()
+        agentMeterWatcher.stop()
+        floatingRingController.hide()
         overlayController.hide()
         keepAwakeService.release()
+    }
+
+    private func syncAgentMeterWatcher() {
+        guard id == "agent-meter" else { return }
+        let watchFeed = (values["watch_generic_feed"] as? Bool) ?? true
+        let watchAntigravity = (values["watch_antigravity_logs"] as? Bool) ?? true
+        let watchClaude = (values["watch_claude_logs"] as? Bool) ?? true
+        let watchCodex = (values["watch_codex_logs"] as? Bool) ?? true
+        let limit = (values["default_token_limit"] as? Int) ?? 200_000
+        agentMeterWatcher.configure(
+            enabled: enabled,
+            watchFeed: watchFeed,
+            watchAntigravity: watchAntigravity,
+            watchClaude: watchClaude,
+            watchCodex: watchCodex,
+            defaultLimit: UInt64(max(1_000, limit))
+        )
     }
 
     private func syncActionHotkeys() {
