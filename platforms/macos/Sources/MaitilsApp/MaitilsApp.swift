@@ -28,6 +28,9 @@ final class AppModel: ObservableObject {
     /// Most recent error returned by `SMAppService`, if any.
     @Published var launchAtLoginError: String?
 
+    /// Controls whether the heavy Settings view tree is mounted (torn down while hidden in background).
+    @Published var isMainWindowVisible: Bool = true
+
     private var configWatcher: ConfigFileWatcher?
 
     /// Creates the application graph backed by the Rust runtime core and dynamic plugin host.
@@ -142,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     !($0 is NSPanel) && $0.sheetParent == nil && $0.isVisible && $0.canBecomeMain
                 }
                 if !hasVisibleMainWindow && NSApp.activationPolicy() != .accessory {
+                    self?.appModel?.isMainWindowVisible = false
                     NSApp.setActivationPolicy(.accessory)
                 }
             }
@@ -153,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        appModel?.isMainWindowVisible = true
         if sender.activationPolicy() != .regular {
             sender.setActivationPolicy(.regular)
         }
@@ -183,17 +188,25 @@ struct MaitilsApp: App {
 
     var body: some Scene {
         Window("Maitils", id: "main") {
-            MainWindowView(
-                appModel: appModel,
-                router: appModel.router,
-                plugins: appModel.plugins
-            )
+            Group {
+                if appModel.isMainWindowVisible {
+                    MainWindowView(
+                        appModel: appModel,
+                        router: appModel.router,
+                        plugins: appModel.plugins
+                    )
+                } else {
+                    Color.clear
+                }
+            }
             .onAppear {
+                appModel.isMainWindowVisible = true
                 if NSApp.activationPolicy() != .regular {
                     NSApp.setActivationPolicy(.regular)
                 }
                 appDelegate.appModel = appModel
                 appDelegate.reopenMainWindow = {
+                    appModel.isMainWindowVisible = true
                     openWindow(id: "main")
                 }
             }

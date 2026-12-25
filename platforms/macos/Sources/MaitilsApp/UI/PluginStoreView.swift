@@ -77,6 +77,9 @@ struct PluginStoreView: View {
             .scrollContentBackground(.hidden)
         }
         .background(SettingsCanvasBackground().ignoresSafeArea())
+        .task {
+            await plugins.ensureCatalogLoaded()
+        }
         .sheet(item: $inspectedEntry) { entry in
             let installed = plugins.installedInfo[entry.id]
             let hasUpdate = plugins.isUpdateAvailable(for: entry.id)
