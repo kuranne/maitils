@@ -1,5 +1,9 @@
+import AppKit
+import ApplicationServices
+import Carbon
 import Combine
 import Foundation
+import IOKit.pwr_mgt
 import MaitilsBridge
 import SwiftUI
 
@@ -149,6 +153,8 @@ final class MusicActionCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
+            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing:
+                break
             }
         }
         subject.send()
@@ -242,7 +248,7 @@ final class SuperKeyCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
-            case .listAdd, .listRemove:
+            case .listAdd, .listRemove, .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing:
                 break
             }
         }
@@ -371,6 +377,8 @@ final class ClipboardCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
+            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing:
+                break
             }
         }
         subject.send()
@@ -385,7 +393,7 @@ final class ClipboardCapability: HostPluginCapability {
             Button { [weak self] in
                 self?.popup.toggle(preferExternalApp: true)
             } label: {
-                Image(systemName: "doc.on.clipboard")
+                Label("Clipboard History", systemImage: "doc.on.clipboard")
             }
             .help("Open Clipboard History")
         )
@@ -405,39 +413,326 @@ final class ClipboardCapability: HostPluginCapability {
     }
 }
 
-/// Fallback capability for third-party pure-Rust plugins that only declare declarative settings UI.
+/// Manages a single native macOS `IOPMAssertion` with optional auto-expiry timer (zero polling).
+@MainActor
+final class KeepAwakeService {
+    private var assertionID: IOPMAssertionID = 0
+    private var hasAssertion = false
+    private var expiryTimer: DispatchSourceTimer?
+    private var expiryDate: Date?
+    private let onStateChange: @MainActor () -> Void
+
+    init(onStateChange: @escaping @MainActor () -> Void) {
+        self.onStateChange = onStateChange
+    }
+
+    var isActive: Bool { hasAssertion }
+
+    var statusSummary: String {
+        guard hasAssertion else { return "Inactive" }
+        guard let expiryDate else { return "Active · Indefinite" }
+        let remaining = max(0, expiryDate.timeIntervalSinceNow)
+        let minutes = Int(ceil(remaining / 60.0))
+        if minutes >= 60 {
+            let hours = minutes / 60
+            let mins = minutes % 60
+            return mins > 0 ? "Active · \(hours)h \(mins)m left" : "Active · \(hours)h left"
+        }
+        return "Active · \(max(1, minutes)) min left"
+    }
+
+    func update(active: Bool, minutes: Int?, allowDisplaySleep: Bool) {
+        release()
+        guard active else {
+            onStateChange()
+            return
+        }
+
+        let assertionType = (allowDisplaySleep ? kIOPMAssertionTypePreventUserIdleSystemSleep : kIOPMAssertionTypePreventUserIdleDisplaySleep) as CFString
+        let reason = "Maitils Keep Awake" as CFString
+        var createdID: IOPMAssertionID = 0
+        let status = IOPMAssertionCreateWithName(
+            assertionType,
+            IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            reason,
+            &createdID
+        )
+        guard status == kIOReturnSuccess else {
+            onStateChange()
+            return
+        }
+
+        assertionID = createdID
+        hasAssertion = true
+
+        if let minutes, minutes > 0 {
+            expiryDate = Date().addingTimeInterval(Double(minutes) * 60.0)
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            timer.schedule(deadline: .now() + .seconds(minutes * 60))
+            timer.setEventHandler { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.release()
+                    self?.onStateChange()
+                }
+            }
+            timer.resume()
+            expiryTimer = timer
+        } else {
+            expiryDate = nil
+        }
+
+        onStateChange()
+    }
+
+    func release() {
+        expiryTimer?.cancel()
+        expiryTimer = nil
+        expiryDate = nil
+        if hasAssertion {
+            IOPMAssertionRelease(assertionID)
+            assertionID = 0
+            hasAssertion = false
+        }
+    }
+}
+
+/// Reusable service that captures selected text via `⌘C`, replaces it via `⌘V` while preserving
+/// clipboard contents, and optionally switches the active macOS keyboard input source.
+@MainActor
+final class SelectedTextTransformService {
+    private static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    private static let autoGeneratedType = NSPasteboard.PasteboardType("org.nspasteboard.AutoGeneratedType")
+
+    private var savedItems: [[(NSPasteboard.PasteboardType, Data)]] = []
+    private var restoreTask: Task<Void, Never>?
+
+    func captureSelectedText(completion: @escaping @MainActor (String) -> Void) {
+        guard AXIsProcessTrusted() else { return }
+        restoreTask?.cancel()
+
+        let pasteboard = NSPasteboard.general
+        savedItems = snapshotPasteboard(pasteboard)
+        let beforeCount = pasteboard.changeCount
+
+        synthesizeCommandKey(keyCode: 8) // 'C'
+
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 85_000_000)
+            guard let self else { return }
+            guard pasteboard.changeCount != beforeCount,
+                  let text = pasteboard.string(forType: .string),
+                  !text.isEmpty else {
+                self.restoreSavedPasteboard()
+                return
+            }
+            completion(text)
+        }
+    }
+
+    func replaceSelectedText(_ text: String, switchInputSource: String?) {
+        guard AXIsProcessTrusted() else { return }
+        restoreTask?.cancel()
+
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        pasteboard.setData(Data(), forType: Self.transientType)
+        pasteboard.setData(Data(), forType: Self.autoGeneratedType)
+
+        synthesizeCommandKey(keyCode: 9) // 'V'
+
+        if let lang = switchInputSource, !lang.isEmpty {
+            Self.switchInputSource(toLanguage: lang)
+        }
+
+        restoreTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            self?.restoreSavedPasteboard()
+        }
+    }
+
+    private func snapshotPasteboard(_ pasteboard: NSPasteboard) -> [[(NSPasteboard.PasteboardType, Data)]] {
+        guard let items = pasteboard.pasteboardItems else { return [] }
+        return items.map { item in
+            item.types.compactMap { type in
+                guard let data = item.data(forType: type) else { return nil }
+                return (type, data)
+            }
+        }
+    }
+
+    private func restoreSavedPasteboard() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        guard !savedItems.isEmpty else { return }
+        let items = savedItems.map { pairs -> NSPasteboardItem in
+            let item = NSPasteboardItem()
+            for (type, data) in pairs {
+                item.setData(data, forType: type)
+            }
+            return item
+        }
+        pasteboard.writeObjects(items)
+        savedItems.removeAll()
+    }
+
+    private func synthesizeCommandKey(keyCode: CGKeyCode) {
+        guard let source = CGEventSource(stateID: .hidSystemState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
+            return
+        }
+        down.flags = .maskCommand
+        up.flags = .maskCommand
+        down.setIntegerValueField(.eventSourceUserData, value: MaitilsSyntheticEvent.tag)
+        up.setIntegerValueField(.eventSourceUserData, value: MaitilsSyntheticEvent.tag)
+        down.post(tap: .cgAnnotatedSessionEventTap)
+        up.post(tap: .cgAnnotatedSessionEventTap)
+    }
+
+    private static func switchInputSource(toLanguage language: String) {
+        guard let cfSource = TISCopyInputSourceForLanguage(language as CFString)?.takeRetainedValue() else {
+            return
+        }
+        TISSelectInputSource(cfSource)
+    }
+}
+
+/// Generic capability for pure-Rust plugins backed by TOML storage, `UiOverlayList`, URL/path actions,
+/// `KeepAwakeService`, and `SelectedTextTransformService`.
 @MainActor
 final class GenericPureRustCapability: HostPluginCapability {
+    private static let layoutFixerDefaultHotkey = HotkeyBindingDTO(
+        keyCode: 17, // 'T'
+        modifiers: 10, // ALT (2) | SHIFT (8)
+        display: "⌥⇧T",
+        enabled: true
+    )
+
     let id: String
-    private var enabled: Bool = true
+    private let runtime: RustRuntime
+    private let onDispatchEvent: @MainActor (PluginUiEventDTO) -> Void
+    private var configPath: String = ""
+    private var enabled: Bool = false
     private var values: [String: Any] = [:]
+    private let overlayController = OverlayListController()
+    private let floatingRingController = FloatingRingController()
+    private let textTransformService = SelectedTextTransformService()
+    private let actionHotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C41) // 'MTLA'
+    private var keepAwakeService: KeepAwakeService!
+    private var agentMeterWatcher: AgentMeterWatcher!
+    private var actionHotkeyError: String?
     private let subject = PassthroughSubject<Void, Never>()
 
     var isEnabled: Bool {
-        get { enabled }
+        get { id == "keep-awake" ? keepAwakeService.isActive : enabled }
         set {
             enabled = newValue
+            if id == "keep-awake" {
+                let mins = (values["duration_minutes"] as? Int) ?? 0
+                let allowDisplay = (values["allow_display_sleep"] as? Bool) ?? true
+                keepAwakeService.update(active: newValue, minutes: mins > 0 ? mins : nil, allowDisplaySleep: allowDisplay)
+            }
+            persistConfig()
+            syncActionHotkeys()
+            syncAgentMeterWatcher()
             subject.send()
         }
     }
 
-    var needsAttention: Bool { false }
+    var needsAttention: Bool {
+        id == "layout-fixer" && enabled && !AXIsProcessTrusted()
+    }
 
     var stateChangedPublisher: AnyPublisher<Void, Never> {
         subject.eraseToAnyPublisher()
     }
 
-    init(id: String) {
+    var layoutFixerHotkey: HotkeyBindingDTO {
+        get {
+            guard let dict = values["fix_layout_hotkey"] as? [String: Any],
+                  let keyCode = dict["key_code"] as? Int,
+                  let modifiers = dict["modifiers"] as? Int,
+                  let display = dict["display"] as? String else {
+                return Self.layoutFixerDefaultHotkey
+            }
+            let isOn = (dict["enabled"] as? Bool) ?? true
+            return HotkeyBindingDTO(
+                keyCode: UInt16(keyCode),
+                modifiers: UInt8(modifiers),
+                display: display,
+                enabled: isOn
+            )
+        }
+        set {
+            values["fix_layout_hotkey"] = [
+                "key_code": Int(newValue.keyCode),
+                "modifiers": Int(newValue.modifiers),
+                "display": newValue.display,
+                "enabled": newValue.enabled,
+            ]
+            persistConfig()
+            syncActionHotkeys()
+            subject.send()
+        }
+    }
+
+    var actionHotkeyErrorMessage: String? { actionHotkeyError }
+
+    init(
+        id: String,
+        runtime: RustRuntime,
+        onDispatchEvent: @escaping @MainActor (PluginUiEventDTO) -> Void
+    ) {
         self.id = id
+        self.runtime = runtime
+        self.onDispatchEvent = onDispatchEvent
+        if let loaded = runtime.readPluginConfig(id: id) {
+            self.configPath = loaded.path
+            self.values = loaded.config
+            if let persistedEnabled = loaded.config["enabled"] as? Bool {
+                self.enabled = persistedEnabled
+            }
+        }
+        self.keepAwakeService = KeepAwakeService { [weak self] in
+            guard let self else { return }
+            if !self.keepAwakeService.isActive && self.id == "keep-awake" {
+                self.enabled = false
+                self.persistConfig()
+            }
+            self.subject.send()
+        }
+        self.agentMeterWatcher = AgentMeterWatcher { [weak self] update in
+            self?.onDispatchEvent(
+                .meterUpdate(
+                    source: update.source,
+                    used: update.used,
+                    limit: update.limit,
+                    delta: update.delta
+                )
+            )
+        }
+        syncActionHotkeys()
+        syncAgentMeterWatcher()
     }
 
     func contextJSON() -> String {
         var dict = values
         dict["enabled"] = enabled
+        dict["config_path"] = configPath
+        dict["has_accessibility"] = AXIsProcessTrusted()
+        if id == "keep-awake" {
+            dict["keep_awake_active"] = keepAwakeService.isActive
+            dict["keep_awake_status"] = keepAwakeService.statusSummary
+        }
+        if id == "agent-meter" {
+            dict["feed_path"] = AgentMeterWatcher.defaultFeedURL.path
+        }
         return encodeContextDict(dict)
     }
 
     func applyEffects(_ effects: [PluginHostEffectDTO]) {
+        var dirty = false
         for effect in effects {
             switch effect {
             case .setField(let key, let value):
@@ -449,28 +744,203 @@ final class GenericPureRustCapability: HostPluginCapability {
                 case .string(let v): values[key] = v
                 case .null: values.removeValue(forKey: key)
                 }
+                dirty = true
             case .listAdd(let key, let value):
                 var list = values[key] as? [String] ?? []
                 if !list.contains(value) { list.append(value) }
                 values[key] = list
+                dirty = true
             case .listRemove(let key, let value):
                 var list = values[key] as? [String] ?? []
                 list.removeAll { $0 == value }
                 values[key] = list
+                dirty = true
+            case .showOverlayList(let list):
+                overlayController.show(list: list) { [weak self] itemID in
+                    Task { @MainActor [weak self] in
+                        self?.onDispatchEvent(.selectOverlayItem(id: itemID))
+                    }
+                }
+            case .openUrl(let rawURL):
+                if let url = URL(string: rawURL) {
+                    NSWorkspace.shared.open(url)
+                }
+            case .openPath(let path):
+                NSWorkspace.shared.open(URL(fileURLWithPath: path))
+            case .revealPath(let path):
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            case .keepAwake(let active, let minutes, let allowDisplaySleep):
+                keepAwakeService.update(active: active, minutes: minutes, allowDisplaySleep: allowDisplaySleep)
+            case .replaceSelectedText(let text, let switchInputSource):
+                textTransformService.replaceSelectedText(text, switchInputSource: switchInputSource)
+            case .showFloatingRing(let ring):
+                floatingRingController.show(ring: ring) { [weak self] x, y in
+                    self?.onDispatchEvent(.savePosition(x: x, y: y))
+                }
+            case .hideFloatingRing:
+                floatingRingController.hide()
             case .resetDefaults:
                 values.removeAll()
-            case .capabilityAction:
-                break
+                enabled = false
+                dirty = true
+            case .capabilityAction(let action):
+                switch action {
+                case "request_accessibility":
+                    let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+                    _ = AXIsProcessTrustedWithOptions(options)
+                case "open_accessibility_settings":
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(url)
+                    }
+                case "reveal_config":
+                    if !configPath.isEmpty {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: configPath)])
+                    }
+                case "open_config":
+                    if !configPath.isEmpty {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: configPath))
+                    }
+                default:
+                    break
+                }
             }
+        }
+        if dirty {
+            persistConfig()
+            syncActionHotkeys()
+            syncAgentMeterWatcher()
         }
         subject.send()
     }
 
-    func makeShortcutsSectionView() -> AnyView? { nil }
-    func makeToolbarActionView() -> AnyView? { nil }
-    func applyExternalReload(_ result: OperationResultDTO) {}
-    func refreshPermissionStatus() {}
-    func shutdown() {}
+    func makeShortcutsSectionView() -> AnyView? {
+        guard id == "layout-fixer" else { return nil }
+        return AnyView(LayoutFixerShortcutsSection(capability: self))
+    }
+
+    func makeToolbarActionView() -> AnyView? {
+        guard id == "keep-awake" else { return nil }
+        return AnyView(
+            Button { [weak self] in
+                guard let self else { return }
+                self.onDispatchEvent(.triggerAction(id: "open_quick_picker"))
+            } label: {
+                Label(
+                    "Keep Awake",
+                    systemImage: keepAwakeService.isActive ? "cup.and.saucer.fill" : "cup.and.saucer"
+                )
+            }
+            .help("Keep Awake Duration")
+        )
+    }
+
+    func applyExternalReload(_ result: OperationResultDTO) {
+        if let loaded = runtime.readPluginConfig(id: id) {
+            configPath = loaded.path
+            values = loaded.config
+            if let persistedEnabled = loaded.config["enabled"] as? Bool {
+                enabled = persistedEnabled
+            }
+            syncActionHotkeys()
+            syncAgentMeterWatcher()
+            subject.send()
+        }
+    }
+
+    func refreshPermissionStatus() {
+        subject.send()
+    }
+
+    func shutdown() {
+        actionHotkeyManager.unregisterAll()
+        agentMeterWatcher.stop()
+        floatingRingController.hide()
+        overlayController.hide()
+        keepAwakeService.release()
+    }
+
+    private func syncAgentMeterWatcher() {
+        guard id == "agent-meter" else { return }
+        let watchFeed = (values["watch_generic_feed"] as? Bool) ?? true
+        let watchAntigravity = (values["watch_antigravity_logs"] as? Bool) ?? true
+        let watchClaude = (values["watch_claude_logs"] as? Bool) ?? true
+        let watchCodex = (values["watch_codex_logs"] as? Bool) ?? true
+        let limit = (values["default_token_limit"] as? Int) ?? 200_000
+        agentMeterWatcher.configure(
+            enabled: enabled,
+            watchFeed: watchFeed,
+            watchAntigravity: watchAntigravity,
+            watchClaude: watchClaude,
+            watchCodex: watchCodex,
+            defaultLimit: UInt64(max(1_000, limit))
+        )
+    }
+
+    private func syncActionHotkeys() {
+        guard id == "layout-fixer", enabled else {
+            actionHotkeyManager.unregisterAll()
+            actionHotkeyError = nil
+            return
+        }
+        let binding = layoutFixerHotkey
+        guard binding.enabled, binding.modifiers != 0 else {
+            actionHotkeyManager.unregisterAll()
+            actionHotkeyError = nil
+            return
+        }
+        let failed = actionHotkeyManager.replaceBindings([
+            (
+                id: 1,
+                binding: binding,
+                handler: { [weak self] in
+                    guard let self else { return }
+                    self.textTransformService.captureSelectedText { [weak self] text in
+                        self?.onDispatchEvent(.transformText(id: "fix_layout", text: text))
+                    }
+                }
+            ),
+        ])
+        actionHotkeyError = failed.isEmpty ? nil : "Could not register shortcut (already in use by another app)."
+    }
+
+    private func persistConfig() {
+        var toSave = values
+        toSave["enabled"] = enabled
+        runtime.writePluginConfig(id: id, config: toSave)
+    }
+}
+
+/// Shortcut recorder section contributed to the host `Shortcuts` tab for `layout-fixer`.
+private struct LayoutFixerShortcutsSection: View {
+    let capability: GenericPureRustCapability
+
+    var body: some View {
+        let loc = AppLocale.effectiveLanguageCode()
+        Section {
+            ShortcutDisclosureGroup(title: loc == "th" ? "การแปลงข้อความ" : "Text Conversion") {
+                ShortcutRecorderRow(
+                    title: loc == "th" ? "แก้คำผิดลืมสลับภาษา" : "Fix Selected Text Layout",
+                    infoText: loc == "th"
+                        ? "คัดลอกข้อความที่เลือก แปลงแป้นพิมพ์ แล้ววางแทนที่ทันที"
+                        : "Captures highlighted text, converts keyboard layout, and replaces it in place.",
+                    binding: Binding(
+                        get: { capability.layoutFixerHotkey },
+                        set: { capability.layoutFixerHotkey = $0 }
+                    ),
+                    onClear: {
+                        capability.layoutFixerHotkey = .unassigned
+                    }
+                )
+            }
+
+            if let error = capability.actionHotkeyErrorMessage {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
 }
 
 /// Summary section contributed to the host `Shortcuts` tab when `superkey` is installed.
@@ -498,7 +968,7 @@ private struct SuperKeyShortcutsSection: View {
     }
 
     var body: some View {
-        Section("Super Key") {
+        Section("Key Mapping") {
             SettingsCompactDetailRows(
                 title: "Trigger & Chord",
                 value: "\(triggerDisplayName) → \(controller.includeShift ? "⌃ ⌥ ⇧ ⌘" : "⌃ ⌥ ⌘")",
@@ -514,25 +984,42 @@ private struct SuperKeyShortcutsSection: View {
 private struct ClipboardShortcutsSection: View {
     @ObservedObject var controller: ClipboardController
 
+    private var sequentialGroupEnabled: Binding<Bool> {
+        Binding(
+            get: { controller.fifoPasteHotkey.enabled || controller.fifoClearHotkey.enabled },
+            set: { newValue in
+                controller.fifoPasteHotkey.enabled = newValue
+                controller.fifoClearHotkey.enabled = newValue
+            }
+        )
+    }
+
     var body: some View {
         Section {
-            ShortcutRecorderRow(
-                title: "History Popup",
-                infoText: "Opens the non-activating clipboard popup. Hold ⌘ inside the popup to drag, press ⌘↑↓, or click items to reorder. Press ⌘M to toggle FIFO/LIFO.",
-                binding: $controller.popupHotkey
-            )
+            ShortcutDisclosureGroup(title: "History & Popup") {
+                ShortcutRecorderRow(
+                    title: "History Popup",
+                    infoText: "Opens the non-activating clipboard popup. Hold ⌘ inside the popup to drag, press ⌘↑↓, or click items to reorder. Press ⌘M to toggle FIFO/LIFO.",
+                    binding: $controller.popupHotkey
+                )
+            }
 
-            ShortcutRecorderRow(
+            ShortcutDisclosureGroup(
                 title: "Sequential Paste",
-                infoText: "Pastes the next queued item in FIFO or LIFO order. When Super Key uses Right Option (⌥), use Left Option (⌥) or re-record with Super Key.",
-                binding: $controller.fifoPasteHotkey
-            )
+                groupToggle: sequentialGroupEnabled
+            ) {
+                ShortcutRecorderRow(
+                    title: "Paste Next Item",
+                    infoText: "Pastes the next queued item in FIFO or LIFO order. When Super Key uses Right Option (⌥), use Left Option (⌥) or re-record with Super Key.",
+                    binding: $controller.fifoPasteHotkey
+                )
 
-            ShortcutRecorderRow(
-                title: "Clear Queue",
-                infoText: "Clears pending sequential paste badges without deleting saved clipboard history.",
-                binding: $controller.fifoClearHotkey
-            )
+                ShortcutRecorderRow(
+                    title: "Clear Queue",
+                    infoText: "Clears pending sequential paste badges without deleting saved clipboard history.",
+                    binding: $controller.fifoClearHotkey
+                )
+            }
 
             if let error = controller.hotkeyRegistrationError {
                 Text(error)

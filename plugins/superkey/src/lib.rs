@@ -37,6 +37,8 @@ impl MaitilsPlugin for SuperKeyPlugin {
             system_image: "command".into(),
             tint: "indigo".into(),
             library: platform_library_filename("maitils_plugin_superkey"),
+            platforms: vec!["macos".into()],
+            native_ui: Default::default(),
             permissions: vec![PluginPermission {
                 id: "accessibility".into(),
                 title: "Accessibility (Input Monitoring)".into(),

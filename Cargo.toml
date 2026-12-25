@@ -7,6 +7,9 @@ members = [
     "plugins/music-action",
     "plugins/superkey",
     "plugins/clipboard",
+    "plugins/keep-awake",
+    "plugins/layout-fixer",
+    "plugins/agent-meter",
 ]
 
 [profile.release]

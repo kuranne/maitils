@@ -1,6 +1,10 @@
 //! Typed configuration structs persisted as per-module XDG TOML files.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+
+use crate::clipboard::HotkeyBinding;
 
 /// Header comments prepended when writing `general.toml`.
 pub const GENERAL_HEADER_COMMENTS: &str =
@@ -38,19 +42,41 @@ pub const DEFAULT_PLUGIN_REGISTRY_URL: &str =
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GeneralConfig {
-    /// Registry JSON URL used when installing official Maitils plugins.
+    /// Primary registry JSON URL used when installing official Maitils plugins.
     pub plugin_registry_url: String,
+    /// Additional custom or community `catalog.json` URLs merged into the Store.
+    #[serde(default)]
+    pub plugin_registry_urls: Vec<String>,
+    /// Optional global hotkeys toggling installed plugins on/off (`plugin_id -> HotkeyBinding`).
+    #[serde(default)]
+    pub plugin_toggle_hotkeys: BTreeMap<String, HotkeyBinding>,
 }
 
 impl Default for GeneralConfig {
     fn default() -> Self {
         Self {
             plugin_registry_url: DEFAULT_PLUGIN_REGISTRY_URL.to_string(),
+            plugin_registry_urls: Vec::new(),
+            plugin_toggle_hotkeys: BTreeMap::new(),
         }
     }
 }
 
 impl GeneralConfig {
+    /// Returns deduplicated non-empty catalog URLs starting with `plugin_registry_url`.
+    pub fn effective_registry_urls(&self) -> Vec<String> {
+        let mut urls = Vec::new();
+        for raw in std::iter::once(self.plugin_registry_url.as_str())
+            .chain(self.plugin_registry_urls.iter().map(String::as_str))
+        {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !urls.iter().any(|existing: &String| existing == trimmed) {
+                urls.push(trimmed.to_string());
+            }
+        }
+        urls
+    }
+
     /// Serializes global settings to formatted TOML with header comments.
     pub fn to_toml_string(&self) -> Result<String, toml::ser::Error> {
         let body = toml::to_string_pretty(self)?;
@@ -191,8 +217,11 @@ mod tests {
 
     #[test]
     fn parses_general_toml() {
-        let encoded = GeneralConfig::default().to_toml_string().expect("serialize");
+        let mut cfg = GeneralConfig::default();
+        cfg.plugin_toggle_hotkeys
+            .insert("keep-awake".to_string(), HotkeyBinding::popup_default());
+        let encoded = cfg.to_toml_string().expect("serialize");
         let decoded = GeneralConfig::from_toml_str(&encoded).expect("parse");
-        assert_eq!(decoded, GeneralConfig::default());
+        assert_eq!(decoded, cfg);
     }
 }

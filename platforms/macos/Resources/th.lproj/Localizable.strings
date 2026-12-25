@@ -1,0 +1,68 @@
+/* Toolbar tabs */
+"Installed" = "ที่ติดตั้ง";
+"Store" = "สโตร์";
+"Shortcuts" = "คีย์ลัด";
+"General" = "ทั่วไป";
+"Reload Config" = "โหลดค่าใหม่";
+"Reload Config Files" = "โหลดไฟล์ตั้งค่าใหม่";
+
+/* Installed / FeatureHub */
+"No Plugins Installed" = "ยังไม่ได้ติดตั้งปลั๊กอิน";
+"Browse the Store to discover and install extensions." = "เปิดแท็บสโตร์เพื่อค้นหาและติดตั้งส่วนเสริม";
+"Browse Store" = "เปิดสโตร์";
+"Click a plugin row or › to configure or uninstall it. Visit Store to install more plugins." = "คลิกที่รายการปลั๊กอินหรือ › เพื่อตั้งค่าหรือถอนการติดตั้ง";
+"Plugin Unavailable" = "ไม่พบปลั๊กอิน";
+"This plugin is no longer installed." = "ปลั๊กอินนี้ถูกถอนการติดตั้งแล้ว";
+"Retry" = "ลองใหม่";
+"Update" = "อัปเดต";
+"Remove" = "ลบ";
+"Re-enable" = "เปิดใช้ใหม่";
+
+/* Store */
+"Search plugins…" = "ค้นหาปลั๊กอิน…";
+"All" = "ทั้งหมด";
+"No plugins found" = "ไม่พบปลั๊กอิน";
+"No matching plugins" = "ไม่พบปลั๊กอินที่ตรงกัน";
+"Refresh Catalog" = "รีเฟรชรายการ";
+"Click the magnifying glass to inspect details, or Install to review permissions and add a plugin." = "คลิกแว่นขยายเพื่อดูรายละเอียด หรือกดติดตั้งเพื่อตรวจสอบสิทธิ์";
+"Install" = "ติดตั้ง";
+"Open" = "เปิด";
+"Not on macOS" = "ไม่รองรับ macOS";
+"Not available on macOS" = "ไม่รองรับบน macOS";
+
+/* Shortcuts */
+"No plugins installed" = "ยังไม่ได้ติดตั้งปลั๊กอิน";
+"Install plugins from Store to configure shortcuts." = "ติดตั้งปลั๊กอินจากสโตร์เพื่อกำหนดคีย์ลัด";
+"To change a shortcut, click the key combination, and then type the new keys. Press Esc to cancel." = "คลิกที่ปุ่มลัดเพื่อเปลี่ยน แล้วกดชุดปุ่มใหม่ (กด Esc เพื่อยกเลิก)";
+
+/* General Settings */
+"Startup" = "การเริ่มต้น";
+"Launch at Login" = "เปิดเมื่อเข้าสู่ระบบ";
+"Closing the window hides Maitils from the Dock while keeping it running in the background. Reopen Maitils from Spotlight or Applications, or press ⌘Q to quit." = "การปิดหน้าต่างจะซ่อน Maitils ออกจาก Dock โดยยังทำงานเบื้องหลัง เปิดกลับมาได้จาก Spotlight หรือ Applications และกด ⌘Q เพื่อออก";
+"Permissions" = "สิทธิ์การเข้าถึง";
+"Accessibility" = "การช่วยการเข้าถึง";
+"Granted" = "อนุญาตแล้ว";
+"Required" = "จำเป็นต้องอนุญาต";
+"Grant…" = "ขอสิทธิ์…";
+"Open Settings" = "เปิดการตั้งค่า";
+"Plugins" = "ปลั๊กอิน";
+"Plugins directory" = "โฟลเดอร์ปลั๊กอิน";
+"Refresh" = "รีเฟรช";
+"Open…" = "เปิด…";
+"Plugin Catalogs" = "แหล่งรายการปลั๊กอิน";
+"No catalogs configured" = "ยังไม่ได้ตั้งค่าแหล่งรายการ";
+"Configuration" = "ไฟล์ตั้งค่า";
+"Application" = "แอปพลิเคชัน";
+"Version" = "เวอร์ชัน";
+"Quit Maitils" = "ออกจาก Maitils";
+"Reload" = "โหลดใหม่";
+"On" = "เปิด";
+"Off" = "ปิด";
+"Reset Defaults" = "คืนค่าเริ่มต้น";
+"Uninstall" = "ถอนการติดตั้ง";
+"Done" = "เสร็จสิ้น";
+"Permission Required" = "ต้องขอสิทธิ์";
+"Config directory" = "โฟลเดอร์ไฟล์ตั้งค่า";
+"Each module stores its own TOML file and reloads automatically when edited." = "แต่ละโมดูลเก็บไฟล์ TOML แยกกัน และโหลดใหม่อัตโนมัติเมื่อมีการแก้ไข";
+"Required for Super Key, Clipboard auto-paste (⌘V), and Layout Typo Fixer." = "จำเป็นสำหรับ Super Key, การวางอัตโนมัติของ Clipboard (⌘V) และแก้คำผิดลืมสลับภาษา";
+"%d installed. Uninstalling removes the bundle from disk while keeping its TOML settings." = "ติดตั้งแล้ว %d รายการ การถอนการติดตั้งจะลบไฟล์ปลั๊กอินแต่ยังคงไฟล์ตั้งค่า TOML ไว้";

@@ -198,6 +198,9 @@ public struct HotkeyBindingDTO: Codable, Equatable, Sendable {
     /// Default `⌥⇧R` binding for clearing the FIFO queue.
     public static let fifoClearDefault = HotkeyBindingDTO(keyCode: 15, modifiers: 10, display: "⌥⇧R", enabled: true)
 
+    /// Empty placeholder binding representing no shortcut assigned.
+    public static let unassigned = HotkeyBindingDTO(keyCode: 0, modifiers: 0, display: "", enabled: false)
+
     /// macOS virtual key code.
     public var keyCode: UInt16
 
@@ -551,7 +554,7 @@ public struct PluginPermissionDTO: Identifiable, Codable, Equatable, Hashable, S
     }
 }
 
-/// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml`.
+/// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml` (or root `manifest.toml`).
 public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let id: String
     public let name: String
@@ -562,6 +565,8 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let systemImage: String
     public let tint: String
     public let library: String
+    public let platforms: [String]
+    public let nativeUI: [String: String]
     public let permissions: [PluginPermissionDTO]
 
     enum CodingKeys: String, CodingKey {
@@ -574,7 +579,23 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         case systemImage = "system_image"
         case tint
         case library
+        case platforms
+        case nativeUI = "native_ui"
         case permissions
+    }
+
+    /// Returns `true` when this manifest supports macOS (empty `platforms` means all OSes).
+    public var supportsCurrentOS: Bool {
+        platforms.isEmpty || platforms.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "macos" }
+    }
+
+    /// Returns the optional native UI library filename configured for macOS, if any.
+    public var nativeUILibraryForCurrentOS: String? {
+        for (key, value) in nativeUI where key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "macos" {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return nil
     }
 
     public init(from decoder: Decoder) throws {
@@ -588,6 +609,8 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         self.systemImage = try container.decode(String.self, forKey: .systemImage)
         self.tint = try container.decode(String.self, forKey: .tint)
         self.library = try container.decodeIfPresent(String.self, forKey: .library) ?? ""
+        self.platforms = try container.decodeIfPresent([String].self, forKey: .platforms) ?? []
+        self.nativeUI = try container.decodeIfPresent([String: String].self, forKey: .nativeUI) ?? [:]
         self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
     }
 }
@@ -786,6 +809,78 @@ public struct PluginUiPageDTO: Decodable, Equatable, Sendable {
     }
 }
 
+/// Single searchable item rendered inside a native `PluginUiOverlayListDTO` panel.
+public struct PluginUiOverlayItemDTO: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let subtitle: String?
+    public let badge: String?
+    public let systemImage: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, subtitle, badge
+        case systemImage = "system_image"
+    }
+}
+
+/// Raycast-style searchable floating list emitted by a pure-Rust plugin.
+public struct PluginUiOverlayListDTO: Codable, Equatable, Sendable {
+    public let title: String
+    public let placeholder: String
+    public let items: [PluginUiOverlayItemDTO]
+}
+
+/// Draggable circular floating progress ring HUD emitted by a pure-Rust plugin.
+public struct PluginUiFloatingRingDTO: Codable, Equatable, Sendable {
+    public let progress: Double
+    public let centerText: String
+    public let detailText: String?
+    public let tint: String
+    public let autoHideSecs: Double
+    public let posX: Double?
+    public let posY: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case progress, tint
+        case centerText = "center_text"
+        case detailText = "detail_text"
+        case autoHideSecs = "auto_hide_secs"
+        case posX = "pos_x"
+        case posY = "pos_y"
+    }
+}
+
+/// Global settings persisted in `general.toml` (supports multiple plugin registries and toggle shortcuts).
+public struct GeneralConfigDTO: Codable, Equatable, Sendable {
+    public var pluginRegistryURL: String
+    public var pluginRegistryURLs: [String]
+    public var pluginToggleHotkeys: [String: HotkeyBindingDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case pluginRegistryURL = "plugin_registry_url"
+        case pluginRegistryURLs = "plugin_registry_urls"
+        case pluginToggleHotkeys = "plugin_toggle_hotkeys"
+    }
+
+    public init(
+        pluginRegistryURL: String,
+        pluginRegistryURLs: [String],
+        pluginToggleHotkeys: [String: HotkeyBindingDTO] = [:]
+    ) {
+        self.pluginRegistryURL = pluginRegistryURL
+        self.pluginRegistryURLs = pluginRegistryURLs
+        self.pluginToggleHotkeys = pluginToggleHotkeys
+    }
+}
+
+/// Envelope returned by generic per-plugin TOML storage calls.
+public struct PluginConfigEnvelopeDTO: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let path: String
+    public let config: String
+    public let error: String?
+}
+
 /// Declarative event sent from the native host renderer to a pure-Rust plugin.
 public enum PluginUiEventDTO: Encodable, Sendable {
     case setEnabled(Bool)
@@ -796,9 +891,13 @@ public enum PluginUiEventDTO: Encodable, Sendable {
     case addListItem(id: String, value: String)
     case removeListItem(id: String, value: String)
     case triggerAction(id: String)
+    case selectOverlayItem(id: String)
+    case transformText(id: String, text: String)
+    case meterUpdate(source: String, used: UInt64, limit: UInt64, delta: UInt64)
+    case savePosition(x: Double, y: Double)
     case resetDefaults
 
-    enum CodingKeys: String, CodingKey { case type, id, value }
+    enum CodingKeys: String, CodingKey { case type, id, value, text, source, used, limit, delta, x, y }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -833,6 +932,23 @@ public enum PluginUiEventDTO: Encodable, Sendable {
         case .triggerAction(let id):
             try c.encode("trigger_action", forKey: .type)
             try c.encode(id, forKey: .id)
+        case .selectOverlayItem(let id):
+            try c.encode("select_overlay_item", forKey: .type)
+            try c.encode(id, forKey: .id)
+        case .transformText(let id, let text):
+            try c.encode("transform_text", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(text, forKey: .text)
+        case .meterUpdate(let source, let used, let limit, let delta):
+            try c.encode("meter_update", forKey: .type)
+            try c.encode(source, forKey: .source)
+            try c.encode(used, forKey: .used)
+            try c.encode(limit, forKey: .limit)
+            try c.encode(delta, forKey: .delta)
+        case .savePosition(let x, let y):
+            try c.encode("save_position", forKey: .type)
+            try c.encode(x, forKey: .x)
+            try c.encode(y, forKey: .y)
         case .resetDefaults:
             try c.encode("reset_defaults", forKey: .type)
         }
@@ -864,9 +980,21 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
     case listAdd(key: String, value: String)
     case listRemove(key: String, value: String)
     case capabilityAction(action: String)
+    case showOverlayList(list: PluginUiOverlayListDTO)
+    case openUrl(url: String)
+    case openPath(path: String)
+    case revealPath(path: String)
+    case keepAwake(active: Bool, minutes: Int?, allowDisplaySleep: Bool)
+    case replaceSelectedText(text: String, switchInputSource: String?)
+    case showFloatingRing(ring: PluginUiFloatingRingDTO)
+    case hideFloatingRing
     case resetDefaults
 
-    enum CodingKeys: String, CodingKey { case type, key, value, action }
+    enum CodingKeys: String, CodingKey {
+        case type, key, value, action, list, url, path, active, minutes, text, ring
+        case allowDisplaySleep = "allow_display_sleep"
+        case switchInputSource = "switch_input_source"
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -889,6 +1017,29 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
             )
         case "capability_action":
             self = .capabilityAction(action: try c.decode(String.self, forKey: .action))
+        case "show_overlay_list":
+            self = .showOverlayList(list: try c.decode(PluginUiOverlayListDTO.self, forKey: .list))
+        case "open_url":
+            self = .openUrl(url: try c.decode(String.self, forKey: .url))
+        case "open_path":
+            self = .openPath(path: try c.decode(String.self, forKey: .path))
+        case "reveal_path":
+            self = .revealPath(path: try c.decode(String.self, forKey: .path))
+        case "keep_awake":
+            self = .keepAwake(
+                active: try c.decode(Bool.self, forKey: .active),
+                minutes: try c.decodeIfPresent(Int.self, forKey: .minutes),
+                allowDisplaySleep: try c.decodeIfPresent(Bool.self, forKey: .allowDisplaySleep) ?? true
+            )
+        case "replace_selected_text":
+            self = .replaceSelectedText(
+                text: try c.decode(String.self, forKey: .text),
+                switchInputSource: try c.decodeIfPresent(String.self, forKey: .switchInputSource)
+            )
+        case "show_floating_ring":
+            self = .showFloatingRing(ring: try c.decode(PluginUiFloatingRingDTO.self, forKey: .ring))
+        case "hide_floating_ring":
+            self = .hideFloatingRing
         case "reset_defaults":
             self = .resetDefaults
         default:
@@ -931,8 +1082,49 @@ public struct PluginOperationResultDTO: Codable, Equatable, Sendable {
     public let removed: Bool
 }
 
+/// Per-target artifact entry inside a plugin catalog's `targets` map (e.g. `"macos-arm64"`).
+public struct PluginTargetArtifactDTO: Codable, Equatable, Sendable {
+    public let downloadURL: String
+    public let sha256: String
+
+    enum CodingKeys: String, CodingKey {
+        case downloadURL = "download_url"
+        case sha256
+    }
+
+    public init(downloadURL: String, sha256: String) {
+        self.downloadURL = downloadURL
+        self.sha256 = sha256
+    }
+}
+
+/// Quarantine record created when Maitils crashed while loading or rendering a plugin.
+public struct QuarantinedPluginDTO: Identifiable, Codable, Equatable, Sendable {
+    public var id: String { pluginID }
+    public let pluginID: String
+    public let phase: String
+    public let reason: String
+    public let crashedAtUnixMs: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case pluginID = "plugin_id"
+        case phase
+        case reason
+        case crashedAtUnixMs = "crashed_at_unix_ms"
+    }
+}
+
 /// Entry inside a local or remote plugin `catalog.json`.
 public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable {
+    /// Canonical target identifier for this macOS host binary (e.g. `"macos-arm64"`).
+    public static var currentPlatformTarget: String {
+        #if arch(arm64)
+        return "macos-arm64"
+        #else
+        return "macos-x86_64"
+        #endif
+    }
+
     public let id: String
     public let name: String
     public let category: String
@@ -943,6 +1135,8 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
     public let tint: String
     public let downloadURL: String
     public let sha256: String
+    public let platforms: [String]
+    public let targets: [String: PluginTargetArtifactDTO]
     public let permissions: [PluginPermissionDTO]
 
     enum CodingKeys: String, CodingKey {
@@ -956,7 +1150,32 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         case tint
         case downloadURL = "download_url"
         case sha256
+        case platforms
+        case targets
         case permissions
+    }
+
+    /// Resolves the download artifact for `target`, falling back to legacy top-level fields.
+    public func resolvedArtifact(
+        for target: String = PluginCatalogEntryDTO.currentPlatformTarget
+    ) -> PluginTargetArtifactDTO? {
+        if let specific = targets[target],
+           !specific.downloadURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return specific
+        }
+        let legacyURL = downloadURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if targets.isEmpty && !legacyURL.isEmpty {
+            return PluginTargetArtifactDTO(downloadURL: legacyURL, sha256: sha256)
+        }
+        return nil
+    }
+
+    /// Returns `true` when this catalog entry supports macOS and provides an artifact for this arch.
+    public var isSupportedOnCurrentPlatform: Bool {
+        let osMatches = platforms.isEmpty || platforms.contains {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "macos"
+        }
+        return osMatches && resolvedArtifact() != nil
     }
 
     public init(
@@ -970,6 +1189,8 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         tint: String,
         downloadURL: String,
         sha256: String,
+        platforms: [String] = [],
+        targets: [String: PluginTargetArtifactDTO] = [:],
         permissions: [PluginPermissionDTO] = []
     ) {
         self.id = id
@@ -982,6 +1203,8 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         self.tint = tint
         self.downloadURL = downloadURL
         self.sha256 = sha256
+        self.platforms = platforms
+        self.targets = targets
         self.permissions = permissions
     }
 
@@ -995,8 +1218,10 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         self.summary = try container.decode(String.self, forKey: .summary)
         self.systemImage = try container.decode(String.self, forKey: .systemImage)
         self.tint = try container.decode(String.self, forKey: .tint)
-        self.downloadURL = try container.decode(String.self, forKey: .downloadURL)
-        self.sha256 = try container.decode(String.self, forKey: .sha256)
+        self.downloadURL = try container.decodeIfPresent(String.self, forKey: .downloadURL) ?? ""
+        self.sha256 = try container.decodeIfPresent(String.self, forKey: .sha256) ?? ""
+        self.platforms = try container.decodeIfPresent([String].self, forKey: .platforms) ?? []
+        self.targets = try container.decodeIfPresent([String: PluginTargetArtifactDTO].self, forKey: .targets) ?? [:]
         self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
     }
 }
@@ -1021,6 +1246,8 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
     public let clipboardConfigPath: String
     public let pluginsDir: String
     public let pluginRegistryURL: String
+    public let pluginRegistryURLs: [String]
+    public let pluginToggleHotkeys: [String: HotkeyBindingDTO]
     public let pluginAPIVersion: Int
     public let lastConfigError: String?
     public let lastSavedUnixMs: UInt64?
@@ -1040,6 +1267,8 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         case clipboardConfigPath = "clipboard_config_path"
         case pluginsDir = "plugins_dir"
         case pluginRegistryURL = "plugin_registry_url"
+        case pluginRegistryURLs = "plugin_registry_urls"
+        case pluginToggleHotkeys = "plugin_toggle_hotkeys"
         case pluginAPIVersion = "plugin_api_version"
         case lastConfigError = "last_config_error"
         case lastSavedUnixMs = "last_saved_unix_ms"
@@ -1050,6 +1279,30 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         case superKeyStatus = "superkey_status"
         case clipboardConfig = "clipboard_config"
         case clipboardStatus = "clipboard_status"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.configDir = try c.decode(String.self, forKey: .configDir)
+        self.generalConfigPath = try c.decode(String.self, forKey: .generalConfigPath)
+        self.muactlnConfigPath = try c.decode(String.self, forKey: .muactlnConfigPath)
+        self.superKeyConfigPath = try c.decode(String.self, forKey: .superKeyConfigPath)
+        self.clipboardConfigPath = try c.decode(String.self, forKey: .clipboardConfigPath)
+        self.pluginsDir = try c.decode(String.self, forKey: .pluginsDir)
+        let primaryURL = try c.decode(String.self, forKey: .pluginRegistryURL)
+        self.pluginRegistryURL = primaryURL
+        self.pluginRegistryURLs = try c.decodeIfPresent([String].self, forKey: .pluginRegistryURLs) ?? (primaryURL.isEmpty ? [] : [primaryURL])
+        self.pluginToggleHotkeys = try c.decodeIfPresent([String: HotkeyBindingDTO].self, forKey: .pluginToggleHotkeys) ?? [:]
+        self.pluginAPIVersion = try c.decode(Int.self, forKey: .pluginAPIVersion)
+        self.lastConfigError = try c.decodeIfPresent(String.self, forKey: .lastConfigError)
+        self.lastSavedUnixMs = try c.decodeIfPresent(UInt64.self, forKey: .lastSavedUnixMs)
+        self.descriptors = try c.decode([ModuleDescriptorDTO].self, forKey: .descriptors)
+        self.muactlnConfig = try c.decode(MuactlnConfigDTO.self, forKey: .muactlnConfig)
+        self.muactlnStatus = try c.decode(MuactlnStatusDTO.self, forKey: .muactlnStatus)
+        self.superKeyConfig = try c.decode(SuperKeyConfigDTO.self, forKey: .superKeyConfig)
+        self.superKeyStatus = try c.decode(SuperKeyStatusDTO.self, forKey: .superKeyStatus)
+        self.clipboardConfig = try c.decode(ClipboardConfigDTO.self, forKey: .clipboardConfig)
+        self.clipboardStatus = try c.decode(ClipboardStatusDTO.self, forKey: .clipboardStatus)
     }
 }
 
@@ -1434,6 +1687,49 @@ public final class RustRuntime: @unchecked Sendable {
         }
     }
 
+    /// Lists plugins quarantined after a previous Maitils crash during load or native UI init.
+    public func listQuarantinedPlugins() -> [QuarantinedPluginDTO] {
+        decodeJSON(maitils_plugins_quarantined_json(handle), as: [QuarantinedPluginDTO].self) ?? []
+    }
+
+    /// Writes an atomic in-flight crash-guard marker before risky native plugin operations.
+    @discardableResult
+    public func beginPluginCrashGuard(id: String, phase: String) -> Bool {
+        let res = id.withCString { idPtr in
+            phase.withCString { phasePtr in
+                decodeJSON(
+                    maitils_plugin_crash_guard_begin_json(handle, idPtr, phasePtr),
+                    as: NativePluginCallResultDTO.self
+                )
+            }
+        }
+        return res?.ok ?? false
+    }
+
+    /// Clears the in-flight crash-guard marker after a plugin operation completes cleanly.
+    @discardableResult
+    public func endPluginCrashGuard(id: String) -> Bool {
+        let res = id.withCString { idPtr in
+            decodeJSON(
+                maitils_plugin_crash_guard_end_json(handle, idPtr),
+                as: NativePluginCallResultDTO.self
+            )
+        }
+        return res?.ok ?? false
+    }
+
+    /// Clears crash quarantine for `id` so the user can retry loading it.
+    @discardableResult
+    public func clearPluginQuarantine(id: String) -> Bool {
+        let res = id.withCString { idPtr in
+            decodeJSON(
+                maitils_plugin_clear_quarantine_json(handle, idPtr),
+                as: NativePluginCallResultDTO.self
+            )
+        }
+        return res?.ok ?? false
+    }
+
     /// Lists all installed `.maitilsplugin` bundles discovered on disk by Rust.
     public func listInstalledPlugins() -> [InstalledPluginDTO] {
         decodeJSON(maitils_plugins_list_installed_json(handle), as: [InstalledPluginDTO].self) ?? []
@@ -1511,6 +1807,15 @@ public final class RustRuntime: @unchecked Sendable {
               let eventJSON = String(data: eventData, encoding: .utf8) else {
             return .failure(PluginBridgeError("Failed to encode plugin UI event"))
         }
+        return handlePluginEventJSON(id: id, contextJSON: contextJSON, eventJSON: eventJSON)
+    }
+
+    /// Calls `maitils_plugin_handle_event_json` directly with pre-encoded event JSON (used by native UI bridges).
+    public func handlePluginEventJSON(
+        id: String,
+        contextJSON: String,
+        eventJSON: String
+    ) -> Result<[PluginHostEffectDTO], PluginBridgeError> {
         let envelope = id.withCString { idPtr in
             contextJSON.withCString { ctxPtr in
                 eventJSON.withCString { evPtr in
@@ -1533,6 +1838,44 @@ public final class RustRuntime: @unchecked Sendable {
         } catch {
             return .failure(PluginBridgeError("Failed to decode plugin response JSON: \(error.localizedDescription)"))
         }
+    }
+
+    /// Saves `GeneralConfigDTO` (including multiple plugin registries) to `general.toml`.
+    public func saveGeneralConfig(_ config: GeneralConfigDTO) -> OperationResultDTO? {
+        encodeAndCall(config) { json in
+            json.withCString { ptr in
+                maitils_save_general_config_json(handle, ptr)
+            }
+        }
+    }
+
+    /// Reads generic per-plugin TOML storage (`modules/<id>.toml`) as a path and dictionary.
+    public func readPluginConfig(id: String) -> (path: String, config: [String: Any])? {
+        let envelope = id.withCString { idPtr in
+            decodeJSON(maitils_plugin_config_read_json(handle, idPtr), as: PluginConfigEnvelopeDTO.self)
+        }
+        guard let envelope, envelope.ok else { return nil }
+        guard let data = envelope.config.data(using: .utf8),
+              let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return (envelope.path, [:])
+        }
+        return (envelope.path, dict)
+    }
+
+    /// Atomically writes a generic plugin config dictionary into `modules/<id>.toml`.
+    @discardableResult
+    public func writePluginConfig(id: String, config: [String: Any]) -> Bool {
+        guard JSONSerialization.isValidJSONObject(config),
+              let data = try? JSONSerialization.data(withJSONObject: config),
+              let json = String(data: data, encoding: .utf8) else {
+            return false
+        }
+        let envelope = id.withCString { idPtr in
+            json.withCString { jsonPtr in
+                decodeJSON(maitils_plugin_config_write_json(handle, idPtr, jsonPtr), as: PluginConfigEnvelopeDTO.self)
+            }
+        }
+        return envelope?.ok ?? false
     }
 
     /// Encodes a config DTO as JSON and forwards it to a Rust C-ABI save function.

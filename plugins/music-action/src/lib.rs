@@ -49,6 +49,8 @@ impl MaitilsPlugin for MusicActionPlugin {
             system_image: "music.note".into(),
             tint: "orange".into(),
             library: platform_library_filename("maitils_plugin_music_action"),
+            platforms: vec!["macos".into()],
+            native_ui: Default::default(),
             permissions: vec![
                 PluginPermission {
                     id: "media_remote".into(),
@@ -263,6 +265,10 @@ impl MaitilsPlugin for MusicActionPlugin {
                 PluginActionResponse::single(HostEffect::CapabilityAction { action: id })
             }
             UiEvent::ResetDefaults => PluginActionResponse::single(HostEffect::ResetDefaults),
+            UiEvent::SelectOverlayItem { .. }
+            | UiEvent::TransformText { .. }
+            | UiEvent::MeterUpdate { .. }
+            | UiEvent::SavePosition { .. } => PluginActionResponse::none(),
         }
     }
 }

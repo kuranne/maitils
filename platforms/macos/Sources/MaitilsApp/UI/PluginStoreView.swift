@@ -35,7 +35,7 @@ struct PluginStoreView: View {
                                 .foregroundStyle(.orange)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer()
-                            Button("Retry") {
+                            Button(L10n.tr("Retry")) {
                                 Task { await plugins.refreshCatalog() }
                             }
                             .controlSize(.small)
@@ -49,10 +49,10 @@ struct PluginStoreView: View {
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 24))
                                 .foregroundStyle(.secondary)
-                            Text(plugins.catalog.isEmpty ? "No plugins found" : "No matching plugins")
+                            Text(plugins.catalog.isEmpty ? L10n.tr("No plugins found") : L10n.tr("No matching plugins"))
                                 .foregroundStyle(.secondary)
                             if plugins.catalog.isEmpty {
-                                Button("Refresh Catalog") {
+                                Button(L10n.tr("Refresh Catalog")) {
                                     Task { await plugins.refreshCatalog() }
                                 }
                                 .controlSize(.small)
@@ -67,7 +67,7 @@ struct PluginStoreView: View {
                             storeRow(for: entry)
                         }
                     } footer: {
-                        Text("Click the magnifying glass to inspect details, or Install to review permissions and add a plugin.")
+                        Text(L10n.tr("Click the magnifying glass to inspect details, or Install to review permissions and add a plugin."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -75,15 +75,19 @@ struct PluginStoreView: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            .animation(.snappy(duration: 0.18), value: selectedCategory)
         }
         .background(SettingsCanvasBackground().ignoresSafeArea())
+        .task {
+            await plugins.ensureCatalogLoaded()
+        }
         .sheet(item: $inspectedEntry) { entry in
             let installed = plugins.installedInfo[entry.id]
-            let isIncompatible = installed.map { $0.pluginAPIVersion != MaitilsPluginABI.currentVersion } ?? false
+            let hasUpdate = plugins.isUpdateAvailable(for: entry.id)
             StorePluginDetailSheet(
                 entry: entry,
                 isInstalled: installed != nil,
-                isIncompatible: isIncompatible,
+                isIncompatible: hasUpdate,
                 isInstalling: plugins.busyPluginIDs.contains(entry.id),
                 onInstall: {
                     inspectedEntry = nil
@@ -116,7 +120,7 @@ struct PluginStoreView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                TextField("Search plugins…", text: $searchText)
+                TextField(L10n.tr("Search plugins…"), text: $searchText)
                     .textFieldStyle(.plain)
                 if !searchText.isEmpty {
                     Button {
@@ -142,7 +146,7 @@ struct PluginStoreView: View {
             if !categories.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        categoryButton(title: "All", value: nil)
+                        categoryButton(title: L10n.tr("All"), value: nil)
                         ForEach(categories, id: \.self) { category in
                             categoryButton(title: category, value: category)
                         }
@@ -155,7 +159,9 @@ struct PluginStoreView: View {
     private func categoryButton(title: String, value: String?) -> some View {
         let isSelected = (selectedCategory == value)
         return Button {
-            selectedCategory = value
+            withAnimation(.snappy(duration: 0.18)) {
+                selectedCategory = value
+            }
         } label: {
             Text(title)
                 .font(.caption.weight(isSelected ? .semibold : .regular))
@@ -173,7 +179,7 @@ struct PluginStoreView: View {
     private func storeRow(for entry: PluginCatalogEntryDTO) -> some View {
         let installed = plugins.installedInfo[entry.id]
         let isInstalled = installed != nil
-        let isIncompatible = installed.map { $0.pluginAPIVersion != MaitilsPluginABI.currentVersion } ?? false
+        let isIncompatible = plugins.isUpdateAvailable(for: entry.id)
         let isInstalling = plugins.busyPluginIDs.contains(entry.id)
 
         return HStack(alignment: .center, spacing: 12) {
@@ -228,19 +234,23 @@ struct PluginStoreView: View {
                 ProgressView()
                     .controlSize(.small)
                     .frame(width: 60)
-            } else if isInstalled && isIncompatible {
-                Button("Update") {
+            } else if !entry.isSupportedOnCurrentPlatform && !isInstalled {
+                Text(L10n.tr("Not on macOS"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if isInstalled && isIncompatible && entry.isSupportedOnCurrentPlatform {
+                Button(L10n.tr("Update")) {
                     requestInstall(for: entry)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
             } else if isInstalled {
-                Button("Open") {
+                Button(L10n.tr("Open")) {
                     router.openFeatureSheet(entry.id)
                 }
                 .controlSize(.small)
             } else {
-                Button("Install") {
+                Button(L10n.tr("Install")) {
                     requestInstall(for: entry)
                 }
                 .buttonStyle(.borderedProminent)
@@ -319,9 +329,15 @@ private struct StorePluginDetailSheet: View {
                         Text("v\(entry.pluginAPIVersion)")
                             .foregroundStyle(.secondary)
                     }
-                    if !entry.sha256.isEmpty {
+                    if !entry.platforms.isEmpty {
+                        LabeledContent("Platforms") {
+                            Text(entry.platforms.joined(separator: ", "))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if let artifact = entry.resolvedArtifact(), !artifact.sha256.isEmpty {
                         LabeledContent("SHA-256") {
-                            Text(entry.sha256.prefix(16) + "…")
+                            Text(artifact.sha256.prefix(16) + "…")
                                 .font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
@@ -350,7 +366,7 @@ private struct StorePluginDetailSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
 
-                if isInstalled && isIncompatible {
+                if isInstalled && isIncompatible && entry.isSupportedOnCurrentPlatform {
                     Button(isInstalling ? "Updating…" : "Update") {
                         dismiss()
                         onInstall()
@@ -365,6 +381,10 @@ private struct StorePluginDetailSheet: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
+                } else if !entry.isSupportedOnCurrentPlatform {
+                    Text("Not available on macOS")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 } else {
                     Button(isInstalling ? "Installing…" : "Install") {
                         dismiss()

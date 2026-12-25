@@ -8,18 +8,26 @@ public final class GlobalHotkeyManager {
     /// Callback fired on the main actor when a registered hotkey is pressed.
     public typealias Handler = @MainActor @Sendable () -> Void
 
-    private static let signature: OSType = 0x4D54_4C53 // 'MTLS'
+    private let signature: OSType
 
     private final class CallbackBox: @unchecked Sendable {
+        let signature: OSType
         var handlers: [UInt32: @Sendable () -> Void] = [:]
+
+        init(signature: OSType) {
+            self.signature = signature
+        }
     }
 
-    private let callbackBox = CallbackBox()
+    private let callbackBox: CallbackBox
     private nonisolated(unsafe) var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
     private nonisolated(unsafe) var eventHandlerRef: EventHandlerRef?
 
-    /// Creates an empty hotkey manager.
-    public init() {}
+    /// Creates an empty hotkey manager using a caller-supplied 4-byte Carbon signature.
+    public init(signature: OSType = 0x4D54_4C53) {
+        self.signature = signature
+        self.callbackBox = CallbackBox(signature: signature)
+    }
 
     deinit {
         for ref in hotKeyRefs.values {
@@ -43,7 +51,7 @@ public final class GlobalHotkeyManager {
         var failed: [UInt32: OSStatus] = [:]
         for item in active {
             var hotKeyRef: EventHotKeyRef?
-            let hotKeyID = EventHotKeyID(signature: Self.signature, id: item.id)
+            let hotKeyID = EventHotKeyID(signature: signature, id: item.id)
             let status = RegisterEventHotKey(
                 UInt32(item.binding.keyCode),
                 carbonModifiers(from: item.binding.modifiers),
@@ -96,10 +104,10 @@ public final class GlobalHotkeyManager {
                 nil,
                 &hotKeyID
             )
-            guard err == noErr, hotKeyID.signature == GlobalHotkeyManager.signature else {
+            let box = Unmanaged<CallbackBox>.fromOpaque(userData).takeUnretainedValue()
+            guard err == noErr, hotKeyID.signature == box.signature else {
                 return OSStatus(eventNotHandledErr)
             }
-            let box = Unmanaged<CallbackBox>.fromOpaque(userData).takeUnretainedValue()
             box.handlers[hotKeyID.id]?()
             return noErr
         }

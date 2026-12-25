@@ -1,0 +1,12 @@
+# Default repository owner
+* @kuranne
+
+# Core Rust runtime, FFI, and plugin SDK
+/core/ @kuranne
+/plugins/ @kuranne
+
+# Native OS shells
+/platforms/macos/ @kuranne
+
+# CI, release workflows, and repository governance
+/.github/ @kuranne

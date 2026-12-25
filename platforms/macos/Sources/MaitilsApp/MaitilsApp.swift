@@ -28,10 +28,19 @@ final class AppModel: ObservableObject {
     /// Most recent error returned by `SMAppService`, if any.
     @Published var launchAtLoginError: String?
 
+    /// Controls whether the heavy Settings view tree is mounted (torn down while hidden in background).
+    @Published var isMainWindowVisible: Bool = true
+
     private var configWatcher: ConfigFileWatcher?
 
     /// Creates the application graph backed by the Rust runtime core and dynamic plugin host.
     init() {
+        // Automatically isolate config, data, and plugins when running the Dev app flavor.
+        if Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true,
+           ProcessInfo.processInfo.environment["MAITILS_APP_DIR"] == nil {
+            setenv("MAITILS_APP_DIR", "maitils-dev", 0)
+        }
+
         guard let rustRuntime = RustRuntime() else {
             fatalError("Failed to initialize Maitils Rust runtime core")
         }
@@ -42,6 +51,9 @@ final class AppModel: ObservableObject {
             runtime: rustRuntime,
             openFeatureSheet: { [weak settingsRouter] id in
                 settingsRouter?.openFeatureSheet(id)
+            },
+            openPluginShortcuts: { [weak settingsRouter] id in
+                settingsRouter?.openPluginShortcuts(id)
             }
         )
 
@@ -123,8 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             queue: .main
         ) { [weak self] note in
             guard let closingWindow = note.object as? NSWindow,
-                  !(closingWindow is NSPanel),
-                  closingWindow.sheetParent == nil else {
+                  !(closingWindow is NSPanel) else {
                 return
             }
             Task { @MainActor [weak self] in
@@ -134,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     !($0 is NSPanel) && $0.sheetParent == nil && $0.isVisible && $0.canBecomeMain
                 }
                 if !hasVisibleMainWindow && NSApp.activationPolicy() != .accessory {
+                    self?.appModel?.isMainWindowVisible = false
                     NSApp.setActivationPolicy(.accessory)
                 }
             }
@@ -145,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        appModel?.isMainWindowVisible = true
         if sender.activationPolicy() != .regular {
             sender.setActivationPolicy(.regular)
         }
@@ -175,26 +188,57 @@ struct MaitilsApp: App {
 
     var body: some Scene {
         Window("Maitils", id: "main") {
-            MainWindowView(
-                appModel: appModel,
-                router: appModel.router,
-                plugins: appModel.plugins
-            )
+            Group {
+                if appModel.isMainWindowVisible {
+                    MainWindowView(
+                        appModel: appModel,
+                        router: appModel.router,
+                        plugins: appModel.plugins
+                    )
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(minWidth: 780, minHeight: 500)
+            .background(WindowMinSizeConfigurator(minSize: NSSize(width: 780, height: 500)))
             .onAppear {
+                appModel.isMainWindowVisible = true
                 if NSApp.activationPolicy() != .regular {
                     NSApp.setActivationPolicy(.regular)
                 }
                 appDelegate.appModel = appModel
                 appDelegate.reopenMainWindow = {
+                    appModel.isMainWindowVisible = true
                     openWindow(id: "main")
                 }
             }
         }
-        .defaultSize(width: 720, height: 540)
+        .defaultSize(width: 820, height: 580)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {}
+        }
+    }
+}
+
+/// Locks the hosting `NSWindow` minimum size to the full unified toolbar width (Activity Monitor style).
+private struct WindowMinSizeConfigurator: NSViewRepresentable {
+    let minSize: NSSize
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            guard let window = view.window else { return }
+            window.contentMinSize = minSize
+            window.toolbar?.allowsUserCustomization = false
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if let window = nsView.window, window.contentMinSize != minSize {
+            window.contentMinSize = minSize
         }
     }
 }

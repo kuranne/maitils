@@ -1,0 +1,12 @@
+[package]
+name = "maitils-plugin-agent-meter"
+version = "0.3.0"
+edition = "2021"
+
+[lib]
+name = "maitils_plugin_agent_meter"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+maitils-plugin-sdk = { path = "../../core/maitils-plugin-sdk" }
+serde_json = "1"

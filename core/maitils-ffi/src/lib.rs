@@ -1,5 +1,6 @@
 //! C ABI bridge exposing `maitils-core` to native macOS (Swift) and Windows (C# .NET) shells.
 
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -10,14 +11,17 @@ use std::sync::Mutex;
 
 use maitils_core::clipboard::{
     ClipboardAction, ClipboardConfig, ClipboardEngine, ClipboardEntryView, ClipboardStatus,
+    HotkeyBinding,
 };
 use maitils_core::config::{
-    default_config_directory, default_data_directory, plugins_directory, ConfigStore, MuactlnConfig,
+    default_config_directory, default_data_directory, plugins_directory, ConfigStore,
+    GeneralConfig, MuactlnConfig,
 };
 use maitils_core::modules::{builtin_descriptors, ModuleDescriptor};
 use maitils_core::muactln::{parse_media_event, MuactlnDecision, MuactlnEngine, MuactlnStatus};
 use maitils_core::plugins::{
-    InstalledPluginInfo, NativePluginLoader, PluginManager, PLUGIN_API_VERSION,
+    InstalledPluginInfo, NativePluginLoader, PluginCrashGuard, PluginManager, QuarantinedPlugin,
+    PLUGIN_API_VERSION,
 };
 use maitils_core::superkey::{
     SuperKeyActionKind, SuperKeyConfig, SuperKeyEngine, SuperKeyEventKind, SuperKeyStatus,
@@ -53,6 +57,7 @@ struct RuntimeInner {
     clipboard: ClipboardEngine,
     plugins: PluginManager,
     plugin_loader: NativePluginLoader,
+    crash_guard: PluginCrashGuard,
 }
 
 /// Opaque handle exported across the C ABI.
@@ -70,6 +75,8 @@ struct RuntimeStateSnapshot {
     clipboard_config_path: String,
     plugins_dir: String,
     plugin_registry_url: String,
+    plugin_registry_urls: Vec<String>,
+    plugin_toggle_hotkeys: BTreeMap<String, HotkeyBinding>,
     plugin_api_version: u32,
     last_config_error: Option<String>,
     last_saved_unix_ms: Option<u64>,
@@ -129,6 +136,8 @@ impl RuntimeInner {
             clipboard_config_path: self.store.clipboard_path().to_string_lossy().into_owned(),
             plugins_dir: self.plugins.plugins_dir().to_string_lossy().into_owned(),
             plugin_registry_url: self.store.general().plugin_registry_url.clone(),
+            plugin_registry_urls: self.store.general().effective_registry_urls(),
+            plugin_toggle_hotkeys: self.store.general().plugin_toggle_hotkeys.clone(),
             plugin_api_version: PLUGIN_API_VERSION,
             last_config_error: self.store.last_error().map(String::from),
             last_saved_unix_ms: self.store.last_saved_unix_ms(),
@@ -245,7 +254,9 @@ pub extern "C" fn maitils_runtime_new(config_dir: *const c_char) -> *mut Maitils
         let store = ConfigStore::open(dir);
         let muactln = MuactlnEngine::new(store.muactln().clone());
         let superkey = SuperKeyEngine::new(store.superkey().clone());
-        let plugins = PluginManager::new(plugins_directory(&data_dir));
+        let plugins_dir = plugins_directory(&data_dir);
+        let plugins = PluginManager::new(plugins_dir.clone());
+        let (crash_guard, _) = PluginCrashGuard::open(plugins_dir);
         let clipboard = ClipboardEngine::new(store.clipboard().clone(), data_dir);
         Box::into_raw(Box::new(MaitilsRuntime {
             inner: Mutex::new(RuntimeInner {
@@ -255,6 +266,7 @@ pub extern "C" fn maitils_runtime_new(config_dir: *const c_char) -> *mut Maitils
                 clipboard,
                 plugins,
                 plugin_loader: NativePluginLoader::new(),
+                crash_guard,
             }),
         }))
     });
@@ -999,12 +1011,15 @@ pub extern "C" fn maitils_plugins_install_archive_json(
             .plugins
             .install_from_archive(&id, &PathBuf::from(archive), &sha)
         {
-            Ok(info) => to_json(&PluginOperationResult {
-                ok: true,
-                error: None,
-                installed: Some(info),
-                removed: false,
-            }),
+            Ok(info) => {
+                let _ = inner.crash_guard.clear_quarantine(&id);
+                to_json(&PluginOperationResult {
+                    ok: true,
+                    error: None,
+                    installed: Some(info),
+                    removed: false,
+                })
+            }
             Err(message) => to_json(&PluginOperationResult {
                 ok: false,
                 error: Some(message),
@@ -1039,6 +1054,7 @@ pub extern "C" fn maitils_plugins_uninstall_json(
             });
         };
         let _ = inner.plugin_loader.unload(&id);
+        let _ = inner.crash_guard.clear_quarantine(&id);
         match inner.plugins.uninstall(&id) {
             Ok(removed) => to_json(&PluginOperationResult {
                 ok: true,
@@ -1070,6 +1086,13 @@ pub extern "C" fn maitils_plugin_load_json(
                 payload: None,
             });
         };
+        if let Some(record) = inner.crash_guard.quarantined_entry(&id) {
+            return to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some(format!("Disabled after previous crash: {}", record.reason)),
+                payload: None,
+            });
+        }
         let Some(info) = inner.plugins.list_installed().into_iter().find(|p| p.id == id) else {
             return to_json(&NativePluginCallResult {
                 ok: false,
@@ -1077,10 +1100,12 @@ pub extern "C" fn maitils_plugin_load_json(
                 payload: None,
             });
         };
-        match inner
+        let _ = inner.crash_guard.begin_operation(&id, "load");
+        let load_res = inner
             .plugin_loader
-            .load(&PathBuf::from(&info.bundle_path), &info.manifest)
-        {
+            .load(&PathBuf::from(&info.bundle_path), &info.manifest);
+        let _ = inner.crash_guard.end_operation(&id);
+        match load_res {
             Ok(()) => to_json(&NativePluginCallResult {
                 ok: true,
                 error: None,
@@ -1177,6 +1202,233 @@ pub extern "C" fn maitils_plugin_handle_event_json(
                 ok: false,
                 error: Some(err),
                 payload: None,
+            }),
+        }
+    })
+}
+
+/// Envelope returned by generic per-plugin TOML storage operations.
+#[derive(Serialize)]
+struct PluginConfigEnvelope {
+    ok: bool,
+    path: String,
+    config: String,
+    error: Option<String>,
+}
+
+/// Replaces and saves `GeneralConfig` (including multiple plugin registries) to `general.toml`.
+#[no_mangle]
+pub extern "C" fn maitils_save_general_config_json(
+    runtime: *mut MaitilsRuntime,
+    config_json: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(raw) = read_optional_str(config_json) else {
+            return inner.operation_json(
+                false,
+                false,
+                Some("Missing GeneralConfig JSON".into()),
+                false,
+                false,
+                false,
+                None,
+                None,
+            );
+        };
+        let parsed: GeneralConfig = match serde_json::from_str(&raw) {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                return inner.operation_json(
+                    false,
+                    false,
+                    Some(format!("Invalid GeneralConfig JSON: {err}")),
+                    false,
+                    false,
+                    false,
+                    None,
+                    None,
+                );
+            }
+        };
+        let changed = &parsed != inner.store.general();
+        match inner.store.save_general(parsed) {
+            Ok(()) => inner.operation_json(true, changed, None, false, false, false, None, None),
+            Err(err) => inner.operation_json(false, false, Some(err), false, false, false, None, None),
+        }
+    })
+}
+
+/// Returns a JSON array of plugins quarantined after a previous Maitils crash.
+#[no_mangle]
+pub extern "C" fn maitils_plugins_quarantined_json(runtime: *mut MaitilsRuntime) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let items: Vec<QuarantinedPlugin> =
+            inner.crash_guard.quarantined_map().values().cloned().collect();
+        to_json(&items)
+    })
+}
+
+/// Records an atomic in-flight crash-guard marker before risky plugin operations (e.g. `native_ui`).
+#[no_mangle]
+pub extern "C" fn maitils_plugin_crash_guard_begin_json(
+    runtime: *mut MaitilsRuntime,
+    plugin_id: *const c_char,
+    phase: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(id) = read_optional_str(plugin_id) else {
+            return to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some("Missing plugin_id".into()),
+                payload: None,
+            });
+        };
+        let phase_str = read_optional_str(phase).unwrap_or_else(|| "load".into());
+        match inner.crash_guard.begin_operation(&id, &phase_str) {
+            Ok(()) => to_json(&NativePluginCallResult {
+                ok: true,
+                error: None,
+                payload: None,
+            }),
+            Err(err) => to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some(err),
+                payload: None,
+            }),
+        }
+    })
+}
+
+/// Clears the in-flight crash-guard marker after a plugin operation succeeds cleanly.
+#[no_mangle]
+pub extern "C" fn maitils_plugin_crash_guard_end_json(
+    runtime: *mut MaitilsRuntime,
+    plugin_id: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(id) = read_optional_str(plugin_id) else {
+            return to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some("Missing plugin_id".into()),
+                payload: None,
+            });
+        };
+        match inner.crash_guard.end_operation(&id) {
+            Ok(()) => to_json(&NativePluginCallResult {
+                ok: true,
+                error: None,
+                payload: None,
+            }),
+            Err(err) => to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some(err),
+                payload: None,
+            }),
+        }
+    })
+}
+
+/// Clears quarantine for `plugin_id` so the user can retry loading it after fixing or updating.
+#[no_mangle]
+pub extern "C" fn maitils_plugin_clear_quarantine_json(
+    runtime: *mut MaitilsRuntime,
+    plugin_id: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(id) = read_optional_str(plugin_id) else {
+            return to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some("Missing plugin_id".into()),
+                payload: None,
+            });
+        };
+        match inner.crash_guard.clear_quarantine(&id) {
+            Ok(removed) => to_json(&NativePluginCallResult {
+                ok: true,
+                error: None,
+                payload: Some(if removed { "cleared" } else { "noop" }.into()),
+            }),
+            Err(err) => to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some(err),
+                payload: None,
+            }),
+        }
+    })
+}
+
+/// Reads `<config_dir>/modules/<plugin_id>.toml` as a JSON object string.
+#[no_mangle]
+pub extern "C" fn maitils_plugin_config_read_json(
+    runtime: *mut MaitilsRuntime,
+    plugin_id: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(id) = read_optional_str(plugin_id) else {
+            return to_json(&PluginConfigEnvelope {
+                ok: false,
+                path: String::new(),
+                config: "{}".into(),
+                error: Some("Missing plugin_id".into()),
+            });
+        };
+        match inner.store.read_plugin_config_json(&id) {
+            Ok((path, val)) => to_json(&PluginConfigEnvelope {
+                ok: true,
+                path: path.to_string_lossy().into_owned(),
+                config: to_json(&val),
+                error: None,
+            }),
+            Err(err) => to_json(&PluginConfigEnvelope {
+                ok: false,
+                path: String::new(),
+                config: "{}".into(),
+                error: Some(err),
+            }),
+        }
+    })
+}
+
+/// Atomically writes a JSON object string into `<config_dir>/modules/<plugin_id>.toml`.
+#[no_mangle]
+pub extern "C" fn maitils_plugin_config_write_json(
+    runtime: *mut MaitilsRuntime,
+    plugin_id: *const c_char,
+    config_json: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let Some(id) = read_optional_str(plugin_id) else {
+            return to_json(&PluginConfigEnvelope {
+                ok: false,
+                path: String::new(),
+                config: "{}".into(),
+                error: Some("Missing plugin_id".into()),
+            });
+        };
+        let raw = read_optional_str(config_json).unwrap_or_else(|| "{}".into());
+        let val: serde_json::Value = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(err) => {
+                return to_json(&PluginConfigEnvelope {
+                    ok: false,
+                    path: String::new(),
+                    config: "{}".into(),
+                    error: Some(format!("Invalid plugin config JSON: {err}")),
+                });
+            }
+        };
+        match inner.store.write_plugin_config_json(&id, &val) {
+            Ok(path) => to_json(&PluginConfigEnvelope {
+                ok: true,
+                path: path.to_string_lossy().into_owned(),
+                config: raw,
+                error: None,
+            }),
+            Err(err) => to_json(&PluginConfigEnvelope {
+                ok: false,
+                path: String::new(),
+                config: "{}".into(),
+                error: Some(err),
             }),
         }
     })

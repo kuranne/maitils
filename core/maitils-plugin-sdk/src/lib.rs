@@ -5,11 +5,74 @@
 //! Each OS host renders [`UiPage`] using native controls (SwiftUI on macOS, WinUI on Windows,
 //! GTK on Linux) and applies [`HostEffect`] values returned by [`MaitilsPlugin::handle_event`].
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Host plugin ABI version matched against `maitils_plugin_abi_version()` and `manifest.toml`.
 pub const PLUGIN_API_VERSION: u32 = 2;
+
+/// Host operating system identifier matching Rust `std::env::consts::OS` (`"macos"`, `"windows"`, `"linux"`).
+pub const CURRENT_OS: &str = std::env::consts::OS;
+
+/// Host CPU architecture identifier matching Rust `std::env::consts::ARCH`.
+pub const CURRENT_ARCH: &str = std::env::consts::ARCH;
+
+/// Returns the canonical `<os>-<arch>` catalog target key (normalizing `aarch64` to `"arm64"`).
+pub fn current_platform_target() -> String {
+    let arch = match CURRENT_ARCH {
+        "aarch64" => "arm64",
+        other => other,
+    };
+    format!("{CURRENT_OS}-{arch}")
+}
+
+/// Normalizes a BCP-47 / POSIX locale string (e.g. `"th-TH"`, `"en_US"`, `"TH"`)
+/// into its lowercase primary language subtag (`"th"`, `"en"`).
+/// Returns `"en"` when empty or `"system"`.
+pub fn normalize_locale(raw: &str) -> String {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if trimmed.is_empty() || trimmed == "system" {
+        return "en".to_string();
+    }
+    let primary = trimmed
+        .split(['-', '_', '.'])
+        .next()
+        .unwrap_or("en")
+        .trim();
+    if primary.is_empty() {
+        "en".to_string()
+    } else {
+        primary.to_string()
+    }
+}
+
+/// Extracts the active locale string from a plugin context JSON object, defaulting to `"en"`.
+pub fn resolve_locale(context: &Value) -> &str {
+    context
+        .get("locale")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("system"))
+        .unwrap_or("en")
+}
+
+/// Selects a localized string for `locale` (exact match or primary subtag), falling back to `en`.
+pub fn t<'a>(locale: &str, en: &'a str, translations: &[(&str, &'a str)]) -> &'a str {
+    let target = locale.trim().to_ascii_lowercase();
+    if target.is_empty() || target == "en" || target == "system" {
+        return en;
+    }
+    let primary = target.split(['-', '_', '.']).next().unwrap_or("");
+    for (lang, text) in translations {
+        let candidate = lang.trim().to_ascii_lowercase();
+        if candidate == target || (!primary.is_empty() && candidate == primary) {
+            return text;
+        }
+    }
+    en
+}
 
 /// Permission declared by a plugin and presented to the user before installation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,9 +107,38 @@ pub struct PluginManifest {
     /// Dynamic library filename packaged inside the plugin bundle (e.g. `libfoo.dylib`).
     #[serde(default)]
     pub library: String,
+    /// Supported operating systems (e.g. `["macos", "windows", "linux"]`). Empty means all platforms.
+    #[serde(default)]
+    pub platforms: Vec<String>,
+    /// Optional per-OS native UI dynamic library filenames (e.g. `macos = "libfoo_ui.dylib"`).
+    #[serde(default)]
+    pub native_ui: BTreeMap<String, String>,
     /// Permissions declared by the plugin and reviewed before installation.
     #[serde(default)]
     pub permissions: Vec<PluginPermission>,
+}
+
+impl PluginManifest {
+    /// Returns `true` when this plugin supports `os` (empty `platforms` means cross-platform).
+    pub fn supports_os(&self, os: &str) -> bool {
+        if self.platforms.is_empty() {
+            return true;
+        }
+        let target = os.trim().to_ascii_lowercase();
+        self.platforms
+            .iter()
+            .any(|p| p.trim().to_ascii_lowercase() == target)
+    }
+
+    /// Returns the optional native UI library filename configured for `os`, if any.
+    pub fn native_ui_library_for_os(&self, os: &str) -> Option<&str> {
+        let target = os.trim().to_ascii_lowercase();
+        self.native_ui
+            .iter()
+            .find(|(k, _)| k.trim().to_ascii_lowercase() == target)
+            .map(|(_, v)| v.trim())
+            .filter(|v| !v.is_empty())
+    }
 }
 
 /// Declarative native settings page returned by [`MaitilsPlugin::render_ui`].
@@ -85,6 +177,49 @@ pub struct UiActionButton {
 pub struct UiPickerOption {
     pub value: String,
     pub label: String,
+}
+
+/// Single searchable row displayed inside a native [`UiOverlayList`] floating panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiOverlayItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_image: Option<String>,
+}
+
+/// Raycast-style searchable floating list rendered natively by the host shell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiOverlayList {
+    pub title: String,
+    pub placeholder: String,
+    pub items: Vec<UiOverlayItem>,
+}
+
+/// Draggable circular floating progress ring HUD rendered natively by the host shell.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UiFloatingRing {
+    /// Progress ratio in `0.0..=1.0` (e.g. remaining quota percentage).
+    pub progress: f64,
+    /// Compact text centered inside the ring (e.g. `"72%"`, `"128k"`, `"+4.2k"`).
+    pub center_text: String,
+    /// Optional tooltip/detail string shown on hover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail_text: Option<String>,
+    /// Semantic tint token (`"green"`, `"orange"`, `"red"`, `"purple"`, etc.).
+    pub tint: String,
+    /// Idle seconds before auto-hiding and releasing the native floating panel.
+    pub auto_hide_secs: f64,
+    /// Optional persisted screen X origin (defaults to top-right when unset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos_x: Option<f64>,
+    /// Optional persisted screen Y origin (defaults to top-right when unset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos_y: Option<f64>,
 }
 
 /// Individual declarative row rendered by the native OS host shell.
@@ -189,6 +324,15 @@ pub enum UiEvent {
     AddListItem { id: String, value: String },
     RemoveListItem { id: String, value: String },
     TriggerAction { id: String },
+    SelectOverlayItem { id: String },
+    TransformText { id: String, text: String },
+    MeterUpdate {
+        source: String,
+        used: u64,
+        limit: u64,
+        delta: u64,
+    },
+    SavePosition { x: f64, y: f64 },
     ResetDefaults,
 }
 
@@ -200,6 +344,26 @@ pub enum HostEffect {
     ListAdd { key: String, value: String },
     ListRemove { key: String, value: String },
     CapabilityAction { action: String },
+    ShowOverlayList { list: UiOverlayList },
+    OpenUrl { url: String },
+    OpenPath { path: String },
+    RevealPath { path: String },
+    KeepAwake {
+        active: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minutes: Option<u64>,
+        #[serde(default)]
+        allow_display_sleep: bool,
+    },
+    ReplaceSelectedText {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        switch_input_source: Option<String>,
+    },
+    ShowFloatingRing {
+        ring: UiFloatingRing,
+    },
+    HideFloatingRing,
     ResetDefaults,
 }
 
@@ -364,5 +528,109 @@ mod tests {
         let ev_json = serde_json::to_string(&event).unwrap();
         let ev_back: UiEvent = serde_json::from_str(&ev_json).unwrap();
         assert_eq!(ev_back, event);
+
+        let overlay = HostEffect::ShowOverlayList {
+            list: UiOverlayList {
+                title: "Quick Pick".into(),
+                placeholder: "Filter…".into(),
+                items: vec![UiOverlayItem {
+                    id: "30".into(),
+                    title: "30 Minutes".into(),
+                    subtitle: Some("Auto-expires".into()),
+                    badge: Some("30m".into()),
+                    system_image: Some("timer".into()),
+                }],
+            },
+        };
+        let ov_json = serde_json::to_string(&overlay).unwrap();
+        assert!(ov_json.contains("\"type\":\"show_overlay_list\""));
+        let ov_back: HostEffect = serde_json::from_str(&ov_json).unwrap();
+        assert_eq!(ov_back, overlay);
+
+        let select = UiEvent::SelectOverlayItem { id: "30".into() };
+        let sel_json = serde_json::to_string(&select).unwrap();
+        assert!(sel_json.contains("\"type\":\"select_overlay_item\""));
+        assert_eq!(serde_json::from_str::<UiEvent>(&sel_json).unwrap(), select);
+
+        let transform = UiEvent::TransformText {
+            id: "fix_layout".into(),
+            text: "l;ylfu".into(),
+        };
+        let tr_json = serde_json::to_string(&transform).unwrap();
+        assert!(tr_json.contains("\"type\":\"transform_text\""));
+        assert_eq!(serde_json::from_str::<UiEvent>(&tr_json).unwrap(), transform);
+
+        let replace = HostEffect::ReplaceSelectedText {
+            text: "สวัสดี".into(),
+            switch_input_source: Some("th".into()),
+        };
+        let rep_json = serde_json::to_string(&replace).unwrap();
+        assert!(rep_json.contains("\"type\":\"replace_selected_text\""));
+        assert_eq!(serde_json::from_str::<HostEffect>(&rep_json).unwrap(), replace);
+
+        let ring_effect = HostEffect::ShowFloatingRing {
+            ring: UiFloatingRing {
+                progress: 0.72,
+                center_text: "72%".into(),
+                detail_text: Some("claude · 56k / 200k".into()),
+                tint: "green".into(),
+                auto_hide_secs: 8.0,
+                pos_x: Some(1200.0),
+                pos_y: Some(740.0),
+            },
+        };
+        let ring_json = serde_json::to_string(&ring_effect).unwrap();
+        assert!(ring_json.contains("\"type\":\"show_floating_ring\""));
+        assert_eq!(serde_json::from_str::<HostEffect>(&ring_json).unwrap(), ring_effect);
+    }
+
+    #[test]
+    fn manifest_platform_and_native_ui_helpers() {
+        let mut native_ui = BTreeMap::new();
+        native_ui.insert("macos".into(), "libdemo_ui.dylib".into());
+        native_ui.insert("linux".into(), "   ".into());
+
+        let manifest = PluginManifest {
+            id: "demo".into(),
+            name: "Demo".into(),
+            category: "Utilities".into(),
+            version: "0.2.0".into(),
+            plugin_api_version: PLUGIN_API_VERSION,
+            summary: "Demo".into(),
+            system_image: "star".into(),
+            tint: "blue".into(),
+            library: "libdemo.dylib".into(),
+            platforms: vec!["macOS".into()],
+            native_ui,
+            permissions: vec![],
+        };
+
+        assert!(manifest.supports_os("macos"));
+        assert!(!manifest.supports_os("windows"));
+        assert_eq!(
+            manifest.native_ui_library_for_os("macos"),
+            Some("libdemo_ui.dylib")
+        );
+        assert_eq!(manifest.native_ui_library_for_os("linux"), None);
+        assert_eq!(manifest.native_ui_library_for_os("windows"), None);
+    }
+
+    #[test]
+    fn locale_helpers_resolve_and_fallback() {
+        assert_eq!(normalize_locale(""), "en");
+        assert_eq!(normalize_locale("system"), "en");
+        assert_eq!(normalize_locale("th-TH"), "th");
+        assert_eq!(normalize_locale("en_US.UTF-8"), "en");
+
+        let ctx = serde_json::json!({ "locale": "th-TH" });
+        assert_eq!(resolve_locale(&ctx), "th-TH");
+        assert_eq!(
+            t(resolve_locale(&ctx), "Settings", &[("th", "การตั้งค่า")]),
+            "การตั้งค่า"
+        );
+        assert_eq!(t("ja", "Settings", &[("th", "การตั้งค่า")]), "Settings");
+
+        let empty_ctx = serde_json::json!({});
+        assert_eq!(resolve_locale(&empty_ctx), "en");
     }
 }

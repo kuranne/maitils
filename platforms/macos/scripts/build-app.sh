@@ -2,11 +2,26 @@
 set -euo pipefail
 
 CONFIG="${1:-release}"
+CHANNEL="${2:-prod}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MACOS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 ROOT_DIR="$(cd "$MACOS_DIR/../.." && pwd)"
 APP_NAME="Maitils"
-APP_BUNDLE="$ROOT_DIR/dist/${APP_NAME}.app"
+case "$CHANNEL" in
+    prod)
+        BUNDLE_DISPLAY_NAME="Maitils"
+        BUNDLE_ID="local.kuranne.Maitils"
+        ;;
+    dev)
+        BUNDLE_DISPLAY_NAME="Maitils Dev"
+        BUNDLE_ID="local.kuranne.Maitils.dev"
+        ;;
+    *)
+        echo "Error: Unsupported channel '$CHANNEL' (expected 'prod' or 'dev')." >&2
+        exit 1
+        ;;
+esac
+APP_BUNDLE="$ROOT_DIR/dist/${BUNDLE_DISPLAY_NAME}.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 BUNDLE_MACOS_DIR="$CONTENTS_DIR/MacOS"
 BUNDLE_FRAMEWORKS_DIR="$CONTENTS_DIR/Frameworks"
@@ -19,7 +34,7 @@ RELEASE_BASE_URL="${RELEASE_BASE_URL:-}"
 ARCH="$(uname -m)"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi -p maitils-plugin-music-action -p maitils-plugin-superkey -p maitils-plugin-clipboard
+cargo build --release -p maitils-ffi -p maitils-plugin-music-action -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-meter
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
 
@@ -71,7 +86,18 @@ if ! otool -L "$BUNDLE_MACOS_DIR/$APP_NAME" | grep -q "@rpath/libMaitilsBridge.d
 fi
 
 cp "$MACOS_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
+if [[ "$CHANNEL" == "dev" ]]; then
+    plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$CONTENTS_DIR/Info.plist"
+    plutil -replace CFBundleName -string "$BUNDLE_DISPLAY_NAME" "$CONTENTS_DIR/Info.plist"
+    plutil -replace CFBundleDisplayName -string "$BUNDLE_DISPLAY_NAME" "$CONTENTS_DIR/Info.plist"
+fi
 printf 'APPL????' > "$CONTENTS_DIR/PkgInfo"
+
+for lproj_dir in "$MACOS_DIR"/Resources/*.lproj; do
+    if [[ -d "$lproj_dir" ]]; then
+        cp -R "$lproj_dir" "$BUNDLE_RESOURCES_DIR/"
+    fi
+done
 
 if [[ -d "$ICON_BUNDLE" ]]; then
     PARTIAL_PLIST="$(mktemp -t maitils-actool-plist.XXXXXX)"
@@ -158,6 +184,7 @@ summary = "${summary}"
 system_image = "${symbol}"
 tint = "${tint}"
 library = "${lib_file}"
+platforms = ["macos"]
 EOF
 
     python3 -c '
@@ -183,8 +210,8 @@ for p in json.loads(sys.argv[1]):
         download_url="${RELEASE_BASE_URL%/}/${archive_name}"
     fi
 
-    PLUGIN_RECORDS+=("$(python3 -c 'import json,sys; print(json.dumps({"id":sys.argv[1],"name":sys.argv[2],"category":sys.argv[3],"version":sys.argv[4],"plugin_api_version":int(sys.argv[5]),"summary":sys.argv[6],"system_image":sys.argv[7],"tint":sys.argv[8],"download_url":sys.argv[9],"sha256":sys.argv[10],"permissions":json.loads(sys.argv[11])}))' \
-        "$id" "$name" "$category" "$APP_VERSION" "$PLUGIN_API_VERSION" "$summary" "$symbol" "$tint" "$download_url" "$sha256" "$permissions_json")")
+    PLUGIN_RECORDS+=("$(python3 -c 'import json,sys; target=f"macos-{sys.argv[12]}"; artifact={"download_url":sys.argv[9],"sha256":sys.argv[10]}; print(json.dumps({"id":sys.argv[1],"name":sys.argv[2],"category":sys.argv[3],"version":sys.argv[4],"plugin_api_version":int(sys.argv[5]),"summary":sys.argv[6],"system_image":sys.argv[7],"tint":sys.argv[8],"download_url":sys.argv[9],"sha256":sys.argv[10],"platforms":["macos"],"targets":{target:artifact},"permissions":json.loads(sys.argv[11])}))' \
+        "$id" "$name" "$category" "$APP_VERSION" "$PLUGIN_API_VERSION" "$summary" "$symbol" "$tint" "$download_url" "$sha256" "$permissions_json" "$ARCH")")
 }
 
 PLUGIN_RECORDS=()
@@ -217,6 +244,36 @@ package_rust_plugin \
     "doc.on.clipboard" \
     "cyan" \
     '[{"id":"accessibility","title":"Accessibility (Auto-Paste)","reason":"Synthesizes ⌘V into the previously active app when pasting from clipboard history or sequential queue."},{"id":"clipboard","title":"Clipboard History","reason":"Monitors system pasteboard changes to record text, images, and file references locally."}]'
+
+package_rust_plugin \
+    "keep-awake" \
+    "maitils_plugin_keep_awake" \
+    "Keep Awake" \
+    "System & Power" \
+    "Prevents your Mac from sleeping indefinitely or for a timed duration using native power assertions." \
+    "cup.and.saucer" \
+    "green" \
+    '[{"id":"power_assertion","title":"Prevent System Sleep","reason":"Creates a macOS IOPMAssertion to keep your Mac awake until turned off or the timer expires."}]'
+
+package_rust_plugin \
+    "layout-fixer" \
+    "maitils_plugin_layout_fixer" \
+    "Layout Typo Fixer" \
+    "Input & Productivity" \
+    "Converts text typed in the wrong keyboard layout (e.g. l;ylfu ↔ สวัสดี) and optionally switches the input source." \
+    "character.cursor.ibeam" \
+    "teal" \
+    '[{"id":"accessibility","title":"Accessibility (Copy & Paste)","reason":"Captures selected text with ⌘C and replaces it with converted text via ⌘V when you press the shortcut."}]'
+
+package_rust_plugin \
+    "agent-meter" \
+    "maitils_plugin_agent_meter" \
+    "Agent Token Ring" \
+    "Developer & AI" \
+    "Shows a draggable circular Liquid Glass ring only while AI agents are actively consuming tokens." \
+    "gauge.with.dots.needle.67percent" \
+    "purple" \
+    '[{"id":"local_files","title":"Local Session Logs & Feed","reason":"Incrementally reads local Antigravity / Claude Code / Codex JSONL logs and ~/.cache/maitils/agent-meter.json (no API keys or network calls)."}]'
 
 python3 -c 'import json,sys; print(json.dumps({"plugin_api_version":int(sys.argv[1]),"plugins":[json.loads(x) for x in sys.argv[2:]]}, indent=2))' \
     "$PLUGIN_API_VERSION" "${PLUGIN_RECORDS[@]}" > "$PLUGINS_DIST_DIR/catalog.json"

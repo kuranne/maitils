@@ -14,9 +14,16 @@ final class PluginStateProxy: ObservableObject {
 @MainActor
 final class NativeHostedPlugin: MaitilsLoadedPlugin {
     let id: String
+    let bundlePath: String
+    let manifest: PluginManifestDTO
     let runtime: RustRuntime
     let capability: any HostPluginCapability
     let stateProxy = PluginStateProxy()
+    private let openShortcutsAction: @MainActor () -> Void
+    private let toggleBindingProvider: @MainActor () -> HotkeyBindingDTO
+    private let localeProvider: @MainActor () -> String
+    private var loadedNativeUI: LoadedNativePluginUI?
+    private var nativeUIAttempted = false
 
     private let changeSubject = PassthroughSubject<Void, Never>()
     private var cancellable: AnyCancellable?
@@ -37,10 +44,24 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
         changeSubject.eraseToAnyPublisher()
     }
 
-    init(id: String, runtime: RustRuntime, capability: any HostPluginCapability) {
+    init(
+        id: String,
+        bundlePath: String,
+        manifest: PluginManifestDTO,
+        runtime: RustRuntime,
+        capability: any HostPluginCapability,
+        openShortcutsAction: @escaping @MainActor () -> Void,
+        toggleBindingProvider: @escaping @MainActor () -> HotkeyBindingDTO,
+        localeProvider: @escaping @MainActor () -> String = { "en" }
+    ) {
         self.id = id
+        self.bundlePath = bundlePath
+        self.manifest = manifest
         self.runtime = runtime
         self.capability = capability
+        self.openShortcutsAction = openShortcutsAction
+        self.toggleBindingProvider = toggleBindingProvider
+        self.localeProvider = localeProvider
         self.cancellable = capability.stateChangedPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
@@ -48,12 +69,41 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
             }
     }
 
+    func openShortcuts() {
+        openShortcutsAction()
+    }
+
+    func toggleBindingSummary() -> String? {
+        let binding = toggleBindingProvider()
+        guard binding.enabled, binding.modifiers != 0, !binding.display.isEmpty else {
+            return nil
+        }
+        return binding.display
+    }
+
+    func enrichedContextJSON() -> String {
+        Self.injectLocale(localeProvider(), intoContextJSON: capability.contextJSON())
+    }
+
+    private static func injectLocale(_ locale: String, intoContextJSON raw: String) -> String {
+        guard let data = raw.data(using: .utf8),
+              var dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return raw
+        }
+        dict["locale"] = locale
+        guard let merged = try? JSONSerialization.data(withJSONObject: dict),
+              let text = String(data: merged, encoding: .utf8) else {
+            return raw
+        }
+        return text
+    }
+
     func renderPage() -> Result<PluginUiPageDTO, PluginBridgeError> {
-        runtime.renderPluginUI(id: id, contextJSON: capability.contextJSON())
+        runtime.renderPluginUI(id: id, contextJSON: enrichedContextJSON())
     }
 
     func dispatch(_ event: PluginUiEventDTO) {
-        let contextJSON = capability.contextJSON()
+        let contextJSON = enrichedContextJSON()
         switch runtime.handlePluginEvent(id: id, contextJSON: contextJSON, event: event) {
         case .success(let effects):
             capability.applyEffects(effects)
@@ -63,8 +113,41 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
         }
     }
 
+    func dispatchEventJSON(_ eventJSON: String) {
+        let contextJSON = enrichedContextJSON()
+        switch runtime.handlePluginEventJSON(id: id, contextJSON: contextJSON, eventJSON: eventJSON) {
+        case .success(let effects):
+            capability.applyEffects(effects)
+            bumpRevision()
+        case .failure:
+            bumpRevision()
+        }
+    }
+
     func makeSettingsSheetView(onUninstall: @escaping @MainActor () -> Void) -> AnyView {
-        AnyView(DeclarativePluginView(plugin: self, onUninstall: onUninstall))
+        if let nativeUILib = manifest.nativeUILibraryForCurrentOS {
+            if !nativeUIAttempted {
+                nativeUIAttempted = true
+                loadedNativeUI = NativePluginUILoader.tryLoad(
+                    pluginID: id,
+                    bundlePath: bundlePath,
+                    libraryName: nativeUILib,
+                    contextJSON: enrichedContextJSON(),
+                    runtime: runtime,
+                    onEventJSON: { [weak self] json in
+                        self?.dispatchEventJSON(json)
+                    }
+                )
+            }
+            if let loadedNativeUI {
+                return AnyView(HybridNativePluginHostView(
+                    plugin: self,
+                    loadedUI: loadedNativeUI,
+                    onUninstall: onUninstall
+                ))
+            }
+        }
+        return AnyView(DeclarativePluginView(plugin: self, onUninstall: onUninstall))
     }
 
     func makeShortcutsSectionView() -> AnyView? {
@@ -85,7 +168,13 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
         bumpRevision()
     }
 
+    func notifyLocaleChanged() {
+        bumpRevision()
+    }
+
     func shutdown() {
+        loadedNativeUI?.destroy()
+        loadedNativeUI = nil
         capability.shutdown()
     }
 
@@ -116,47 +205,75 @@ public final class PluginHostManager: ObservableObject {
     /// Most recent catalog or plugin install/uninstall error message, if any.
     @Published public private(set) var lastError: String?
 
-    /// Per-plugin load error messages (e.g. ABI mismatch) keyed by plugin ID.
+    /// Per-plugin load error messages (e.g. ABI mismatch or crash quarantine) keyed by plugin ID.
     @Published public private(set) var loadErrors: [String: String] = [:]
+
+    /// Plugins quarantined after a previous Maitils crash during load or native UI init.
+    @Published public private(set) var quarantinedPlugins: [String: QuarantinedPluginDTO] = [:]
 
     /// Directory where `.maitilsplugin` bundles are installed on disk.
     @Published public private(set) var pluginsDir: String = ""
 
-    /// Configured remote registry JSON URL loaded from `general.toml`.
+    /// Resolved primary language code reported by macOS Language & Region (`Bundle.main.preferredLocalizations`).
+    public var effectiveLocale: String {
+        AppLocale.effectiveLanguageCode()
+    }
+
+    /// Configured remote registry JSON URLs loaded from `general.toml`.
     @Published public private(set) var registryURL: String = ""
+
+    /// Effective deduplicated catalog URLs (primary + custom/community registries).
+    @Published public private(set) var registryURLs: [String] = []
+
+    /// Configured global shortcuts toggling installed plugins on/off (`plugin_id -> HotkeyBindingDTO`).
+    @Published public private(set) var pluginToggleHotkeys: [String: HotkeyBindingDTO] = [:]
+
+    /// Most recent Carbon hotkey registration error for plugin toggle shortcuts, if any.
+    @Published public private(set) var toggleHotkeyError: String?
 
     /// Incrementing revision bumped whenever any plugin's visible host state changes.
     @Published public private(set) var stateRevision: UInt64 = 0
 
     private var pluginCancellables: [String: AnyCancellable] = [:]
-    private var activeCatalogURL: URL?
+    private var catalogBaseURLByPluginID: [String: URL] = [:]
+    private var hasLoadedCatalogOnce = false
+    private let toggleHotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C50) // 'MTLP'
     private let openFeatureSheet: @MainActor (String) -> Void
+    private let openPluginShortcuts: @MainActor (String) -> Void
 
     /// Creates a plugin host manager and loads every compatible installed pure-Rust `.maitilsplugin`.
     public init(
         runtime: RustRuntime,
-        openFeatureSheet: @escaping @MainActor (String) -> Void
+        openFeatureSheet: @escaping @MainActor (String) -> Void,
+        openPluginShortcuts: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self.runtime = runtime
         self.openFeatureSheet = openFeatureSheet
+        self.openPluginShortcuts = openPluginShortcuts
 
         if let state = runtime.getState() {
             self.pluginsDir = state.pluginsDir
             self.registryURL = state.pluginRegistryURL
+            self.registryURLs = state.pluginRegistryURLs
+            self.pluginToggleHotkeys = state.pluginToggleHotkeys
         }
 
         loadAllInstalled()
-
-        Task { @MainActor [weak self] in
-            await self?.refreshCatalog()
-        }
     }
 
     /// Scans `pluginsDir` and loads every valid ABI-compatible pure-Rust `.maitilsplugin` bundle.
     public func loadAllInstalled() {
+        let quarantined = runtime.listQuarantinedPlugins()
+        quarantinedPlugins = Dictionary(uniqueKeysWithValues: quarantined.map { ($0.pluginID, $0) })
+
         let installed = runtime.listInstalledPlugins()
         installedInfo = Dictionary(uniqueKeysWithValues: installed.map { ($0.id, $0) })
         for info in installed where loadedPlugins[info.id] == nil {
+            if let q = quarantinedPlugins[info.id] {
+                disableModuleAfterCrash(info.id)
+                loadErrors[info.id] = "Disabled after crash: \(q.reason)"
+                continue
+            }
             do {
                 try loadPluginBundle(info)
                 loadErrors.removeValue(forKey: info.id)
@@ -164,12 +281,192 @@ public final class PluginHostManager: ObservableObject {
                 loadErrors[info.id] = error.localizedDescription
             }
         }
+        syncToggleHotkeys()
         stateRevision &+= 1
+    }
+
+    /// Clears crash quarantine for `pluginID` and attempts to load the plugin again.
+    public func reenableQuarantinedPlugin(_ pluginID: String) {
+        _ = runtime.clearPluginQuarantine(id: pluginID)
+        quarantinedPlugins.removeValue(forKey: pluginID)
+        loadErrors.removeValue(forKey: pluginID)
+        loadAllInstalled()
+    }
+
+    private func disableModuleAfterCrash(_ pluginID: String) {
+        if let state = runtime.getState() {
+            switch pluginID {
+            case "music-action":
+                if state.muactlnConfig.enabled {
+                    var cfg = state.muactlnConfig
+                    cfg.enabled = false
+                    _ = runtime.saveMuactlnConfig(cfg)
+                }
+                return
+            case "superkey":
+                if state.superKeyConfig.enabled {
+                    var cfg = state.superKeyConfig
+                    cfg.enabled = false
+                    _ = runtime.saveSuperKeyConfig(cfg)
+                }
+                return
+            case "clipboard":
+                if state.clipboardConfig.enabled {
+                    var cfg = state.clipboardConfig
+                    cfg.enabled = false
+                    _ = runtime.saveClipboardConfig(cfg)
+                }
+                return
+            default:
+                break
+            }
+        }
+        if var existing = runtime.readPluginConfig(id: pluginID)?.config {
+            existing["enabled"] = false
+            runtime.writePluginConfig(id: pluginID, config: existing)
+        }
     }
 
     /// Looks up a catalog entry by plugin identifier, if present in the loaded catalog.
     public func catalogEntry(for id: String) -> PluginCatalogEntryDTO? {
         catalog.first { $0.id == id }
+    }
+
+    /// Returns true when the installed plugin has an incompatible ABI or a newer catalog version.
+    public func isUpdateAvailable(for id: String) -> Bool {
+        guard let installed = installedInfo[id] else { return false }
+        if installed.pluginAPIVersion != MaitilsPluginABI.currentVersion {
+            return true
+        }
+        guard let latest = catalogEntry(for: id),
+              latest.pluginAPIVersion == MaitilsPluginABI.currentVersion else {
+            return false
+        }
+        return Self.compareSemver(latest.version, installed.version) == .orderedDescending
+    }
+
+    /// Adds a custom/community `catalog.json` URL to `general.toml` and refreshes all catalogs.
+    public func addRegistryURL(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, URL(string: trimmed) != nil else { return }
+        guard let state = runtime.getState() else { return }
+        let primary = state.pluginRegistryURL
+        var extras = state.pluginRegistryURLs.filter { $0 != primary }
+        guard trimmed != primary, !extras.contains(trimmed) else { return }
+        extras.append(trimmed)
+        if let res = runtime.saveGeneralConfig(
+            GeneralConfigDTO(
+                pluginRegistryURL: primary,
+                pluginRegistryURLs: extras,
+                pluginToggleHotkeys: state.pluginToggleHotkeys
+            )
+        ) {
+            registryURL = res.state.pluginRegistryURL
+            registryURLs = res.state.pluginRegistryURLs
+            Task { await refreshCatalog() }
+        }
+    }
+
+    /// Removes a custom/community catalog URL from `general.toml` and refreshes catalogs.
+    public func removeRegistryURL(_ url: String) {
+        guard let state = runtime.getState() else { return }
+        let primary = state.pluginRegistryURL
+        guard url != primary else { return }
+        let extras = state.pluginRegistryURLs.filter { $0 != primary && $0 != url }
+        if let res = runtime.saveGeneralConfig(
+            GeneralConfigDTO(
+                pluginRegistryURL: primary,
+                pluginRegistryURLs: extras,
+                pluginToggleHotkeys: state.pluginToggleHotkeys
+            )
+        ) {
+            registryURL = res.state.pluginRegistryURL
+            registryURLs = res.state.pluginRegistryURLs
+            Task { await refreshCatalog() }
+        }
+    }
+
+    /// Returns the assigned global toggle shortcut for `pluginID`, or `.unassigned`.
+    public func bindingForPluginToggle(_ pluginID: String) -> HotkeyBindingDTO {
+        pluginToggleHotkeys[pluginID] ?? .unassigned
+    }
+
+    /// Persists and immediately registers a global toggle shortcut for `pluginID`.
+    public func setPluginToggleHotkey(pluginID: String, binding: HotkeyBindingDTO) {
+        guard let state = runtime.getState() else { return }
+        var updated = pluginToggleHotkeys
+        if binding.modifiers == 0 {
+            updated.removeValue(forKey: pluginID)
+        } else {
+            updated[pluginID] = binding
+        }
+        pluginToggleHotkeys = updated
+        let primary = state.pluginRegistryURL
+        let extras = state.pluginRegistryURLs.filter { $0 != primary }
+        if let res = runtime.saveGeneralConfig(
+            GeneralConfigDTO(
+                pluginRegistryURL: primary,
+                pluginRegistryURLs: extras,
+                pluginToggleHotkeys: updated
+            )
+        ) {
+            pluginToggleHotkeys = res.state.pluginToggleHotkeys
+        }
+        syncToggleHotkeys()
+    }
+
+    /// Clears and unregisters the global toggle shortcut for `pluginID`.
+    public func clearPluginToggleHotkey(pluginID: String) {
+        setPluginToggleHotkey(pluginID: pluginID, binding: .unassigned)
+    }
+
+    /// Re-registers Carbon global hotkeys for all loaded plugins with enabled toggle bindings.
+    private func syncToggleHotkeys() {
+        var registrations: [(id: UInt32, binding: HotkeyBindingDTO, handler: GlobalHotkeyManager.Handler)] = []
+        var idToPlugin: [UInt32: String] = [:]
+        var nextID: UInt32 = 1
+
+        for pluginID in loadedPlugins.keys.sorted() {
+            guard let binding = pluginToggleHotkeys[pluginID],
+                  binding.enabled,
+                  binding.modifiers != 0 else {
+                continue
+            }
+            let currentID = nextID
+            nextID &+= 1
+            idToPlugin[currentID] = pluginID
+            registrations.append((
+                id: currentID,
+                binding: binding,
+                handler: { [weak self] in
+                    self?.loadedPlugins[pluginID]?.isEnabled.toggle()
+                }
+            ))
+        }
+
+        let failed = toggleHotkeyManager.replaceBindings(registrations)
+        if failed.isEmpty {
+            toggleHotkeyError = nil
+        } else {
+            let names = failed.keys.sorted().compactMap { key -> String? in
+                guard let id = idToPlugin[key] else { return nil }
+                return installedInfo[id]?.manifest.name ?? id
+            }
+            toggleHotkeyError = "Could not register toggle shortcut for: \(names.joined(separator: ", ")) (already in use by another app)."
+        }
+    }
+
+    private static func compareSemver(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        let lParts = lhs.split(separator: ".").map { Int($0.prefix(while: { $0.isNumber })) ?? 0 }
+        let rParts = rhs.split(separator: ".").map { Int($0.prefix(while: { $0.isNumber })) ?? 0 }
+        let count = max(lParts.count, rParts.count)
+        for i in 0..<count {
+            let l = i < lParts.count ? lParts[i] : 0
+            let r = i < rParts.count ? rParts[i] : 0
+            if l < r { return .orderedAscending }
+            if l > r { return .orderedDescending }
+        }
+        return .orderedSame
     }
 
     /// Returns merged catalog + installed entries ordered cleanly by category and name.
@@ -233,6 +530,7 @@ public final class PluginHostManager: ObservableObject {
             tint: info.manifest.tint,
             downloadURL: "",
             sha256: "",
+            platforms: info.manifest.platforms,
             permissions: info.manifest.permissions
         )
     }
@@ -244,39 +542,105 @@ public final class PluginHostManager: ObservableObject {
         return lhs.category < rhs.category
     }
 
-    /// Refreshes the plugin catalog from a sibling `dist/plugins/catalog.json` (dev) or `registryURL`.
+    /// Loads the plugin catalog lazily on first visit to `Store` to avoid initializing networking at launch.
+    public func ensureCatalogLoaded() async {
+        guard !hasLoadedCatalogOnce && catalog.isEmpty else { return }
+        await refreshCatalog()
+    }
+
+    /// Refreshes and merges catalogs from sibling `dist/plugins/catalog.json` (dev) and all `registryURLs`.
     public func refreshCatalog() async {
+        hasLoadedCatalogOnce = true
         lastError = nil
         if let state = runtime.getState() {
             registryURL = state.pluginRegistryURL
+            registryURLs = state.pluginRegistryURLs
             pluginsDir = state.pluginsDir
         }
 
+        var merged: [String: PluginCatalogEntryDTO] = [:]
+        var sources: [String: URL] = [:]
+        var localIDs: Set<String> = []
+        var errors: [String] = []
+
+        // Prefer sibling dist/plugins/catalog.json entries during local dev builds.
         if let localURL = localCatalogURL(),
            let data = try? Data(contentsOf: localURL),
            let decoded = try? JSONDecoder().decode(PluginCatalogDTO.self, from: data) {
-            activeCatalogURL = localURL
-            catalog = decoded.plugins
-            return
+            for entry in decoded.plugins {
+                merged[entry.id] = entry
+                sources[entry.id] = localURL
+                localIDs.insert(entry.id)
+            }
         }
 
-        guard let remoteURL = URL(string: registryURL), !registryURL.isEmpty else {
-            return
+        // Fetch all configured remote/file catalogs concurrently (skipping primary GitHub URL when all local?).
+        let urlsToFetch = registryURLs.compactMap { raw -> URL? in
+            guard let url = URL(string: raw), !raw.isEmpty else { return nil }
+            // In dev builds with a sibling catalog, only fetch extra custom registries to stay fast offline.
+            if !localIDs.isEmpty && raw == registryURL {
+                return nil
+            }
+            return url
         }
 
-        do {
-            let (data, response) = try await URLSession.shared.data(from: remoteURL)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                lastError = "Catalog request failed (HTTP \(http.statusCode))"
-                return
+        if !urlsToFetch.isEmpty {
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 15
+            config.urlCache = nil
+            let session = URLSession(configuration: config)
+            defer { session.finishTasksAndInvalidate() }
+
+            await withTaskGroup(of: (URL, Result<[PluginCatalogEntryDTO], Error>).self) { group in
+                for url in urlsToFetch {
+                    group.addTask {
+                        do {
+                            let (data, response) = try await session.data(from: url)
+                            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                                throw NSError(
+                                    domain: "MaitilsCatalog",
+                                    code: http.statusCode,
+                                    userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"]
+                                )
+                            }
+                            let decoded = try JSONDecoder().decode(PluginCatalogDTO.self, from: data)
+                            return (url, .success(decoded.plugins))
+                        } catch {
+                            return (url, .failure(error))
+                        }
+                    }
+                }
+
+                for await (url, result) in group {
+                    switch result {
+                    case .success(let entries):
+                        for entry in entries {
+                            if localIDs.contains(entry.id) { continue }
+                            if let existing = merged[entry.id] {
+                                let existingCompat = existing.pluginAPIVersion == MaitilsPluginABI.currentVersion
+                                let nextCompat = entry.pluginAPIVersion == MaitilsPluginABI.currentVersion
+                                if (nextCompat && !existingCompat)
+                                    || (nextCompat == existingCompat
+                                        && Self.compareSemver(entry.version, existing.version) == .orderedDescending) {
+                                    merged[entry.id] = entry
+                                    sources[entry.id] = url
+                                }
+                            } else {
+                                merged[entry.id] = entry
+                                sources[entry.id] = url
+                            }
+                        }
+                    case .failure(let error):
+                        errors.append("\(url.host ?? url.lastPathComponent): \(error.localizedDescription)")
+                    }
+                }
             }
-            let decoded = try JSONDecoder().decode(PluginCatalogDTO.self, from: data)
-            activeCatalogURL = remoteURL
-            catalog = decoded.plugins
-        } catch {
-            if catalog.isEmpty {
-                lastError = "Could not reach plugin catalog: \(error.localizedDescription)"
-            }
+        }
+
+        catalogBaseURLByPluginID = sources
+        catalog = merged.values.sorted(by: Self.sortEntries)
+        if !errors.isEmpty && catalog.isEmpty {
+            lastError = "Catalog request failed (\(errors.joined(separator: "; ")))"
         }
     }
 
@@ -287,7 +651,12 @@ public final class PluginHostManager: ObservableObject {
         lastError = nil
         defer { busyPluginIDs.remove(entry.id) }
 
-        guard let url = resolveDownloadURL(for: entry.downloadURL) else {
+        guard entry.isSupportedOnCurrentPlatform, let artifact = entry.resolvedArtifact() else {
+            lastError = "\(entry.name) is not available for \(PluginCatalogEntryDTO.currentPlatformTarget)."
+            return
+        }
+
+        guard let url = resolveDownloadURL(for: artifact.downloadURL, pluginID: entry.id) else {
             lastError = "Invalid download URL for \(entry.name)"
             return
         }
@@ -326,7 +695,7 @@ public final class PluginHostManager: ObservableObject {
             guard let result = runtime.installPluginArchive(
                 id: entry.id,
                 archivePath: archivePath,
-                expectedSHA256: entry.sha256
+                expectedSHA256: artifact.sha256
             ) else {
                 lastError = "Failed to invoke Rust plugin installer"
                 return
@@ -337,6 +706,7 @@ public final class PluginHostManager: ObservableObject {
                 return
             }
 
+            quarantinedPlugins.removeValue(forKey: info.id)
             installedInfo[info.id] = info
             do {
                 try loadPluginBundle(info)
@@ -345,6 +715,7 @@ public final class PluginHostManager: ObservableObject {
                 loadErrors[info.id] = error.localizedDescription
                 lastError = error.localizedDescription
             }
+            syncToggleHotkeys()
             stateRevision &+= 1
         } catch {
             lastError = "Failed to install \(entry.name): \(error.localizedDescription)"
@@ -367,19 +738,24 @@ public final class PluginHostManager: ObservableObject {
         if result.ok {
             installedInfo.removeValue(forKey: pluginID)
             loadErrors.removeValue(forKey: pluginID)
+            quarantinedPlugins.removeValue(forKey: pluginID)
         } else {
             lastError = result.error ?? "Failed to uninstall \(pluginID)"
         }
+        syncToggleHotkeys()
         stateRevision &+= 1
     }
 
     /// Fans out an external TOML reload to every loaded plugin.
     public func reloadAllConfigs(_ result: OperationResultDTO) {
         registryURL = result.state.pluginRegistryURL
+        registryURLs = result.state.pluginRegistryURLs
+        pluginToggleHotkeys = result.state.pluginToggleHotkeys
         pluginsDir = result.state.pluginsDir
         for plugin in loadedPlugins.values {
             plugin.applyExternalReload(result)
         }
+        syncToggleHotkeys()
         stateRevision &+= 1
     }
 
@@ -401,6 +777,7 @@ public final class PluginHostManager: ObservableObject {
 
     /// Shuts down every loaded plugin and unloads all dynamic libraries cleanly before app exit.
     public func shutdownAll() {
+        toggleHotkeyManager.unregisterAll()
         for (id, plugin) in loadedPlugins {
             plugin.shutdown()
             _ = runtime.unloadNativePlugin(id: id)
@@ -409,14 +786,14 @@ public final class PluginHostManager: ObservableObject {
         pluginCancellables.removeAll()
     }
 
-    private func resolveDownloadURL(for raw: String) -> URL? {
+    private func resolveDownloadURL(for raw: String, pluginID: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if let direct = URL(string: trimmed), direct.scheme != nil {
             return direct
         }
-        if let activeCatalogURL,
-           let resolved = URL(string: trimmed, relativeTo: activeCatalogURL)?.absoluteURL {
+        if let sourceURL = catalogBaseURLByPluginID[pluginID],
+           let resolved = URL(string: trimmed, relativeTo: sourceURL)?.absoluteURL {
             return resolved
         }
         if let catalogDir = localCatalogURL()?.deletingLastPathComponent() {
@@ -463,10 +840,32 @@ public final class PluginHostManager: ObservableObject {
         case "clipboard":
             capability = ClipboardCapability(runtime: runtime)
         default:
-            capability = GenericPureRustCapability(id: info.id)
+            capability = GenericPureRustCapability(
+                id: info.id,
+                runtime: runtime,
+                onDispatchEvent: { [weak self] event in
+                    guard let hosted = self?.loadedPlugins[info.id] as? NativeHostedPlugin else { return }
+                    hosted.dispatch(event)
+                }
+            )
         }
 
-        let instance = NativeHostedPlugin(id: info.id, runtime: runtime, capability: capability)
+        let instance = NativeHostedPlugin(
+            id: info.id,
+            bundlePath: info.bundlePath,
+            manifest: info.manifest,
+            runtime: runtime,
+            capability: capability,
+            openShortcutsAction: { [weak self] in
+                self?.openPluginShortcuts(info.id)
+            },
+            toggleBindingProvider: { [weak self] in
+                self?.bindingForPluginToggle(info.id) ?? .unassigned
+            },
+            localeProvider: { [weak self] in
+                self?.effectiveLocale ?? "en"
+            }
+        )
         loadedPlugins[info.id] = instance
         pluginCancellables[info.id] = instance.stateChangedPublisher
             .sink { [weak self] in
