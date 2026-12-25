@@ -273,7 +273,7 @@ package_rust_plugin \
     "Shows a draggable circular Liquid Glass ring only while AI agents are actively consuming tokens." \
     "gauge.with.dots.needle.67percent" \
     "purple" \
-    '[{"id":"local_files","title":"Local Session Logs & Feed","reason":"Incrementally reads local Claude Code / Codex JSONL logs and ~/.cache/maitils/agent-meter.json (no API keys or network calls)."}]'
+    '[{"id":"local_files","title":"Local Session Logs & Feed","reason":"Incrementally reads local Antigravity / Claude Code / Codex JSONL logs and ~/.cache/maitils/agent-meter.json (no API keys or network calls)."}]'
 
 python3 -c 'import json,sys; print(json.dumps({"plugin_api_version":int(sys.argv[1]),"plugins":[json.loads(x) for x in sys.argv[2:]]}, indent=2))' \
     "$PLUGIN_API_VERSION" "${PLUGIN_RECORDS[@]}" > "$PLUGINS_DIST_DIR/catalog.json"

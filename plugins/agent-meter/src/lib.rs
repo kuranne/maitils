@@ -109,7 +109,7 @@ impl MaitilsPlugin for AgentMeterPlugin {
             permissions: vec![PluginPermission {
                 id: "local_files".into(),
                 title: "Local Session Logs & Feed".into(),
-                reason: "Incrementally reads local Claude Code / Codex JSONL logs and ~/.cache/maitils/agent-meter.json (no API keys or network calls).".into(),
+                reason: "Incrementally reads local Antigravity / Claude Code / Codex JSONL logs and ~/.cache/maitils/agent-meter.json (no API keys or network calls).".into(),
             }],
         }
     }
@@ -120,6 +120,7 @@ impl MaitilsPlugin for AgentMeterPlugin {
         let display_mode = ctx_str(ctx, "display_mode", "remaining_percent");
         let default_limit = ctx_i64(ctx, "default_token_limit", 200_000).clamp(1_000, 10_000_000);
         let auto_hide_secs = ctx_f64(ctx, "auto_hide_secs", 8.0).clamp(2.0, 60.0);
+        let watch_antigravity = ctx_bool(ctx, "watch_antigravity_logs", true);
         let watch_claude = ctx_bool(ctx, "watch_claude_logs", true);
         let watch_codex = ctx_bool(ctx, "watch_codex_logs", true);
         let watch_feed = ctx_bool(ctx, "watch_generic_feed", true);
@@ -239,6 +240,11 @@ impl MaitilsPlugin for AgentMeterPlugin {
                             value: watch_feed,
                         },
                         UiRow::Toggle {
+                            id: "watch_antigravity_logs".into(),
+                            label: t(loc, "Antigravity local logs (~/.gemini/antigravity/brain)", &[("th", "ล็อก Antigravity (~/.gemini/antigravity/brain)")]).into(),
+                            value: watch_antigravity,
+                        },
+                        UiRow::Toggle {
                             id: "watch_claude_logs".into(),
                             label: t(loc, "Claude Code local logs (~/.claude/projects)", &[("th", "ล็อก Claude Code (~/.claude/projects)")]).into(),
                             value: watch_claude,
@@ -295,7 +301,10 @@ impl MaitilsPlugin for AgentMeterPlugin {
             UiEvent::SetBool { id, value }
                 if matches!(
                     id.as_str(),
-                    "watch_claude_logs" | "watch_codex_logs" | "watch_generic_feed"
+                    "watch_antigravity_logs"
+                        | "watch_claude_logs"
+                        | "watch_codex_logs"
+                        | "watch_generic_feed"
                 ) =>
             {
                 PluginActionResponse::single(HostEffect::SetField {

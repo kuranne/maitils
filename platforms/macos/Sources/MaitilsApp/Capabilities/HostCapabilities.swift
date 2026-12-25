@@ -862,12 +862,14 @@ final class GenericPureRustCapability: HostPluginCapability {
     private func syncAgentMeterWatcher() {
         guard id == "agent-meter" else { return }
         let watchFeed = (values["watch_generic_feed"] as? Bool) ?? true
+        let watchAntigravity = (values["watch_antigravity_logs"] as? Bool) ?? true
         let watchClaude = (values["watch_claude_logs"] as? Bool) ?? true
         let watchCodex = (values["watch_codex_logs"] as? Bool) ?? true
         let limit = (values["default_token_limit"] as? Int) ?? 200_000
         agentMeterWatcher.configure(
             enabled: enabled,
             watchFeed: watchFeed,
+            watchAntigravity: watchAntigravity,
             watchClaude: watchClaude,
             watchCodex: watchCodex,
             defaultLimit: UInt64(max(1_000, limit))

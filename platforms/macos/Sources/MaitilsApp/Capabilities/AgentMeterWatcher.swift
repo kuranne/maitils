@@ -30,6 +30,7 @@ final class AgentMeterWatcher {
     private var logTotals: [String: UInt64] = [:]
     private var isRunning = false
     private var watchFeed = true
+    private var watchAntigravity = true
     private var watchClaude = true
     private var watchCodex = true
     private var defaultLimit: UInt64 = 200_000
@@ -41,11 +42,13 @@ final class AgentMeterWatcher {
     func configure(
         enabled: Bool,
         watchFeed: Bool,
+        watchAntigravity: Bool,
         watchClaude: Bool,
         watchCodex: Bool,
         defaultLimit: UInt64
     ) {
         self.watchFeed = watchFeed
+        self.watchAntigravity = watchAntigravity
         self.watchClaude = watchClaude
         self.watchCodex = watchCodex
         self.defaultLimit = max(1_000, defaultLimit)
@@ -62,7 +65,7 @@ final class AgentMeterWatcher {
             stopFeedWatcher()
         }
 
-        if watchClaude || watchCodex {
+        if watchAntigravity || watchClaude || watchCodex {
             startLogWatcher()
         } else {
             stopLogWatcher()
@@ -192,6 +195,12 @@ final class AgentMeterWatcher {
     private func scanLatestLogs() {
         guard isRunning else { return }
         let home = FileManager.default.homeDirectoryForCurrentUser
+        if watchAntigravity {
+            let root = home.appendingPathComponent(".gemini/antigravity/brain")
+            if let file = newestAntigravityTranscript(under: root) {
+                readIncrementalAntigravityJSONL(file)
+            }
+        }
         if watchClaude {
             let root = home.appendingPathComponent(".claude/projects")
             if let file = newestJSONL(under: root) {
@@ -203,6 +212,84 @@ final class AgentMeterWatcher {
             if let file = newestJSONL(under: root) {
                 readIncrementalJSONL(file, sourceLabel: "codex")
             }
+        }
+    }
+
+    /// Checks only direct conversation directories to avoid enumerating media/artifacts.
+    private func newestAntigravityTranscript(under brainRoot: URL) -> URL? {
+        let fm = FileManager.default
+        guard let children = try? fm.contentsOfDirectory(
+            at: brainRoot,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+
+        var newestURL: URL?
+        var newestDate: Date = .distantPast
+        for child in children {
+            let candidate = child.appendingPathComponent(".system_generated/logs/transcript.jsonl")
+            guard let vals = try? candidate.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+                  vals.isRegularFile == true,
+                  let modified = vals.contentModificationDate else {
+                continue
+            }
+            if modified > newestDate {
+                newestDate = modified
+                newestURL = candidate
+            }
+        }
+        return newestURL
+    }
+
+    private func readIncrementalAntigravityJSONL(_ url: URL) {
+        let path = url.path
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let fileSize = attrs[.size] as? UInt64 else {
+            return
+        }
+
+        // First sighting jumps to EOF so opening Maitils never triggers a stale popup.
+        guard let prevOffset = logOffsets[path] else {
+            logOffsets[path] = fileSize
+            return
+        }
+        guard fileSize > prevOffset, let handle = try? FileHandle(forReadingFrom: url) else {
+            return
+        }
+        defer { try? handle.close() }
+
+        do {
+            try handle.seek(toOffset: prevOffset)
+            let data = try handle.readToEnd() ?? Data()
+            logOffsets[path] = prevOffset + UInt64(data.count)
+            guard let text = String(data: data, encoding: .utf8) else { return }
+
+            var delta: UInt64 = 0
+            var latestContextUsed: UInt64 = 0
+            var sourceLabel = "antigravity"
+            for line in text.split(separator: "\n") {
+                guard let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else {
+                    continue
+                }
+                let inp = (obj["input_tokens"] as? NSNumber)?.uint64Value ?? 0
+                let cache = (obj["cache_read_tokens"] as? NSNumber)?.uint64Value ?? 0
+                let out = (obj["output_tokens"] as? NSNumber)?.uint64Value ?? 0
+                let stepTotal = inp + cache + out
+                if stepTotal > 0 {
+                    delta += stepTotal
+                    latestContextUsed = stepTotal
+                    if let model = obj["model"] as? String, !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        sourceLabel = "antigravity (\(model))"
+                    }
+                }
+            }
+            guard delta > 0 else { return }
+            let used = latestContextUsed > 0 ? latestContextUsed : delta
+            onUpdate(Update(source: sourceLabel, used: used, limit: defaultLimit, delta: delta))
+        } catch {
+            return
         }
     }
 
