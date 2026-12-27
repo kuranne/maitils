@@ -65,66 +65,42 @@ struct MusicSpotlightCardView: View {
                     .foregroundStyle(.secondary)
                 }
 
-                HStack(spacing: 12) {
+                HStack(spacing: 8) {
                     Button(intent: MusicSpotlightToggleShuffleIntent()) {
                         Image(systemName: "shuffle")
-                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(snapshot.shuffling ? Color.accentColor : Color.secondary)
-                            .frame(width: 32, height: 32)
-                            .background(
-                                Circle()
-                                    .fill(snapshot.shuffling ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
-                            )
-                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
 
                     Spacer()
 
                     Button(intent: MusicSpotlightPreviousTrackIntent()) {
                         Image(systemName: "backward.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 32, height: 32)
-                            .background(Circle().fill(Color.primary.opacity(0.08)))
-                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
 
                     Button(intent: MusicSpotlightPlayPauseIntent()) {
                         Image(systemName: snapshot.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 40, height: 40)
-                            .background(Circle().fill(Color.accentColor))
-                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
 
                     Button(intent: MusicSpotlightNextTrackIntent()) {
                         Image(systemName: "forward.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 32, height: 32)
-                            .background(Circle().fill(Color.primary.opacity(0.08)))
-                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
 
                     Spacer()
 
                     Button(intent: MusicSpotlightToggleRepeatIntent()) {
                         Image(systemName: "repeat")
-                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(snapshot.repeating ? Color.accentColor : Color.secondary)
-                            .frame(width: 32, height: 32)
-                            .background(
-                                Circle()
-                                    .fill(snapshot.repeating ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
-                            )
-                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
 
                 Divider()
@@ -199,38 +175,20 @@ struct MusicSpotlightCardView: View {
     }
 }
 
-/// Reloadable Spotlight snippet intent displaying the live Now Playing card.
-struct MusicSpotlightNowPlayingSnippetIntent: SnippetIntent {
-    static let title: LocalizedStringResource = "Now Playing Card"
-
-    func perform() async throws -> some IntentResult & ShowsSnippetView {
-        guard let cap = await requireActiveMusicSpotlight() else {
-            return .result(
-                view: MusicSpotlightCardView(snapshot: nil, artworkData: nil, appName: "Spotify")
-            )
-        }
-        let (snapshot, artworkData) = await cap.fetchFreshSnapshotForIntent()
-        let appName = await MainActor.run { cap.targetAppName }
-        return .result(
-            view: MusicSpotlightCardView(snapshot: snapshot, artworkData: artworkData, appName: appName)
-        )
-    }
-}
-
 /// Spotlight action displaying the interactive Now Playing snippet card.
 struct MusicSpotlightNowPlayingIntent: AppIntent {
     static let title: LocalizedStringResource = "Now Playing"
     static let description = IntentDescription("Shows the currently playing track with interactive playback controls in Spotlight.")
     static let openAppWhenRun: Bool = false
 
-    func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetIntent {
+    func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetView {
         guard let cap = await requireActiveMusicSpotlight() else {
             return .result(
                 dialog: "Music Spotlight is disabled or not installed in Maitils.",
-                snippetIntent: MusicSpotlightNowPlayingSnippetIntent()
+                view: MusicSpotlightCardView(snapshot: nil, artworkData: nil, appName: "Spotify")
             )
         }
-        let (snapshot, _) = await cap.fetchFreshSnapshotForIntent()
+        let (snapshot, artworkData) = await cap.fetchFreshSnapshotForIntent()
         let appName = await MainActor.run { cap.targetAppName }
         let dialog: IntentDialog = if let snapshot {
             "\(snapshot.title) — \(snapshot.artist)"
@@ -239,7 +197,7 @@ struct MusicSpotlightNowPlayingIntent: AppIntent {
         }
         return .result(
             dialog: dialog,
-            snippetIntent: MusicSpotlightNowPlayingSnippetIntent()
+            view: MusicSpotlightCardView(snapshot: snapshot, artworkData: artworkData, appName: appName)
         )
     }
 }
