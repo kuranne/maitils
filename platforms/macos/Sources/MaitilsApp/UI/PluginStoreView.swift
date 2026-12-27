@@ -8,15 +8,32 @@ struct PluginStoreView: View {
 
     @State private var searchText: String = ""
     @State private var selectedCategory: String? = nil
+    @State private var hideIncompatible: Bool = false
     @State private var inspectedEntry: PluginCatalogEntryDTO? = nil
     @State private var pendingConsentEntry: PluginCatalogEntryDTO? = nil
 
-    private var categories: [String] {
-        plugins.dynamicCategories()
+    private var hasActiveFilter: Bool {
+        selectedCategory != nil || hideIncompatible
+    }
+
+    private var categoryCounts: [(name: String, count: Int)] {
+        plugins.categoryCounts()
+    }
+
+    private var popularCategories: [String] {
+        var top = Array(categoryCounts.prefix(4).map(\.name))
+        if let selected = selectedCategory, !top.contains(selected) {
+            top.append(selected)
+        }
+        return top
     }
 
     private var entries: [PluginCatalogEntryDTO] {
-        plugins.storeEntries(search: searchText, category: selectedCategory)
+        plugins.storeEntries(
+            search: searchText,
+            category: selectedCategory,
+            hideIncompatible: hideIncompatible
+        )
     }
 
     var body: some View {
@@ -118,36 +135,96 @@ struct PluginStoreView: View {
     private var filterHeader: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField(L10n.tr("Search plugins…"), text: $searchText)
-                    .textFieldStyle(.plain)
-                if !searchText.isEmpty {
-                    Button {
-                        searchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField(L10n.tr("Search plugins…"), text: $searchText)
+                        .textFieldStyle(.plain)
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(Color.primary.opacity(0.10), lineWidth: 0.7)
+                )
+
+                if !categoryCounts.isEmpty {
+                    Menu {
+                        Button {
+                            withAnimation(.snappy(duration: 0.18)) {
+                                hideIncompatible.toggle()
+                            }
+                        } label: {
+                            if hideIncompatible {
+                                Label(L10n.tr("Hide Incompatible"), systemImage: "checkmark")
+                            } else {
+                                Text(L10n.tr("Hide Incompatible"))
+                            }
+                        }
+                        Divider()
+                        Button {
+                            withAnimation(.snappy(duration: 0.18)) {
+                                selectedCategory = nil
+                            }
+                        } label: {
+                            if selectedCategory == nil {
+                                Label(L10n.tr("All"), systemImage: "checkmark")
+                            } else {
+                                Text(L10n.tr("All"))
+                            }
+                        }
+                        Divider()
+                        ForEach(categoryCounts, id: \.name) { item in
+                            Button {
+                                withAnimation(.snappy(duration: 0.18)) {
+                                    selectedCategory = item.name
+                                }
+                            } label: {
+                                let label = "\(item.name) (\(item.count))"
+                                if selectedCategory == item.name {
+                                    Label(label, systemImage: "checkmark")
+                                } else {
+                                    Text(label)
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(
+                            systemName: hasActiveFilter
+                                ? "line.3.horizontal.decrease.circle.fill"
+                                : "line.3.horizontal.decrease.circle"
+                        )
+                        .font(.system(size: 16))
+                        .foregroundStyle(hasActiveFilter ? Color.accentColor : Color.secondary)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help(L10n.tr("Filter by category"))
+                    .accessibilityLabel(L10n.tr("Filter by category"))
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(Color.primary.opacity(0.10), lineWidth: 0.7)
-            )
 
-            if !categories.isEmpty {
+            if !popularCategories.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         categoryButton(title: L10n.tr("All"), value: nil)
-                        ForEach(categories, id: \.self) { category in
+                        ForEach(popularCategories, id: \.self) { category in
                             categoryButton(title: category, value: category)
                         }
                     }
@@ -204,7 +281,7 @@ struct PluginStoreView: View {
                     .lineLimit(2)
 
                 HStack(spacing: 8) {
-                    Text(entry.category)
+                    Text(entry.categories.joined(separator: " · "))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                     if !entry.permissions.isEmpty {
@@ -294,7 +371,7 @@ private struct StorePluginDetailSheet: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(entry.name)
                                 .font(.headline)
-                            Text("\(entry.category) • v\(entry.version)")
+                            Text("\(entry.categories.joined(separator: " · ")) • v\(entry.version)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Text(entry.summary)
@@ -329,11 +406,9 @@ private struct StorePluginDetailSheet: View {
                         Text("v\(entry.pluginAPIVersion)")
                             .foregroundStyle(.secondary)
                     }
-                    if !entry.platforms.isEmpty {
-                        LabeledContent("Platforms") {
-                            Text(entry.platforms.joined(separator: ", "))
-                                .foregroundStyle(.secondary)
-                        }
+                    LabeledContent("Compatibility") {
+                        Text(entry.platformCompatibilityLabel)
+                            .foregroundStyle(.secondary)
                     }
                     if let artifact = entry.resolvedArtifact(), !artifact.sha256.isEmpty {
                         LabeledContent("SHA-256") {

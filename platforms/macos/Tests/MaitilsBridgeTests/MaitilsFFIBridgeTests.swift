@@ -15,12 +15,12 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         }
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("general.toml").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("modules/music-action.toml").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("modules/music-hook.toml").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("modules/superkey.toml").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("modules/clipboard.toml").path))
 
         let initialState = try XCTUnwrap(runtime.getState())
-        XCTAssertEqual(initialState.descriptors.map(\.id), ["music-action", "superkey", "clipboard"])
+        XCTAssertEqual(initialState.descriptors.map(\.id), ["music-hook", "superkey", "clipboard"])
         XCTAssertEqual(initialState.clipboardConfig.popupHotkey.display, "⌥V")
         XCTAssertEqual(initialState.clipboardConfig.fifoPasteHotkey.display, "⌥⇧V")
 
@@ -41,13 +41,13 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             browserTabURL: "https://www.youtube.com/watch?v=123"
         )
 
-        let musicActionURL = tempDir.appendingPathComponent("modules/music-action.toml")
-        let diskText = try String(contentsOf: musicActionURL, encoding: .utf8)
+        let musicHookURL = tempDir.appendingPathComponent("modules/music-hook.toml")
+        let diskText = try String(contentsOf: musicHookURL, encoding: .utf8)
         let editedText = diskText.replacingOccurrences(
             of: "shortcuts://run-shortcut?name=Focus",
             with: "https://example.com/instant-reload"
         )
-        try editedText.write(to: musicActionURL, atomically: true, encoding: .utf8)
+        try editedText.write(to: musicHookURL, atomically: true, encoding: .utf8)
 
         let reloaded = try XCTUnwrap(runtime.reloadConfig())
         XCTAssertEqual(

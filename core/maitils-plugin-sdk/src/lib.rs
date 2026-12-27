@@ -118,8 +118,11 @@ pub struct PluginManifest {
     pub id: String,
     /// Human-readable display name.
     pub name: String,
-    /// Settings/Store grouping category label declared by the plugin itself.
+    /// Primary Settings/Store grouping category label declared by the plugin itself.
     pub category: String,
+    /// Optional list of categories this plugin belongs to (falls back to `[category]` when empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
     /// Semantic version string of this plugin bundle.
     pub version: String,
     /// Host ABI version required by this plugin.
@@ -148,6 +151,24 @@ pub struct PluginManifest {
 }
 
 impl PluginManifest {
+    /// Returns deduplicated non-empty categories for this plugin, falling back to `[self.category]`.
+    pub fn resolved_categories(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for raw in &self.categories {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !out.iter().any(|existing: &String| existing == trimmed) {
+                out.push(trimmed.to_string());
+            }
+        }
+        if out.is_empty() {
+            let primary = self.category.trim();
+            if !primary.is_empty() {
+                out.push(primary.to_string());
+            }
+        }
+        out
+    }
+
     /// Returns `true` when this plugin supports `os` (empty `platforms` means cross-platform).
     pub fn supports_os(&self, os: &str) -> bool {
         if self.platforms.is_empty() {
@@ -625,6 +646,7 @@ mod tests {
             id: "demo".into(),
             name: "Demo".into(),
             category: "Utilities".into(),
+            categories: Vec::new(),
             version: "0.2.0".into(),
             plugin_api_version: PLUGIN_API_VERSION,
             summary: "Demo".into(),

@@ -1,10 +1,10 @@
 [package]
-name = "maitils-plugin-music-action"
-version = "0.3.0"
+name = "maitils-plugin-music-hook"
+version = "0.4.0"
 edition = "2021"
 
 [lib]
-name = "maitils_plugin_music_action"
+name = "maitils_plugin_music_hook"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

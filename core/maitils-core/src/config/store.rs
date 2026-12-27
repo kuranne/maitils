@@ -10,8 +10,8 @@ use crate::superkey::SuperKeyConfig;
 
 use super::model::{GeneralConfig, LegacyConfigFile, MuactlnConfig};
 use super::xdg::{
-    general_config_path, legacy_config_path, legacy_muactln_module_path, module_config_path,
-    modules_directory,
+    general_config_path, legacy_config_path, legacy_muactln_module_path,
+    legacy_music_action_module_path, module_config_path, modules_directory,
 };
 
 /// Manages independent TOML files (`general.toml`, `modules/<id>.toml`) with atomic writes.
@@ -235,12 +235,12 @@ impl ConfigStore {
         Ok(path)
     }
 
-    /// Sanitizes and atomically writes `modules/music-action.toml` without touching other files.
+    /// Sanitizes and atomically writes `modules/music-hook.toml` without touching other files.
     pub fn save_muactln(&mut self, config: MuactlnConfig) -> Result<(), String> {
         let sanitized = config.sanitized();
         let serialized = sanitized
             .to_toml_string()
-            .map_err(|err| format!("Failed to serialize music-action.toml: {err}"))?;
+            .map_err(|err| format!("Failed to serialize music-hook.toml: {err}"))?;
         if let Err(err) = atomic_write(&self.muactln_path, &serialized) {
             self.last_error = Some(err.clone());
             return Err(err);
@@ -297,7 +297,7 @@ impl ConfigStore {
         }
     }
 
-    /// Loads `modules/music-action.toml`, migrates legacy `muactln.toml` or `config.toml` if present, or writes defaults.
+    /// Loads `modules/music-hook.toml`, migrates legacy `music-action.toml`, `muactln.toml`, or `config.toml` if present, or writes defaults.
     fn bootstrap_muactln(&mut self) {
         if self.muactln_path.exists() {
             match read_and_parse(&self.muactln_path, MuactlnConfig::from_toml_str) {
@@ -307,9 +307,18 @@ impl ConfigStore {
             return;
         }
 
+        let legacy_music_action = legacy_music_action_module_path(&self.config_dir);
         let legacy_module = legacy_muactln_module_path(&self.config_dir);
         let legacy_path = legacy_config_path(&self.config_dir);
-        let initial = if legacy_module.exists() {
+        let initial = if legacy_music_action.exists() {
+            match read_and_parse(&legacy_music_action, MuactlnConfig::from_toml_str) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    self.record_error(err);
+                    MuactlnConfig::default()
+                }
+            }
+        } else if legacy_module.exists() {
             match read_and_parse(&legacy_module, MuactlnConfig::from_toml_str) {
                 Ok(parsed) => migrate_legacy_wallpaper_machine(parsed),
                 Err(err) => {
@@ -608,7 +617,7 @@ app_whitelist = ["com.spotify.client"]
         fs::write(&legacy_mod, old_toml).expect("write old module");
 
         let store = ConfigStore::open(dir.clone());
-        assert!(store.muactln_path().ends_with("modules/music-action.toml"));
+        assert!(store.muactln_path().ends_with("modules/music-hook.toml"));
         assert!(store.muactln_path().exists());
         assert!(legacy_mod.exists());
         assert_eq!(

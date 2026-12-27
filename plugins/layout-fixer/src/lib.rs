@@ -40,7 +40,8 @@ impl MaitilsPlugin for LayoutFixerPlugin {
         PluginManifest {
             id: "layout-fixer".into(),
             name: "Layout Typo Fixer".into(),
-            category: "Input & Productivity".into(),
+            category: "Input".into(),
+            categories: vec!["Input".into(), "Productivity".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
             summary: "Converts text typed in the wrong keyboard layout (e.g. l;ylfu ↔ สวัสดี) and optionally switches the input source.".into(),

@@ -30,7 +30,7 @@ public struct MaitilsPluginHostContext {
 /// Live loaded plugin instance hosted inside the Maitils process.
 @MainActor
 public protocol MaitilsLoadedPlugin: AnyObject {
-    /// Stable lowercase plugin identifier (for example, `"music-action"`).
+    /// Stable lowercase plugin identifier (for example, `"music-hook"`).
     var id: String { get }
 
     /// Whether the plugin is currently active (toggling off immediately stops hooks/timers).

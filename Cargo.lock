@@ -349,8 +349,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "maitils-plugin-music-action"
-version = "0.3.0"
+name = "maitils-plugin-music-hook"
+version = "0.4.0"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
+name = "maitils-plugin-music-spotlight"
+version = "0.1.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",
@@ -358,7 +366,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-quicklook"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bzip2-rs",
  "flate2",

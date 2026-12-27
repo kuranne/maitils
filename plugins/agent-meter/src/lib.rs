@@ -97,7 +97,8 @@ impl MaitilsPlugin for AgentMeterPlugin {
         PluginManifest {
             id: "agent-meter".into(),
             name: "Agent Token Ring".into(),
-            category: "Developer & AI".into(),
+            category: "Developer".into(),
+            categories: vec!["Developer".into(), "AI".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
             summary: "Shows a draggable circular Liquid Glass ring only while AI agents are actively consuming tokens.".into(),

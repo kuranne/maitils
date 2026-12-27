@@ -65,14 +65,14 @@ Each module keeps its own TOML file under `$XDG_CONFIG_HOME/maitils` (default `~
 ~/.config/maitils/
 ├── general.toml
 └── modules/
-    ├── music-action.toml
+    ├── music-hook.toml
     ├── superkey.toml
     └── clipboard.toml
 ```
 
 - Changes made in the GUI or saved directly to any `.toml` file on disk are watched with `DispatchSource` (zero polling, atomic-rename safe) and **take effect immediately** by re-evaluating the current media state with `0ms` delay.
 - Changing `adapter_script` or `adapter_framework` automatically restarts the media stream subprocess.
-- Upgrading from an earlier `modules/muactln.toml` or single-file `config.toml` automatically migrates settings into `modules/music-action.toml` (and populates `required_running_apps` when `wallpapermachine://` URLs were used) without deleting the legacy file.
+- Upgrading from an earlier `modules/music-action.toml`, `modules/muactln.toml`, or single-file `config.toml` automatically migrates settings into `modules/music-hook.toml` (and populates `required_running_apps` when `wallpapermachine://` URLs were used) without deleting the legacy file.
 
 ## Task Runner (`run-cli` & `/run-workflow`)
 

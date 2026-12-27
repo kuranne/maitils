@@ -131,6 +131,36 @@ config_mirror_subdir = "MaitilsQuickLook"
     }
 
     #[test]
+    fn manifest_resolves_multi_categories_with_single_category_fallback() {
+        let single_toml = r#"
+id = "single"
+name = "Single"
+category = "Utilities"
+version = "0.1.0"
+plugin_api_version = 2
+summary = "Single"
+system_image = "star"
+tint = "blue"
+"#;
+        let single = parse_manifest_toml(single_toml).unwrap();
+        assert_eq!(single.resolved_categories(), vec!["Utilities"]);
+
+        let multi_toml = r#"
+id = "multi"
+name = "Multi"
+category = "Media"
+categories = ["Media", "Spotlight", "Media", "  "]
+version = "0.1.0"
+plugin_api_version = 2
+summary = "Multi"
+system_image = "star"
+tint = "green"
+"#;
+        let multi = parse_manifest_toml(multi_toml).unwrap();
+        assert_eq!(multi.resolved_categories(), vec!["Media", "Spotlight"]);
+    }
+
+    #[test]
     fn manifest_parses_extra_app_extensions() {
         let toml_str = r#"
 id = "quicklook"
