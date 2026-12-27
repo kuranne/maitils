@@ -34,7 +34,7 @@ RELEASE_BASE_URL="${RELEASE_BASE_URL:-}"
 ARCH="$(uname -m)"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi -p maitils-plugin-music-action -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-meter
+cargo build --release -p maitils-ffi -p maitils-plugin-music-action -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-meter -p maitils-plugin-quicklook
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
 
@@ -125,6 +125,11 @@ package_rust_plugin() {
     local symbol="$6"
     local tint="$7"
     local permissions_json="${8:-[]}"
+    local companion_script="${9:-}"
+    local companion_app_name="${10:-}"
+    local appex_name="${11:-}"
+    local appex_bundle_id="${12:-}"
+    local appex_config_subdir="${13:-}"
 
     local lib_file="lib${lib_stem}.dylib"
     local built_dylib="$ROOT_DIR/target/release/$lib_file"
@@ -196,7 +201,22 @@ for p in json.loads(sys.argv[1]):
     print("reason = " + json.dumps(p["reason"]))
 ' "$permissions_json" >> "$contents/Resources/manifest.toml"
 
-    codesign --force --deep --sign - "$bundle_dir"
+    if [[ -n "$companion_script" ]]; then
+        "$companion_script" "$contents/Resources"
+        cat >> "$contents/Resources/manifest.toml" <<EOF
+
+[app_extension]
+companion_app = "Contents/Resources/${companion_app_name}"
+appex_path = "Contents/Resources/${companion_app_name}/Contents/PlugIns/${appex_name}"
+bundle_id = "${appex_bundle_id}"
+config_mirror_subdir = "${appex_config_subdir}"
+EOF
+        # Sign inside-out WITHOUT --deep to preserve sandbox entitlements on the nested .appex.
+        codesign --force --sign - "$contents/MacOS/$lib_file"
+        codesign --force --sign - "$bundle_dir"
+    else
+        codesign --force --deep --sign - "$bundle_dir"
+    fi
 
     local archive_name="${id}-${APP_VERSION}-macos-${ARCH}.tar.gz"
     local archive_path="$PLUGINS_DIST_DIR/$archive_name"
@@ -274,6 +294,21 @@ package_rust_plugin \
     "gauge.with.dots.needle.67percent" \
     "purple" \
     '[{"id":"local_files","title":"Local Session Logs & Feed","reason":"Incrementally reads local Antigravity / Claude Code / Codex JSONL logs and ~/.cache/maitils/agent-meter.json (no API keys or network calls)."}]'
+
+package_rust_plugin \
+    "quicklook" \
+    "maitils_plugin_quicklook" \
+    "Quick Look" \
+    "Utilities" \
+    "Preview Markdown, source code (syntax highlighted), JSON, and config files in Finder." \
+    "eye" \
+    "blue" \
+    '[{"id":"quicklook_extension","title":"macOS Quick Look Extension","reason":"Registers a sandboxed read-only companion extension with macOS Finder via pluginkit. Enable once in System Settings → Login Items & Extensions → Quick Look."}]' \
+    "$SCRIPT_DIR/build-quicklook-appex.sh" \
+    "MaitilsQuickLookHost.app" \
+    "MaitilsQuickLook.appex" \
+    "local.kuranne.maitils.quicklook.preview" \
+    "MaitilsQuickLook"
 
 python3 -c 'import json,sys; print(json.dumps({"plugin_api_version":int(sys.argv[1]),"plugins":[json.loads(x) for x in sys.argv[2:]]}, indent=2))' \
     "$PLUGIN_API_VERSION" "${PLUGIN_RECORDS[@]}" > "$PLUGINS_DIST_DIR/catalog.json"

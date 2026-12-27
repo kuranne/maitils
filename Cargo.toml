@@ -10,6 +10,7 @@ members = [
     "plugins/keep-awake",
     "plugins/layout-fixer",
     "plugins/agent-meter",
+    "plugins/quicklook",
 ]
 
 [profile.release]

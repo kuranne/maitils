@@ -1,6 +1,8 @@
 //! Data transfer types and manifest helpers for loadable Maitils pure-Rust plugins.
 
-pub use maitils_plugin_sdk::{PluginManifest, PluginPermission, PLUGIN_API_VERSION};
+pub use maitils_plugin_sdk::{
+    AppExtensionManifest, PluginManifest, PluginPermission, PLUGIN_API_VERSION,
+};
 use serde::{Deserialize, Serialize};
 
 /// Parses a [`PluginManifest`] from TOML text.
@@ -94,5 +96,35 @@ linux = "libcustom_ui.so"
             manifest.native_ui_library_for_os("macos"),
             Some("libcustom_ui.dylib")
         );
+        assert!(manifest.app_extension.is_none());
+    }
+
+    #[test]
+    fn manifest_parses_app_extension_metadata() {
+        let toml_str = r#"
+id = "quicklook"
+name = "Quick Look"
+category = "Utilities"
+version = "0.1.0"
+plugin_api_version = 2
+summary = "Quick Look preview extension"
+system_image = "eye"
+tint = "blue"
+library = "libmaitils_plugin_quicklook.dylib"
+platforms = ["macos"]
+
+[app_extension]
+companion_app = "Contents/Resources/MaitilsQuickLookHost.app"
+appex_path = "Contents/Resources/MaitilsQuickLookHost.app/Contents/PlugIns/MaitilsQuickLook.appex"
+bundle_id = "local.kuranne.maitils.quicklook.preview"
+config_mirror_subdir = "MaitilsQuickLook"
+"#;
+        let manifest = parse_manifest_toml(toml_str).unwrap();
+        let appex = manifest
+            .app_extension
+            .expect("expected app_extension metadata");
+        assert_eq!(appex.bundle_id, "local.kuranne.maitils.quicklook.preview");
+        assert_eq!(appex.config_mirror_subdir, "MaitilsQuickLook");
+        assert!(appex.appex_path.ends_with(".appex"));
     }
 }

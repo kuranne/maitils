@@ -111,6 +111,7 @@ impl MaitilsPlugin for AgentMeterPlugin {
                 title: "Local Session Logs & Feed".into(),
                 reason: "Incrementally reads local Antigravity / Claude Code / Codex JSONL logs and ~/.cache/maitils/agent-meter.json (no API keys or network calls).".into(),
             }],
+            app_extension: None,
         }
     }
 

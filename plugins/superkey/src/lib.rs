@@ -44,6 +44,7 @@ impl MaitilsPlugin for SuperKeyPlugin {
                 title: "Accessibility (Input Monitoring)".into(),
                 reason: "Intercepts the configured trigger key via CGEventTap to emit Super modifier chords or tap actions.".into(),
             }],
+            app_extension: None,
         }
     }
 

@@ -63,6 +63,7 @@ impl MaitilsPlugin for ClipboardPlugin {
                     reason: "Monitors system pasteboard changes to record text, images, and file references locally.".into(),
                 },
             ],
+            app_extension: None,
         }
     }
 

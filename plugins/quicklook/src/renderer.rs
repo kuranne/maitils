@@ -1,0 +1,754 @@
+//! Data-based HTML/CSS renderer for Markdown, Code, JSON, and Config Quick Look previews.
+
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+use std::sync::OnceLock;
+
+use pulldown_cmark::{html, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use syntect::highlighting::ThemeSet;
+use syntect::html::{css_for_theme_with_class_style, ClassStyle, ClassedHTMLGenerator};
+use syntect::parsing::{SyntaxReference, SyntaxSet};
+use syntect::util::LinesWithEndings;
+
+use crate::classifier::{classify_path, is_likely_binary, PreviewCategory};
+use crate::config::QuickLookConfig;
+
+/// Result of attempting to render a file for Quick Look.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenderOutcome {
+    Rendered { html: String },
+    /// Category is disabled, unsupported, or binary — caller should fall back to system Quick Look.
+    Skipped,
+    Error(String),
+}
+
+fn syntax_set() -> &'static SyntaxSet {
+    static SS: OnceLock<SyntaxSet> = OnceLock::new();
+    SS.get_or_init(SyntaxSet::load_defaults_newlines)
+}
+
+fn theme_set() -> &'static ThemeSet {
+    static TS: OnceLock<ThemeSet> = OnceLock::new();
+    TS.get_or_init(ThemeSet::load_defaults)
+}
+
+/// Renders `path` into a standalone HTML document honoring `config`.
+pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
+    if !config.enabled {
+        return RenderOutcome::Skipped;
+    }
+
+    let classified = classify_path(path);
+    let enabled_for_category = match classified.category {
+        PreviewCategory::Markdown => config.enable_markdown,
+        PreviewCategory::Json => config.enable_json,
+        PreviewCategory::Config => config.enable_config,
+        PreviewCategory::Code => config.enable_code,
+        PreviewCategory::Unsupported => false,
+    };
+    if !enabled_for_category {
+        return RenderOutcome::Skipped;
+    }
+
+    let mut file = match File::open(path) {
+        Ok(f) => f,
+        Err(err) => return RenderOutcome::Error(format!("Failed to open file: {err}")),
+    };
+    let file_size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let max_bytes = config.max_bytes();
+    let read_cap = max_bytes.saturating_add(1);
+    let mut bytes = Vec::with_capacity(file_size.min(read_cap as u64) as usize);
+    if let Err(err) = file.by_ref().take(read_cap as u64).read_to_end(&mut bytes) {
+        return RenderOutcome::Error(format!("Failed to read file: {err}"));
+    }
+
+    if is_likely_binary(&bytes) {
+        return RenderOutcome::Skipped;
+    }
+
+    let truncated_by_bytes = bytes.len() > max_bytes;
+    if truncated_by_bytes {
+        bytes.truncate(max_bytes);
+    }
+
+    let raw_text = String::from_utf8_lossy(&bytes);
+    let (content, total_lines, truncated_by_lines) =
+        truncate_lines(&raw_text, config.max_lines.max(1) as usize);
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Preview");
+
+    let (body_html, badge_extra) = match classified.category {
+        PreviewCategory::Markdown => (render_markdown(&content), None),
+        PreviewCategory::Json => render_json(&content, config),
+        PreviewCategory::Config | PreviewCategory::Code => (
+            render_code_block(
+                &content,
+                classified.syntax_token,
+                config.show_line_numbers,
+                config.wrap_lines,
+            ),
+            None,
+        ),
+        PreviewCategory::Unsupported => return RenderOutcome::Skipped,
+    };
+
+    let truncation_banner = if truncated_by_bytes || truncated_by_lines {
+        let reason = if truncated_by_bytes {
+            format!("Showing first {} KB", config.max_file_size_kb)
+        } else {
+            format!("Showing first {} lines", config.max_lines)
+        };
+        format!(
+            r#"<div class="truncation-banner">Preview truncated · {}</div>"#,
+            escape_html(&reason)
+        )
+    } else {
+        String::new()
+    };
+
+    let extra_badge_html = badge_extra
+        .map(|(text, ok)| {
+            let cls = if ok { "badge badge-ok" } else { "badge badge-warn" };
+            format!(r#"<span class="{cls}">{}</span>"#, escape_html(text))
+        })
+        .unwrap_or_default();
+
+    let document = format!(
+        r#"<!DOCTYPE html>
+<html lang="en" data-theme="{theme}">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+{css}
+</style>
+</head>
+<body class="{body_class}">
+<header class="ql-header">
+  <span class="ql-filename">{title}</span>
+  <div class="ql-meta">
+    <span class="badge">{lang}</span>
+    {extra_badge}
+    <span class="ql-stat">{lines} lines · {size}</span>
+  </div>
+</header>
+{banner}
+<main class="ql-main">
+{body}
+</main>
+</body>
+</html>"#,
+        theme = escape_html(&config.theme),
+        title = escape_html(file_name),
+        css = build_stylesheet(config),
+        body_class = if classified.category == PreviewCategory::Markdown {
+            "kind-markdown"
+        } else {
+            "kind-code"
+        },
+        lang = escape_html(classified.language_label),
+        extra_badge = extra_badge_html,
+        lines = total_lines,
+        size = escape_html(&format_bytes(file_size)),
+        banner = truncation_banner,
+        body = body_html,
+    );
+
+    RenderOutcome::Rendered { html: document }
+}
+
+fn truncate_lines(input: &str, max_lines: usize) -> (String, usize, bool) {
+    let mut lines = input.split('\n');
+    let mut kept = Vec::new();
+    let mut total = 0usize;
+    let mut truncated = false;
+
+    for line in &mut lines {
+        total += 1;
+        if kept.len() < max_lines {
+            kept.push(line);
+        } else {
+            truncated = true;
+            break;
+        }
+    }
+    if truncated {
+        total += lines.count();
+    }
+    (kept.join("\n"), total, truncated)
+}
+
+fn render_json(content: &str, config: &QuickLookConfig) -> (String, Option<(&'static str, bool)>) {
+    match serde_json::from_str::<serde_json::Value>(content) {
+        Ok(value) => {
+            let pretty = serde_json::to_string_pretty(&value).unwrap_or_else(|_| content.to_string());
+            let (pretty_capped, _, _) = truncate_lines(&pretty, config.max_lines.max(1) as usize);
+            (
+                render_code_block(&pretty_capped, "json", config.show_line_numbers, config.wrap_lines),
+                Some(("Valid JSON", true)),
+            )
+        }
+        Err(_) => (
+            render_code_block(content, "json", config.show_line_numbers, config.wrap_lines),
+            Some(("Raw JSON", false)),
+        ),
+    }
+}
+
+fn render_markdown(markdown: &str) -> String {
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_TABLES);
+    options.insert(Options::ENABLE_STRIKETHROUGH);
+    options.insert(Options::ENABLE_TASKLISTS);
+
+    let parser = Parser::new_ext(markdown, options);
+    let mut events = Vec::new();
+    let mut in_code_block = false;
+    let mut code_lang = String::new();
+    let mut code_buf = String::new();
+
+    for event in parser {
+        match event {
+            Event::Start(Tag::CodeBlock(kind)) => {
+                in_code_block = true;
+                code_buf.clear();
+                code_lang = match kind {
+                    CodeBlockKind::Fenced(lang) => lang
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or_default()
+                        .to_ascii_lowercase(),
+                    CodeBlockKind::Indented => String::new(),
+                };
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                if in_code_block {
+                    let token = if code_lang.is_empty() {
+                        "txt"
+                    } else {
+                        code_lang.as_str()
+                    };
+                    let highlighted = highlight_inner_html(&code_buf, token);
+                    let lang_attr = if code_lang.is_empty() {
+                        String::new()
+                    } else {
+                        format!(r#" data-lang="{}""#, escape_html(&code_lang))
+                    };
+                    let block = format!(
+                        r#"<pre class="md-code"{lang_attr}><code>{highlighted}</code></pre>"#
+                    );
+                    events.push(Event::Html(block.into()));
+                    in_code_block = false;
+                    code_lang.clear();
+                    code_buf.clear();
+                }
+            }
+            Event::Text(text) if in_code_block => {
+                code_buf.push_str(&text);
+            }
+            other => {
+                if !in_code_block {
+                    events.push(other);
+                }
+            }
+        }
+    }
+
+    let mut out = String::new();
+    html::push_html(&mut out, events.into_iter());
+    format!(r#"<article class="markdown-body">{out}</article>"#)
+}
+
+fn render_code_block(
+    content: &str,
+    syntax_token: &str,
+    show_line_numbers: bool,
+    wrap_lines: bool,
+) -> String {
+    let inner = highlight_inner_html(content, syntax_token);
+    let wrap_class = if wrap_lines { " wrap" } else { "" };
+
+    if !show_line_numbers {
+        return format!(r#"<pre class="code-plain{wrap_class}"><code>{inner}</code></pre>"#);
+    }
+
+    let mut rows = String::with_capacity(inner.len() + 256);
+    let mut line_no = 1usize;
+    for line in inner.split('\n') {
+        rows.push_str(&format!(
+            r#"<div class="code-line"><span class="ln">{line_no}</span><span class="lc">{line}</span></div>"#
+        ));
+        line_no += 1;
+    }
+    format!(r#"<div class="code-table{wrap_class}">{rows}</div>"#)
+}
+
+fn highlight_inner_html(content: &str, syntax_token: &str) -> String {
+    if syntax_token.eq_ignore_ascii_case("toml") {
+        return highlight_toml(content);
+    }
+    if syntax_token.eq_ignore_ascii_case("txt") {
+        return escape_html(content);
+    }
+
+    let ss = syntax_set();
+    let syntax = resolve_syntax(ss, syntax_token);
+    let mut generator =
+        ClassedHTMLGenerator::new_with_class_style(syntax, ss, ClassStyle::Spaced);
+    for line in LinesWithEndings::from(content) {
+        let _ = generator.parse_html_for_line_which_includes_newline(line);
+    }
+    generator.finalize()
+}
+
+fn resolve_syntax<'a>(ss: &'a SyntaxSet, token: &str) -> &'a SyntaxReference {
+    ss.find_syntax_by_token(token)
+        .or_else(|| match token.to_ascii_lowercase().as_str() {
+            "ts" | "tsx" | "mts" | "cts" | "jsx" | "mjs" | "cjs" => {
+                ss.find_syntax_by_extension("js")
+            }
+            "swift" => ss.find_syntax_by_token("rust").or_else(|| ss.find_syntax_by_extension("c")),
+            "yaml" | "yml" => ss.find_syntax_by_extension("yaml"),
+            "ini" | "conf" | "cfg" | "properties" => ss.find_syntax_by_extension("ini"),
+            "sh" | "bash" | "zsh" | "fish" => ss.find_syntax_by_extension("sh"),
+            _ => None,
+        })
+        .unwrap_or_else(|| ss.find_syntax_plain_text())
+}
+
+/// Lightweight built-in TOML highlighter reusing standard syntect CSS class names.
+fn highlight_toml(content: &str) -> String {
+    let mut out = String::with_capacity(content.len() * 2);
+    for (idx, line) in content.split('\n').enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        let trimmed = line.trim_start();
+        let leading_ws = &line[..line.len() - trimmed.len()];
+        out.push_str(&escape_html(leading_ws));
+
+        if trimmed.starts_with('#') {
+            out.push_str(&format!(r#"<span class="comment">{}</span>"#, escape_html(trimmed)));
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.contains(']') {
+            out.push_str(&format!(
+                r#"<span class="entity name section">{}</span>"#,
+                escape_html(trimmed)
+            ));
+            continue;
+        }
+        if let Some(eq_pos) = trimmed.find('=') {
+            let (key, rest) = trimmed.split_at(eq_pos);
+            let value = &rest[1..];
+            out.push_str(&format!(
+                r#"<span class="variable other member">{}</span>="#,
+                escape_html(key)
+            ));
+            out.push_str(&highlight_toml_value(value));
+            continue;
+        }
+        out.push_str(&escape_html(trimmed));
+    }
+    out
+}
+
+fn highlight_toml_value(raw: &str) -> String {
+    let trimmed = raw.trim_start();
+    let leading_ws = &raw[..raw.len() - trimmed.len()];
+    let mut out = escape_html(leading_ws);
+
+    // Split inline comment outside quotes.
+    let (val_part, comment_part) = split_toml_comment(trimmed);
+    let val_trimmed = val_part.trim_end();
+    let trailing_ws = &val_part[val_trimmed.len()..];
+
+    if (val_trimmed.starts_with('"') && val_trimmed.ends_with('"'))
+        || (val_trimmed.starts_with('\'') && val_trimmed.ends_with('\''))
+    {
+        out.push_str(&format!(r#"<span class="string quoted">{}</span>"#, escape_html(val_trimmed)));
+    } else if val_trimmed == "true" || val_trimmed == "false" {
+        out.push_str(&format!(
+            r#"<span class="constant language boolean">{}</span>"#,
+            escape_html(val_trimmed)
+        ));
+    } else if !val_trimmed.is_empty()
+        && val_trimmed
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == '_' || c == '-' || c == '+')
+    {
+        out.push_str(&format!(
+            r#"<span class="constant numeric">{}</span>"#,
+            escape_html(val_trimmed)
+        ));
+    } else if val_trimmed.starts_with('[') {
+        out.push_str(&highlight_toml_inline_array(val_trimmed));
+    } else {
+        out.push_str(&escape_html(val_trimmed));
+    }
+
+    out.push_str(&escape_html(trailing_ws));
+    if let Some(comment) = comment_part {
+        out.push_str(&format!(r#"<span class="comment">{}</span>"#, escape_html(comment)));
+    }
+    out
+}
+
+fn highlight_toml_inline_array(array: &str) -> String {
+    let mut out = String::with_capacity(array.len() * 2);
+    let mut chars = array.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
+        if ch == '"' || ch == '\'' {
+            let quote = ch;
+            let start = i;
+            let mut end = array.len();
+            while let Some((j, c2)) = chars.next() {
+                if c2 == '\\' && quote == '"' {
+                    let _ = chars.next();
+                    continue;
+                }
+                if c2 == quote {
+                    end = j + c2.len_utf8();
+                    break;
+                }
+            }
+            out.push_str(&format!(
+                r#"<span class="string quoted">{}</span>"#,
+                escape_html(&array[start..end])
+            ));
+        } else {
+            out.push_str(&escape_html(&ch.to_string()));
+        }
+    }
+    out
+}
+
+fn split_toml_comment(input: &str) -> (&str, Option<&str>) {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+
+    for (idx, ch) in input.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if in_double && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if !in_single && ch == '"' {
+            in_double = !in_double;
+        } else if !in_double && ch == '\'' {
+            in_single = !in_single;
+        } else if !in_double && !in_single && ch == '#' {
+            return (&input[..idx], Some(&input[idx..]));
+        }
+    }
+    (input, None)
+}
+
+fn build_stylesheet(config: &QuickLookConfig) -> String {
+    let ts = theme_set();
+    let light_theme = ts
+        .themes
+        .get("InspiredGitHub")
+        .or_else(|| ts.themes.values().next());
+    let dark_theme = ts
+        .themes
+        .get("base16-ocean.dark")
+        .or_else(|| ts.themes.values().next());
+
+    let light_syntax_css = light_theme
+        .and_then(|t| css_for_theme_with_class_style(t, ClassStyle::Spaced).ok())
+        .unwrap_or_default();
+    let dark_syntax_css = dark_theme
+        .and_then(|t| css_for_theme_with_class_style(t, ClassStyle::Spaced).ok())
+        .unwrap_or_default();
+
+    let theme_vars = match config.theme.as_str() {
+        "light" => format!("{LIGHT_VARS}\n{light_syntax_css}\n{TOML_LIGHT_CSS}"),
+        "dark" => format!("{DARK_VARS}\n{dark_syntax_css}\n{TOML_DARK_CSS}"),
+        _ => format!(
+            "{LIGHT_VARS}\n{light_syntax_css}\n{TOML_LIGHT_CSS}\n@media (prefers-color-scheme: dark) {{\n{DARK_VARS}\n{dark_syntax_css}\n{TOML_DARK_CSS}\n}}"
+        ),
+    };
+
+    format!(
+        r#"
+:root {{
+  --ql-font-size: {font_size}px;
+}}
+{theme_vars}
+* {{ box-sizing: border-box; }}
+html, body {{
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}}
+.ql-header {{
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--header-bg);
+  border-bottom: 1px solid var(--border);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}}
+.ql-filename {{
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}}
+.ql-meta {{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--muted);
+}}
+.badge {{
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--badge-bg);
+  color: var(--badge-fg);
+  font-weight: 600;
+}}
+.badge-ok {{
+  background: var(--ok-bg);
+  color: var(--ok-fg);
+}}
+.badge-warn {{
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}}
+.truncation-banner {{
+  padding: 7px 16px;
+  font-size: 11px;
+  color: var(--warn-fg);
+  background: var(--warn-bg);
+  border-bottom: 1px solid var(--border);
+}}
+.kind-code .ql-main {{
+  padding: 10px 0 24px;
+}}
+.kind-markdown .ql-main {{
+  padding: 20px 28px 36px;
+  max-width: 820px;
+  margin: 0 auto;
+}}
+.code-plain, .code-table {{
+  margin: 0;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: var(--ql-font-size);
+  line-height: 1.55;
+  overflow-x: auto;
+  tab-size: 4;
+}}
+.code-plain {{
+  padding: 0 16px;
+  white-space: pre;
+}}
+.code-plain.wrap {{
+  white-space: pre-wrap;
+  word-break: break-word;
+}}
+.code-line {{
+  display: flex;
+  align-items: baseline;
+  padding: 0 16px 0 0;
+}}
+.code-line:hover {{
+  background: var(--line-hover);
+}}
+.ln {{
+  flex: 0 0 46px;
+  padding-right: 12px;
+  text-align: right;
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--ln-fg);
+  font-size: calc(var(--ql-font-size) - 1px);
+}}
+.lc {{
+  flex: 1 1 auto;
+  white-space: pre;
+}}
+.code-table.wrap .lc {{
+  white-space: pre-wrap;
+  word-break: break-word;
+}}
+.markdown-body {{
+  font-size: calc(var(--ql-font-size) + 1px);
+  line-height: 1.65;
+}}
+.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4 {{
+  margin-top: 1.3em;
+  margin-bottom: 0.5em;
+  font-weight: 650;
+  line-height: 1.25;
+}}
+.markdown-body h1 {{ font-size: 1.75em; padding-bottom: 0.25em; border-bottom: 1px solid var(--border); }}
+.markdown-body h2 {{ font-size: 1.35em; padding-bottom: 0.2em; border-bottom: 1px solid var(--border); }}
+.markdown-body p, .markdown-body ul, .markdown-body ol, .markdown-body blockquote {{
+  margin: 0.7em 0;
+}}
+.markdown-body a {{ color: var(--accent); text-decoration: none; }}
+.markdown-body a:hover {{ text-decoration: underline; }}
+.markdown-body code {{
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 0.9em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--inline-code-bg);
+}}
+.markdown-body pre.md-code {{
+  margin: 0.9em 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+  overflow-x: auto;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: var(--ql-font-size);
+  line-height: 1.5;
+}}
+.markdown-body pre.md-code code {{
+  padding: 0;
+  background: transparent;
+}}
+.markdown-body blockquote {{
+  margin-left: 0;
+  padding: 2px 14px;
+  border-left: 3px solid var(--border-strong);
+  color: var(--muted);
+}}
+.markdown-body table {{
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1em 0;
+  font-size: 0.94em;
+}}
+.markdown-body th, .markdown-body td {{
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  text-align: left;
+}}
+.markdown-body th {{
+  background: var(--header-bg);
+  font-weight: 600;
+}}
+.markdown-body hr {{
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1.4em 0;
+}}
+.markdown-body img {{
+  max-width: 100%;
+  border-radius: 6px;
+}}
+"#,
+        font_size = config.font_size_px,
+    )
+}
+
+const LIGHT_VARS: &str = r#"
+:root {
+  --bg: #ffffff;
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --header-bg: rgba(246, 246, 248, 0.88);
+  --border: #e5e5ea;
+  --border-strong: #c7c7cc;
+  --code-bg: #f6f8fa;
+  --inline-code-bg: rgba(120, 120, 128, 0.12);
+  --line-hover: rgba(0, 0, 0, 0.03);
+  --ln-fg: #aeaeb2;
+  --badge-bg: rgba(0, 0, 0, 0.06);
+  --badge-fg: #3a3a3c;
+  --ok-bg: rgba(52, 199, 89, 0.14);
+  --ok-fg: #1f7a38;
+  --warn-bg: rgba(255, 149, 0, 0.14);
+  --warn-fg: #a15c00;
+  --accent: #007aff;
+}
+"#;
+
+const DARK_VARS: &str = r#"
+:root {
+  --bg: #1c1c1e;
+  --fg: #f2f2f7;
+  --muted: #98989d;
+  --header-bg: rgba(44, 44, 46, 0.88);
+  --border: #38383a;
+  --border-strong: #545458;
+  --code-bg: #242528;
+  --inline-code-bg: rgba(142, 142, 147, 0.22);
+  --line-hover: rgba(255, 255, 255, 0.04);
+  --ln-fg: #636366;
+  --badge-bg: rgba(255, 255, 255, 0.1);
+  --badge-fg: #e5e5ea;
+  --ok-bg: rgba(48, 209, 88, 0.18);
+  --ok-fg: #63e084;
+  --warn-bg: rgba(255, 159, 10, 0.18);
+  --warn-fg: #ffc062;
+  --accent: #409cff;
+}
+"#;
+
+const TOML_LIGHT_CSS: &str = r#"
+.entity.name.section { color: #6f42c1; font-weight: 600; }
+.variable.other.member { color: #005cc5; }
+.string.quoted { color: #032f62; }
+.constant.language.boolean, .constant.numeric { color: #d73a49; }
+.comment { color: #6a737d; font-style: italic; }
+"#;
+
+const TOML_DARK_CSS: &str = r#"
+.entity.name.section { color: #c594c5; font-weight: 600; }
+.variable.other.member { color: #6699cc; }
+.string.quoted { color: #99c794; }
+.constant.language.boolean, .constant.numeric { color: #f99157; }
+.comment { color: #8e8e93; font-style: italic; }
+"#;
+
+fn escape_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
