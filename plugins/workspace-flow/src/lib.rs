@@ -67,6 +67,7 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
         let status_is_warning = ctx_bool(ctx, "status_is_warning", false);
         let has_original_backup = ctx_bool(ctx, "has_original_backup", false);
         let show_switch_hud = ctx_bool(ctx, "show_switch_hud", true);
+        let allow_shell_hooks = ctx_bool(ctx, "allow_shell_hooks", false);
 
         let dock_profiles = ctx_str_vec(ctx, "dock_profiles");
         let selected_dock = ctx_str(ctx, "selected_dock_profile", "");
@@ -353,21 +354,39 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     rows: workspace_rows,
                 },
                 UiSection {
-                    title: Some(t(loc, "Notifications", &[("th", "การแจ้งเตือน")]).into()),
+                    title: Some(t(loc, "Behavior & Notifications", &[("th", "พฤติกรรมและการแจ้งเตือน")]).into()),
                     info_text: None,
-                    rows: vec![UiRow::Toggle {
-                        id: "show_switch_hud".into(),
-                        label: t(loc, "Show HUD Above Dock", &[("th", "แสดงแถบแจ้งเตือนเหนือ Dock")]).into(),
-                        value: show_switch_hud,
-                        info_text: Some(
-                            t(
-                                loc,
-                                "Displays a brief Liquid Glass pill above the Dock when switching a Workspace or Dock Profile.",
-                                &[("th", "แสดงแถบ Liquid Glass ขนาดเล็กเหนือ Dock ชั่วคราวเมื่อสลับ Workspace หรือ Dock Profile")],
-                            )
-                            .into(),
-                        ),
-                    }],
+                    rows: vec![
+                        UiRow::Toggle {
+                            id: "allow_shell_hooks".into(),
+                            label: t(loc, "Allow Shell Hooks", &[("th", "อนุญาตการรัน Shell Hooks")]).into(),
+                            value: allow_shell_hooks,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "When enabled, on_enter_shell and on_exit_shell commands in workspace TOML files run via /bin/zsh -lc. Disabled by default for safety.",
+                                    &[(
+                                        "th",
+                                        "เมื่อเปิดไว้ คำสั่ง on_enter_shell และ on_exit_shell ในไฟล์ TOML ของ Workspace จะทำงานผ่าน /bin/zsh -lc (ปิดไว้เป็นค่าเริ่มต้นเพื่อความปลอดภัย)",
+                                    )],
+                                )
+                                .into(),
+                            ),
+                        },
+                        UiRow::Toggle {
+                            id: "show_switch_hud".into(),
+                            label: t(loc, "Show HUD Above Dock", &[("th", "แสดงแถบแจ้งเตือนเหนือ Dock")]).into(),
+                            value: show_switch_hud,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Displays a brief Liquid Glass pill above the Dock when switching a Workspace or Dock Profile.",
+                                    &[("th", "แสดงแถบ Liquid Glass ขนาดเล็กเหนือ Dock ชั่วคราวเมื่อสลับ Workspace หรือ Dock Profile")],
+                                )
+                                .into(),
+                            ),
+                        },
+                    ],
                 },
             ],
         }
@@ -380,7 +399,9 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                 value: json!(value),
             }),
             UiEvent::SetBool { id, value }
-                if id == "workspace_toggle_mode" || id == "show_switch_hud" =>
+                if id == "workspace_toggle_mode"
+                    || id == "show_switch_hud"
+                    || id == "allow_shell_hooks" =>
             {
                 PluginActionResponse::single(HostEffect::SetField {
                     key: id,
@@ -481,6 +502,21 @@ mod tests {
             vec![HostEffect::SetField {
                 key: "show_switch_hud".into(),
                 value: json!(false),
+            }]
+        );
+
+        let hook_resp = WorkspaceFlowPlugin::handle_event(
+            &json!({}),
+            UiEvent::SetBool {
+                id: "allow_shell_hooks".into(),
+                value: true,
+            },
+        );
+        assert_eq!(
+            hook_resp.effects,
+            vec![HostEffect::SetField {
+                key: "allow_shell_hooks".into(),
+                value: json!(true),
             }]
         );
     }
