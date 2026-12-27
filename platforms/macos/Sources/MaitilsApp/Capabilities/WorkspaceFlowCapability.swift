@@ -548,6 +548,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     let dockManager: DockManager
     let workspaceStore: WorkspaceStore
     private let overlayController = OverlayListController()
+    private let dockToastController = DockToastController()
     private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C57) // 'MTLW'
     private let subject = PassthroughSubject<Void, Never>()
     private var config: [String: Any] = [:]
@@ -567,6 +568,9 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     var isEnabled: Bool = true {
         didSet {
             guard oldValue != isEnabled else { return }
+            if !isEnabled {
+                dockToastController.hideImmediately()
+            }
             persistConfig()
             syncHotkeys()
             subject.send()
@@ -588,6 +592,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     private var newWorkspaceName: String = ""
     private var lastActionNote: String = "Idle"
     private var statusIsWarning: Bool = false
+    private var showSwitchHud: Bool = true
 
     init(runtime: RustRuntime) {
         self.runtime = runtime
@@ -722,6 +727,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             "last_action_note": lastActionNote,
             "status_is_warning": statusIsWarning,
             "has_original_backup": dockManager.hasOriginalBackup,
+            "show_switch_hud": showSwitchHud,
             "dock_profiles": dockProfiles,
             "selected_dock_profile": selectedDockProfile,
             "new_dock_profile_name": newDockProfileName,
@@ -750,6 +756,9 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 switch (key, value) {
                 case ("enabled", .bool(let v)):
                     isEnabled = v
+                case ("show_switch_hud", .bool(let v)):
+                    showSwitchHud = v
+                    persistConfig()
                 case ("new_dock_profile_name", .string(let v)):
                     newDockProfileName = v
                 case ("selected_dock_profile", .string(let v)):
@@ -776,6 +785,8 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             case .resetDefaults:
                 newDockProfileName = ""
                 newWorkspaceName = ""
+                showSwitchHud = true
+                persistConfig()
                 statusIsWarning = false
                 lastActionNote = "Reset UI fields"
             default:
@@ -808,6 +819,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     func shutdown() {
         hotkeyManager.unregisterAll()
         overlayController.hide()
+        dockToastController.hideImmediately()
         if WorkspaceFlowRegistry.shared.active === self {
             WorkspaceFlowRegistry.shared.active = nil
         }
@@ -919,6 +931,18 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         persistConfig()
     }
 
+    private func presentSwitchToast(title: String, subtitle: String?, systemImage: String, tint: String) {
+        guard showSwitchHud else { return }
+        dockToastController.show(
+            DockToastMessage(
+                title: title,
+                subtitle: subtitle,
+                systemImage: systemImage,
+                tint: tint
+            )
+        )
+    }
+
     func applyDockProfile(id rawID: String) {
         guard isEnabled else { return }
         guard let slug = DockManager.sanitizeID(rawID) else { return }
@@ -929,6 +953,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             persistConfig()
             statusIsWarning = false
             lastActionNote = "Applied Dock profile '\(slug)'"
+            presentSwitchToast(title: slug, subtitle: "Dock Profile", systemImage: "dock.rectangle", tint: "indigo")
         } catch {
             statusIsWarning = true
             lastActionNote = error.localizedDescription
@@ -945,6 +970,13 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             persistConfig()
             statusIsWarning = false
             lastActionNote = "Restored original Dock"
+            let isTH = AppLocale.effectiveLanguageCode() == "th"
+            presentSwitchToast(
+                title: isTH ? "Dock เดิมของระบบ" : "Original Dock",
+                subtitle: isTH ? "คืนค่าแล้ว" : "Restored",
+                systemImage: "arrow.uturn.backward",
+                tint: "blue"
+            )
         } catch {
             statusIsWarning = true
             lastActionNote = error.localizedDescription
@@ -1011,6 +1043,8 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         persistConfig()
         statusIsWarning = false
         lastActionNote = "Switched to workspace '\(target.name)'"
+        let subtitle = target.dockProfile.isEmpty ? "Workspace" : "Workspace · Dock: \(target.dockProfile)"
+        presentSwitchToast(title: target.name, subtitle: subtitle, systemImage: "rectangle.3.group", tint: "blue")
         subject.send()
     }
 
@@ -1042,6 +1076,13 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         persistConfig()
         statusIsWarning = false
         lastActionNote = "Closed workspace '\(ws.name)'"
+        let isTH = AppLocale.effectiveLanguageCode() == "th"
+        presentSwitchToast(
+            title: ws.name,
+            subtitle: isTH ? "ปิด Workspace แล้ว" : "Workspace Closed",
+            systemImage: "xmark.circle",
+            tint: "orange"
+        )
         subject.send()
     }
 
@@ -1192,6 +1233,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             config = ["enabled": true]
         }
         isEnabled = (config["enabled"] as? Bool) ?? true
+        showSwitchHud = (config["show_switch_hud"] as? Bool) ?? true
         activeDockProfile = (config["active_dock_profile"] as? String) ?? ""
         previousDockProfile = (config["previous_dock_profile"] as? String) ?? ""
         activeWorkspaceID = (config["active_workspace"] as? String) ?? ""
@@ -1199,6 +1241,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
 
     private func persistConfig() {
         config["enabled"] = isEnabled
+        config["show_switch_hud"] = showSwitchHud
         runtime.writePluginConfig(id: id, config: config)
     }
 }

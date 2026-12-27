@@ -68,6 +68,7 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
         let last_action = ctx_str(ctx, "last_action_note", t(loc, "Idle", &[("th", "พร้อมใช้งาน")]));
         let status_is_warning = ctx_bool(ctx, "status_is_warning", false);
         let has_original_backup = ctx_bool(ctx, "has_original_backup", false);
+        let show_switch_hud = ctx_bool(ctx, "show_switch_hud", true);
 
         let dock_profiles = ctx_str_vec(ctx, "dock_profiles");
         let selected_dock = ctx_str(ctx, "selected_dock_profile", "");
@@ -353,6 +354,23 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     ),
                     rows: workspace_rows,
                 },
+                UiSection {
+                    title: Some(t(loc, "Notifications", &[("th", "การแจ้งเตือน")]).into()),
+                    info_text: None,
+                    rows: vec![UiRow::Toggle {
+                        id: "show_switch_hud".into(),
+                        label: t(loc, "Show HUD Above Dock", &[("th", "แสดงแถบแจ้งเตือนเหนือ Dock")]).into(),
+                        value: show_switch_hud,
+                        info_text: Some(
+                            t(
+                                loc,
+                                "Displays a brief Liquid Glass pill above the Dock when switching a Workspace or Dock Profile.",
+                                &[("th", "แสดงแถบ Liquid Glass ขนาดเล็กเหนือ Dock ชั่วคราวเมื่อสลับ Workspace หรือ Dock Profile")],
+                            )
+                            .into(),
+                        ),
+                    }],
+                },
             ],
         }
     }
@@ -363,7 +381,9 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                 key: "enabled".into(),
                 value: json!(value),
             }),
-            UiEvent::SetBool { id, value } if id == "workspace_toggle_mode" => {
+            UiEvent::SetBool { id, value }
+                if id == "workspace_toggle_mode" || id == "show_switch_hud" =>
+            {
                 PluginActionResponse::single(HostEffect::SetField {
                     key: id,
                     value: json!(value),
@@ -436,7 +456,7 @@ mod tests {
             "workspace_dock_profile": "coding"
         }));
         assert_eq!(page.title, "Workspace Flow");
-        assert_eq!(page.sections.len(), 3);
+        assert_eq!(page.sections.len(), 4);
 
         let resp = WorkspaceFlowPlugin::handle_event(
             &json!({}),
@@ -448,6 +468,21 @@ mod tests {
             resp.effects,
             vec![HostEffect::CapabilityAction {
                 action: "trigger_workspace".into(),
+            }]
+        );
+
+        let hud_resp = WorkspaceFlowPlugin::handle_event(
+            &json!({}),
+            UiEvent::SetBool {
+                id: "show_switch_hud".into(),
+                value: false,
+            },
+        );
+        assert_eq!(
+            hud_resp.effects,
+            vec![HostEffect::SetField {
+                key: "show_switch_hud".into(),
+                value: json!(false),
             }]
         );
     }
