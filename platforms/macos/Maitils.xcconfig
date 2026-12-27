@@ -1,0 +1,8 @@
+// Shared Xcode signing & build defaults for Maitils.
+// Developers override DEVELOPMENT_TEAM locally in gitignored Local.xcconfig.
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM =
+CODE_SIGN_IDENTITY = -
+PROVISIONING_PROFILE_SPECIFIER =
+
+#include? "Local.xcconfig"
