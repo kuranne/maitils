@@ -1,0 +1,735 @@
+//! Pure-Rust archive header inspector supporting ZIP, TAR (plain/gz/bz2/xz/zst), ZST, and RAR4/RAR5.
+
+use std::fs::File;
+use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+
+use flate2::read::GzDecoder;
+
+const MAX_TAR_STREAM_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ZST_SAMPLE_BYTES: u64 = 4 * 1024 * 1024;
+const RAR4_SIGNATURE: [u8; 7] = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00];
+const RAR5_SIGNATURE: [u8; 8] = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00];
+
+/// Single file or directory header parsed from an archive without extracting its contents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveEntry {
+    pub path: String,
+    pub is_dir: bool,
+    pub uncompressed_size: u64,
+    pub compressed_size: Option<u64>,
+}
+
+/// Summary of an archive's contents and compression metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveSummary {
+    pub format_label: &'static str,
+    pub entries: Vec<ArchiveEntry>,
+    pub total_entries: usize,
+    pub total_uncompressed: u64,
+    pub total_compressed: Option<u64>,
+    pub truncated: bool,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArchiveFormat {
+    Zip,
+    Tar,
+    TarGz,
+    TarBz2,
+    TarXz,
+    TarZst,
+    Zst,
+    Rar,
+}
+
+/// Returns `true` if `path` matches a supported archive extension (including compound `.tar.*`).
+pub fn is_archive_path(path: &Path) -> bool {
+    detect_format(path).is_some()
+}
+
+/// Returns a short human-readable archive format badge label for `path`.
+pub fn archive_format_label(path: &Path) -> &'static str {
+    match detect_format(path) {
+        Some(ArchiveFormat::Zip) => "ZIP",
+        Some(ArchiveFormat::Tar) => "TAR",
+        Some(ArchiveFormat::TarGz) => "TAR.GZ",
+        Some(ArchiveFormat::TarBz2) => "TAR.BZ2",
+        Some(ArchiveFormat::TarXz) => "TAR.XZ",
+        Some(ArchiveFormat::TarZst) => "TAR.ZST",
+        Some(ArchiveFormat::Zst) => "ZST",
+        Some(ArchiveFormat::Rar) => "RAR",
+        None => "Archive",
+    }
+}
+
+fn detect_format(path: &Path) -> Option<ArchiveFormat> {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+
+    if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+        return Some(ArchiveFormat::TarGz);
+    }
+    if name.ends_with(".tar.bz2") || name.ends_with(".tbz2") || name.ends_with(".tbz") {
+        return Some(ArchiveFormat::TarBz2);
+    }
+    if name.ends_with(".tar.xz") || name.ends_with(".txz") {
+        return Some(ArchiveFormat::TarXz);
+    }
+    if name.ends_with(".tar.zst") || name.ends_with(".tzst") {
+        return Some(ArchiveFormat::TarZst);
+    }
+
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "zip" => Some(ArchiveFormat::Zip),
+        "tar" => Some(ArchiveFormat::Tar),
+        "rar" => Some(ArchiveFormat::Rar),
+        "zst" => Some(ArchiveFormat::Zst),
+        _ => None,
+    }
+}
+
+/// Inspects an archive's headers using pure-Rust readers without extracting files to disk.
+pub fn inspect_archive(path: &Path, max_entries: usize) -> Result<ArchiveSummary, String> {
+    let format = detect_format(path).ok_or_else(|| "Unsupported archive format".to_string())?;
+    let max_entries = max_entries.max(1);
+
+    match format {
+        ArchiveFormat::Zip => inspect_zip(path, max_entries),
+        ArchiveFormat::Tar => {
+            let file = File::open(path).map_err(|e| format!("Failed to open TAR: {e}"))?;
+            inspect_tar_reader(BufReader::new(file).take(MAX_TAR_STREAM_BYTES), "TAR", max_entries)
+        }
+        ArchiveFormat::TarGz => {
+            let file = File::open(path).map_err(|e| format!("Failed to open TAR.GZ: {e}"))?;
+            let decoder = GzDecoder::new(BufReader::new(file)).take(MAX_TAR_STREAM_BYTES);
+            inspect_tar_reader(decoder, "TAR.GZ", max_entries)
+        }
+        ArchiveFormat::TarBz2 => {
+            let file = File::open(path).map_err(|e| format!("Failed to open TAR.BZ2: {e}"))?;
+            let decoder = bzip2_rs::DecoderReader::new(BufReader::new(file)).take(MAX_TAR_STREAM_BYTES);
+            inspect_tar_reader(decoder, "TAR.BZ2", max_entries)
+        }
+        ArchiveFormat::TarXz => inspect_tar_xz(path, max_entries),
+        ArchiveFormat::TarZst => {
+            let file = File::open(path).map_err(|e| format!("Failed to open TAR.ZST: {e}"))?;
+            let decoder = ruzstd::StreamingDecoder::new(BufReader::new(file))
+                .map_err(|e| format!("Invalid ZST stream: {e}"))?
+                .take(MAX_TAR_STREAM_BYTES);
+            inspect_tar_reader(decoder, "TAR.ZST", max_entries)
+        }
+        ArchiveFormat::Zst => inspect_standalone_zst(path),
+        ArchiveFormat::Rar => inspect_rar(path, max_entries),
+    }
+}
+
+fn inspect_zip(path: &Path, max_entries: usize) -> Result<ArchiveSummary, String> {
+    let file = File::open(path).map_err(|e| format!("Failed to open ZIP: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
+    let total_entries = archive.len();
+    let mut entries = Vec::with_capacity(total_entries.min(max_entries));
+    let mut total_uncompressed = 0u64;
+    let mut total_compressed = 0u64;
+
+    for idx in 0..total_entries {
+        let Ok(entry) = archive.by_index_raw(idx) else {
+            continue;
+        };
+        let is_dir = entry.is_dir();
+        let uncompressed_size = entry.size();
+        let compressed_size = entry.compressed_size();
+        total_uncompressed = total_uncompressed.saturating_add(uncompressed_size);
+        total_compressed = total_compressed.saturating_add(compressed_size);
+        if entries.len() < max_entries {
+            entries.push(ArchiveEntry {
+                path: entry.name().to_string(),
+                is_dir,
+                uncompressed_size,
+                compressed_size: Some(compressed_size),
+            });
+        }
+    }
+
+    Ok(ArchiveSummary {
+        format_label: "ZIP",
+        entries,
+        total_entries,
+        total_uncompressed,
+        total_compressed: Some(total_compressed),
+        truncated: total_entries > max_entries,
+        note: None,
+    })
+}
+
+fn inspect_tar_xz(path: &Path, max_entries: usize) -> Result<ArchiveSummary, String> {
+    let file = File::open(path).map_err(|e| format!("Failed to open TAR.XZ: {e}"))?;
+    let mut reader = BufReader::new(file);
+    let mut writer = CappedWriter::new(MAX_TAR_STREAM_BYTES as usize);
+    let decode_res = lzma_rs::xz_decompress(&mut reader, &mut writer);
+    let hit_cap = writer.capped;
+    if let Err(err) = decode_res {
+        if !hit_cap && writer.buf.is_empty() {
+            return Err(format!("Invalid XZ archive: {err}"));
+        }
+    }
+    let mut summary = inspect_tar_reader(Cursor::new(writer.buf), "TAR.XZ", max_entries)?;
+    if hit_cap {
+        summary.note = Some("XZ stream inspection capped at 64 MB.".into());
+        summary.truncated = true;
+    }
+    Ok(summary)
+}
+
+fn inspect_tar_reader<R: Read>(
+    reader: R,
+    format_label: &'static str,
+    max_entries: usize,
+) -> Result<ArchiveSummary, String> {
+    let mut archive = tar::Archive::new(reader);
+    let iter = archive
+        .entries()
+        .map_err(|e| format!("Invalid {format_label} archive: {e}"))?;
+
+    let mut entries = Vec::new();
+    let mut total_entries = 0usize;
+    let mut total_uncompressed = 0u64;
+    let mut truncated = false;
+    let mut note = None;
+
+    for next in iter {
+        let entry = match next {
+            Ok(e) => e,
+            Err(_) => {
+                // Likely hit MAX_TAR_STREAM_BYTES cap on a very large compressed tar archive.
+                if total_entries > 0 {
+                    truncated = true;
+                    note = Some("Stream inspection stopped early at the 64 MB safety cap.".into());
+                    break;
+                }
+                return Err(format!("Failed reading {format_label} headers."));
+            }
+        };
+        let header = entry.header();
+        let entry_path = entry
+            .path()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| "<invalid path>".into());
+        let is_dir = header.entry_type().is_dir();
+        let size = header.size().unwrap_or(0);
+        total_entries += 1;
+        total_uncompressed = total_uncompressed.saturating_add(size);
+
+        if entries.len() < max_entries {
+            entries.push(ArchiveEntry {
+                path: entry_path,
+                is_dir,
+                uncompressed_size: size,
+                compressed_size: None,
+            });
+        } else {
+            truncated = true;
+        }
+    }
+
+    Ok(ArchiveSummary {
+        format_label,
+        entries,
+        total_entries,
+        total_uncompressed,
+        total_compressed: None,
+        truncated,
+        note,
+    })
+}
+
+fn inspect_standalone_zst(path: &Path) -> Result<ArchiveSummary, String> {
+    let file = File::open(path).map_err(|e| format!("Failed to open ZST: {e}"))?;
+    let compressed_size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut reader = BufReader::new(file);
+    let mut magic = [0u8; 4];
+    reader
+        .read_exact(&mut magic)
+        .map_err(|_| "File is too small to be a valid ZST frame.".to_string())?;
+    if magic != [0x28, 0xB5, 0x2F, 0xFD] {
+        return Err("Invalid ZST frame magic header.".to_string());
+    }
+    reader
+        .seek(SeekFrom::Start(0))
+        .map_err(|e| format!("Failed to rewind ZST file: {e}"))?;
+
+    let mut decoder = ruzstd::StreamingDecoder::new(reader)
+        .map_err(|e| format!("Invalid ZST stream: {e}"))?;
+    let mut decompressed = 0u64;
+    let mut buf = [0u8; 16 * 1024];
+    let mut hit_cap = false;
+    loop {
+        match decoder.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                decompressed = decompressed.saturating_add(n as u64);
+                if decompressed >= MAX_ZST_SAMPLE_BYTES {
+                    hit_cap = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+
+    let inner_name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("payload")
+        .to_string();
+
+    Ok(ArchiveSummary {
+        format_label: "ZST",
+        entries: vec![ArchiveEntry {
+            path: inner_name,
+            is_dir: false,
+            uncompressed_size: decompressed,
+            compressed_size: Some(compressed_size),
+        }],
+        total_entries: 1,
+        total_uncompressed: decompressed,
+        total_compressed: Some(compressed_size),
+        truncated: hit_cap,
+        note: if hit_cap {
+            Some("Single-frame ZST stream; decompressed size measurement capped at 4 MB.".into())
+        } else {
+            Some("Single-frame Zstandard compressed file.".into())
+        },
+    })
+}
+
+fn inspect_rar(path: &Path, max_entries: usize) -> Result<ArchiveSummary, String> {
+    let mut file = File::open(path).map_err(|e| format!("Failed to open RAR: {e}"))?;
+    let mut sig = [0u8; 8];
+    let n = file
+        .read(&mut sig)
+        .map_err(|e| format!("Failed to read RAR signature: {e}"))?;
+    if n >= 8 && sig == RAR5_SIGNATURE {
+        return parse_rar5(&mut file, max_entries);
+    }
+    if n >= 7 && sig[..7] == RAR4_SIGNATURE {
+        file.seek(SeekFrom::Start(7))
+            .map_err(|e| format!("Failed to seek RAR4 header: {e}"))?;
+        return parse_rar4(&mut file, max_entries);
+    }
+    Err("Unrecognized or invalid RAR archive signature.".to_string())
+}
+
+fn parse_rar5<R: Read + Seek>(reader: &mut R, max_entries: usize) -> Result<ArchiveSummary, String> {
+    let file_len = reader.seek(SeekFrom::End(0)).unwrap_or(0);
+    reader
+        .seek(SeekFrom::Start(8))
+        .map_err(|e| format!("Failed to seek RAR5 stream: {e}"))?;
+
+    let mut entries = Vec::new();
+    let mut total_entries = 0usize;
+    let mut total_uncompressed = 0u64;
+    let mut total_compressed = 0u64;
+    let mut truncated = false;
+    let mut note = None;
+
+    loop {
+        let pos = reader.stream_position().unwrap_or(file_len);
+        if pos >= file_len {
+            break;
+        }
+        let mut crc = [0u8; 4];
+        if reader.read_exact(&mut crc).is_err() {
+            break;
+        }
+        let Some(head_size) = read_vint(reader) else {
+            break;
+        };
+        if head_size == 0 || head_size > 16 * 1024 * 1024 {
+            break;
+        }
+        let body_start = reader.stream_position().unwrap_or(file_len);
+        let Some(body_end) = body_start.checked_add(head_size) else {
+            break;
+        };
+        if body_end > file_len {
+            break;
+        }
+
+        let Some(head_type) = read_vint(reader) else {
+            break;
+        };
+        let Some(head_flags) = read_vint(reader) else {
+            break;
+        };
+        if (head_flags & 0x01) != 0 && read_vint(reader).is_none() {
+            break;
+        }
+        let data_size = if (head_flags & 0x02) != 0 {
+            read_vint(reader).unwrap_or(0)
+        } else {
+            0
+        };
+
+        if head_type == 4 {
+            note = Some("Encrypted RAR5 header — file list is password-protected.".into());
+            break;
+        }
+        if head_type == 5 {
+            break;
+        }
+        if head_type == 2 {
+            if let (Some(file_flags), Some(unpacked_size), Some(_attrs)) =
+                (read_vint(reader), read_vint(reader), read_vint(reader))
+            {
+                if (file_flags & 0x02) != 0 {
+                    let mut mtime = [0u8; 4];
+                    let _ = reader.read_exact(&mut mtime);
+                }
+                if (file_flags & 0x04) != 0 {
+                    let mut data_crc = [0u8; 4];
+                    let _ = reader.read_exact(&mut data_crc);
+                }
+                let _ = read_vint(reader); // comp_info
+                let _ = read_vint(reader); // host_os
+                if let Some(name_len) = read_vint(reader) {
+                    if name_len <= 16_384 && reader.stream_position().unwrap_or(body_end) + name_len <= body_end {
+                        let mut name_bytes = vec![0u8; name_len as usize];
+                        if reader.read_exact(&mut name_bytes).is_ok() {
+                            let path_str = String::from_utf8_lossy(&name_bytes).into_owned();
+                            let is_dir = (file_flags & 0x01) != 0;
+                            total_entries += 1;
+                            total_uncompressed = total_uncompressed.saturating_add(unpacked_size);
+                            total_compressed = total_compressed.saturating_add(data_size);
+                            if entries.len() < max_entries {
+                                entries.push(ArchiveEntry {
+                                    path: path_str,
+                                    is_dir,
+                                    uncompressed_size: unpacked_size,
+                                    compressed_size: Some(data_size),
+                                });
+                            } else {
+                                truncated = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let Some(next_pos) = body_end.checked_add(data_size) else {
+            break;
+        };
+        if next_pos <= pos || next_pos > file_len {
+            break;
+        }
+        if reader.seek(SeekFrom::Start(next_pos)).is_err() {
+            break;
+        }
+    }
+
+    Ok(ArchiveSummary {
+        format_label: "RAR5",
+        entries,
+        total_entries,
+        total_uncompressed,
+        total_compressed: Some(total_compressed),
+        truncated,
+        note,
+    })
+}
+
+fn parse_rar4<R: Read + Seek>(reader: &mut R, max_entries: usize) -> Result<ArchiveSummary, String> {
+    let file_len = reader.seek(SeekFrom::End(0)).unwrap_or(0);
+    reader
+        .seek(SeekFrom::Start(7))
+        .map_err(|e| format!("Failed to seek RAR4 stream: {e}"))?;
+
+    let mut entries = Vec::new();
+    let mut total_entries = 0usize;
+    let mut total_uncompressed = 0u64;
+    let mut total_compressed = 0u64;
+    let mut truncated = false;
+    let mut note = None;
+
+    loop {
+        let block_start = reader.stream_position().unwrap_or(file_len);
+        if block_start + 7 > file_len {
+            break;
+        }
+        let mut head = [0u8; 7];
+        if reader.read_exact(&mut head).is_err() {
+            break;
+        }
+        let head_type = head[2];
+        let head_flags = u16::from_le_bytes([head[3], head[4]]);
+        let head_size = u16::from_le_bytes([head[5], head[6]]) as u64;
+        if head_size < 7 {
+            break;
+        }
+
+        if head_type == 0x73 && (head_flags & 0x0080) != 0 {
+            note = Some("Encrypted RAR4 header — file list is password-protected.".into());
+            break;
+        }
+        if head_type == 0x7B {
+            break;
+        }
+
+        let mut data_size = 0u64;
+        if head_type == 0x74 && head_size >= 32 {
+            let mut fixed = [0u8; 25];
+            if reader.read_exact(&mut fixed).is_err() {
+                break;
+            }
+            let pack_low = u32::from_le_bytes([fixed[0], fixed[1], fixed[2], fixed[3]]) as u64;
+            let unp_low = u32::from_le_bytes([fixed[4], fixed[5], fixed[6], fixed[7]]) as u64;
+            // Bytes 8..19 are host_os(1), file_crc(4), ftime(4), unp_ver(1), method(1).
+            let name_size = u16::from_le_bytes([fixed[19], fixed[20]]) as usize;
+            let (pack_size, unp_size) = if (head_flags & 0x0100) != 0 {
+                let mut hi = [0u8; 8];
+                if reader.read_exact(&mut hi).is_err() {
+                    break;
+                }
+                let pack_hi = u32::from_le_bytes([hi[0], hi[1], hi[2], hi[3]]) as u64;
+                let unp_hi = u32::from_le_bytes([hi[4], hi[5], hi[6], hi[7]]) as u64;
+                ((pack_hi << 32) | pack_low, (unp_hi << 32) | unp_low)
+            } else {
+                (pack_low, unp_low)
+            };
+            data_size = pack_size;
+
+            let max_name_end = block_start.saturating_add(head_size);
+            let cur = reader.stream_position().unwrap_or(max_name_end);
+            if name_size <= 16_384 && cur + (name_size as u64) <= max_name_end {
+                let mut name_bytes = vec![0u8; name_size];
+                if reader.read_exact(&mut name_bytes).is_ok() {
+                    let path_str = String::from_utf8_lossy(&name_bytes).into_owned();
+                    let is_dir = (head_flags & 0x00E0) == 0x00E0;
+                    total_entries += 1;
+                    total_uncompressed = total_uncompressed.saturating_add(unp_size);
+                    total_compressed = total_compressed.saturating_add(pack_size);
+                    if entries.len() < max_entries {
+                        entries.push(ArchiveEntry {
+                            path: path_str,
+                            is_dir,
+                            uncompressed_size: unp_size,
+                            compressed_size: Some(pack_size),
+                        });
+                    } else {
+                        truncated = true;
+                    }
+                }
+            }
+        } else if (head_flags & 0x8000) != 0 && head_size >= 11 {
+            let mut add = [0u8; 4];
+            if reader.read_exact(&mut add).is_ok() {
+                data_size = u32::from_le_bytes(add) as u64;
+            }
+        }
+
+        let Some(next_pos) = block_start.checked_add(head_size).and_then(|v| v.checked_add(data_size)) else {
+            break;
+        };
+        if next_pos <= block_start || next_pos > file_len {
+            break;
+        }
+        if reader.seek(SeekFrom::Start(next_pos)).is_err() {
+            break;
+        }
+    }
+
+    Ok(ArchiveSummary {
+        format_label: "RAR4",
+        entries,
+        total_entries,
+        total_uncompressed,
+        total_compressed: Some(total_compressed),
+        truncated,
+        note,
+    })
+}
+
+fn read_vint<R: Read>(reader: &mut R) -> Option<u64> {
+    let mut value = 0u64;
+    let mut shift = 0u32;
+    let mut byte = [0u8; 1];
+    for _ in 0..10 {
+        reader.read_exact(&mut byte).ok()?;
+        let b = byte[0];
+        value |= ((b & 0x7F) as u64) << shift;
+        if (b & 0x80) == 0 {
+            return Some(value);
+        }
+        shift += 7;
+    }
+    None
+}
+
+struct CappedWriter {
+    buf: Vec<u8>,
+    cap: usize,
+    capped: bool,
+}
+
+impl CappedWriter {
+    fn new(cap: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            cap,
+            capped: false,
+        }
+    }
+}
+
+impl Write for CappedWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let remaining = self.cap.saturating_sub(self.buf.len());
+        if remaining == 0 {
+            self.capped = true;
+            return Err(io::Error::new(io::ErrorKind::WriteZero, "cap reached"));
+        }
+        let take = data.len().min(remaining);
+        self.buf.extend_from_slice(&data[..take]);
+        if take < data.len() {
+            self.capped = true;
+            return Err(io::Error::new(io::ErrorKind::WriteZero, "cap reached"));
+        }
+        Ok(take)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Renders an inspected archive summary into an Apple-native HTML table.
+pub fn render_archive_html(summary: &ArchiveSummary, file_size: u64) -> String {
+    let ratio_text = match summary.total_compressed {
+        Some(comp) if summary.total_uncompressed > 0 => {
+            let saved = 100.0 - ((comp as f64 / summary.total_uncompressed as f64) * 100.0);
+            format!("{saved:.0}% saved")
+        }
+        _ if file_size > 0 && summary.total_uncompressed > 0 => {
+            let saved = 100.0 - ((file_size as f64 / summary.total_uncompressed as f64) * 100.0);
+            format!("{saved:.0}% ratio")
+        }
+        _ => "—".to_string(),
+    };
+
+    let note_html = summary
+        .note
+        .as_ref()
+        .map(|n| format!(r#"<div class="ql-note-banner">{}</div>"#, escape_html(n)))
+        .unwrap_or_default();
+
+    let trunc_html = if summary.truncated {
+        format!(
+            r#"<div class="truncation-banner">Showing {} of {} entries</div>"#,
+            summary.entries.len(),
+            summary.total_entries
+        )
+    } else {
+        String::new()
+    };
+
+    let has_compressed = summary.entries.iter().any(|e| e.compressed_size.is_some());
+    let mut rows = String::with_capacity(summary.entries.len() * 120);
+    for entry in &summary.entries {
+        let icon = if entry.is_dir { "📁" } else { "📄" };
+        let row_cls = if entry.is_dir { "ql-row-dir" } else { "ql-row-file" };
+        let size_cell = if entry.is_dir {
+            "—".to_string()
+        } else {
+            format_bytes(entry.uncompressed_size)
+        };
+        if has_compressed {
+            let comp_cell = if entry.is_dir {
+                "—".to_string()
+            } else {
+                entry.compressed_size.map(format_bytes).unwrap_or_else(|| "—".into())
+            };
+            rows.push_str(&format!(
+                r#"<tr class="{row_cls}"><td class="col-name"><span class="ql-icon">{icon}</span><span class="ql-mono">{}</span></td><td class="col-size">{size_cell}</td><td class="col-size">{comp_cell}</td></tr>"#,
+                escape_html(&entry.path)
+            ));
+        } else {
+            rows.push_str(&format!(
+                r#"<tr class="{row_cls}"><td class="col-name"><span class="ql-icon">{icon}</span><span class="ql-mono">{}</span></td><td class="col-size">{size_cell}</td></tr>"#,
+                escape_html(&entry.path)
+            ));
+        }
+    }
+
+    let empty_html = if summary.entries.is_empty() && summary.note.is_none() {
+        r#"<div class="ql-empty">Archive is empty.</div>"#
+    } else {
+        ""
+    };
+
+    let comp_header = if has_compressed {
+        r#"<th class="col-size">Packed</th>"#
+    } else {
+        ""
+    };
+
+    let table_html = if summary.entries.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<table class="ql-table"><thead><tr><th class="col-name">Path</th><th class="col-size">Size</th>{comp_header}</tr></thead><tbody>{rows}</tbody></table>"#
+        )
+    };
+
+    format!(
+        r#"<div class="ql-stats-strip">
+  <span><strong>{}</strong> entries</span>
+  <span>Unpacked: <strong>{}</strong></span>
+  <span>Archive: <strong>{}</strong></span>
+  <span>{}</span>
+</div>
+{note_html}
+{trunc_html}
+{empty_html}
+{table_html}"#,
+        summary.total_entries,
+        escape_html(&format_bytes(summary.total_uncompressed)),
+        escape_html(&format_bytes(file_size)),
+        escape_html(&ratio_text),
+    )
+}
+
+fn escape_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else if bytes < 1024 * 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    }
+}

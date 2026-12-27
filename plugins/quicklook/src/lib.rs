@@ -1,8 +1,10 @@
 //! Pure-Rust Quick Look plugin providing both declarative Maitils Settings UI (`cdylib`)
 //! and C-ABI rendering entrypoints (`staticlib`) for the sandboxed `MaitilsQuickLook.appex`.
 
+pub mod archive;
 pub mod classifier;
 pub mod config;
+pub mod folder;
 pub mod renderer;
 
 use std::ffi::{CStr, CString};
@@ -34,7 +36,7 @@ impl MaitilsPlugin for QuickLookPlugin {
             category: "Utilities".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
-            summary: "Preview Markdown, source code (syntax highlighted), JSON, and config files in Finder.".into(),
+            summary: "Preview Markdown, source code, JSON, config files, archives (ZIP/RAR/TAR/ZST), and folders in Finder.".into(),
             system_image: "eye".into(),
             tint: "blue".into(),
             library: platform_library_filename("maitils_plugin_quicklook"),
@@ -46,8 +48,8 @@ impl MaitilsPlugin for QuickLookPlugin {
                 reason: "Registers a sandboxed read-only companion extension with macOS Finder via pluginkit. Enable once in System Settings → Login Items & Extensions → Quick Look.".into(),
             }],
             app_extension: Some(AppExtensionManifest {
-                companion_app: "Contents/Resources/MaitilsQuickLookHost.app".into(),
-                appex_path: "Contents/Resources/MaitilsQuickLookHost.app/Contents/PlugIns/MaitilsQuickLook.appex".into(),
+                companion_app: "Contents/Resources/Maitils Quick Look.app".into(),
+                appex_path: "Contents/Resources/Maitils Quick Look.app/Contents/PlugIns/MaitilsQuickLook.appex".into(),
                 bundle_id: APPEX_BUNDLE_ID.into(),
                 config_mirror_subdir: "MaitilsQuickLook".into(),
             }),
@@ -64,6 +66,10 @@ impl MaitilsPlugin for QuickLookPlugin {
         let enable_code = ctx_bool(ctx, "enable_code", true);
         let enable_json = ctx_bool(ctx, "enable_json", true);
         let enable_config = ctx_bool(ctx, "enable_config", true);
+        let enable_archive = ctx_bool(ctx, "enable_archive", true);
+        let enable_folder = ctx_bool(ctx, "enable_folder", true);
+        let folder_show_hidden = ctx_bool(ctx, "folder_show_hidden", false);
+        let folder_preview_readme = ctx_bool(ctx, "folder_preview_readme", true);
 
         let theme = ctx_str(ctx, "theme", "auto");
         let show_line_numbers = ctx_bool(ctx, "show_line_numbers", true);
@@ -71,6 +77,8 @@ impl MaitilsPlugin for QuickLookPlugin {
         let font_size_px = ctx_i64(ctx, "font_size_px", 13);
         let max_file_size_kb = ctx_i64(ctx, "max_file_size_kb", 512);
         let max_lines = ctx_i64(ctx, "max_lines", 2000);
+        let max_archive_entries = ctx_i64(ctx, "max_archive_entries", 500);
+        let max_folder_items = ctx_i64(ctx, "max_folder_items", 200);
 
         UiPage {
             title: "Quick Look".into(),
@@ -186,6 +194,68 @@ impl MaitilsPlugin for QuickLookPlugin {
                             .into(),
                             value: enable_config,
                         },
+                        UiRow::Toggle {
+                            id: "enable_archive".into(),
+                            label: t(
+                                loc,
+                                "Archives (ZIP, RAR, TAR.*, ZST)",
+                                &[("th", "ไฟล์บีบอัด (ZIP, RAR, TAR.*, ZST)")],
+                            )
+                            .into(),
+                            value: enable_archive,
+                        },
+                        UiRow::Toggle {
+                            id: "enable_folder".into(),
+                            label: t(
+                                loc,
+                                "Folder Peek (Finder)",
+                                &[("th", "พรีวิวโฟลเดอร์ (Folder Peek)")],
+                            )
+                            .into(),
+                            value: enable_folder,
+                        },
+                    ],
+                },
+                UiSection {
+                    title: Some(t(loc, "Folder & Archive", &[("th", "โฟลเดอร์และไฟล์บีบอัด")]).into()),
+                    info_text: Some(
+                        t(
+                            loc,
+                            "Archive inspection uses built-in pure-Rust header readers (no external CLI required inside the sandbox). Folder Peek scans a single directory level.",
+                            &[(
+                                "th",
+                                "อ่านรายชื่อไฟล์ใน archive ด้วย pure-Rust ในตัว (ไม่พึ่งโปรแกรมภายนอก) และ Folder Peek สแกนเพียงระดับเดียวเพื่อความเร็วสูงสุด",
+                            )],
+                        )
+                        .into(),
+                    ),
+                    rows: vec![
+                        UiRow::Toggle {
+                            id: "folder_show_hidden".into(),
+                            label: t(loc, "Show Hidden Files in Folders", &[("th", "แสดงไฟล์ซ่อนในโฟลเดอร์")]).into(),
+                            value: folder_show_hidden,
+                        },
+                        UiRow::Toggle {
+                            id: "folder_preview_readme".into(),
+                            label: t(loc, "Preview README.md in Folders", &[("th", "พรีวิว README.md ด้านล่างรายการ")]).into(),
+                            value: folder_preview_readme,
+                        },
+                        UiRow::IntField {
+                            id: "max_folder_items".into(),
+                            label: t(loc, "Max Folder Items", &[("th", "จำนวนรายการสูงสุดในโฟลเดอร์")]).into(),
+                            value: max_folder_items,
+                            default_value: 200,
+                            min: 20,
+                            max: 2000,
+                        },
+                        UiRow::IntField {
+                            id: "max_archive_entries".into(),
+                            label: t(loc, "Max Archive Entries", &[("th", "จำนวนรายการสูงสุดในไฟล์บีบอัด")]).into(),
+                            value: max_archive_entries,
+                            default_value: 500,
+                            min: 50,
+                            max: 5000,
+                        },
                     ],
                 },
                 UiSection {
@@ -260,7 +330,8 @@ impl MaitilsPlugin for QuickLookPlugin {
             }),
             UiEvent::SetBool { id, value } => match id.as_str() {
                 "enable_markdown" | "enable_code" | "enable_json" | "enable_config"
-                | "show_line_numbers" | "wrap_lines" => {
+                | "enable_archive" | "enable_folder" | "folder_show_hidden"
+                | "folder_preview_readme" | "show_line_numbers" | "wrap_lines" => {
                     PluginActionResponse::single(HostEffect::SetField {
                         key: id,
                         value: Value::Bool(value),
@@ -291,6 +362,14 @@ impl MaitilsPlugin for QuickLookPlugin {
                 "max_lines" => PluginActionResponse::single(HostEffect::SetField {
                     key: id,
                     value: Value::from(value.clamp(100, 10_000)),
+                }),
+                "max_archive_entries" => PluginActionResponse::single(HostEffect::SetField {
+                    key: id,
+                    value: Value::from(value.clamp(50, 5_000)),
+                }),
+                "max_folder_items" => PluginActionResponse::single(HostEffect::SetField {
+                    key: id,
+                    value: Value::from(value.clamp(20, 2_000)),
                 }),
                 _ => PluginActionResponse::none(),
             },
@@ -554,5 +633,107 @@ mod tests {
         assert_eq!(parsed["skipped"], false);
         assert!(parsed["html"].as_str().unwrap().contains("Hello ABI"));
         let _ = fs::remove_dir_all(md_path.parent().unwrap());
+    }
+
+    #[test]
+    fn inspects_and_renders_tar_and_tar_gz_archives() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("maitils-ql-tar-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let tgz_path = dir.join("sample.tar.gz");
+
+        {
+            let file = fs::File::create(&tgz_path).unwrap();
+            let enc = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+            let mut builder = tar::Builder::new(enc);
+            let data = b"hello archive";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder.append_data(&mut header, "docs/hello.txt", &data[..]).unwrap();
+            let enc = builder.into_inner().unwrap();
+            enc.finish().unwrap();
+        }
+
+        let summary = crate::archive::inspect_archive(&tgz_path, 50).unwrap();
+        assert_eq!(summary.format_label, "TAR.GZ");
+        assert_eq!(summary.total_entries, 1);
+        assert_eq!(summary.entries[0].path, "docs/hello.txt");
+
+        let RenderOutcome::Rendered { html } = render_file(&tgz_path, &QuickLookConfig::default()) else {
+            panic!("expected rendered tar.gz");
+        };
+        assert!(html.contains("TAR.GZ"));
+        assert!(html.contains("docs/hello.txt"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_rar5_and_rar4_encrypted_headers() {
+        let rar5_enc = [
+            0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00, // RAR5 sig
+            0x00, 0x00, 0x00, 0x00, // CRC32
+            0x02, // head_size = 2
+            0x04, // head_type = 4 (encryption header)
+            0x00, // head_flags = 0
+        ];
+        let path5 = temp_file("locked.rar", &rar5_enc);
+        let sum5 = crate::archive::inspect_archive(&path5, 50).unwrap();
+        assert_eq!(sum5.format_label, "RAR5");
+        assert!(sum5.note.as_deref().unwrap_or("").contains("Encrypted RAR5"));
+        let _ = fs::remove_dir_all(path5.parent().unwrap());
+
+        let rar4_enc = [
+            0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00, // RAR4 sig
+            0x00, 0x00, // CRC16
+            0x73, // head_type = main header
+            0x80, 0x00, // head_flags = MHD_PASSWORD (0x0080)
+            0x07, 0x00, // head_size = 7
+        ];
+        let path4 = temp_file("locked4.rar", &rar4_enc);
+        let sum4 = crate::archive::inspect_archive(&path4, 50).unwrap();
+        assert_eq!(sum4.format_label, "RAR4");
+        assert!(sum4.note.as_deref().unwrap_or("").contains("Encrypted RAR4"));
+        let _ = fs::remove_dir_all(path4.parent().unwrap());
+    }
+
+    #[test]
+    fn inspects_and_renders_folder_peek_with_hidden_filter_and_readme() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("maitils-ql-folder-{nanos}"));
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join(".secret"), b"hidden").unwrap();
+        fs::write(dir.join("README.md"), b"# Folder Title\n\nWelcome!\n").unwrap();
+        fs::write(dir.join("a.txt"), b"hello").unwrap();
+
+        let RenderOutcome::Rendered { html } = render_file(&dir, &QuickLookConfig::default()) else {
+            panic!("expected folder peek render");
+        };
+        assert!(html.contains("src"));
+        assert!(html.contains("Folder Title"));
+        assert!(!html.contains(".secret"));
+
+        let mut show_hidden = QuickLookConfig::default();
+        show_hidden.folder_show_hidden = true;
+        show_hidden.folder_preview_readme = false;
+        let RenderOutcome::Rendered { html: html_hidden } = render_file(&dir, &show_hidden) else {
+            panic!("expected folder peek with hidden files");
+        };
+        assert!(html_hidden.contains(".secret"));
+        assert!(!html_hidden.contains("Folder Title"));
+
+        let mut disabled = QuickLookConfig::default();
+        disabled.enable_folder = false;
+        assert_eq!(render_file(&dir, &disabled), RenderOutcome::Skipped);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

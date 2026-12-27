@@ -21,13 +21,14 @@ fi
 
 SDK_PATH="$(xcrun --show-sdk-path)"
 ARCH="$(uname -m)"
-HOST_APP="$OUTPUT_DIR/MaitilsQuickLookHost.app"
+HOST_APP="$OUTPUT_DIR/Maitils Quick Look.app"
 HOST_CONTENTS="$HOST_APP/Contents"
 APPEX_BUNDLE="$HOST_CONTENTS/PlugIns/MaitilsQuickLook.appex"
 APPEX_CONTENTS="$APPEX_BUNDLE/Contents"
+ICON_BUNDLE="$MACOS_DIR/Resources/AppIcon.icon"
 
 rm -rf "$HOST_APP"
-mkdir -p "$HOST_CONTENTS/MacOS" "$APPEX_CONTENTS/MacOS"
+mkdir -p "$HOST_CONTENTS/MacOS" "$HOST_CONTENTS/Resources" "$APPEX_CONTENTS/MacOS"
 
 swiftc \
     -O \
@@ -57,6 +58,21 @@ swiftc \
 cp "$EXT_SRC_DIR/HostAppInfo.plist" "$HOST_CONTENTS/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$HOST_CONTENTS/Info.plist"
 printf 'APPL????' > "$HOST_CONTENTS/PkgInfo"
+
+if [[ -d "$ICON_BUNDLE" ]]; then
+    PARTIAL_PLIST="$(mktemp -t maitils-ql-actool-plist.XXXXXX)"
+    trap 'rm -f "$PARTIAL_PLIST"' EXIT
+    xcrun actool \
+        --compile "$HOST_CONTENTS/Resources" \
+        --app-icon AppIcon \
+        --minimum-deployment-target 27.0 \
+        --platform macosx \
+        --enable-on-demand-resources NO \
+        --output-partial-info-plist "$PARTIAL_PLIST" \
+        "$ICON_BUNDLE" >/dev/null
+    rm -f "$PARTIAL_PLIST"
+    trap - EXIT
+fi
 
 # Sign inside-out WITHOUT --deep so sandbox entitlements on the .appex remain intact.
 codesign --force --entitlements "$EXT_SRC_DIR/MaitilsQuickLook.entitlements" --sign - "$APPEX_BUNDLE"

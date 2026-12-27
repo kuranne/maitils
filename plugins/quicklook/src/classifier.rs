@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use crate::archive::{archive_format_label, is_archive_path};
+
 /// High-level preview category mapped to user toggles in Maitils Settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewCategory {
@@ -9,6 +11,8 @@ pub enum PreviewCategory {
     Json,
     Config,
     Code,
+    Archive,
+    Folder,
     Unsupported,
 }
 
@@ -27,8 +31,34 @@ pub fn is_likely_binary(bytes: &[u8]) -> bool {
     bytes[..sample_len].contains(&0)
 }
 
+/// Classifies a filesystem path knowing whether it is a directory.
+pub fn classify_path_with_dir(path: &Path, is_dir: bool) -> ClassifiedFile {
+    if is_dir {
+        return ClassifiedFile {
+            category: PreviewCategory::Folder,
+            language_label: "Folder",
+            syntax_token: "txt",
+        };
+    }
+    if is_archive_path(path) {
+        return ClassifiedFile {
+            category: PreviewCategory::Archive,
+            language_label: archive_format_label(path),
+            syntax_token: "txt",
+        };
+    }
+    classify_path(path)
+}
+
 /// Classifies a filesystem path by exact filename first, then lowercase extension.
 pub fn classify_path(path: &Path) -> ClassifiedFile {
+    if is_archive_path(path) {
+        return ClassifiedFile {
+            category: PreviewCategory::Archive,
+            language_label: archive_format_label(path),
+            syntax_token: "txt",
+        };
+    }
     let file_name = path
         .file_name()
         .and_then(|s| s.to_str())

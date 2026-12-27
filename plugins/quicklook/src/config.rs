@@ -14,6 +14,10 @@ pub struct QuickLookConfig {
     pub enable_code: bool,
     pub enable_json: bool,
     pub enable_config: bool,
+    pub enable_archive: bool,
+    pub enable_folder: bool,
+    pub folder_show_hidden: bool,
+    pub folder_preview_readme: bool,
     /// `"auto"`, `"light"`, or `"dark"`.
     pub theme: String,
     pub show_line_numbers: bool,
@@ -21,6 +25,8 @@ pub struct QuickLookConfig {
     pub font_size_px: i64,
     pub max_file_size_kb: i64,
     pub max_lines: i64,
+    pub max_archive_entries: i64,
+    pub max_folder_items: i64,
 }
 
 impl Default for QuickLookConfig {
@@ -31,12 +37,18 @@ impl Default for QuickLookConfig {
             enable_code: true,
             enable_json: true,
             enable_config: true,
+            enable_archive: true,
+            enable_folder: true,
+            folder_show_hidden: false,
+            folder_preview_readme: true,
             theme: "auto".to_string(),
             show_line_numbers: true,
             wrap_lines: false,
             font_size_px: 13,
             max_file_size_kb: 512,
             max_lines: 2000,
+            max_archive_entries: 500,
+            max_folder_items: 200,
         }
     }
 }
@@ -58,6 +70,8 @@ impl QuickLookConfig {
         self.font_size_px = self.font_size_px.clamp(10, 24);
         self.max_file_size_kb = self.max_file_size_kb.clamp(32, 4096);
         self.max_lines = self.max_lines.clamp(100, 10_000);
+        self.max_archive_entries = self.max_archive_entries.clamp(50, 5_000);
+        self.max_folder_items = self.max_folder_items.clamp(20, 2_000);
         self.theme = match self.theme.trim().to_ascii_lowercase().as_str() {
             "light" => "light".to_string(),
             "dark" => "dark".to_string(),

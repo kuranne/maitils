@@ -11,8 +11,10 @@ use syntect::html::{css_for_theme_with_class_style, ClassStyle, ClassedHTMLGener
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
 
-use crate::classifier::{classify_path, is_likely_binary, PreviewCategory};
+use crate::archive::{inspect_archive, render_archive_html};
+use crate::classifier::{classify_path_with_dir, is_likely_binary, PreviewCategory};
 use crate::config::QuickLookConfig;
+use crate::folder::{inspect_folder, render_folder_html};
 
 /// Result of attempting to render a file for Quick Look.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,16 +41,77 @@ pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
         return RenderOutcome::Skipped;
     }
 
-    let classified = classify_path(path);
+    let is_dir = path.is_dir();
+    let classified = classify_path_with_dir(path, is_dir);
     let enabled_for_category = match classified.category {
         PreviewCategory::Markdown => config.enable_markdown,
         PreviewCategory::Json => config.enable_json,
         PreviewCategory::Config => config.enable_config,
         PreviewCategory::Code => config.enable_code,
+        PreviewCategory::Archive => config.enable_archive,
+        PreviewCategory::Folder => config.enable_folder,
         PreviewCategory::Unsupported => false,
     };
     if !enabled_for_category {
         return RenderOutcome::Skipped;
+    }
+
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| path.to_str().unwrap_or("Preview"));
+
+    if classified.category == PreviewCategory::Folder {
+        let summary = match inspect_folder(
+            path,
+            config.folder_show_hidden,
+            config.max_folder_items.max(1) as usize,
+            config.folder_preview_readme,
+        ) {
+            Ok(s) => s,
+            Err(err) => return RenderOutcome::Error(err),
+        };
+        let stat_text = format!("{} items", summary.total_dirs + summary.total_files);
+        let body_html = render_folder_html(&summary, render_markdown);
+        return RenderOutcome::Rendered {
+            html: wrap_document(
+                file_name,
+                classified.language_label,
+                &stat_text,
+                "",
+                "",
+                "kind-structured",
+                &body_html,
+                config,
+            ),
+        };
+    }
+
+    if classified.category == PreviewCategory::Archive {
+        let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        let summary = match inspect_archive(path, config.max_archive_entries.max(1) as usize) {
+            Ok(s) => s,
+            Err(err) => return RenderOutcome::Error(err),
+        };
+        let stat_text = format!(
+            "{} entries · {}",
+            summary.total_entries,
+            format_bytes(file_size)
+        );
+        let body_html = render_archive_html(&summary, file_size);
+        return RenderOutcome::Rendered {
+            html: wrap_document(
+                file_name,
+                summary.format_label,
+                &stat_text,
+                "",
+                "",
+                "kind-structured",
+                &body_html,
+                config,
+            ),
+        };
     }
 
     let mut file = match File::open(path) {
@@ -75,10 +138,6 @@ pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
     let raw_text = String::from_utf8_lossy(&bytes);
     let (content, total_lines, truncated_by_lines) =
         truncate_lines(&raw_text, config.max_lines.max(1) as usize);
-    let file_name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Preview");
 
     let (body_html, badge_extra) = match classified.category {
         PreviewCategory::Markdown => (render_markdown(&content), None),
@@ -92,7 +151,9 @@ pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
             ),
             None,
         ),
-        PreviewCategory::Unsupported => return RenderOutcome::Skipped,
+        PreviewCategory::Archive | PreviewCategory::Folder | PreviewCategory::Unsupported => {
+            return RenderOutcome::Skipped
+        }
     };
 
     let truncation_banner = if truncated_by_bytes || truncated_by_lines {
@@ -116,7 +177,39 @@ pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
         })
         .unwrap_or_default();
 
-    let document = format!(
+    let stat_text = format!("{total_lines} lines · {}", format_bytes(file_size));
+    let body_class = if classified.category == PreviewCategory::Markdown {
+        "kind-markdown"
+    } else {
+        "kind-code"
+    };
+
+    RenderOutcome::Rendered {
+        html: wrap_document(
+            file_name,
+            classified.language_label,
+            &stat_text,
+            &extra_badge_html,
+            &truncation_banner,
+            body_class,
+            &body_html,
+            config,
+        ),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wrap_document(
+    file_name: &str,
+    lang_label: &str,
+    stat_text: &str,
+    extra_badge_html: &str,
+    banner_html: &str,
+    body_class: &str,
+    body_html: &str,
+    config: &QuickLookConfig,
+) -> String {
+    format!(
         r#"<!DOCTYPE html>
 <html lang="en" data-theme="{theme}">
 <head>
@@ -134,7 +227,7 @@ pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
   <div class="ql-meta">
     <span class="badge">{lang}</span>
     {extra_badge}
-    <span class="ql-stat">{lines} lines · {size}</span>
+    <span class="ql-stat">{stat}</span>
   </div>
 </header>
 {banner}
@@ -146,20 +239,12 @@ pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
         theme = escape_html(&config.theme),
         title = escape_html(file_name),
         css = build_stylesheet(config),
-        body_class = if classified.category == PreviewCategory::Markdown {
-            "kind-markdown"
-        } else {
-            "kind-code"
-        },
-        lang = escape_html(classified.language_label),
+        lang = escape_html(lang_label),
         extra_badge = extra_badge_html,
-        lines = total_lines,
-        size = escape_html(&format_bytes(file_size)),
-        banner = truncation_banner,
+        stat = escape_html(stat_text),
+        banner = banner_html,
         body = body_html,
-    );
-
-    RenderOutcome::Rendered { html: document }
+    )
 }
 
 fn truncate_lines(input: &str, max_lines: usize) -> (String, usize, bool) {
@@ -662,6 +747,99 @@ html, body {{
 .markdown-body img {{
   max-width: 100%;
   border-radius: 6px;
+}}
+.kind-structured .ql-main {{
+  padding: 0 0 28px;
+}}
+.ql-stats-strip {{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 9px 16px;
+  font-size: 12px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}}
+.ql-stats-strip strong {{
+  color: var(--fg);
+  font-weight: 600;
+}}
+.ql-note-banner {{
+  padding: 8px 16px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--header-bg);
+  border-bottom: 1px solid var(--border);
+}}
+.ql-empty {{
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}}
+.ql-table {{
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}}
+.ql-table thead th {{
+  position: sticky;
+  top: 39px;
+  background: var(--header-bg);
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}}
+.ql-table tbody td {{
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}}
+.ql-table tbody tr:hover {{
+  background: var(--line-hover);
+}}
+.ql-row-dir .col-name {{
+  font-weight: 550;
+}}
+.ql-icon {{
+  display: inline-block;
+  width: 20px;
+  font-size: 12px;
+}}
+.ql-mono {{
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}}
+.col-size, .col-date {{
+  text-align: right;
+  white-space: nowrap;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}}
+.ql-table thead .col-size, .ql-table thead .col-date {{
+  text-align: right;
+}}
+.ql-readme-section {{
+  margin: 22px 24px 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}}
+.ql-readme-header {{
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 8px;
 }}
 "#,
         font_size = config.font_size_px,
