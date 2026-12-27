@@ -92,6 +92,28 @@
         </dict>
         <dict>
             <key>UTTypeIdentifier</key>
+            <string>local.kuranne.maitils.type.zip-container</string>
+            <key>UTTypeDescription</key>
+            <string>ZIP-Based Package Archive</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+                <string>public.archive</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>apk</string>
+                    <string>whl</string>
+                    <string>vsix</string>
+                    <string>xpi</string>
+                    <string>crx</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
             <string>local.kuranne.maitils.type.rust</string>
             <key>UTTypeDescription</key>
             <string>Rust Source Code</string>

@@ -1119,4 +1119,69 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn decodes_binary_plist_and_auto_detects_zip_containers_by_magic() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("maitils-ql-plist-magic-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Binary plist (bplist00) preview and thumbnail.
+        let plist_path = dir.join("Info.plist");
+        let mut dict = plist::Dictionary::new();
+        dict.insert(
+            "CFBundleIdentifier".into(),
+            plist::Value::String("local.kuranne.maitils.test".into()),
+        );
+        dict.insert("LSUIElement".into(), plist::Value::Boolean(true));
+        plist::Value::Dictionary(dict)
+            .to_file_binary(&plist_path)
+            .unwrap();
+
+        let RenderOutcome::Rendered { html } = render_file(&plist_path, &QuickLookConfig::default()) else {
+            panic!("expected rendered binary plist");
+        };
+        assert!(html.contains("Binary Plist"));
+        assert!(html.contains("CFBundleIdentifier"));
+        assert!(html.contains("local.kuranne.maitils.test"));
+
+        let thumb = crate::thumbnail::build_thumbnail_data(&plist_path, &QuickLookConfig::default());
+        assert!(thumb.ok && !thumb.skipped);
+        assert_eq!(thumb.badge, "PLIST");
+        assert_eq!(thumb.accent_hex, "#9333EA");
+        assert!(thumb.lines.iter().any(|l| l.contains("CFBundleIdentifier")));
+
+        // ZIP-based container with non-hardcoded .apk extension detected via magic bytes.
+        let apk_path = dir.join("sample.apk");
+        {
+            use std::io::Write;
+            let file = fs::File::create(&apk_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            zw.start_file("AndroidManifest.xml", opts).unwrap();
+            zw.write_all(b"<manifest/>").unwrap();
+            zw.finish().unwrap();
+        }
+
+        assert_eq!(classify_path(&apk_path).category, PreviewCategory::Unsupported);
+        let RenderOutcome::Rendered { html: apk_html } =
+            render_file(&apk_path, &QuickLookConfig::default())
+        else {
+            panic!("expected magic-detected archive render for .apk");
+        };
+        assert!(apk_html.contains("ZIP"));
+        assert!(apk_html.contains("AndroidManifest.xml"));
+
+        let apk_thumb =
+            crate::thumbnail::build_thumbnail_data(&apk_path, &QuickLookConfig::default());
+        assert!(apk_thumb.ok && !apk_thumb.skipped);
+        assert_eq!(apk_thumb.badge, "ZIP");
+        assert!(apk_thumb.lines.iter().any(|l| l.contains("AndroidManifest.xml")));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

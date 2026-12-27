@@ -6,11 +6,11 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::archive::inspect_archive;
+use crate::archive::{detect_archive_magic_label, inspect_archive};
 use crate::binary::{has_binary_magic, inspect_binary};
 use crate::classifier::{classify_path_with_dir, is_likely_binary, PreviewCategory};
 use crate::config::QuickLookConfig;
-use crate::renderer::format_bytes;
+use crate::renderer::{decode_binary_plist, format_bytes};
 
 const MAX_TEXT_SAMPLE_BYTES: u64 = 16 * 1024;
 const MAX_LINES: usize = 18;
@@ -64,13 +64,24 @@ pub fn build_thumbnail_data(path: &Path, config: &QuickLookConfig) -> ThumbnailD
     }
 
     let mut classified = classify_path_with_dir(path, false);
-    if classified.category == PreviewCategory::Unsupported && config.enable_binary {
-        if let Ok(mut f) = File::open(path) {
-            let mut probe = [0u8; 72];
-            if let Ok(n) = f.read(&mut probe) {
-                if has_binary_magic(&probe[..n]) {
-                    classified.category = PreviewCategory::Binary;
-                    classified.language_label = "Binary";
+    if classified.category == PreviewCategory::Unsupported {
+        if config.enable_archive {
+            if let Some(label) = detect_archive_magic_label(path) {
+                classified.category = PreviewCategory::Archive;
+                classified.language_label = label;
+            }
+        }
+        if classified.category == PreviewCategory::Unsupported {
+            if let Ok(mut f) = File::open(path) {
+                let mut probe = [0u8; 72];
+                if let Ok(n) = f.read(&mut probe) {
+                    if config.enable_config && probe[..n].starts_with(b"bplist") {
+                        classified.category = PreviewCategory::Config;
+                        classified.language_label = "Plist";
+                    } else if config.enable_binary && has_binary_magic(&probe[..n]) {
+                        classified.category = PreviewCategory::Binary;
+                        classified.language_label = "Binary";
+                    }
                 }
             }
         }
@@ -179,6 +190,25 @@ pub fn build_thumbnail_data(path: &Path, config: &QuickLookConfig) -> ThumbnailD
             if let Err(e) = file.take(MAX_TEXT_SAMPLE_BYTES).read_to_end(&mut bytes) {
                 return ThumbnailData::err(format!("Failed to read file: {e}"));
             }
+            if classified.category == PreviewCategory::Config && bytes.starts_with(b"bplist") {
+                if let Some(xml_text) = decode_binary_plist(path) {
+                    let lines: Vec<String> = xml_text
+                        .lines()
+                        .take(MAX_LINES)
+                        .map(|line| truncate_chars(line, MAX_LINE_CHARS))
+                        .collect();
+                    return ThumbnailData {
+                        ok: true,
+                        skipped: false,
+                        badge: "PLIST".into(),
+                        accent_hex: "#9333EA".into(),
+                        title,
+                        subtitle: format_bytes(file_size),
+                        lines,
+                        error: String::new(),
+                    };
+                }
+            }
             if is_likely_binary(&bytes) {
                 return ThumbnailData::skipped();
             }
@@ -228,7 +258,7 @@ fn badge_and_accent(path: &Path, category: PreviewCategory, lang_label: &str) ->
         "PY" | "PYI" => "#CA8A04",
         "MD" | "MARKDOWN" | "MDX" | "MKD" => "#6366F1",
         "JSON" | "JSONC" | "JSONL" => "#10B981",
-        "TOML" | "YAML" | "YML" | "INI" | "CONF" | "CFG" => "#9333EA",
+        "TOML" | "YAML" | "YML" | "INI" | "CONF" | "CFG" | "PLIST" => "#9333EA",
         "GO" => "#06B6D4",
         "ZIP" | "TAR" | "GZ" | "TGZ" | "BZ2" | "XZ" | "ZST" | "RAR" => "#F59E0B",
         _ => match category {

@@ -156,6 +156,21 @@ fn sniff_magic(path: &Path) -> Result<(SniffedMagic, [u8; 8]), String> {
     Ok((magic, lead))
 }
 
+/// Detects an archive container format purely from leading magic bytes, regardless of extension.
+pub fn detect_archive_magic_label(path: &Path) -> Option<&'static str> {
+    let (magic, _) = sniff_magic(path).ok()?;
+    match magic {
+        SniffedMagic::Zip => Some("ZIP"),
+        SniffedMagic::Rar => Some("RAR"),
+        SniffedMagic::Gzip => Some("GZIP"),
+        SniffedMagic::Bzip2 => Some("BZIP2"),
+        SniffedMagic::Xz => Some("XZ"),
+        SniffedMagic::Zstd => Some("ZST"),
+        SniffedMagic::Tar => Some("TAR"),
+        SniffedMagic::Unknown => None,
+    }
+}
+
 fn looks_like_tar_header(buf: &[u8]) -> bool {
     if buf.len() < 512 {
         return false;

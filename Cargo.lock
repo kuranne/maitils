@@ -364,6 +364,7 @@ dependencies = [
  "flate2",
  "lzma-rs",
  "maitils-plugin-sdk",
+ "plist",
  "pulldown-cmark",
  "ruzstd",
  "serde",
