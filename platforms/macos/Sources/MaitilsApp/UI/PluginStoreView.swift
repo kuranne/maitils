@@ -8,8 +8,13 @@ struct PluginStoreView: View {
 
     @State private var searchText: String = ""
     @State private var selectedCategory: String? = nil
+    @State private var hideIncompatible: Bool = false
     @State private var inspectedEntry: PluginCatalogEntryDTO? = nil
     @State private var pendingConsentEntry: PluginCatalogEntryDTO? = nil
+
+    private var hasActiveFilter: Bool {
+        selectedCategory != nil || hideIncompatible
+    }
 
     private var categoryCounts: [(name: String, count: Int)] {
         plugins.categoryCounts()
@@ -24,7 +29,11 @@ struct PluginStoreView: View {
     }
 
     private var entries: [PluginCatalogEntryDTO] {
-        plugins.storeEntries(search: searchText, category: selectedCategory)
+        plugins.storeEntries(
+            search: searchText,
+            category: selectedCategory,
+            hideIncompatible: hideIncompatible
+        )
     }
 
     var body: some View {
@@ -156,6 +165,18 @@ struct PluginStoreView: View {
                     Menu {
                         Button {
                             withAnimation(.snappy(duration: 0.18)) {
+                                hideIncompatible.toggle()
+                            }
+                        } label: {
+                            if hideIncompatible {
+                                Label(L10n.tr("Hide Incompatible"), systemImage: "checkmark")
+                            } else {
+                                Text(L10n.tr("Hide Incompatible"))
+                            }
+                        }
+                        Divider()
+                        Button {
+                            withAnimation(.snappy(duration: 0.18)) {
                                 selectedCategory = nil
                             }
                         } label: {
@@ -182,12 +203,12 @@ struct PluginStoreView: View {
                         }
                     } label: {
                         Image(
-                            systemName: selectedCategory == nil
-                                ? "line.3.horizontal.decrease.circle"
-                                : "line.3.horizontal.decrease.circle.fill"
+                            systemName: hasActiveFilter
+                                ? "line.3.horizontal.decrease.circle.fill"
+                                : "line.3.horizontal.decrease.circle"
                         )
                         .font(.system(size: 16))
-                        .foregroundStyle(selectedCategory == nil ? Color.secondary : Color.accentColor)
+                        .foregroundStyle(hasActiveFilter ? Color.accentColor : Color.secondary)
                         .frame(width: 30, height: 30)
                         .contentShape(Rectangle())
                     }
@@ -385,11 +406,9 @@ private struct StorePluginDetailSheet: View {
                         Text("v\(entry.pluginAPIVersion)")
                             .foregroundStyle(.secondary)
                     }
-                    if !entry.platforms.isEmpty {
-                        LabeledContent("Platforms") {
-                            Text(entry.platforms.joined(separator: ", "))
-                                .foregroundStyle(.secondary)
-                        }
+                    LabeledContent("Compatibility") {
+                        Text(entry.platformCompatibilityLabel)
+                            .foregroundStyle(.secondary)
                     }
                     if let artifact = entry.resolvedArtifact(), !artifact.sha256.isEmpty {
                         LabeledContent("SHA-256") {

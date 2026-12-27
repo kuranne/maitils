@@ -222,6 +222,9 @@ package_rust_plugin() {
         exit 1
     fi
 
+    local plugin_version
+    plugin_version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["version"])' "$ROOT_DIR/plugins/${id}/Cargo.toml")"
+
     cat > "$contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -240,7 +243,7 @@ package_rust_plugin() {
     <key>CFBundlePackageType</key>
     <string>BNDL</string>
     <key>CFBundleShortVersionString</key>
-    <string>${APP_VERSION}</string>
+    <string>${plugin_version}</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
@@ -254,7 +257,7 @@ id = "${id}"
 name = "${name}"
 category = "${category}"
 categories = ${categories_json}
-version = "${APP_VERSION}"
+version = "${plugin_version}"
 plugin_api_version = ${PLUGIN_API_VERSION}
 summary = "${summary}"
 system_image = "${symbol}"
@@ -273,7 +276,7 @@ for p in json.loads(sys.argv[1]):
 ' "$permissions_json" >> "$contents/Resources/manifest.toml"
 
     if [[ -n "$companion_script" ]]; then
-        MAITILS_SIGN_IDENTITY="$SIGN_IDENTITY" "$companion_script" "$contents/Resources" "$CHANNEL"
+        PLUGIN_VERSION="$plugin_version" MAITILS_SIGN_IDENTITY="$SIGN_IDENTITY" "$companion_script" "$contents/Resources" "$CHANNEL"
         cat >> "$contents/Resources/manifest.toml" <<EOF
 
 [app_extension]
@@ -297,7 +300,7 @@ EOF
         codesign --force --deep --sign "$SIGN_IDENTITY" "$bundle_dir"
     fi
 
-    local archive_name="${id}-${APP_VERSION}-macos-${ARCH}.tar.gz"
+    local archive_name="${id}-${plugin_version}-macos-${ARCH}.tar.gz"
     local archive_path="$PLUGINS_DIST_DIR/$archive_name"
     tar -czf "$archive_path" -C "$PLUGINS_DIST_DIR" "${id}.maitilsplugin"
     rm -rf "$bundle_dir"
@@ -310,7 +313,7 @@ EOF
     fi
 
     PLUGIN_RECORDS+=("$(python3 -c 'import json,sys; target=f"macos-{sys.argv[13]}"; artifact={"download_url":sys.argv[10],"sha256":sys.argv[11]}; print(json.dumps({"id":sys.argv[1],"name":sys.argv[2],"category":sys.argv[3],"categories":json.loads(sys.argv[4]),"version":sys.argv[5],"plugin_api_version":int(sys.argv[6]),"summary":sys.argv[7],"system_image":sys.argv[8],"tint":sys.argv[9],"download_url":sys.argv[10],"sha256":sys.argv[11],"platforms":["macos"],"targets":{target:artifact},"permissions":json.loads(sys.argv[12])}))' \
-        "$id" "$name" "$category" "$categories_json" "$APP_VERSION" "$PLUGIN_API_VERSION" "$summary" "$symbol" "$tint" "$download_url" "$sha256" "$permissions_json" "$ARCH")")
+        "$id" "$name" "$category" "$categories_json" "$plugin_version" "$PLUGIN_API_VERSION" "$summary" "$symbol" "$tint" "$download_url" "$sha256" "$permissions_json" "$ARCH")")
 }
 
 PLUGIN_RECORDS=()

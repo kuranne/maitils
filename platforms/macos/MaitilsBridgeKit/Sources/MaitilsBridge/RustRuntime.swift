@@ -1250,6 +1250,27 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         return osMatches && resolvedArtifact() != nil
     }
 
+    /// Human-readable OS compatibility summary (e.g. `"All Platforms"`, `"macOS only"`, `"macOS, Linux"`).
+    public var platformCompatibilityLabel: String {
+        let normalized = platforms
+            .map { raw -> String in
+                switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+                case "macos": return "macOS"
+                case "windows": return "Windows"
+                case "linux": return "Linux"
+                case let other: return other.isEmpty ? "" : other.capitalized
+                }
+            }
+            .filter { !$0.isEmpty }
+        if normalized.isEmpty {
+            return "All Platforms"
+        }
+        if normalized.count == 1 {
+            return "\(normalized[0]) only"
+        }
+        return normalized.joined(separator: ", ")
+    }
+
     public init(
         id: String,
         name: String,

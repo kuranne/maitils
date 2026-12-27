@@ -525,12 +525,19 @@ public final class PluginHostManager: ObservableObject {
         categoryCounts().map(\.name)
     }
 
-    /// Returns catalog entries matching an optional search query and dynamic multi-category filter.
-    public func storeEntries(search: String, category: String?) -> [PluginCatalogEntryDTO] {
+    /// Returns catalog entries matching an optional search query, dynamic multi-category filter, and OS compatibility toggle.
+    public func storeEntries(
+        search: String,
+        category: String?,
+        hideIncompatible: Bool = false
+    ) -> [PluginCatalogEntryDTO] {
         let trimmedQuery = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let selectedCategory = category?.trimmingCharacters(in: .whitespacesAndNewlines)
         return catalog
             .filter { entry in
+                if hideIncompatible && !entry.isSupportedOnCurrentPlatform {
+                    return false
+                }
                 if let selectedCategory, !selectedCategory.isEmpty,
                    !entry.categories.contains(selectedCategory) {
                     return false

@@ -33,6 +33,7 @@ ROOT_DIR="$(cd "$MACOS_DIR/../.." && pwd)"
 EXT_SRC_DIR="$MACOS_DIR/QuickLookExtension"
 STATIC_LIB="$ROOT_DIR/target/release/libmaitils_plugin_quicklook.a"
 APP_VERSION="$(plutil -extract CFBundleShortVersionString raw "$MACOS_DIR/Resources/Info.plist")"
+EXT_VERSION="${PLUGIN_VERSION:-$APP_VERSION}"
 
 if [[ ! -f "$STATIC_LIB" ]]; then
     echo "Error: Built staticlib not found at $STATIC_LIB" >&2
@@ -69,7 +70,7 @@ swiftc \
     -o "$APPEX_CONTENTS/MacOS/MaitilsQuickLook"
 
 cp "$EXT_SRC_DIR/AppexInfo.plist" "$APPEX_CONTENTS/Info.plist"
-plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$APPEX_CONTENTS/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$EXT_VERSION" "$APPEX_CONTENTS/Info.plist"
 plutil -replace CFBundleIdentifier -string "$APPEX_BUNDLE_ID" "$APPEX_CONTENTS/Info.plist"
 plutil -replace CFBundleDisplayName -string "Quick Look Preview" "$APPEX_CONTENTS/Info.plist"
 
@@ -91,7 +92,7 @@ swiftc \
     -o "$THUMB_APPEX_CONTENTS/MacOS/MaitilsQuickLookThumbnail"
 
 cp "$EXT_SRC_DIR/ThumbnailAppexInfo.plist" "$THUMB_APPEX_CONTENTS/Info.plist"
-plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$THUMB_APPEX_CONTENTS/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$EXT_VERSION" "$THUMB_APPEX_CONTENTS/Info.plist"
 plutil -replace CFBundleIdentifier -string "$THUMB_APPEX_BUNDLE_ID" "$THUMB_APPEX_CONTENTS/Info.plist"
 plutil -replace CFBundleDisplayName -string "Quick Look Thumbnail" "$THUMB_APPEX_CONTENTS/Info.plist"
 
@@ -104,7 +105,7 @@ swiftc \
     -o "$HOST_CONTENTS/MacOS/MaitilsExtension"
 
 cp "$EXT_SRC_DIR/HostAppInfo.plist" "$HOST_CONTENTS/Info.plist"
-plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$HOST_CONTENTS/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$EXT_VERSION" "$HOST_CONTENTS/Info.plist"
 plutil -replace CFBundleIdentifier -string "$HOST_BUNDLE_ID" "$HOST_CONTENTS/Info.plist"
 plutil -replace CFBundleName -string "$HOST_DISPLAY_NAME" "$HOST_CONTENTS/Info.plist"
 plutil -replace CFBundleDisplayName -string "$HOST_DISPLAY_NAME" "$HOST_CONTENTS/Info.plist"
