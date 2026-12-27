@@ -5,7 +5,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Maitils Extension</string>
+    <string>Quick Look Preview</string>
     <key>CFBundleExecutable</key>
     <string>MaitilsQuickLook</string>
     <key>CFBundleIdentifier</key>
@@ -37,6 +37,7 @@
                 <string>public.source-code</string>
                 <string>public.shell-script</string>
                 <string>public.xml</string>
+                <string>com.apple.property-list</string>
                 <string>public.css</string>
                 <string>com.netscape.javascript-source</string>
                 <string>public.python-script</string>
@@ -61,6 +62,8 @@
                 <string>local.kuranne.maitils.type.rar</string>
                 <string>local.kuranne.maitils.type.zst</string>
                 <string>local.kuranne.maitils.type.tar-zst</string>
+                <string>com.apple.itunes.ipa</string>
+                <string>local.kuranne.maitils.type.zip-container</string>
                 <string>local.kuranne.maitils.type.rust</string>
                 <string>local.kuranne.maitils.type.typescript</string>
                 <string>local.kuranne.maitils.type.go</string>
@@ -127,6 +130,28 @@
                 <key>public.filename-extension</key>
                 <array>
                     <string>tzst</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>local.kuranne.maitils.type.zip-container</string>
+            <key>UTTypeDescription</key>
+            <string>ZIP-Based Package Archive</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+                <string>public.archive</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>apk</string>
+                    <string>whl</string>
+                    <string>vsix</string>
+                    <string>xpi</string>
+                    <string>crx</string>
                 </array>
             </dict>
         </dict>

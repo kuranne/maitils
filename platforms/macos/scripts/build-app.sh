@@ -13,12 +13,14 @@ case "$CHANNEL" in
         BUNDLE_ID="local.kuranne.Maitils"
         EXT_APP_NAME="Maitils Extension.app"
         QL_APPEX_BUNDLE_ID="local.kuranne.maitils.quicklook.preview"
+        QL_THUMB_BUNDLE_ID="local.kuranne.maitils.quicklook.thumbnail"
         ;;
     dev)
         BUNDLE_DISPLAY_NAME="Maitils Dev"
         BUNDLE_ID="local.kuranne.Maitils.dev"
         EXT_APP_NAME="Maitils Dev Extension.app"
         QL_APPEX_BUNDLE_ID="local.kuranne.maitils.dev.quicklook.preview"
+        QL_THUMB_BUNDLE_ID="local.kuranne.maitils.dev.quicklook.thumbnail"
         ;;
     *)
         echo "Error: Unsupported channel '$CHANNEL' (expected 'prod' or 'dev')." >&2
@@ -134,6 +136,8 @@ package_rust_plugin() {
     local appex_name="${11:-}"
     local appex_bundle_id="${12:-}"
     local appex_config_subdir="${13:-}"
+    local extra_appex_name="${14:-}"
+    local extra_appex_bundle_id="${15:-}"
 
     local lib_file="lib${lib_stem}.dylib"
     local built_dylib="$ROOT_DIR/target/release/$lib_file"
@@ -215,6 +219,14 @@ appex_path = "Contents/Resources/${companion_app_name}/Contents/PlugIns/${appex_
 bundle_id = "${appex_bundle_id}"
 config_mirror_subdir = "${appex_config_subdir}"
 EOF
+        if [[ -n "$extra_appex_name" && -n "$extra_appex_bundle_id" ]]; then
+            cat >> "$contents/Resources/manifest.toml" <<EOF
+
+[[app_extension.extra_extensions]]
+appex_path = "Contents/Resources/${companion_app_name}/Contents/PlugIns/${extra_appex_name}"
+bundle_id = "${extra_appex_bundle_id}"
+EOF
+        fi
         # Sign inside-out WITHOUT --deep to preserve sandbox entitlements on the nested .appex.
         codesign --force --sign - "$contents/MacOS/$lib_file"
         codesign --force --sign - "$bundle_dir"
@@ -312,7 +324,9 @@ package_rust_plugin \
     "$EXT_APP_NAME" \
     "MaitilsQuickLook.appex" \
     "$QL_APPEX_BUNDLE_ID" \
-    "MaitilsQuickLook"
+    "MaitilsQuickLook" \
+    "MaitilsQuickLookThumbnail.appex" \
+    "$QL_THUMB_BUNDLE_ID"
 
 python3 -c 'import json,sys; print(json.dumps({"plugin_api_version":int(sys.argv[1]),"plugins":[json.loads(x) for x in sys.argv[2:]]}, indent=2))' \
     "$PLUGIN_API_VERSION" "${PLUGIN_RECORDS[@]}" > "$PLUGINS_DIST_DIR/catalog.json"

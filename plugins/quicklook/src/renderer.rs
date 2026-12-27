@@ -11,7 +11,9 @@ use syntect::html::{css_for_theme_with_class_style, ClassStyle, ClassedHTMLGener
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
 
-use crate::archive::{inspect_archive, render_archive_html};
+use crate::archive::{detect_archive_magic_label, inspect_archive, render_archive_html};
+
+const MAX_BINARY_PLIST_BYTES: u64 = 4 * 1024 * 1024;
 use crate::binary::{has_binary_magic, inspect_binary, render_binary_html};
 use crate::classifier::{classify_path_with_dir, is_likely_binary, PreviewCategory};
 use crate::config::QuickLookConfig;
@@ -45,14 +47,26 @@ pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
     let is_dir = path.is_dir();
     let mut classified = classify_path_with_dir(path, is_dir);
 
-    // Detect extensionless executables / Mach-O / ELF / WASM / PE binaries via leading magic bytes.
-    if !is_dir && classified.category == PreviewCategory::Unsupported && config.enable_binary {
-        if let Ok(mut f) = File::open(path) {
-            let mut probe = [0u8; 72];
-            if let Ok(n) = f.read(&mut probe) {
-                if has_binary_magic(&probe[..n]) {
-                    classified.category = PreviewCategory::Binary;
-                    classified.language_label = "Binary";
+    // Detect archive containers, binary plists, and extensionless executables via magic bytes.
+    if !is_dir && classified.category == PreviewCategory::Unsupported {
+        if config.enable_archive {
+            if let Some(label) = detect_archive_magic_label(path) {
+                classified.category = PreviewCategory::Archive;
+                classified.language_label = label;
+            }
+        }
+        if classified.category == PreviewCategory::Unsupported {
+            if let Ok(mut f) = File::open(path) {
+                let mut probe = [0u8; 72];
+                if let Ok(n) = f.read(&mut probe) {
+                    if config.enable_config && probe[..n].starts_with(b"bplist") {
+                        classified.category = PreviewCategory::Config;
+                        classified.language_label = "Plist";
+                        classified.syntax_token = "xml";
+                    } else if config.enable_binary && has_binary_magic(&probe[..n]) {
+                        classified.category = PreviewCategory::Binary;
+                        classified.language_label = "Binary";
+                    }
                 }
             }
         }
@@ -96,7 +110,11 @@ pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
 
     if classified.category == PreviewCategory::Archive {
         let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        let body_html = match inspect_archive(path, config.max_archive_entries.max(1) as usize) {
+        let body_html = match inspect_archive(
+            path,
+            config.max_archive_entries.max(1) as usize,
+            config.archive_hide_macos_metadata,
+        ) {
             Ok(summary) => render_archive_html(&summary, file_size),
             Err(err) => format!(
                 r#"<div class="ql-stats-strip"><span class="badge">{}</span><span><strong>{}</strong></span></div><div class="ql-note-banner">{}</div>"#,
@@ -131,6 +149,36 @@ pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
     let mut bytes = Vec::with_capacity(file_size.min(read_cap as u64) as usize);
     if let Err(err) = file.by_ref().take(read_cap as u64).read_to_end(&mut bytes) {
         return RenderOutcome::Error(format!("Failed to read file: {err}"));
+    }
+
+    if classified.category == PreviewCategory::Config && bytes.starts_with(b"bplist") {
+        if let Some(xml_text) = decode_binary_plist(path) {
+            let (content, total_lines, truncated_by_lines) =
+                truncate_lines(&xml_text, config.max_lines.max(1) as usize);
+            let body_html =
+                render_code_block(&content, "xml", config.show_line_numbers, config.wrap_lines);
+            let truncation_banner = if truncated_by_lines {
+                format!(
+                    r#"<div class="truncation-banner">Preview truncated · {}</div>"#,
+                    escape_html(&format!("Showing first {} lines", config.max_lines))
+                )
+            } else {
+                String::new()
+            };
+            let stat_text = format!("{total_lines} lines · {}", format_bytes(file_size));
+            return RenderOutcome::Rendered {
+                html: wrap_document_mode(
+                    file_name,
+                    Some((classified.language_label, stat_text.as_str())),
+                    r#"<span class="badge badge-ok">Binary Plist</span>"#,
+                    &truncation_banner,
+                    "kind-code",
+                    &body_html,
+                    false,
+                    config,
+                ),
+            };
+        }
     }
 
     if is_likely_binary(&bytes) {
@@ -1221,6 +1269,17 @@ const DARK_SYNTAX_OVERRIDES: &str = r#"
 .punctuation.separator,
 .punctuation.section { color: #c9d1d9; }
 "#;
+
+/// Decodes a binary property list (`bplist*`) into pretty-printed XML text.
+pub(crate) fn decode_binary_plist(path: &Path) -> Option<String> {
+    if std::fs::metadata(path).ok()?.len() > MAX_BINARY_PLIST_BYTES {
+        return None;
+    }
+    let value = plist::Value::from_file(path).ok()?;
+    let mut buf = Vec::new();
+    value.to_writer_xml(&mut buf).ok()?;
+    String::from_utf8(buf).ok()
+}
 
 pub(crate) fn escape_html(input: &str) -> String {
     let mut out = String::with_capacity(input.len());

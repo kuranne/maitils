@@ -167,7 +167,11 @@ pub fn classify_path(path: &Path) -> ClassifiedFile {
         },
         "xml" | "plist" | "entitlements" | "xcconfig" => ClassifiedFile {
             category: PreviewCategory::Config,
-            language_label: if ext == "xcconfig" { "XCConfig" } else { "XML" },
+            language_label: match ext.as_str() {
+                "xcconfig" => "XCConfig",
+                "plist" => "Plist",
+                _ => "XML",
+            },
             syntax_token: if ext == "xcconfig" { "ini" } else { "xml" },
         },
         "svg" => ClassifiedFile {

@@ -12,6 +12,7 @@ bzip2-rs = "0.1"
 flate2 = "1.0"
 lzma-rs = "0.3"
 maitils-plugin-sdk = { path = "../../core/maitils-plugin-sdk" }
+plist = { version = "1", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 ruzstd = "0.7"
 serde = { version = "1", features = ["derive"] }

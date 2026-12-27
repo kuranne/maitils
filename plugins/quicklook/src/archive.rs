@@ -156,6 +156,21 @@ fn sniff_magic(path: &Path) -> Result<(SniffedMagic, [u8; 8]), String> {
     Ok((magic, lead))
 }
 
+/// Detects an archive container format purely from leading magic bytes, regardless of extension.
+pub fn detect_archive_magic_label(path: &Path) -> Option<&'static str> {
+    let (magic, _) = sniff_magic(path).ok()?;
+    match magic {
+        SniffedMagic::Zip => Some("ZIP"),
+        SniffedMagic::Rar => Some("RAR"),
+        SniffedMagic::Gzip => Some("GZIP"),
+        SniffedMagic::Bzip2 => Some("BZIP2"),
+        SniffedMagic::Xz => Some("XZ"),
+        SniffedMagic::Zstd => Some("ZST"),
+        SniffedMagic::Tar => Some("TAR"),
+        SniffedMagic::Unknown => None,
+    }
+}
+
 fn looks_like_tar_header(buf: &[u8]) -> bool {
     if buf.len() < 512 {
         return false;
@@ -186,15 +201,37 @@ fn format_hex_lead(bytes: &[u8; 8]) -> String {
         .join(" ")
 }
 
+/// Returns `true` for macOS archive metadata clutter (`._*`, `.DS_Store`, `__MACOSX/`).
+pub fn is_macos_metadata_entry(path: &str) -> bool {
+    let normalized = path.replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return false;
+    }
+    let mut parts = trimmed.split('/').filter(|s| !s.is_empty());
+    let mut last = "";
+    for seg in &mut parts {
+        if seg == "__MACOSX" {
+            return true;
+        }
+        last = seg;
+    }
+    last.starts_with("._") || last == ".DS_Store"
+}
+
 /// Inspects an archive's headers using magic-byte sniffing first, then extension fallback.
-pub fn inspect_archive(path: &Path, max_entries: usize) -> Result<ArchiveSummary, String> {
+pub fn inspect_archive(
+    path: &Path,
+    max_entries: usize,
+    hide_macos_metadata: bool,
+) -> Result<ArchiveSummary, String> {
     let max_entries = max_entries.max(1);
     let ext_hint = detect_format(path);
     let (magic, lead) = sniff_magic(path)?;
 
     match magic {
-        SniffedMagic::Zip => inspect_zip(path, max_entries),
-        SniffedMagic::Rar => inspect_rar(path, max_entries),
+        SniffedMagic::Zip => inspect_zip(path, max_entries, hide_macos_metadata),
+        SniffedMagic::Rar => inspect_rar(path, max_entries, hide_macos_metadata),
         SniffedMagic::Tar => {
             let file = File::open(path).map_err(|e| format!("Failed to open TAR: {e}"))?;
             let label = match ext_hint {
@@ -202,12 +239,17 @@ pub fn inspect_archive(path: &Path, max_entries: usize) -> Result<ArchiveSummary
                 Some(ArchiveFormat::TarZst) => "TAR (uncompressed)",
                 _ => "TAR",
             };
-            inspect_tar_reader(BufReader::new(file).take(MAX_TAR_STREAM_BYTES), label, max_entries)
+            inspect_tar_reader(
+                BufReader::new(file).take(MAX_TAR_STREAM_BYTES),
+                label,
+                max_entries,
+                hide_macos_metadata,
+            )
         }
         SniffedMagic::Gzip => {
             let file = File::open(path).map_err(|e| format!("Failed to open GZIP: {e}"))?;
             let decoder = MultiGzDecoder::new(BufReader::new(file)).take(MAX_TAR_STREAM_BYTES);
-            match inspect_tar_reader(decoder, "TAR.GZ", max_entries) {
+            match inspect_tar_reader(decoder, "TAR.GZ", max_entries, hide_macos_metadata) {
                 Ok(summary) if summary.total_entries > 0 || matches!(ext_hint, Some(ArchiveFormat::TarGz)) => {
                     Ok(summary)
                 }
@@ -217,14 +259,14 @@ pub fn inspect_archive(path: &Path, max_entries: usize) -> Result<ArchiveSummary
         SniffedMagic::Bzip2 => {
             let file = File::open(path).map_err(|e| format!("Failed to open BZIP2: {e}"))?;
             let decoder = bzip2_rs::DecoderReader::new(BufReader::new(file)).take(MAX_TAR_STREAM_BYTES);
-            match inspect_tar_reader(decoder, "TAR.BZ2", max_entries) {
+            match inspect_tar_reader(decoder, "TAR.BZ2", max_entries, hide_macos_metadata) {
                 Ok(summary) if summary.total_entries > 0 || matches!(ext_hint, Some(ArchiveFormat::TarBz2)) => {
                     Ok(summary)
                 }
                 Ok(_) | Err(_) => inspect_standalone_bz2(path),
             }
         }
-        SniffedMagic::Xz => match inspect_tar_xz(path, max_entries) {
+        SniffedMagic::Xz => match inspect_tar_xz(path, max_entries, hide_macos_metadata) {
             Ok(summary) if summary.total_entries > 0 || matches!(ext_hint, Some(ArchiveFormat::TarXz)) => {
                 Ok(summary)
             }
@@ -235,7 +277,7 @@ pub fn inspect_archive(path: &Path, max_entries: usize) -> Result<ArchiveSummary
             let decoder = ruzstd::StreamingDecoder::new(BufReader::new(file))
                 .map_err(|e| format!("Invalid ZST stream: {e}"))?
                 .take(MAX_TAR_STREAM_BYTES);
-            match inspect_tar_reader(decoder, "TAR.ZST", max_entries) {
+            match inspect_tar_reader(decoder, "TAR.ZST", max_entries, hide_macos_metadata) {
                 Ok(summary) if summary.total_entries > 0 || matches!(ext_hint, Some(ArchiveFormat::TarZst)) => {
                     Ok(summary)
                 }
@@ -243,11 +285,16 @@ pub fn inspect_archive(path: &Path, max_entries: usize) -> Result<ArchiveSummary
             }
         }
         SniffedMagic::Unknown => match ext_hint {
-            Some(ArchiveFormat::Zip) => inspect_zip(path, max_entries),
-            Some(ArchiveFormat::Rar) => inspect_rar(path, max_entries),
+            Some(ArchiveFormat::Zip) => inspect_zip(path, max_entries, hide_macos_metadata),
+            Some(ArchiveFormat::Rar) => inspect_rar(path, max_entries, hide_macos_metadata),
             Some(ArchiveFormat::Tar) => {
                 let file = File::open(path).map_err(|e| format!("Failed to open TAR: {e}"))?;
-                inspect_tar_reader(BufReader::new(file).take(MAX_TAR_STREAM_BYTES), "TAR", max_entries)
+                inspect_tar_reader(
+                    BufReader::new(file).take(MAX_TAR_STREAM_BYTES),
+                    "TAR",
+                    max_entries,
+                    hide_macos_metadata,
+                )
             }
             _ => Err(format!(
                 "Unrecognized archive header (magic bytes: {}).",
@@ -257,26 +304,36 @@ pub fn inspect_archive(path: &Path, max_entries: usize) -> Result<ArchiveSummary
     }
 }
 
-fn inspect_zip(path: &Path, max_entries: usize) -> Result<ArchiveSummary, String> {
+fn inspect_zip(
+    path: &Path,
+    max_entries: usize,
+    hide_macos_metadata: bool,
+) -> Result<ArchiveSummary, String> {
     let file = File::open(path).map_err(|e| format!("Failed to open ZIP: {e}"))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
-    let total_entries = archive.len();
-    let mut entries = Vec::with_capacity(total_entries.min(max_entries));
+    let raw_len = archive.len();
+    let mut entries = Vec::with_capacity(raw_len.min(max_entries));
+    let mut total_entries = 0usize;
     let mut total_uncompressed = 0u64;
     let mut total_compressed = 0u64;
 
-    for idx in 0..total_entries {
+    for idx in 0..raw_len {
         let Ok(entry) = archive.by_index_raw(idx) else {
             continue;
         };
+        let name = entry.name().to_string();
+        if hide_macos_metadata && is_macos_metadata_entry(&name) {
+            continue;
+        }
         let is_dir = entry.is_dir();
         let uncompressed_size = entry.size();
         let compressed_size = entry.compressed_size();
+        total_entries += 1;
         total_uncompressed = total_uncompressed.saturating_add(uncompressed_size);
         total_compressed = total_compressed.saturating_add(compressed_size);
         if entries.len() < max_entries {
             entries.push(ArchiveEntry {
-                path: entry.name().to_string(),
+                path: name,
                 is_dir,
                 uncompressed_size,
                 compressed_size: Some(compressed_size),
@@ -295,7 +352,11 @@ fn inspect_zip(path: &Path, max_entries: usize) -> Result<ArchiveSummary, String
     })
 }
 
-fn inspect_tar_xz(path: &Path, max_entries: usize) -> Result<ArchiveSummary, String> {
+fn inspect_tar_xz(
+    path: &Path,
+    max_entries: usize,
+    hide_macos_metadata: bool,
+) -> Result<ArchiveSummary, String> {
     let file = File::open(path).map_err(|e| format!("Failed to open TAR.XZ: {e}"))?;
     let mut reader = BufReader::new(file);
     let mut writer = CappedWriter::new(MAX_TAR_STREAM_BYTES as usize);
@@ -306,7 +367,12 @@ fn inspect_tar_xz(path: &Path, max_entries: usize) -> Result<ArchiveSummary, Str
             return Err(format!("Invalid XZ archive: {err}"));
         }
     }
-    let mut summary = inspect_tar_reader(Cursor::new(writer.buf), "TAR.XZ", max_entries)?;
+    let mut summary = inspect_tar_reader(
+        Cursor::new(writer.buf),
+        "TAR.XZ",
+        max_entries,
+        hide_macos_metadata,
+    )?;
     if hit_cap {
         summary.note = Some("XZ stream inspection capped at 64 MB.".into());
         summary.truncated = true;
@@ -318,6 +384,7 @@ fn inspect_tar_reader<R: Read>(
     reader: R,
     format_label: &'static str,
     max_entries: usize,
+    hide_macos_metadata: bool,
 ) -> Result<ArchiveSummary, String> {
     let mut archive = tar::Archive::new(reader);
     let iter = archive
@@ -348,6 +415,9 @@ fn inspect_tar_reader<R: Read>(
             .path()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| "<invalid path>".into());
+        if hide_macos_metadata && is_macos_metadata_entry(&entry_path) {
+            continue;
+        }
         let is_dir = header.entry_type().is_dir();
         let size = header.size().unwrap_or(0);
         total_entries += 1;
@@ -512,24 +582,32 @@ fn inspect_standalone_zst(path: &Path) -> Result<ArchiveSummary, String> {
     ))
 }
 
-fn inspect_rar(path: &Path, max_entries: usize) -> Result<ArchiveSummary, String> {
+fn inspect_rar(
+    path: &Path,
+    max_entries: usize,
+    hide_macos_metadata: bool,
+) -> Result<ArchiveSummary, String> {
     let mut file = File::open(path).map_err(|e| format!("Failed to open RAR: {e}"))?;
     let mut sig = [0u8; 8];
     let n = file
         .read(&mut sig)
         .map_err(|e| format!("Failed to read RAR signature: {e}"))?;
     if n >= 8 && sig == RAR5_SIGNATURE {
-        return parse_rar5(&mut file, max_entries);
+        return parse_rar5(&mut file, max_entries, hide_macos_metadata);
     }
     if n >= 7 && sig[..7] == RAR4_SIGNATURE {
         file.seek(SeekFrom::Start(7))
             .map_err(|e| format!("Failed to seek RAR4 header: {e}"))?;
-        return parse_rar4(&mut file, max_entries);
+        return parse_rar4(&mut file, max_entries, hide_macos_metadata);
     }
     Err("Unrecognized or invalid RAR archive signature.".to_string())
 }
 
-fn parse_rar5<R: Read + Seek>(reader: &mut R, max_entries: usize) -> Result<ArchiveSummary, String> {
+fn parse_rar5<R: Read + Seek>(
+    reader: &mut R,
+    max_entries: usize,
+    hide_macos_metadata: bool,
+) -> Result<ArchiveSummary, String> {
     let file_len = reader.seek(SeekFrom::End(0)).unwrap_or(0);
     reader
         .seek(SeekFrom::Start(8))
@@ -606,19 +684,21 @@ fn parse_rar5<R: Read + Seek>(reader: &mut R, max_entries: usize) -> Result<Arch
                         let mut name_bytes = vec![0u8; name_len as usize];
                         if reader.read_exact(&mut name_bytes).is_ok() {
                             let path_str = String::from_utf8_lossy(&name_bytes).into_owned();
-                            let is_dir = (file_flags & 0x01) != 0;
-                            total_entries += 1;
-                            total_uncompressed = total_uncompressed.saturating_add(unpacked_size);
-                            total_compressed = total_compressed.saturating_add(data_size);
-                            if entries.len() < max_entries {
-                                entries.push(ArchiveEntry {
-                                    path: path_str,
-                                    is_dir,
-                                    uncompressed_size: unpacked_size,
-                                    compressed_size: Some(data_size),
-                                });
-                            } else {
-                                truncated = true;
+                            if !(hide_macos_metadata && is_macos_metadata_entry(&path_str)) {
+                                let is_dir = (file_flags & 0x01) != 0;
+                                total_entries += 1;
+                                total_uncompressed = total_uncompressed.saturating_add(unpacked_size);
+                                total_compressed = total_compressed.saturating_add(data_size);
+                                if entries.len() < max_entries {
+                                    entries.push(ArchiveEntry {
+                                        path: path_str,
+                                        is_dir,
+                                        uncompressed_size: unpacked_size,
+                                        compressed_size: Some(data_size),
+                                    });
+                                } else {
+                                    truncated = true;
+                                }
                             }
                         }
                     }
@@ -648,7 +728,11 @@ fn parse_rar5<R: Read + Seek>(reader: &mut R, max_entries: usize) -> Result<Arch
     })
 }
 
-fn parse_rar4<R: Read + Seek>(reader: &mut R, max_entries: usize) -> Result<ArchiveSummary, String> {
+fn parse_rar4<R: Read + Seek>(
+    reader: &mut R,
+    max_entries: usize,
+    hide_macos_metadata: bool,
+) -> Result<ArchiveSummary, String> {
     let file_len = reader.seek(SeekFrom::End(0)).unwrap_or(0);
     reader
         .seek(SeekFrom::Start(7))
@@ -716,19 +800,21 @@ fn parse_rar4<R: Read + Seek>(reader: &mut R, max_entries: usize) -> Result<Arch
                     // Strip RAR4 LHD_UNICODE encoded suffix following the ASCII NUL separator.
                     let clean_bytes = name_bytes.split(|&b| b == 0).next().unwrap_or(&name_bytes);
                     let path_str = String::from_utf8_lossy(clean_bytes).into_owned();
-                    let is_dir = (head_flags & 0x00E0) == 0x00E0;
-                    total_entries += 1;
-                    total_uncompressed = total_uncompressed.saturating_add(unp_size);
-                    total_compressed = total_compressed.saturating_add(pack_size);
-                    if entries.len() < max_entries {
-                        entries.push(ArchiveEntry {
-                            path: path_str,
-                            is_dir,
-                            uncompressed_size: unp_size,
-                            compressed_size: Some(pack_size),
-                        });
-                    } else {
-                        truncated = true;
+                    if !(hide_macos_metadata && is_macos_metadata_entry(&path_str)) {
+                        let is_dir = (head_flags & 0x00E0) == 0x00E0;
+                        total_entries += 1;
+                        total_uncompressed = total_uncompressed.saturating_add(unp_size);
+                        total_compressed = total_compressed.saturating_add(pack_size);
+                        if entries.len() < max_entries {
+                            entries.push(ArchiveEntry {
+                                path: path_str,
+                                is_dir,
+                                uncompressed_size: unp_size,
+                                compressed_size: Some(pack_size),
+                            });
+                        } else {
+                            truncated = true;
+                        }
                     }
                 }
             }

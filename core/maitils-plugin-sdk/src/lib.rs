@@ -85,18 +85,30 @@ pub struct PluginPermission {
     pub reason: String,
 }
 
-/// Metadata describing a headless companion macOS `.app` wrapping an `.appex` extension.
+/// Additional `.appex` bundle packaged inside the same companion host `.app`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdditionalAppExtension {
+    /// Relative path inside `<id>.maitilsplugin` to the additional `.appex` bundle.
+    pub appex_path: String,
+    /// `CFBundleIdentifier` of the additional `.appex`.
+    pub bundle_id: String,
+}
+
+/// Metadata describing a headless companion macOS `.app` wrapping one or more `.appex` extensions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppExtensionManifest {
     /// Relative path inside `<id>.maitilsplugin` to the companion `.app` bundle.
     pub companion_app: String,
-    /// Relative path inside `<id>.maitilsplugin` to the nested `.appex` bundle.
+    /// Relative path inside `<id>.maitilsplugin` to the primary `.appex` bundle.
     pub appex_path: String,
-    /// `CFBundleIdentifier` of the `.appex` (used for `pluginkit` and sandbox config mirroring).
+    /// `CFBundleIdentifier` of the primary `.appex` (used for `pluginkit` and sandbox config mirroring).
     pub bundle_id: String,
     /// Subdirectory name inside the extension container's `Library/Application Support/`.
     #[serde(default)]
     pub config_mirror_subdir: String,
+    /// Optional additional `.appex` bundles grouped under the same companion host `.app`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_extensions: Vec<AdditionalAppExtension>,
 }
 
 /// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml` and exported via FFI.

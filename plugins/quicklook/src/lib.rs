@@ -7,15 +7,17 @@ pub mod classifier;
 pub mod config;
 pub mod folder;
 pub mod renderer;
+pub mod thumbnail;
 
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::path::Path;
 
 use maitils_plugin_sdk::{
-    export_maitils_plugin, platform_library_filename, resolve_locale, t, AppExtensionManifest,
-    HostEffect, MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission,
-    UiActionButton, UiEvent, UiPage, UiPickerOption, UiRow, UiSection, PLUGIN_API_VERSION,
+    export_maitils_plugin, platform_library_filename, resolve_locale, t, AdditionalAppExtension,
+    AppExtensionManifest, HostEffect, MaitilsPlugin, PluginActionResponse, PluginManifest,
+    PluginPermission, UiActionButton, UiEvent, UiPage, UiPickerOption, UiRow, UiSection,
+    PLUGIN_API_VERSION,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -23,8 +25,11 @@ use serde_json::Value;
 use crate::config::QuickLookConfig;
 use crate::renderer::{render_file, RenderOutcome};
 
-/// Companion `.appex` bundle identifier shared with `AppexInfo.plist` and `pluginkit`.
+/// Companion preview `.appex` bundle identifier shared with `AppexInfo.plist` and `pluginkit`.
 pub const APPEX_BUNDLE_ID: &str = "local.kuranne.maitils.quicklook.preview";
+
+/// Companion thumbnail `.appex` bundle identifier shared with `ThumbnailAppexInfo.plist` and `pluginkit`.
+pub const THUMBNAIL_APPEX_BUNDLE_ID: &str = "local.kuranne.maitils.quicklook.thumbnail";
 
 /// Pure-Rust plugin descriptor for Quick Look previews.
 pub struct QuickLookPlugin;
@@ -53,6 +58,10 @@ impl MaitilsPlugin for QuickLookPlugin {
                 appex_path: "Contents/Resources/Maitils Extension.app/Contents/PlugIns/MaitilsQuickLook.appex".into(),
                 bundle_id: APPEX_BUNDLE_ID.into(),
                 config_mirror_subdir: "MaitilsQuickLook".into(),
+                extra_extensions: vec![AdditionalAppExtension {
+                    appex_path: "Contents/Resources/Maitils Extension.app/Contents/PlugIns/MaitilsQuickLookThumbnail.appex".into(),
+                    bundle_id: THUMBNAIL_APPEX_BUNDLE_ID.into(),
+                }],
             }),
         }
     }
@@ -62,6 +71,10 @@ impl MaitilsPlugin for QuickLookPlugin {
         let enabled = ctx_bool(ctx, "enabled", true);
         let status_token = ctx_str(ctx, "appex_status", "not_registered");
         let (status_text, is_warning) = format_appex_status(loc, &status_token);
+        let thumb_status_opt = ctx
+            .get("thumbnail_appex_status")
+            .and_then(Value::as_str)
+            .map(|s| format_appex_status(loc, s));
 
         let enable_markdown = ctx_bool(ctx, "enable_markdown", true);
         let enable_code = ctx_bool(ctx, "enable_code", true);
@@ -70,8 +83,10 @@ impl MaitilsPlugin for QuickLookPlugin {
         let enable_archive = ctx_bool(ctx, "enable_archive", true);
         let enable_folder = ctx_bool(ctx, "enable_folder", true);
         let enable_binary = ctx_bool(ctx, "enable_binary", true);
+        let enable_thumbnails = ctx_bool(ctx, "enable_thumbnails", true);
         let folder_show_hidden = ctx_bool(ctx, "folder_show_hidden", false);
         let folder_preview_readme = ctx_bool(ctx, "folder_preview_readme", true);
+        let archive_hide_macos_metadata = ctx_bool(ctx, "archive_hide_macos_metadata", true);
 
         let theme = ctx_str(ctx, "theme", "auto");
         let show_line_numbers = ctx_bool(ctx, "show_line_numbers", true);
@@ -120,28 +135,42 @@ impl MaitilsPlugin for QuickLookPlugin {
                         )
                         .into(),
                     ),
-                    rows: vec![UiRow::StatusWithActions {
-                        label: t(loc, "Finder Quick Look", &[("th", "Quick Look ใน Finder")]).into(),
-                        value: status_text.into(),
-                        is_warning,
-                        actions: vec![
-                            UiActionButton {
+                    rows: {
+                        let mut status_rows = vec![UiRow::Status {
+                            label: t(loc, "Quick Look Preview", &[("th", "Quick Look Preview")]).into(),
+                            value: status_text.into(),
+                            is_warning,
+                            monospace: false,
+                        }];
+                        if let Some((thumb_text, thumb_warn)) = thumb_status_opt {
+                            status_rows.push(UiRow::Status {
+                                label: t(loc, "Quick Look Thumbnail", &[("th", "Quick Look Thumbnail")]).into(),
+                                value: thumb_text.into(),
+                                is_warning: thumb_warn,
+                                monospace: false,
+                            });
+                        }
+                        status_rows.push(UiRow::ActionBar {
+                            leading: vec![UiActionButton {
                                 id: "open_extensions_settings".into(),
                                 label: t(loc, "Open System Settings", &[("th", "เปิดการตั้งค่าระบบ")]).into(),
                                 disabled: false,
-                            },
-                            UiActionButton {
-                                id: "reregister_appex".into(),
-                                label: t(loc, "Re-register", &[("th", "ลงทะเบียนใหม่")]).into(),
-                                disabled: false,
-                            },
-                            UiActionButton {
-                                id: "refresh_appex_status".into(),
-                                label: t(loc, "Refresh", &[("th", "รีเฟรช")]).into(),
-                                disabled: false,
-                            },
-                        ],
-                    }],
+                            }],
+                            trailing: vec![
+                                UiActionButton {
+                                    id: "reregister_appex".into(),
+                                    label: t(loc, "Re-register", &[("th", "ลงทะเบียนใหม่")]).into(),
+                                    disabled: false,
+                                },
+                                UiActionButton {
+                                    id: "refresh_appex_status".into(),
+                                    label: t(loc, "Refresh", &[("th", "รีเฟรช")]).into(),
+                                    disabled: false,
+                                },
+                            ],
+                        });
+                        status_rows
+                    },
                 },
                 UiSection {
                     title: Some(t(loc, "Preview Categories", &[("th", "ประเภทไฟล์ที่พรีวิว")]).into()),
@@ -269,6 +298,22 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 .into(),
                             ),
                         },
+                        UiRow::Toggle {
+                            id: "enable_thumbnails".into(),
+                            label: t(loc, "Finder Thumbnails", &[("th", "ภาพพรีวิวไอคอน (Thumbnails)")]).into(),
+                            value: enable_thumbnails,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Renders lightweight document card thumbnails in Finder Icon and Column View (folders keep native blue icons).",
+                                    &[(
+                                        "th",
+                                        "แสดงภาพพรีวิวเนื้อหาบนไอคอนไฟล์ใน Finder โหมด Icon/Column View (โฟลเดอร์คงไอคอนสีฟ้าเดิม)",
+                                    )],
+                                )
+                                .into(),
+                            ),
+                        },
                     ],
                 },
                 UiSection {
@@ -297,6 +342,19 @@ impl MaitilsPlugin for QuickLookPlugin {
                                     loc,
                                     "Render README.md inside a card beneath the folder file listing when present.",
                                     &[("th", "แสดง README.md ใต้รายการไฟล์เมื่อโฟลเดอร์นั้นมีไฟล์นี้อยู่")],
+                                )
+                                .into(),
+                            ),
+                        },
+                        UiRow::Toggle {
+                            id: "archive_hide_macos_metadata".into(),
+                            label: t(loc, "Hide macOS Metadata in Archives", &[("th", "ซ่อนไฟล์ระบบ macOS ใน Archive")]).into(),
+                            value: archive_hide_macos_metadata,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Hides AppleDouble (._*), __MACOSX/, and .DS_Store clutter when inspecting archives.",
+                                    &[("th", "ซ่อนไฟล์ AppleDouble (._*), __MACOSX/ และ .DS_Store ตอนพรีวิวไฟล์บีบอัด")],
                                 )
                                 .into(),
                             ),
@@ -402,8 +460,8 @@ impl MaitilsPlugin for QuickLookPlugin {
             UiEvent::SetBool { id, value } => match id.as_str() {
                 "enable_markdown" | "enable_code" | "enable_json" | "enable_config"
                 | "enable_archive" | "enable_folder" | "enable_binary"
-                | "folder_show_hidden" | "folder_preview_readme" | "show_line_numbers"
-                | "wrap_lines" => PluginActionResponse::single(HostEffect::SetField {
+                | "enable_thumbnails" | "folder_show_hidden" | "folder_preview_readme"
+                | "archive_hide_macos_metadata" | "show_line_numbers" | "wrap_lines" => PluginActionResponse::single(HostEffect::SetField {
                     key: id,
                     value: Value::Bool(value),
                 }),
@@ -579,7 +637,57 @@ pub unsafe extern "C" fn maitils_ql_render_file(
         .unwrap_or(std::ptr::null_mut())
 }
 
-/// Frees a JSON string previously returned by [`maitils_ql_render_file`].
+/// Extracts compact thumbnail metadata and preview lines for `MaitilsQuickLookThumbnail.appex`.
+///
+/// # Safety
+/// `file_path` must be a valid NUL-terminated UTF-8 C string; `config_path` may be null or valid UTF-8.
+/// The returned pointer must be released with [`maitils_ql_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn maitils_ql_thumbnail_data(
+    file_path: *const c_char,
+    config_path: *const c_char,
+) -> *mut c_char {
+    let payload = if file_path.is_null() {
+        crate::thumbnail::ThumbnailData {
+            ok: false,
+            skipped: false,
+            badge: String::new(),
+            accent_hex: String::new(),
+            title: String::new(),
+            subtitle: String::new(),
+            lines: Vec::new(),
+            error: "file_path is null".into(),
+        }
+    } else {
+        let raw_file = CStr::from_ptr(file_path).to_string_lossy();
+        let cfg_path_str = if config_path.is_null() {
+            None
+        } else {
+            let s = CStr::from_ptr(config_path).to_string_lossy().into_owned();
+            if s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
+        };
+        let cfg = QuickLookConfig::load_from_path(cfg_path_str.as_deref().map(Path::new));
+        crate::thumbnail::build_thumbnail_data(Path::new(raw_file.as_ref()), &cfg)
+    };
+
+    let json = serde_json::to_string(&payload).unwrap_or_else(|_| {
+        r#"{"ok":false,"skipped":false,"badge":"","accent_hex":"","title":"","subtitle":"","lines":[],"error":"serialization failed"}"#.into()
+    });
+    let safe = if json.contains('\0') {
+        json.replace('\0', "")
+    } else {
+        json
+    };
+    CString::new(safe)
+        .map(CString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// Frees a JSON string previously returned by [`maitils_ql_render_file`] or [`maitils_ql_thumbnail_data`].
 ///
 /// # Safety
 /// `ptr` must be null or a pointer returned by [`maitils_ql_render_file`] that has not been freed yet.
@@ -761,7 +869,7 @@ mod tests {
             enc.finish().unwrap();
         }
 
-        let summary = crate::archive::inspect_archive(&tgz_path, 50).unwrap();
+        let summary = crate::archive::inspect_archive(&tgz_path, 50, true).unwrap();
         assert_eq!(summary.format_label, "TAR.GZ");
         assert_eq!(summary.total_entries, 1);
 
@@ -772,6 +880,33 @@ mod tests {
         assert!(html.contains("docs"));
         assert!(html.contains("hello.txt"));
         assert!(html.contains("ql-tree-guide"));
+
+        // Verify AppleDouble (._*), __MACOSX/, and .DS_Store filtering.
+        let clutter_path = dir.join("clutter.tar");
+        {
+            let file = fs::File::create(&clutter_path).unwrap();
+            let mut builder = tar::Builder::new(file);
+            for name in [
+                "proj/main.c",
+                "proj/._main.c",
+                "proj/.DS_Store",
+                "__MACOSX/proj/._main.c",
+                "._proj",
+            ] {
+                let data = b"x";
+                let mut header = tar::Header::new_gnu();
+                header.set_size(data.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                builder.append_data(&mut header, name, &data[..]).unwrap();
+            }
+            builder.finish().unwrap();
+        }
+        let filtered = crate::archive::inspect_archive(&clutter_path, 50, true).unwrap();
+        assert_eq!(filtered.total_entries, 1);
+        assert_eq!(filtered.entries[0].path, "proj/main.c");
+        let unfiltered = crate::archive::inspect_archive(&clutter_path, 50, false).unwrap();
+        assert_eq!(unfiltered.total_entries, 5);
 
         // Verify plain uncompressed tar misnamed as .tar.gz still inspects via magic bytes.
         let misnamed_path = dir.join("misnamed.tar.gz");
@@ -786,7 +921,7 @@ mod tests {
             builder.append_data(&mut header, "plain.txt", &data[..]).unwrap();
             builder.finish().unwrap();
         }
-        let misnamed_sum = crate::archive::inspect_archive(&misnamed_path, 50).unwrap();
+        let misnamed_sum = crate::archive::inspect_archive(&misnamed_path, 50, true).unwrap();
         assert_eq!(misnamed_sum.total_entries, 1);
         assert_eq!(misnamed_sum.entries[0].path, "plain.txt");
 
@@ -799,7 +934,7 @@ mod tests {
                 .args(["-czf", bsd_tgz.to_str().unwrap(), "-C", dir.to_str().unwrap(), "bsdtar_input.txt"])
                 .status();
             if matches!(status, Ok(s) if s.success()) {
-                let bsd_sum = crate::archive::inspect_archive(&bsd_tgz, 50).unwrap();
+                let bsd_sum = crate::archive::inspect_archive(&bsd_tgz, 50, true).unwrap();
                 assert!(bsd_sum.total_entries >= 1);
                 assert!(bsd_sum.entries.iter().any(|e| e.path.ends_with("bsdtar_input.txt")));
             }
@@ -810,7 +945,7 @@ mod tests {
                 .args(["--zstd", "-cf", bsd_tzst.to_str().unwrap(), "-C", dir.to_str().unwrap(), "bsdtar_input.txt"])
                 .status();
             if matches!(zst_status, Ok(s) if s.success()) {
-                let zst_sum = crate::archive::inspect_archive(&bsd_tzst, 50).unwrap();
+                let zst_sum = crate::archive::inspect_archive(&bsd_tzst, 50, true).unwrap();
                 assert_eq!(zst_sum.format_label, "TAR.ZST");
                 assert!(zst_sum.total_entries >= 1);
                 assert!(zst_sum.entries.iter().any(|e| e.path.ends_with("bsdtar_input.txt")));
@@ -830,7 +965,7 @@ mod tests {
             0x00,
         ];
         let path5 = temp_file("locked.rar", &rar5_enc);
-        let sum5 = crate::archive::inspect_archive(&path5, 50).unwrap();
+        let sum5 = crate::archive::inspect_archive(&path5, 50, true).unwrap();
         assert_eq!(sum5.format_label, "RAR5");
         assert!(sum5.note.as_deref().unwrap_or("").contains("Encrypted RAR5"));
         let _ = fs::remove_dir_all(path5.parent().unwrap());
@@ -843,7 +978,7 @@ mod tests {
             0x07, 0x00,
         ];
         let path4 = temp_file("locked4.rar", &rar4_enc);
-        let sum4 = crate::archive::inspect_archive(&path4, 50).unwrap();
+        let sum4 = crate::archive::inspect_archive(&path4, 50, true).unwrap();
         assert_eq!(sum4.format_label, "RAR4");
         assert!(sum4.note.as_deref().unwrap_or("").contains("Encrypted RAR4"));
         let _ = fs::remove_dir_all(path4.parent().unwrap());
@@ -865,7 +1000,7 @@ mod tests {
         rar4_file.extend_from_slice(&0u32.to_le_bytes()); // attr
         rar4_file.extend_from_slice(name);
         let path4_ok = temp_file("sample.rar", &rar4_file);
-        let sum4_ok = crate::archive::inspect_archive(&path4_ok, 50).unwrap();
+        let sum4_ok = crate::archive::inspect_archive(&path4_ok, 50, true).unwrap();
         assert_eq!(sum4_ok.total_entries, 1);
         assert_eq!(sum4_ok.entries[0].path, "hello.txt");
         assert_eq!(sum4_ok.entries[0].uncompressed_size, 123);
@@ -890,7 +1025,7 @@ mod tests {
         rar5_file.push(body.len() as u8);
         rar5_file.extend_from_slice(&body);
         let path5_ok = temp_file("sample5.rar", &rar5_file);
-        let sum5_ok = crate::archive::inspect_archive(&path5_ok, 50).unwrap();
+        let sum5_ok = crate::archive::inspect_archive(&path5_ok, 50, true).unwrap();
         assert_eq!(sum5_ok.total_entries, 1);
         assert_eq!(sum5_ok.entries[0].path, "a.txt");
         assert_eq!(sum5_ok.entries[0].uncompressed_size, 42);
@@ -930,6 +1065,122 @@ mod tests {
         let mut disabled = QuickLookConfig::default();
         disabled.enable_folder = false;
         assert_eq!(render_file(&dir, &disabled), RenderOutcome::Skipped);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn builds_thumbnail_data_for_text_json_archive_binary_and_skips_folders() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("maitils-ql-thumb-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Folder must be skipped so macOS keeps native blue folder icons.
+        assert!(crate::thumbnail::build_thumbnail_data(&dir, &QuickLookConfig::default()).skipped);
+
+        // Minified JSON gets pretty-printed into multiple preview lines.
+        let json_path = dir.join("data.json");
+        fs::write(&json_path, br#"{"name":"maitils","ok":true}"#).unwrap();
+        let jd = crate::thumbnail::build_thumbnail_data(&json_path, &QuickLookConfig::default());
+        assert!(jd.ok && !jd.skipped);
+        assert_eq!(jd.badge, "JSON");
+        assert!(jd.lines.len() >= 3);
+
+        // Disabled thumbnails toggle skips cleanly.
+        let mut disabled = QuickLookConfig::default();
+        disabled.enable_thumbnails = false;
+        assert!(crate::thumbnail::build_thumbnail_data(&json_path, &disabled).skipped);
+
+        // C-ABI round-trip test.
+        let c_file = CString::new(json_path.to_str().unwrap()).unwrap();
+        let ptr = unsafe { maitils_ql_thumbnail_data(c_file.as_ptr(), std::ptr::null()) };
+        assert!(!ptr.is_null());
+        let raw = unsafe { CStr::from_ptr(ptr).to_string_lossy().into_owned() };
+        unsafe { maitils_ql_free_string(ptr) };
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], true);
+        assert_eq!(parsed["skipped"], false);
+        assert_eq!(parsed["badge"], "JSON");
+
+        // Binary ELF thumbnail shows format badge and hex lines.
+        let mut elf = vec![0u8; 64];
+        elf[0..8].copy_from_slice(b"\x7FELF\x02\x01\x01\x00");
+        elf[16..18].copy_from_slice(&2u16.to_le_bytes());
+        elf[18..20].copy_from_slice(&0xB7u16.to_le_bytes());
+        let bin_path = dir.join("tool.bin");
+        fs::write(&bin_path, &elf).unwrap();
+        let bd = crate::thumbnail::build_thumbnail_data(&bin_path, &QuickLookConfig::default());
+        assert!(bd.ok && !bd.skipped);
+        assert_eq!(bd.badge, "ELF64");
+        assert!(bd.lines.iter().any(|l| l.starts_with("0000:")));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decodes_binary_plist_and_auto_detects_zip_containers_by_magic() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("maitils-ql-plist-magic-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Binary plist (bplist00) preview and thumbnail.
+        let plist_path = dir.join("Info.plist");
+        let mut dict = plist::Dictionary::new();
+        dict.insert(
+            "CFBundleIdentifier".into(),
+            plist::Value::String("local.kuranne.maitils.test".into()),
+        );
+        dict.insert("LSUIElement".into(), plist::Value::Boolean(true));
+        plist::Value::Dictionary(dict)
+            .to_file_binary(&plist_path)
+            .unwrap();
+
+        let RenderOutcome::Rendered { html } = render_file(&plist_path, &QuickLookConfig::default()) else {
+            panic!("expected rendered binary plist");
+        };
+        assert!(html.contains("Binary Plist"));
+        assert!(html.contains("CFBundleIdentifier"));
+        assert!(html.contains("local.kuranne.maitils.test"));
+
+        let thumb = crate::thumbnail::build_thumbnail_data(&plist_path, &QuickLookConfig::default());
+        assert!(thumb.ok && !thumb.skipped);
+        assert_eq!(thumb.badge, "PLIST");
+        assert_eq!(thumb.accent_hex, "#9333EA");
+        assert!(thumb.lines.iter().any(|l| l.contains("CFBundleIdentifier")));
+
+        // ZIP-based container with non-hardcoded .apk extension detected via magic bytes.
+        let apk_path = dir.join("sample.apk");
+        {
+            use std::io::Write;
+            let file = fs::File::create(&apk_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            zw.start_file("AndroidManifest.xml", opts).unwrap();
+            zw.write_all(b"<manifest/>").unwrap();
+            zw.finish().unwrap();
+        }
+
+        assert_eq!(classify_path(&apk_path).category, PreviewCategory::Unsupported);
+        let RenderOutcome::Rendered { html: apk_html } =
+            render_file(&apk_path, &QuickLookConfig::default())
+        else {
+            panic!("expected magic-detected archive render for .apk");
+        };
+        assert!(apk_html.contains("ZIP"));
+        assert!(apk_html.contains("AndroidManifest.xml"));
+
+        let apk_thumb =
+            crate::thumbnail::build_thumbnail_data(&apk_path, &QuickLookConfig::default());
+        assert!(apk_thumb.ok && !apk_thumb.skipped);
+        assert_eq!(apk_thumb.badge, "ZIP");
+        assert!(apk_thumb.lines.iter().any(|l| l.contains("AndroidManifest.xml")));
 
         let _ = fs::remove_dir_all(&dir);
     }

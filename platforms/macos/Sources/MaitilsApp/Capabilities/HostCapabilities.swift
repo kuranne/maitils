@@ -618,6 +618,7 @@ final class GenericPureRustCapability: HostPluginCapability {
     private var enabled: Bool = false
     private var values: [String: Any] = [:]
     private var appexStatus: AppExtensionStatus = .notRegistered
+    private var extraAppexStatus: AppExtensionStatus?
     private let overlayController = OverlayListController()
     private let floatingRingController = FloatingRingController()
     private let textTransformService = SelectedTextTransformService()
@@ -640,6 +641,7 @@ final class GenericPureRustCapability: HostPluginCapability {
             if let appExtension {
                 AppExtensionManager.setEnabled(newValue, manifest: appExtension)
                 appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
+                extraAppexStatus = Self.queryExtraStatus(for: appExtension)
             }
             syncActionHotkeys()
             syncAgentMeterWatcher()
@@ -731,12 +733,18 @@ final class GenericPureRustCapability: HostPluginCapability {
         }
         if let appExtension {
             self.appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
+            self.extraAppexStatus = Self.queryExtraStatus(for: appExtension)
             if !self.configPath.isEmpty {
                 AppExtensionManager.mirrorConfig(tomlPath: self.configPath, manifest: appExtension)
             }
         }
         syncActionHotkeys()
         syncAgentMeterWatcher()
+    }
+
+    private static func queryExtraStatus(for manifest: AppExtensionManifestDTO) -> AppExtensionStatus? {
+        guard let extra = manifest.extraExtensions.first else { return nil }
+        return AppExtensionManager.queryStatus(bundleID: extra.bundleID)
     }
 
     func contextJSON() -> String {
@@ -746,6 +754,9 @@ final class GenericPureRustCapability: HostPluginCapability {
         dict["has_accessibility"] = AXIsProcessTrusted()
         if appExtension != nil {
             dict["appex_status"] = appexStatus.statusToken
+            if let extraAppexStatus {
+                dict["thumbnail_appex_status"] = extraAppexStatus.statusToken
+            }
         }
         if id == "keep-awake" {
             dict["keep_awake_active"] = keepAwakeService.isActive
@@ -831,12 +842,17 @@ final class GenericPureRustCapability: HostPluginCapability {
                 case "reregister_appex":
                     if let appExtension {
                         AppExtensionManager.register(bundlePath: bundlePath, manifest: appExtension)
+                        if enabled {
+                            AppExtensionManager.setEnabled(true, manifest: appExtension)
+                        }
                         AppExtensionManager.mirrorConfig(tomlPath: configPath, manifest: appExtension)
                         appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
+                        extraAppexStatus = Self.queryExtraStatus(for: appExtension)
                     }
                 case "refresh_appex_status":
                     if let appExtension {
                         appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
+                        extraAppexStatus = Self.queryExtraStatus(for: appExtension)
                     }
                 default:
                     break
@@ -891,6 +907,7 @@ final class GenericPureRustCapability: HostPluginCapability {
     func refreshPermissionStatus() {
         if let appExtension {
             appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
+            extraAppexStatus = Self.queryExtraStatus(for: appExtension)
         }
         subject.send()
     }

@@ -8,7 +8,7 @@ exclude_dirs = ["target", "dist", ".build", ".swiftpm"]
 exclude_extensions = [".md", ".txt", ".json", ".yaml", ".toml", ".bak", ".h", ".c"]
 
 [tasks.lint-macos]
-cmd = "plutil -lint platforms/macos/Resources/Info.plist platforms/macos/QuickLookExtension/AppexInfo.plist platforms/macos/QuickLookExtension/HostAppInfo.plist platforms/macos/QuickLookExtension/MaitilsQuickLook.entitlements && bash -n platforms/macos/scripts/build-app.sh platforms/macos/scripts/build-quicklook-appex.sh"
+cmd = "plutil -lint platforms/macos/Resources/Info.plist platforms/macos/QuickLookExtension/AppexInfo.plist platforms/macos/QuickLookExtension/ThumbnailAppexInfo.plist platforms/macos/QuickLookExtension/HostAppInfo.plist platforms/macos/QuickLookExtension/MaitilsQuickLook.entitlements && bash -n platforms/macos/scripts/build-app.sh platforms/macos/scripts/build-quicklook-appex.sh"
 description = "Lint macOS Info.plists and check build script shell syntax"
 
 [tasks.test-rust]
