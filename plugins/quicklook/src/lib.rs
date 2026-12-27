@@ -40,6 +40,7 @@ impl MaitilsPlugin for QuickLookPlugin {
             id: "quicklook".into(),
             name: "Quick Look".into(),
             category: "Utilities".into(),
+            categories: vec!["Utilities".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
             summary: "Preview Markdown, source code, JSON, config files, archives (ZIP/RAR/TAR/ZST), folders, and executables/binaries in Finder.".into(),

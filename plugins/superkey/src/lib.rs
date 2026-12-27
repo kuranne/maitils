@@ -30,7 +30,8 @@ impl MaitilsPlugin for SuperKeyPlugin {
         PluginManifest {
             id: "superkey".into(),
             name: "Super Key".into(),
-            category: "Input & Productivity".into(),
+            category: "Input".into(),
+            categories: vec!["Input".into(), "Productivity".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
             summary: "Turns a single key (Right Option by default) into a Super modifier chord when held, or Escape when tapped.".into(),

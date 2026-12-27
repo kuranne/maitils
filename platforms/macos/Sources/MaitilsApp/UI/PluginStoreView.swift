@@ -11,8 +11,16 @@ struct PluginStoreView: View {
     @State private var inspectedEntry: PluginCatalogEntryDTO? = nil
     @State private var pendingConsentEntry: PluginCatalogEntryDTO? = nil
 
-    private var categories: [String] {
-        plugins.dynamicCategories()
+    private var categoryCounts: [(name: String, count: Int)] {
+        plugins.categoryCounts()
+    }
+
+    private var popularCategories: [String] {
+        var top = Array(categoryCounts.prefix(4).map(\.name))
+        if let selected = selectedCategory, !top.contains(selected) {
+            top.append(selected)
+        }
+        return top
     }
 
     private var entries: [PluginCatalogEntryDTO] {
@@ -118,36 +126,84 @@ struct PluginStoreView: View {
     private var filterHeader: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField(L10n.tr("Search plugins…"), text: $searchText)
-                    .textFieldStyle(.plain)
-                if !searchText.isEmpty {
-                    Button {
-                        searchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField(L10n.tr("Search plugins…"), text: $searchText)
+                        .textFieldStyle(.plain)
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(Color.primary.opacity(0.10), lineWidth: 0.7)
+                )
+
+                if !categoryCounts.isEmpty {
+                    Menu {
+                        Button {
+                            withAnimation(.snappy(duration: 0.18)) {
+                                selectedCategory = nil
+                            }
+                        } label: {
+                            if selectedCategory == nil {
+                                Label(L10n.tr("All"), systemImage: "checkmark")
+                            } else {
+                                Text(L10n.tr("All"))
+                            }
+                        }
+                        Divider()
+                        ForEach(categoryCounts, id: \.name) { item in
+                            Button {
+                                withAnimation(.snappy(duration: 0.18)) {
+                                    selectedCategory = item.name
+                                }
+                            } label: {
+                                let label = "\(item.name) (\(item.count))"
+                                if selectedCategory == item.name {
+                                    Label(label, systemImage: "checkmark")
+                                } else {
+                                    Text(label)
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(
+                            systemName: selectedCategory == nil
+                                ? "line.3.horizontal.decrease.circle"
+                                : "line.3.horizontal.decrease.circle.fill"
+                        )
+                        .font(.system(size: 16))
+                        .foregroundStyle(selectedCategory == nil ? Color.secondary : Color.accentColor)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help(L10n.tr("Filter by category"))
+                    .accessibilityLabel(L10n.tr("Filter by category"))
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(Color.primary.opacity(0.10), lineWidth: 0.7)
-            )
 
-            if !categories.isEmpty {
+            if !popularCategories.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         categoryButton(title: L10n.tr("All"), value: nil)
-                        ForEach(categories, id: \.self) { category in
+                        ForEach(popularCategories, id: \.self) { category in
                             categoryButton(title: category, value: category)
                         }
                     }
@@ -204,7 +260,7 @@ struct PluginStoreView: View {
                     .lineLimit(2)
 
                 HStack(spacing: 8) {
-                    Text(entry.category)
+                    Text(entry.categories.joined(separator: " · "))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                     if !entry.permissions.isEmpty {
@@ -294,7 +350,7 @@ private struct StorePluginDetailSheet: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(entry.name)
                                 .font(.headline)
-                            Text("\(entry.category) • v\(entry.version)")
+                            Text("\(entry.categories.joined(separator: " · ")) • v\(entry.version)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Text(entry.summary)

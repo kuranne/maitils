@@ -10,11 +10,11 @@ use crate::clipboard::HotkeyBinding;
 pub const GENERAL_HEADER_COMMENTS: &str =
     "# Maitils general configuration (XDG TOML).\n# Changes saved to this file take effect immediately.\n\n";
 
-/// Header comments prepended when writing `modules/music-action.toml`.
+/// Header comments prepended when writing `modules/music-hook.toml`.
 pub const MUACTLN_HEADER_COMMENTS: &str =
-    "# Music Action module configuration.\n# Changes saved to this file take effect immediately.\n\n";
+    "# Music Hook module configuration.\n# Changes saved to this file take effect immediately.\n\n";
 
-/// Default play trigger link for `Music Action`.
+/// Default play trigger link for `Music Hook`.
 pub const DEFAULT_PLAY_URL: &str = "";
 
 /// Default pause trigger link for `Music Action`.
@@ -89,11 +89,11 @@ impl GeneralConfig {
     }
 }
 
-/// Configuration for the `Music Action` module stored in `modules/music-action.toml`.
+/// Configuration for the `Music Hook` module stored in `modules/music-hook.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MuactlnConfig {
-    /// Whether `Music Action` actively listens for media events and fires trigger links.
+    /// Whether `Music Hook` actively listens for media events and fires trigger links.
     pub enabled: bool,
     /// Link URL opened when playback starts.
     pub play_url: String,
@@ -167,7 +167,7 @@ pub(crate) struct LegacyConfigFile {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct LegacyModulesTable {
-    #[serde(alias = "music-action", alias = "music_action")]
+    #[serde(alias = "music-hook", alias = "music-action", alias = "music_action")]
     pub(crate) muactln: Option<MuactlnConfig>,
 }
 

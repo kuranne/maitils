@@ -40,7 +40,7 @@ RELEASE_BASE_URL="${RELEASE_BASE_URL:-}"
 ARCH="$(uname -m)"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi -p maitils-plugin-music-action -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-meter -p maitils-plugin-quicklook
+cargo build --release -p maitils-ffi -p maitils-plugin-music-hook -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-meter -p maitils-plugin-quicklook
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
 
@@ -120,6 +120,48 @@ if [[ -d "$ICON_BUNDLE" ]]; then
     trap - EXIT
 fi
 
+# Extract AppIntents metadata from SwiftPM's emitted .swiftconstvalues so macOS Spotlight discovers AppShortcuts and snippets.
+INTENTS_TMP_DIR="$(mktemp -d -t maitils-appintents.XXXXXX)"
+trap 'rm -rf "$INTENTS_TMP_DIR"' EXIT
+SDK_ROOT="$(xcrun --show-sdk-path)"
+TOOLCHAIN_DIR="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain"
+XCODE_VERSION="$(xcodebuild -version 2>/dev/null | awk '/Build version/ {print $3; exit}')"
+if [[ -z "$XCODE_VERSION" ]]; then
+    XCODE_VERSION="16A000"
+fi
+if [[ "$CONFIG" == "release" ]]; then
+    SWIFT_CONFIG_DIR="Release"
+else
+    SWIFT_CONFIG_DIR="Debug"
+fi
+CONST_SEARCH_DIR="$MACOS_DIR/.build/out/Intermediates.noindex/Maitils.build/${SWIFT_CONFIG_DIR}/Maitils-p.build/Objects-normal/${ARCH}"
+SOURCE_LIST_FILE="$INTENTS_TMP_DIR/sources.txt"
+CONST_LIST_FILE="$INTENTS_TMP_DIR/const_vals.txt"
+find "$MACOS_DIR/Sources/MaitilsApp" -name '*.swift' | sort > "$SOURCE_LIST_FILE"
+find "$CONST_SEARCH_DIR" -maxdepth 1 -name '*.swiftconstvalues' | sort > "$CONST_LIST_FILE"
+if [[ ! -s "$CONST_LIST_FILE" ]]; then
+    echo "Error: No .swiftconstvalues found under $CONST_SEARCH_DIR" >&2
+    exit 1
+fi
+xcrun appintentsmetadataprocessor \
+    --output "$BUNDLE_RESOURCES_DIR" \
+    --toolchain-dir "$TOOLCHAIN_DIR" \
+    --module-name MaitilsApp \
+    --sdk-root "$SDK_ROOT" \
+    --xcode-version "$XCODE_VERSION" \
+    --platform-family macOS \
+    --deployment-target 27.0 \
+    --target-triple "${ARCH}-apple-macosx27.0" \
+    --source-file-list "$SOURCE_LIST_FILE" \
+    --swift-const-vals-list "$CONST_LIST_FILE" \
+    --no-app-shortcuts-localization
+if [[ ! -f "$BUNDLE_RESOURCES_DIR/Metadata.appintents/extract.actionsdata" ]]; then
+    echo "Error: Failed to generate Metadata.appintents/extract.actionsdata" >&2
+    exit 1
+fi
+rm -rf "$INTENTS_TMP_DIR"
+trap - EXIT
+
 codesign --force --deep --sign - "$APP_BUNDLE"
 
 package_rust_plugin() {
@@ -127,17 +169,18 @@ package_rust_plugin() {
     local lib_stem="$2"
     local name="$3"
     local category="$4"
-    local summary="$5"
-    local symbol="$6"
-    local tint="$7"
-    local permissions_json="${8:-[]}"
-    local companion_script="${9:-}"
-    local companion_app_name="${10:-}"
-    local appex_name="${11:-}"
-    local appex_bundle_id="${12:-}"
-    local appex_config_subdir="${13:-}"
-    local extra_appex_name="${14:-}"
-    local extra_appex_bundle_id="${15:-}"
+    local categories_json="$5"
+    local summary="$6"
+    local symbol="$7"
+    local tint="$8"
+    local permissions_json="${9:-[]}"
+    local companion_script="${10:-}"
+    local companion_app_name="${11:-}"
+    local appex_name="${12:-}"
+    local appex_bundle_id="${13:-}"
+    local appex_config_subdir="${14:-}"
+    local extra_appex_name="${15:-}"
+    local extra_appex_bundle_id="${16:-}"
 
     local lib_file="lib${lib_stem}.dylib"
     local built_dylib="$ROOT_DIR/target/release/$lib_file"
@@ -191,6 +234,7 @@ EOF
 id = "${id}"
 name = "${name}"
 category = "${category}"
+categories = ${categories_json}
 version = "${APP_VERSION}"
 plugin_api_version = ${PLUGIN_API_VERSION}
 summary = "${summary}"
@@ -246,26 +290,39 @@ EOF
         download_url="${RELEASE_BASE_URL%/}/${archive_name}"
     fi
 
-    PLUGIN_RECORDS+=("$(python3 -c 'import json,sys; target=f"macos-{sys.argv[12]}"; artifact={"download_url":sys.argv[9],"sha256":sys.argv[10]}; print(json.dumps({"id":sys.argv[1],"name":sys.argv[2],"category":sys.argv[3],"version":sys.argv[4],"plugin_api_version":int(sys.argv[5]),"summary":sys.argv[6],"system_image":sys.argv[7],"tint":sys.argv[8],"download_url":sys.argv[9],"sha256":sys.argv[10],"platforms":["macos"],"targets":{target:artifact},"permissions":json.loads(sys.argv[11])}))' \
-        "$id" "$name" "$category" "$APP_VERSION" "$PLUGIN_API_VERSION" "$summary" "$symbol" "$tint" "$download_url" "$sha256" "$permissions_json" "$ARCH")")
+    PLUGIN_RECORDS+=("$(python3 -c 'import json,sys; target=f"macos-{sys.argv[13]}"; artifact={"download_url":sys.argv[10],"sha256":sys.argv[11]}; print(json.dumps({"id":sys.argv[1],"name":sys.argv[2],"category":sys.argv[3],"categories":json.loads(sys.argv[4]),"version":sys.argv[5],"plugin_api_version":int(sys.argv[6]),"summary":sys.argv[7],"system_image":sys.argv[8],"tint":sys.argv[9],"download_url":sys.argv[10],"sha256":sys.argv[11],"platforms":["macos"],"targets":{target:artifact},"permissions":json.loads(sys.argv[12])}))' \
+        "$id" "$name" "$category" "$categories_json" "$APP_VERSION" "$PLUGIN_API_VERSION" "$summary" "$symbol" "$tint" "$download_url" "$sha256" "$permissions_json" "$ARCH")")
 }
 
 PLUGIN_RECORDS=()
 package_rust_plugin \
-    "music-action" \
-    "maitils_plugin_music_action" \
-    "Music Action" \
-    "Media & Automation" \
+    "music-hook" \
+    "maitils_plugin_music_hook" \
+    "Music Hook" \
+    "Media" \
+    '["Media", "Automation"]' \
     "Runs configurable links when whitelisted media apps or browser tabs play or pause." \
     "music.note" \
     "orange" \
     '[{"id":"media_remote","title":"Media Playback Events","reason":"Reads currently playing app and playback state via MediaRemoteAdapter to trigger configured links."},{"id":"automation","title":"Browser Tab URLs (Optional)","reason":"Reads the active browser tab domain only when a browser is added to your website whitelist."}]'
 
 package_rust_plugin \
+    "music-spotlight" \
+    "maitils_plugin_music_spotlight" \
+    "Music Spotlight" \
+    "Media" \
+    '["Media", "Spotlight"]' \
+    "Shows live Spotify Now Playing, recent tracks, and interactive playback controls directly in macOS Spotlight (no OAuth)." \
+    "magnifyingglass.circle" \
+    "green" \
+    '[{"id":"automation","title":"Music Player Automation","reason":"Reads current track metadata and runs playback commands via Apple Events when the target player is running (no OAuth or API keys)."}]'
+
+package_rust_plugin \
     "superkey" \
     "maitils_plugin_superkey" \
     "Super Key" \
-    "Input & Productivity" \
+    "Input" \
+    '["Input", "Productivity"]' \
     "Turns a single key (Right Option by default) into a Super modifier chord when held, or Escape when tapped." \
     "command" \
     "indigo" \
@@ -275,7 +332,8 @@ package_rust_plugin \
     "clipboard" \
     "maitils_plugin_clipboard" \
     "Clipboard" \
-    "Input & Productivity" \
+    "Input" \
+    '["Input", "Productivity"]' \
     "Maccy-style searchable history with FIFO/LIFO sequential paste and Command-hold reordering." \
     "doc.on.clipboard" \
     "cyan" \
@@ -285,7 +343,8 @@ package_rust_plugin \
     "keep-awake" \
     "maitils_plugin_keep_awake" \
     "Keep Awake" \
-    "System & Power" \
+    "System" \
+    '["System", "Power"]' \
     "Prevents your Mac from sleeping indefinitely or for a timed duration using native power assertions." \
     "cup.and.saucer" \
     "green" \
@@ -295,7 +354,8 @@ package_rust_plugin \
     "layout-fixer" \
     "maitils_plugin_layout_fixer" \
     "Layout Typo Fixer" \
-    "Input & Productivity" \
+    "Input" \
+    '["Input", "Productivity"]' \
     "Converts text typed in the wrong keyboard layout (e.g. l;ylfu ↔ สวัสดี) and optionally switches the input source." \
     "character.cursor.ibeam" \
     "teal" \
@@ -305,7 +365,8 @@ package_rust_plugin \
     "agent-meter" \
     "maitils_plugin_agent_meter" \
     "Agent Token Ring" \
-    "Developer & AI" \
+    "Developer" \
+    '["Developer", "AI"]' \
     "Shows a draggable circular Liquid Glass ring only while AI agents are actively consuming tokens." \
     "gauge.with.dots.needle.67percent" \
     "purple" \
@@ -316,6 +377,7 @@ package_rust_plugin \
     "maitils_plugin_quicklook" \
     "Quick Look" \
     "Utilities" \
+    '["Utilities"]' \
     "Preview Markdown, source code, JSON, config files, archives (ZIP/RAR/TAR/ZST), and folders in Finder." \
     "eye" \
     "blue" \

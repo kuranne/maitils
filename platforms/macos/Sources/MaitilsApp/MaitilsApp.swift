@@ -1,4 +1,5 @@
 import AppKit
+import CoreSpotlight
 import Foundation
 import MaitilsBridge
 import ServiceManagement
@@ -168,6 +169,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sender.activate(ignoringOtherApps: true)
         }
         return true
+    }
+
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard userActivity.activityType == CSSearchableItemActionType,
+              let identifier = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String else {
+            return false
+        }
+        return MusicSpotlightRegistry.shared.handleSpotlightActivity(identifier: identifier)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

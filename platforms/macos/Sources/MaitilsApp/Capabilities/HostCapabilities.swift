@@ -48,10 +48,10 @@ private func encodeContextDict(_ dict: [String: Any]) -> String {
     return string
 }
 
-/// Host capability backing the pure-Rust `music-action` plugin.
+/// Host capability backing the pure-Rust `music-hook` plugin.
 @MainActor
 final class MusicActionCapability: HostPluginCapability {
-    let id = "music-action"
+    let id = "music-hook"
     private let controller: MuactlnController
     private let subject = PassthroughSubject<Void, Never>()
     private var cancellable: AnyCancellable?

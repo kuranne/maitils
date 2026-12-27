@@ -1509,7 +1509,7 @@ mod tests {
         assert!(!runtime.is_null());
 
         assert!(dir.join("general.toml").exists());
-        assert!(dir.join("modules/music-action.toml").exists());
+        assert!(dir.join("modules/music-hook.toml").exists());
         assert!(dir.join("modules/superkey.toml").exists());
         assert!(dir.join("modules/clipboard.toml").exists());
 

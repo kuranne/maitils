@@ -42,7 +42,8 @@ impl MaitilsPlugin for ClipboardPlugin {
         PluginManifest {
             id: "clipboard".into(),
             name: "Clipboard".into(),
-            category: "Input & Productivity".into(),
+            category: "Input".into(),
+            categories: vec!["Input".into(), "Productivity".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
             summary: "Maccy-style searchable history with FIFO/LIFO sequential paste and Command-hold reordering.".into(),

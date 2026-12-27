@@ -34,7 +34,7 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Maitils checks the active browser tab URL to match your whitelisted websites in Music Action.</string>
+    <string>Maitils checks active browser tab URLs for Music Hook and reads/controls Spotify playback for Music Spotlight.</string>
     <key>UTImportedTypeDeclarations</key>
     <array>
         <dict>
