@@ -26,8 +26,8 @@ struct SpotifyTrackSnapshot: Sendable, Equatable {
         if let id = uri.split(separator: ":").last, uri.hasPrefix("spotify:track:") {
             return "https://open.spotify.com/track/\(id)"
         }
-        if !trackID.isEmpty {
-            return "https://open.spotify.com/track/\(trackID)"
+        if uri.hasPrefix("https://") || uri.hasPrefix("http://") {
+            return uri
         }
         return nil
     }
@@ -122,15 +122,26 @@ actor SpotifyBridge {
         let parts = output.components(separatedBy: sep)
         guard parts.count >= 11 else { return nil }
         let rawID = parts[1]
+        let isSpotify = rawID.hasPrefix("spotify:")
+            || bundleID.lowercased().contains("spotify")
+            || appName.lowercased().contains("spotify")
         let trackID: String
         if let last = rawID.split(separator: ":").last, rawID.hasPrefix("spotify:track:") {
             trackID = String(last)
         } else {
             trackID = rawID
         }
+        let resolvedURI: String
+        if rawID.hasPrefix("spotify:") {
+            resolvedURI = rawID
+        } else if isSpotify && !trackID.isEmpty {
+            resolvedURI = "spotify:track:\(trackID)"
+        } else {
+            resolvedURI = rawID
+        }
         return SpotifyTrackSnapshot(
             trackID: trackID,
-            uri: rawID.hasPrefix("spotify:") ? rawID : (trackID.isEmpty ? "" : "spotify:track:\(trackID)"),
+            uri: resolvedURI,
             title: parts[2],
             artist: parts[3],
             album: parts[4],
@@ -333,7 +344,7 @@ final class MusicSpotlightCapability: HostPluginCapability {
     }
 
     private var spotlightKeywords: [String] {
-        if let list = config["spotlight_keywords"] as? [String], !list.isEmpty {
+        if let list = config["spotlight_keywords"] as? [String] {
             return list
         }
         return Self.defaultKeywords

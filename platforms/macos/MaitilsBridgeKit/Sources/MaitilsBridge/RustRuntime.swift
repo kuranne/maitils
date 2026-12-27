@@ -652,7 +652,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         let primaryCategory = try container.decode(String.self, forKey: .category)
         self.category = primaryCategory
         let decodedCategories = try container.decodeIfPresent([String].self, forKey: .categories) ?? []
-        self.categories = Self.resolveCategories(primary: primaryCategory, list: decodedCategories)
+        self.categories = decodedCategories.isEmpty ? [primaryCategory].filter { !$0.isEmpty } : decodedCategories
         self.version = try container.decode(String.self, forKey: .version)
         self.pluginAPIVersion = try container.decode(Int.self, forKey: .pluginAPIVersion)
         self.summary = try container.decode(String.self, forKey: .summary)

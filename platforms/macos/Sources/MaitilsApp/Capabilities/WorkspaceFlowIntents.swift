@@ -95,10 +95,11 @@ struct SwitchWorkspaceIntent: AppIntent {
         guard let cap = await requireActiveWorkspaceFlow() else {
             return .result(dialog: "Workspace Flow is disabled in Maitils.")
         }
-        await MainActor.run {
+        let note = await MainActor.run {
             cap.activateWorkspace(id: workspace.id, toggleIfActive: false)
+            return cap.lastActionNote
         }
-        return .result(dialog: "Switched to workspace \(workspace.name).")
+        return .result(dialog: "\(note)")
     }
 }
 
@@ -119,10 +120,11 @@ struct ToggleWorkspaceIntent: AppIntent {
         guard let cap = await requireActiveWorkspaceFlow() else {
             return .result(dialog: "Workspace Flow is disabled in Maitils.")
         }
-        await MainActor.run {
+        let note = await MainActor.run {
             cap.activateWorkspace(id: workspace.id, toggleIfActive: true)
+            return cap.lastActionNote
         }
-        return .result(dialog: "Toggled workspace \(workspace.name).")
+        return .result(dialog: "\(note)")
     }
 }
 
@@ -143,10 +145,11 @@ struct SwitchDockProfileIntent: AppIntent {
         guard let cap = await requireActiveWorkspaceFlow() else {
             return .result(dialog: "Workspace Flow is disabled in Maitils.")
         }
-        await MainActor.run {
+        let note = await MainActor.run {
             cap.applyDockProfile(id: profile.id)
+            return cap.lastActionNote
         }
-        return .result(dialog: "Applied Dock profile \(profile.id).")
+        return .result(dialog: "\(note)")
     }
 }
 
@@ -160,9 +163,10 @@ struct RestoreOriginalDockIntent: AppIntent {
         guard let cap = await requireActiveWorkspaceFlow() else {
             return .result(dialog: "Workspace Flow is disabled in Maitils.")
         }
-        await MainActor.run {
+        let note = await MainActor.run {
             cap.restoreOriginalDock()
+            return cap.lastActionNote
         }
-        return .result(dialog: "Restored original Dock.")
+        return .result(dialog: "\(note)")
     }
 }

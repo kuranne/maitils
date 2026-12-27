@@ -103,8 +103,8 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     private var newDockProfileName: String = ""
     private var selectedWorkspaceID: String = ""
     private var newWorkspaceName: String = ""
-    private var lastActionNote: String = "Idle"
-    private var statusIsWarning: Bool = false
+    private(set) var lastActionNote: String = "Idle"
+    private(set) var statusIsWarning: Bool = false
     private var showSwitchHud: Bool = true
     private var allowShellHooks: Bool = false
 
@@ -702,7 +702,9 @@ final class WorkspaceFlowCapability: HostPluginCapability {
 
         if !ws.dockProfile.isEmpty {
             do {
-                if !previousDockProfile.isEmpty && previousDockProfile != ws.dockProfile {
+                if !previousDockProfile.isEmpty
+                    && previousDockProfile != ws.dockProfile
+                    && dockManager.listProfiles().contains(previousDockProfile) {
                     if let dockWarn = try dockManager.applyProfile(id: previousDockProfile, restartDock: true) {
                         warnings.append(dockWarn)
                     }
@@ -802,6 +804,11 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 if activeDockProfile == removed {
                     activeDockProfile = ""
                     config["active_dock_profile"] = ""
+                    persistConfig()
+                }
+                if previousDockProfile == removed {
+                    previousDockProfile = ""
+                    config["previous_dock_profile"] = ""
                     persistConfig()
                 }
                 syncSelections()

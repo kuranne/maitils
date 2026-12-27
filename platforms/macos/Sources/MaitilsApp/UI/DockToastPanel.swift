@@ -226,17 +226,20 @@ private struct DockToastView: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
 
                     if let subtitle = msg.subtitle, !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
+            .frame(maxWidth: 380)
             .glassEffect(.regular, in: Capsule())
             .shadow(
                 color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.14),
@@ -245,7 +248,7 @@ private struct DockToastView: View {
                 y: 4
             )
             .scaleEffect(controller.isVisible ? 1.0 : 0.92)
-            .fixedSize()
+            .fixedSize(horizontal: false, vertical: true)
         } else {
             Color.clear
         }
