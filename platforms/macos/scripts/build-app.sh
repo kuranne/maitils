@@ -11,10 +11,14 @@ case "$CHANNEL" in
     prod)
         BUNDLE_DISPLAY_NAME="Maitils"
         BUNDLE_ID="local.kuranne.Maitils"
+        EXT_APP_NAME="Maitils Extension.app"
+        QL_APPEX_BUNDLE_ID="local.kuranne.maitils.quicklook.preview"
         ;;
     dev)
         BUNDLE_DISPLAY_NAME="Maitils Dev"
         BUNDLE_ID="local.kuranne.Maitils.dev"
+        EXT_APP_NAME="Maitils Dev Extension.app"
+        QL_APPEX_BUNDLE_ID="local.kuranne.maitils.dev.quicklook.preview"
         ;;
     *)
         echo "Error: Unsupported channel '$CHANNEL' (expected 'prod' or 'dev')." >&2
@@ -202,7 +206,7 @@ for p in json.loads(sys.argv[1]):
 ' "$permissions_json" >> "$contents/Resources/manifest.toml"
 
     if [[ -n "$companion_script" ]]; then
-        "$companion_script" "$contents/Resources"
+        "$companion_script" "$contents/Resources" "$CHANNEL"
         cat >> "$contents/Resources/manifest.toml" <<EOF
 
 [app_extension]
@@ -305,9 +309,9 @@ package_rust_plugin \
     "blue" \
     '[{"id":"quicklook_extension","title":"macOS Quick Look Extension","reason":"Registers the sandboxed read-only Maitils Extension with macOS Finder via pluginkit. Enable once in System Settings → Login Items & Extensions → Quick Look."}]' \
     "$SCRIPT_DIR/build-quicklook-appex.sh" \
-    "Maitils Extension.app" \
+    "$EXT_APP_NAME" \
     "MaitilsQuickLook.appex" \
-    "local.kuranne.maitils.quicklook.preview" \
+    "$QL_APPEX_BUNDLE_ID" \
     "MaitilsQuickLook"
 
 python3 -c 'import json,sys; print(json.dumps({"plugin_api_version":int(sys.argv[1]),"plugins":[json.loads(x) for x in sys.argv[2:]]}, indent=2))' \

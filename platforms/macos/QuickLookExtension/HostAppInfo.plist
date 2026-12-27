@@ -28,7 +28,7 @@
     <true/>
     <key>LSMinimumSystemVersion</key>
     <string>27.0</string>
-    <key>UTExportedTypeDeclarations</key>
+    <key>UTImportedTypeDeclarations</key>
     <array>
         <dict>
             <key>UTTypeIdentifier</key>
@@ -37,6 +37,7 @@
             <string>RAR Archive</string>
             <key>UTTypeConformsTo</key>
             <array>
+                <string>public.data</string>
                 <string>public.archive</string>
             </array>
             <key>UTTypeTagSpecification</key>
@@ -54,6 +55,7 @@
             <string>Zstandard Archive</string>
             <key>UTTypeConformsTo</key>
             <array>
+                <string>public.data</string>
                 <string>public.archive</string>
             </array>
             <key>UTTypeTagSpecification</key>

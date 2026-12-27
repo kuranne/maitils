@@ -2,10 +2,28 @@
 set -euo pipefail
 
 OUTPUT_DIR="${1:-}"
+CHANNEL="${2:-prod}"
 if [[ -z "$OUTPUT_DIR" ]]; then
-    echo "Usage: $0 <output-dir>" >&2
+    echo "Usage: $0 <output-dir> [prod|dev]" >&2
     exit 1
 fi
+
+case "$CHANNEL" in
+    prod)
+        HOST_DISPLAY_NAME="Maitils Extension"
+        HOST_BUNDLE_ID="local.kuranne.maitils.extension.host"
+        APPEX_BUNDLE_ID="local.kuranne.maitils.quicklook.preview"
+        ;;
+    dev)
+        HOST_DISPLAY_NAME="Maitils Dev Extension"
+        HOST_BUNDLE_ID="local.kuranne.maitils.dev.extension.host"
+        APPEX_BUNDLE_ID="local.kuranne.maitils.dev.quicklook.preview"
+        ;;
+    *)
+        echo "Error: Unsupported channel '$CHANNEL' (expected 'prod' or 'dev')." >&2
+        exit 1
+        ;;
+esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MACOS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -21,7 +39,7 @@ fi
 
 SDK_PATH="$(xcrun --show-sdk-path)"
 ARCH="$(uname -m)"
-HOST_APP="$OUTPUT_DIR/Maitils Extension.app"
+HOST_APP="$OUTPUT_DIR/${HOST_DISPLAY_NAME}.app"
 HOST_CONTENTS="$HOST_APP/Contents"
 APPEX_BUNDLE="$HOST_CONTENTS/PlugIns/MaitilsQuickLook.appex"
 APPEX_CONTENTS="$APPEX_BUNDLE/Contents"
@@ -47,6 +65,8 @@ swiftc \
 
 cp "$EXT_SRC_DIR/AppexInfo.plist" "$APPEX_CONTENTS/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$APPEX_CONTENTS/Info.plist"
+plutil -replace CFBundleIdentifier -string "$APPEX_BUNDLE_ID" "$APPEX_CONTENTS/Info.plist"
+plutil -replace CFBundleDisplayName -string "$HOST_DISPLAY_NAME" "$APPEX_CONTENTS/Info.plist"
 
 swiftc \
     -O \
@@ -57,6 +77,9 @@ swiftc \
 
 cp "$EXT_SRC_DIR/HostAppInfo.plist" "$HOST_CONTENTS/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$HOST_CONTENTS/Info.plist"
+plutil -replace CFBundleIdentifier -string "$HOST_BUNDLE_ID" "$HOST_CONTENTS/Info.plist"
+plutil -replace CFBundleName -string "$HOST_DISPLAY_NAME" "$HOST_CONTENTS/Info.plist"
+plutil -replace CFBundleDisplayName -string "$HOST_DISPLAY_NAME" "$HOST_CONTENTS/Info.plist"
 printf 'APPL????' > "$HOST_CONTENTS/PkgInfo"
 
 if [[ -d "$ICON_BUNDLE" ]]; then
