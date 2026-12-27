@@ -842,6 +842,9 @@ final class GenericPureRustCapability: HostPluginCapability {
                 case "reregister_appex":
                     if let appExtension {
                         AppExtensionManager.register(bundlePath: bundlePath, manifest: appExtension)
+                        if enabled {
+                            AppExtensionManager.setEnabled(true, manifest: appExtension)
+                        }
                         AppExtensionManager.mirrorConfig(tomlPath: configPath, manifest: appExtension)
                         appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
                         extraAppexStatus = Self.queryExtraStatus(for: appExtension)

@@ -135,16 +135,27 @@ impl MaitilsPlugin for QuickLookPlugin {
                         .into(),
                     ),
                     rows: {
-                        let mut status_rows = vec![UiRow::StatusWithActions {
+                        let mut status_rows = vec![UiRow::Status {
                             label: t(loc, "Quick Look Preview", &[("th", "Quick Look Preview")]).into(),
                             value: status_text.into(),
                             is_warning,
-                            actions: vec![
-                                UiActionButton {
-                                    id: "open_extensions_settings".into(),
-                                    label: t(loc, "Open System Settings", &[("th", "เปิดการตั้งค่าระบบ")]).into(),
-                                    disabled: false,
-                                },
+                            monospace: false,
+                        }];
+                        if let Some((thumb_text, thumb_warn)) = thumb_status_opt {
+                            status_rows.push(UiRow::Status {
+                                label: t(loc, "Quick Look Thumbnail", &[("th", "Quick Look Thumbnail")]).into(),
+                                value: thumb_text.into(),
+                                is_warning: thumb_warn,
+                                monospace: false,
+                            });
+                        }
+                        status_rows.push(UiRow::ActionBar {
+                            leading: vec![UiActionButton {
+                                id: "open_extensions_settings".into(),
+                                label: t(loc, "Open System Settings", &[("th", "เปิดการตั้งค่าระบบ")]).into(),
+                                disabled: false,
+                            }],
+                            trailing: vec![
                                 UiActionButton {
                                     id: "reregister_appex".into(),
                                     label: t(loc, "Re-register", &[("th", "ลงทะเบียนใหม่")]).into(),
@@ -156,15 +167,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                     disabled: false,
                                 },
                             ],
-                        }];
-                        if let Some((thumb_text, thumb_warn)) = thumb_status_opt {
-                            status_rows.push(UiRow::Status {
-                                label: t(loc, "Quick Look Thumbnail", &[("th", "Quick Look Thumbnail")]).into(),
-                                value: thumb_text.into(),
-                                is_warning: thumb_warn,
-                                monospace: false,
-                            });
-                        }
+                        });
                         status_rows
                     },
                 },
