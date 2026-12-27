@@ -63,6 +63,7 @@ impl MaitilsPlugin for MusicActionPlugin {
                     reason: "Reads the active browser tab domain only when a browser is added to your website whitelist.".into(),
                 },
             ],
+            app_extension: None,
         }
     }
 

@@ -554,6 +554,29 @@ public struct PluginPermissionDTO: Identifiable, Codable, Equatable, Hashable, S
     }
 }
 
+/// Metadata describing a companion macOS `.app` wrapping a sandboxed `.appex` extension.
+public struct AppExtensionManifestDTO: Codable, Equatable, Sendable {
+    public let companionApp: String
+    public let appexPath: String
+    public let bundleID: String
+    public let configMirrorSubdir: String
+
+    enum CodingKeys: String, CodingKey {
+        case companionApp = "companion_app"
+        case appexPath = "appex_path"
+        case bundleID = "bundle_id"
+        case configMirrorSubdir = "config_mirror_subdir"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.companionApp = try container.decode(String.self, forKey: .companionApp)
+        self.appexPath = try container.decode(String.self, forKey: .appexPath)
+        self.bundleID = try container.decode(String.self, forKey: .bundleID)
+        self.configMirrorSubdir = try container.decodeIfPresent(String.self, forKey: .configMirrorSubdir) ?? ""
+    }
+}
+
 /// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml` (or root `manifest.toml`).
 public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let id: String
@@ -568,6 +591,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let platforms: [String]
     public let nativeUI: [String: String]
     public let permissions: [PluginPermissionDTO]
+    public let appExtension: AppExtensionManifestDTO?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -582,6 +606,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         case platforms
         case nativeUI = "native_ui"
         case permissions
+        case appExtension = "app_extension"
     }
 
     /// Returns `true` when this manifest supports macOS (empty `platforms` means all OSes).
@@ -612,6 +637,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         self.platforms = try container.decodeIfPresent([String].self, forKey: .platforms) ?? []
         self.nativeUI = try container.decodeIfPresent([String: String].self, forKey: .nativeUI) ?? [:]
         self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
+        self.appExtension = try container.decodeIfPresent(AppExtensionManifestDTO.self, forKey: .appExtension)
     }
 }
 
@@ -657,7 +683,7 @@ public struct PluginUiPickerOptionDTO: Identifiable, Codable, Equatable, Sendabl
 public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
     case status(label: String, value: String, isWarning: Bool, monospace: Bool)
     case statusWithActions(label: String, value: String, isWarning: Bool, actions: [PluginUiActionButtonDTO])
-    case toggle(id: String, label: String, value: Bool)
+    case toggle(id: String, label: String, value: Bool, infoText: String?)
     case textField(id: String, label: String, value: String, placeholder: String, actionID: String?, actionLabel: String?)
     case intField(id: String, label: String, value: Int, defaultValue: Int, min: Int, max: Int)
     case doubleField(id: String, label: String, value: Double, defaultValue: Double, min: Double)
@@ -670,6 +696,7 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case type, id, label, value, placeholder, options, segmented, items, icon, title, caption, text, leading, trailing, actions, min, max
         case isWarning = "is_warning"
+        case infoText = "info_text"
         case monospace
         case actionID = "action_id"
         case actionLabel = "action_label"
@@ -706,7 +733,8 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
             self = .toggle(
                 id: try c.decode(String.self, forKey: .id),
                 label: try c.decode(String.self, forKey: .label),
-                value: try c.decode(Bool.self, forKey: .value)
+                value: try c.decode(Bool.self, forKey: .value),
+                infoText: try c.decodeIfPresent(String.self, forKey: .infoText)
             )
         case "text_field":
             self = .textField(

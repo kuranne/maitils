@@ -54,6 +54,7 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                 title: "Accessibility (Copy & Paste)".into(),
                 reason: "Captures selected text with ⌘C and replaces it with converted text via ⌘V when you press the shortcut.".into(),
             }],
+            app_extension: None,
         }
     }
 
@@ -205,6 +206,7 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                             )
                             .into(),
                             value: switch_input,
+                            info_text: None,
                         },
                     ],
                 },

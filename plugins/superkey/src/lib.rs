@@ -44,6 +44,7 @@ impl MaitilsPlugin for SuperKeyPlugin {
                 title: "Accessibility (Input Monitoring)".into(),
                 reason: "Intercepts the configured trigger key via CGEventTap to emit Super modifier chords or tap actions.".into(),
             }],
+            app_extension: None,
         }
     }
 
@@ -151,6 +152,7 @@ impl MaitilsPlugin for SuperKeyPlugin {
                             id: "include_shift".into(),
                             label: "Include Shift (Hyper ⌃⌥⇧⌘)".into(),
                             value: include_shift,
+                            info_text: None,
                         },
                         UiRow::Status {
                             label: "Active Chord".into(),

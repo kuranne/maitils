@@ -277,6 +277,15 @@ public final class PluginHostManager: ObservableObject {
             do {
                 try loadPluginBundle(info)
                 loadErrors.removeValue(forKey: info.id)
+                if let appex = info.manifest.appExtension {
+                    if AppExtensionManager.queryStatus(manifest: appex) == .notRegistered {
+                        AppExtensionManager.register(bundlePath: info.bundlePath, manifest: appex)
+                    }
+                    if let configPath = runtime.readPluginConfig(id: info.id)?.path {
+                        AppExtensionManager.mirrorConfig(tomlPath: configPath, manifest: appex)
+                    }
+                    loadedPlugins[info.id]?.refreshPermissionStatus()
+                }
             } catch {
                 loadErrors[info.id] = error.localizedDescription
             }
@@ -711,6 +720,13 @@ public final class PluginHostManager: ObservableObject {
             do {
                 try loadPluginBundle(info)
                 loadErrors.removeValue(forKey: info.id)
+                if let appex = info.manifest.appExtension {
+                    AppExtensionManager.register(bundlePath: info.bundlePath, manifest: appex)
+                    if let configPath = runtime.readPluginConfig(id: info.id)?.path {
+                        AppExtensionManager.mirrorConfig(tomlPath: configPath, manifest: appex)
+                    }
+                    loadedPlugins[info.id]?.refreshPermissionStatus()
+                }
             } catch {
                 loadErrors[info.id] = error.localizedDescription
                 lastError = error.localizedDescription
@@ -725,6 +741,9 @@ public final class PluginHostManager: ObservableObject {
     /// Stops all hooks/timers, unloads the `libloading` handle, and removes `<pluginID>.maitilsplugin` from disk.
     public func uninstall(pluginID: String) {
         lastError = nil
+        if let info = installedInfo[pluginID], let appex = info.manifest.appExtension {
+            AppExtensionManager.unregister(bundlePath: info.bundlePath, manifest: appex)
+        }
         if let plugin = loadedPlugins.removeValue(forKey: pluginID) {
             plugin.shutdown()
         }
@@ -842,6 +861,8 @@ public final class PluginHostManager: ObservableObject {
         default:
             capability = GenericPureRustCapability(
                 id: info.id,
+                bundlePath: info.bundlePath,
+                appExtension: info.manifest.appExtension,
                 runtime: runtime,
                 onDispatchEvent: { [weak self] event in
                     guard let hosted = self?.loadedPlugins[info.id] as? NativeHostedPlugin else { return }

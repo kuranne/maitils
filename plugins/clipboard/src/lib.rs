@@ -63,6 +63,7 @@ impl MaitilsPlugin for ClipboardPlugin {
                     reason: "Monitors system pasteboard changes to record text, images, and file references locally.".into(),
                 },
             ],
+            app_extension: None,
         }
     }
 
@@ -196,11 +197,13 @@ impl MaitilsPlugin for ClipboardPlugin {
                             id: "persist_history".into(),
                             label: "Persist History to Disk".into(),
                             value: persist_history,
+                            info_text: None,
                         },
                         UiRow::Toggle {
                             id: "store_images".into(),
                             label: "Store Images (under size limit)".into(),
                             value: store_images,
+                            info_text: None,
                         },
                         UiRow::IntField {
                             id: "max_image_mb".into(),

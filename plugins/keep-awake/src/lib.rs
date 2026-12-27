@@ -127,6 +127,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
                 title: "Prevent System Sleep".into(),
                 reason: "Creates a macOS IOPMAssertion to keep your Mac awake until turned off or the timer expires.".into(),
             }],
+            app_extension: None,
         }
     }
 
@@ -186,6 +187,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             id: "allow_display_sleep".into(),
                             label: "Allow Display Sleep".into(),
                             value: allow_display_sleep,
+                            info_text: None,
                         },
                         UiRow::Picker {
                             id: "duration_preset".into(),

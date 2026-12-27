@@ -85,6 +85,20 @@ pub struct PluginPermission {
     pub reason: String,
 }
 
+/// Metadata describing a headless companion macOS `.app` wrapping an `.appex` extension.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppExtensionManifest {
+    /// Relative path inside `<id>.maitilsplugin` to the companion `.app` bundle.
+    pub companion_app: String,
+    /// Relative path inside `<id>.maitilsplugin` to the nested `.appex` bundle.
+    pub appex_path: String,
+    /// `CFBundleIdentifier` of the `.appex` (used for `pluginkit` and sandbox config mirroring).
+    pub bundle_id: String,
+    /// Subdirectory name inside the extension container's `Library/Application Support/`.
+    #[serde(default)]
+    pub config_mirror_subdir: String,
+}
+
 /// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml` and exported via FFI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginManifest {
@@ -116,6 +130,9 @@ pub struct PluginManifest {
     /// Permissions declared by the plugin and reviewed before installation.
     #[serde(default)]
     pub permissions: Vec<PluginPermission>,
+    /// Optional companion macOS app extension metadata registered via `pluginkit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_extension: Option<AppExtensionManifest>,
 }
 
 impl PluginManifest {
@@ -245,6 +262,8 @@ pub enum UiRow {
         id: String,
         label: String,
         value: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        info_text: Option<String>,
     },
     TextField {
         id: String,
@@ -603,6 +622,7 @@ mod tests {
             platforms: vec!["macOS".into()],
             native_ui,
             permissions: vec![],
+            app_extension: None,
         };
 
         assert!(manifest.supports_os("macos"));
