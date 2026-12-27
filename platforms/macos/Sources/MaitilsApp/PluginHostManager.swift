@@ -367,7 +367,8 @@ public final class PluginHostManager: ObservableObject {
             GeneralConfigDTO(
                 pluginRegistryURL: primary,
                 pluginRegistryURLs: extras,
-                pluginToggleHotkeys: state.pluginToggleHotkeys
+                pluginToggleHotkeys: state.pluginToggleHotkeys,
+                keepDockIconWhenClosed: state.keepDockIconWhenClosed
             )
         ) {
             registryURL = res.state.pluginRegistryURL
@@ -386,7 +387,8 @@ public final class PluginHostManager: ObservableObject {
             GeneralConfigDTO(
                 pluginRegistryURL: primary,
                 pluginRegistryURLs: extras,
-                pluginToggleHotkeys: state.pluginToggleHotkeys
+                pluginToggleHotkeys: state.pluginToggleHotkeys,
+                keepDockIconWhenClosed: state.keepDockIconWhenClosed
             )
         ) {
             registryURL = res.state.pluginRegistryURL
@@ -416,7 +418,8 @@ public final class PluginHostManager: ObservableObject {
             GeneralConfigDTO(
                 pluginRegistryURL: primary,
                 pluginRegistryURLs: extras,
-                pluginToggleHotkeys: updated
+                pluginToggleHotkeys: updated,
+                keepDockIconWhenClosed: state.keepDockIconWhenClosed
             )
         ) {
             pluginToggleHotkeys = res.state.pluginToggleHotkeys

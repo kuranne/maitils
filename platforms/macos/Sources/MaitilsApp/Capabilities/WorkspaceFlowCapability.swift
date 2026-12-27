@@ -35,6 +35,38 @@ final class WorkspaceFlowRegistry {
         guard let active else { return false }
         return active.handleURL(url)
     }
+
+    func buildDockMenu() -> NSMenu? {
+        active?.buildDockMenu()
+    }
+}
+
+/// Strongly retained NSObject target bridging AppKit `NSMenuItem` actions into `WorkspaceFlowCapability`.
+@MainActor
+private final class WorkspaceFlowDockMenuTarget: NSObject {
+    weak var capability: WorkspaceFlowCapability?
+
+    init(capability: WorkspaceFlowCapability) {
+        self.capability = capability
+    }
+
+    @objc func selectWorkspace(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        capability?.activateWorkspace(id: id, toggleIfActive: true)
+    }
+
+    @objc func selectDockProfile(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        capability?.applyDockProfile(id: id)
+    }
+
+    @objc func restoreOriginalDock(_ sender: NSMenuItem) {
+        capability?.restoreOriginalDock()
+    }
+
+    @objc func openSwitcher(_ sender: NSMenuItem) {
+        capability?.showSwitcher()
+    }
 }
 
 /// Manages native macOS Dock profiles without touching Hot Corners or Mission Control.
@@ -549,6 +581,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     let workspaceStore: WorkspaceStore
     private let overlayController = OverlayListController()
     private let dockToastController = DockToastController()
+    private lazy var dockMenuTarget = WorkspaceFlowDockMenuTarget(capability: self)
     private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C57) // 'MTLW'
     private let subject = PassthroughSubject<Void, Never>()
     private var config: [String: Any] = [:]
@@ -604,6 +637,96 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         syncSelections()
         syncHotkeys()
         WorkspaceFlowRegistry.shared.active = self
+    }
+
+    func buildDockMenu() -> NSMenu? {
+        guard isEnabled else { return nil }
+        let isTH = AppLocale.effectiveLanguageCode() == "th"
+
+        let root = NSMenu(title: "Workspace Flow")
+        root.autoenablesItems = false
+
+        let wsMenu = NSMenu(title: "Workspace")
+        wsMenu.autoenablesItems = false
+        let wsIDs = workspaceStore.listIDs()
+        if wsIDs.isEmpty {
+            let empty = NSMenuItem(
+                title: isTH ? "ยังไม่มี Workspace" : "No Workspaces",
+                action: nil,
+                keyEquivalent: ""
+            )
+            empty.isEnabled = false
+            wsMenu.addItem(empty)
+        } else {
+            for id in wsIDs {
+                let ws = workspaceStore.load(id: id)
+                let item = NSMenuItem(
+                    title: ws?.name ?? id,
+                    action: #selector(WorkspaceFlowDockMenuTarget.selectWorkspace(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = dockMenuTarget
+                item.representedObject = id
+                item.state = (activeWorkspaceID == id) ? .on : .off
+                item.isEnabled = true
+                wsMenu.addItem(item)
+            }
+        }
+        let wsRootItem = NSMenuItem(title: "Workspace", action: nil, keyEquivalent: "")
+        wsRootItem.submenu = wsMenu
+        root.addItem(wsRootItem)
+
+        let dockMenu = NSMenu(title: "Dock Profile")
+        dockMenu.autoenablesItems = false
+        let dockIDs = dockManager.listProfiles()
+        if dockIDs.isEmpty {
+            let empty = NSMenuItem(
+                title: isTH ? "ยังไม่มี Dock Profile" : "No Dock Profiles",
+                action: nil,
+                keyEquivalent: ""
+            )
+            empty.isEnabled = false
+            dockMenu.addItem(empty)
+        } else {
+            for id in dockIDs {
+                let item = NSMenuItem(
+                    title: id,
+                    action: #selector(WorkspaceFlowDockMenuTarget.selectDockProfile(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = dockMenuTarget
+                item.representedObject = id
+                item.state = (activeDockProfile == id) ? .on : .off
+                item.isEnabled = true
+                dockMenu.addItem(item)
+            }
+        }
+        if dockManager.hasOriginalBackup {
+            dockMenu.addItem(.separator())
+            let restoreItem = NSMenuItem(
+                title: isTH ? "คืนค่า Dock เดิม" : "Restore Original Dock",
+                action: #selector(WorkspaceFlowDockMenuTarget.restoreOriginalDock(_:)),
+                keyEquivalent: ""
+            )
+            restoreItem.target = dockMenuTarget
+            restoreItem.isEnabled = true
+            dockMenu.addItem(restoreItem)
+        }
+        let dockRootItem = NSMenuItem(title: "Dock Profile", action: nil, keyEquivalent: "")
+        dockRootItem.submenu = dockMenu
+        root.addItem(dockRootItem)
+
+        root.addItem(.separator())
+        let switcherItem = NSMenuItem(
+            title: isTH ? "เปิด Switcher…" : "Open Switcher…",
+            action: #selector(WorkspaceFlowDockMenuTarget.openSwitcher(_:)),
+            keyEquivalent: ""
+        )
+        switcherItem.target = dockMenuTarget
+        switcherItem.isEnabled = true
+        root.addItem(switcherItem)
+
+        return root
     }
 
     func listWorkspaceIDs() -> [String] { workspaceStore.listIDs() }

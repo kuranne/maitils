@@ -945,21 +945,33 @@ public struct GeneralConfigDTO: Codable, Equatable, Sendable {
     public var pluginRegistryURL: String
     public var pluginRegistryURLs: [String]
     public var pluginToggleHotkeys: [String: HotkeyBindingDTO]
+    public var keepDockIconWhenClosed: Bool
 
     enum CodingKeys: String, CodingKey {
         case pluginRegistryURL = "plugin_registry_url"
         case pluginRegistryURLs = "plugin_registry_urls"
         case pluginToggleHotkeys = "plugin_toggle_hotkeys"
+        case keepDockIconWhenClosed = "keep_dock_icon_when_closed"
     }
 
     public init(
         pluginRegistryURL: String,
         pluginRegistryURLs: [String],
-        pluginToggleHotkeys: [String: HotkeyBindingDTO] = [:]
+        pluginToggleHotkeys: [String: HotkeyBindingDTO] = [:],
+        keepDockIconWhenClosed: Bool = false
     ) {
         self.pluginRegistryURL = pluginRegistryURL
         self.pluginRegistryURLs = pluginRegistryURLs
         self.pluginToggleHotkeys = pluginToggleHotkeys
+        self.keepDockIconWhenClosed = keepDockIconWhenClosed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.pluginRegistryURL = try c.decode(String.self, forKey: .pluginRegistryURL)
+        self.pluginRegistryURLs = try c.decodeIfPresent([String].self, forKey: .pluginRegistryURLs) ?? []
+        self.pluginToggleHotkeys = try c.decodeIfPresent([String: HotkeyBindingDTO].self, forKey: .pluginToggleHotkeys) ?? [:]
+        self.keepDockIconWhenClosed = try c.decodeIfPresent(Bool.self, forKey: .keepDockIconWhenClosed) ?? false
     }
 }
 
@@ -1366,6 +1378,7 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
     public let pluginRegistryURL: String
     public let pluginRegistryURLs: [String]
     public let pluginToggleHotkeys: [String: HotkeyBindingDTO]
+    public let keepDockIconWhenClosed: Bool
     public let pluginAPIVersion: Int
     public let lastConfigError: String?
     public let lastSavedUnixMs: UInt64?
@@ -1387,6 +1400,7 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         case pluginRegistryURL = "plugin_registry_url"
         case pluginRegistryURLs = "plugin_registry_urls"
         case pluginToggleHotkeys = "plugin_toggle_hotkeys"
+        case keepDockIconWhenClosed = "keep_dock_icon_when_closed"
         case pluginAPIVersion = "plugin_api_version"
         case lastConfigError = "last_config_error"
         case lastSavedUnixMs = "last_saved_unix_ms"
@@ -1411,6 +1425,7 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         self.pluginRegistryURL = primaryURL
         self.pluginRegistryURLs = try c.decodeIfPresent([String].self, forKey: .pluginRegistryURLs) ?? (primaryURL.isEmpty ? [] : [primaryURL])
         self.pluginToggleHotkeys = try c.decodeIfPresent([String: HotkeyBindingDTO].self, forKey: .pluginToggleHotkeys) ?? [:]
+        self.keepDockIconWhenClosed = try c.decodeIfPresent(Bool.self, forKey: .keepDockIconWhenClosed) ?? false
         self.pluginAPIVersion = try c.decode(Int.self, forKey: .pluginAPIVersion)
         self.lastConfigError = try c.decodeIfPresent(String.self, forKey: .lastConfigError)
         self.lastSavedUnixMs = try c.decodeIfPresent(UInt64.self, forKey: .lastSavedUnixMs)
