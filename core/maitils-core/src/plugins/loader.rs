@@ -155,13 +155,48 @@ impl NativePluginLoader {
 }
 
 fn resolve_library_path(bundle_dir: &Path, library_name: &str) -> Option<PathBuf> {
-    let macos_candidate = bundle_dir.join("Contents/MacOS").join(library_name);
-    if macos_candidate.is_file() {
-        return Some(macos_candidate);
+    if !super::manager::is_safe_single_filename(library_name) {
+        return None;
     }
-    let flat_candidate = bundle_dir.join(library_name);
-    if flat_candidate.is_file() {
-        return Some(flat_candidate);
+    let canonical_bundle = std::fs::canonicalize(bundle_dir).ok()?;
+    for candidate in [
+        bundle_dir.join("Contents/MacOS").join(library_name),
+        bundle_dir.join(library_name),
+    ] {
+        if candidate.is_file() {
+            let canonical_candidate = std::fs::canonicalize(&candidate).ok()?;
+            if canonical_candidate.starts_with(&canonical_bundle) {
+                return Some(canonical_candidate);
+            }
+        }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn resolve_library_path_rejects_traversal_and_absolute_paths() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("maitils-loader-{}-{nanos}", std::process::id()));
+        let bundle = dir.join("demo.maitilsplugin");
+        fs::create_dir_all(&bundle).unwrap();
+        let valid = bundle.join("libdemo.dylib");
+        fs::write(&valid, b"ok").unwrap();
+
+        assert!(resolve_library_path(&bundle, "libdemo.dylib").is_some());
+        assert!(resolve_library_path(&bundle, "/etc/passwd").is_none());
+        assert!(resolve_library_path(&bundle, "../libdemo.dylib").is_none());
+        assert!(resolve_library_path(&bundle, "sub/libdemo.dylib").is_none());
+        assert!(resolve_library_path(&bundle, "-flag.dylib").is_none());
+
+        let _ = fs::remove_dir_all(dir);
+    }
 }
