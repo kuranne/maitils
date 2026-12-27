@@ -891,6 +891,8 @@ public final class PluginHostManager: ObservableObject {
             capability = SuperKeyCapability(runtime: runtime, openPluginPage: openFeatureSheet)
         case "clipboard":
             capability = ClipboardCapability(runtime: runtime)
+        case "workspace-flow":
+            capability = WorkspaceFlowCapability(runtime: runtime)
         default:
             capability = GenericPureRustCapability(
                 id: info.id,
