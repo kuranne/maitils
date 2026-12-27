@@ -350,6 +350,7 @@ fn wrap_document_mode(
 <html lang="en" data-theme="{theme}">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
 <meta name="color-scheme" content="light dark">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
@@ -410,6 +411,41 @@ fn render_json(content: &str, config: &QuickLookConfig) -> (String, Option<(&'st
     }
 }
 
+/// Allowlists safe URL schemes for Markdown links and embedded images.
+fn sanitize_markdown_url(raw: &str, is_image: bool) -> String {
+    let trimmed = raw
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>();
+    if trimmed.is_empty() {
+        return if is_image { String::new() } else { "#".into() };
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if is_image {
+        if lower.starts_with("data:image/png;")
+            || lower.starts_with("data:image/jpeg;")
+            || lower.starts_with("data:image/gif;")
+            || lower.starts_with("data:image/webp;")
+        {
+            return trimmed;
+        }
+        return String::new();
+    }
+    if lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with('#')
+    {
+        return trimmed;
+    }
+    // Reject any unknown scheme (javascript:, vbscript:, data:, file:, etc.).
+    if lower.contains(':') {
+        return "#".into();
+    }
+    trimmed
+}
+
 fn render_markdown(markdown: &str) -> String {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
@@ -460,6 +496,42 @@ fn render_markdown(markdown: &str) -> String {
             }
             Event::Text(text) if in_code_block => {
                 code_buf.push_str(&text);
+            }
+            Event::Html(raw) | Event::InlineHtml(raw) => {
+                if !in_code_block {
+                    // Escape untrusted raw HTML inside Markdown instead of injecting it verbatim.
+                    events.push(Event::Text(raw));
+                }
+            }
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                title,
+                id,
+            }) => {
+                if !in_code_block {
+                    events.push(Event::Start(Tag::Link {
+                        link_type,
+                        dest_url: sanitize_markdown_url(&dest_url, false).into(),
+                        title,
+                        id,
+                    }));
+                }
+            }
+            Event::Start(Tag::Image {
+                link_type,
+                dest_url,
+                title,
+                id,
+            }) => {
+                if !in_code_block {
+                    events.push(Event::Start(Tag::Image {
+                        link_type,
+                        dest_url: sanitize_markdown_url(&dest_url, true).into(),
+                        title,
+                        id,
+                    }));
+                }
             }
             other => {
                 if !in_code_block {
