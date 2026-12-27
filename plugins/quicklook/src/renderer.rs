@@ -96,11 +96,15 @@ pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
 
     if classified.category == PreviewCategory::Archive {
         let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        let summary = match inspect_archive(path, config.max_archive_entries.max(1) as usize) {
-            Ok(s) => s,
-            Err(err) => return RenderOutcome::Error(err),
+        let body_html = match inspect_archive(path, config.max_archive_entries.max(1) as usize) {
+            Ok(summary) => render_archive_html(&summary, file_size),
+            Err(err) => format!(
+                r#"<div class="ql-stats-strip"><span class="badge">{}</span><span><strong>{}</strong></span></div><div class="ql-note-banner">{}</div>"#,
+                escape_html(classified.language_label),
+                escape_html(&format_bytes(file_size)),
+                escape_html(&err),
+            ),
         };
-        let body_html = render_archive_html(&summary, file_size);
         return RenderOutcome::Rendered {
             html: wrap_document(file_name, None, "", "", "kind-structured", &body_html, config),
         };
@@ -158,8 +162,19 @@ pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
     let (content, total_lines, truncated_by_lines) =
         truncate_lines(&raw_text, config.max_lines.max(1) as usize);
 
+    let is_markdown = classified.category == PreviewCategory::Markdown;
     let (body_html, badge_extra) = match classified.category {
-        PreviewCategory::Markdown => (render_markdown(&content), None),
+        PreviewCategory::Markdown => {
+            let preview_html = render_markdown(&content);
+            let code_html =
+                render_code_block(&content, "md", config.show_line_numbers, config.wrap_lines);
+            (
+                format!(
+                    r#"<div class="md-view-preview">{preview_html}</div><div class="md-view-code">{code_html}</div>"#
+                ),
+                None,
+            )
+        }
         PreviewCategory::Json => render_json(&content, config),
         PreviewCategory::Config | PreviewCategory::Code => (
             render_code_block(
@@ -198,20 +213,21 @@ pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
         .unwrap_or_default();
 
     let stat_text = format!("{total_lines} lines · {}", format_bytes(file_size));
-    let body_class = if classified.category == PreviewCategory::Markdown {
+    let body_class = if is_markdown {
         "kind-markdown"
     } else {
         "kind-code"
     };
 
     RenderOutcome::Rendered {
-        html: wrap_document(
+        html: wrap_document_mode(
             file_name,
             Some((classified.language_label, stat_text.as_str())),
             &extra_badge_html,
             &truncation_banner,
             body_class,
             &body_html,
+            is_markdown,
             config,
         ),
     }
@@ -226,6 +242,45 @@ fn wrap_document(
     body_html: &str,
     config: &QuickLookConfig,
 ) -> String {
+    wrap_document_mode(
+        file_name,
+        header_info,
+        extra_badge_html,
+        banner_html,
+        body_class,
+        body_html,
+        false,
+        config,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wrap_document_mode(
+    file_name: &str,
+    header_info: Option<(&str, &str)>,
+    extra_badge_html: &str,
+    banner_html: &str,
+    body_class: &str,
+    body_html: &str,
+    include_md_toggle: bool,
+    config: &QuickLookConfig,
+) -> String {
+    let md_radios = if include_md_toggle {
+        r#"<input class="md-radio" type="radio" name="md-mode" id="md-mode-preview" checked>
+<input class="md-radio" type="radio" name="md-mode" id="md-mode-code">"#
+    } else {
+        ""
+    };
+
+    let md_segmented = if include_md_toggle {
+        r#"<div class="md-segmented" role="tablist" aria-label="Markdown view mode">
+      <label class="md-seg-btn md-seg-preview" for="md-mode-preview">Preview</label>
+      <label class="md-seg-btn md-seg-code" for="md-mode-code">Code</label>
+    </div>"#
+    } else {
+        ""
+    };
+
     let header_html = match header_info {
         Some((lang_label, stat_text)) => format!(
             r#"<header class="ql-header">
@@ -234,6 +289,7 @@ fn wrap_document(
     <span class="badge">{lang}</span>
     {extra_badge_html}
     <span class="ql-stat">{stat}</span>
+    {md_segmented}
   </div>
 </header>"#,
             title = escape_html(file_name),
@@ -256,6 +312,7 @@ fn wrap_document(
 </style>
 </head>
 <body class="{body_class}">
+{md_radios}
 {header_html}
 {banner_html}
 <main class="ql-main">
@@ -708,6 +765,50 @@ html, body {{
   max-width: 820px;
   margin: 0 auto;
 }}
+/* Pure-CSS Markdown Preview | Code segmented control (zero JS inside Quick Look) */
+.md-radio {{
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  width: 0;
+  height: 0;
+}}
+.md-segmented {{
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--seg-track);
+  border: 1px solid var(--border);
+  gap: 1px;
+}}
+.md-seg-btn {{
+  padding: 2px 10px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background 120ms ease, color 120ms ease;
+}}
+.md-seg-btn:hover {{
+  color: var(--fg);
+}}
+.md-view-code {{ display: none; }}
+#md-mode-preview:checked ~ .ql-header .md-seg-preview,
+#md-mode-code:checked ~ .ql-header .md-seg-code {{
+  background: var(--seg-active);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}}
+#md-mode-code:checked ~ .ql-main {{
+  max-width: none;
+  padding: 8px 0 24px;
+}}
+#md-mode-code:checked ~ .ql-main .md-view-preview {{ display: none; }}
+#md-mode-code:checked ~ .ql-main .md-view-code {{ display: block; }}
 .code-plain, .code-table {{
   margin: 0;
   font-family: "SF Mono", ui-monospace, Menlo, monospace;
@@ -1051,6 +1152,8 @@ const LIGHT_VARS: &str = r#"
   --ln-fg: #aeaeb2;
   --badge-bg: rgba(0, 0, 0, 0.06);
   --badge-fg: #3a3a3c;
+  --seg-track: rgba(0, 0, 0, 0.06);
+  --seg-active: #ffffff;
   --ok-bg: rgba(52, 199, 89, 0.14);
   --ok-fg: #1f7a38;
   --warn-bg: rgba(255, 149, 0, 0.14);
@@ -1075,6 +1178,8 @@ const DARK_VARS: &str = r#"
   --ln-fg: #6e6e73;
   --badge-bg: rgba(255, 255, 255, 0.1);
   --badge-fg: #e5e5ea;
+  --seg-track: rgba(255, 255, 255, 0.08);
+  --seg-active: rgba(255, 255, 255, 0.22);
   --ok-bg: rgba(48, 209, 88, 0.18);
   --ok-fg: #63e084;
   --warn-bg: rgba(255, 159, 10, 0.18);

@@ -5,12 +5,12 @@ use std::fs::File;
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use flate2::read::GzDecoder;
+use flate2::read::MultiGzDecoder;
 
 use crate::renderer::{escape_html, file_icon_svg, file_kind_label, folder_icon_svg, format_bytes};
 
 const MAX_TAR_STREAM_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_ZST_SAMPLE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_STANDALONE_SAMPLE_BYTES: u64 = 4 * 1024 * 1024;
 const RAR4_SIGNATURE: [u8; 7] = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00];
 const RAR5_SIGNATURE: [u8; 8] = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00];
 
@@ -43,6 +43,9 @@ enum ArchiveFormat {
     TarBz2,
     TarXz,
     TarZst,
+    Gz,
+    Bz2,
+    Xz,
     Zst,
     Rar,
 }
@@ -61,6 +64,9 @@ pub fn archive_format_label(path: &Path) -> &'static str {
         Some(ArchiveFormat::TarBz2) => "TAR.BZ2",
         Some(ArchiveFormat::TarXz) => "TAR.XZ",
         Some(ArchiveFormat::TarZst) => "TAR.ZST",
+        Some(ArchiveFormat::Gz) => "GZIP",
+        Some(ArchiveFormat::Bz2) => "BZIP2",
+        Some(ArchiveFormat::Xz) => "XZ",
         Some(ArchiveFormat::Zst) => "ZST",
         Some(ArchiveFormat::Rar) => "RAR",
         None => "Archive",
@@ -95,6 +101,9 @@ fn detect_format(path: &Path) -> Option<ArchiveFormat> {
     match ext.as_str() {
         "zip" => Some(ArchiveFormat::Zip),
         "tar" => Some(ArchiveFormat::Tar),
+        "gz" => Some(ArchiveFormat::Gz),
+        "bz2" => Some(ArchiveFormat::Bz2),
+        "xz" => Some(ArchiveFormat::Xz),
         "rar" => Some(ArchiveFormat::Rar),
         "zst" => Some(ArchiveFormat::Zst),
         _ => None,
@@ -114,7 +123,7 @@ pub fn inspect_archive(path: &Path, max_entries: usize) -> Result<ArchiveSummary
         }
         ArchiveFormat::TarGz => {
             let file = File::open(path).map_err(|e| format!("Failed to open TAR.GZ: {e}"))?;
-            let decoder = GzDecoder::new(BufReader::new(file)).take(MAX_TAR_STREAM_BYTES);
+            let decoder = MultiGzDecoder::new(BufReader::new(file)).take(MAX_TAR_STREAM_BYTES);
             inspect_tar_reader(decoder, "TAR.GZ", max_entries)
         }
         ArchiveFormat::TarBz2 => {
@@ -130,6 +139,9 @@ pub fn inspect_archive(path: &Path, max_entries: usize) -> Result<ArchiveSummary
                 .take(MAX_TAR_STREAM_BYTES);
             inspect_tar_reader(decoder, "TAR.ZST", max_entries)
         }
+        ArchiveFormat::Gz => inspect_standalone_gz(path),
+        ArchiveFormat::Bz2 => inspect_standalone_bz2(path),
+        ArchiveFormat::Xz => inspect_standalone_xz(path),
         ArchiveFormat::Zst => inspect_standalone_zst(path),
         ArchiveFormat::Rar => inspect_rar(path, max_entries),
     }
@@ -254,6 +266,116 @@ fn inspect_tar_reader<R: Read>(
     })
 }
 
+fn inspect_standalone_stream<R: Read>(
+    path: &Path,
+    mut decoder: R,
+    format_label: &'static str,
+    compressed_size: u64,
+    description: &'static str,
+) -> ArchiveSummary {
+    let mut decompressed = 0u64;
+    let mut buf = [0u8; 16 * 1024];
+    let mut hit_cap = false;
+    loop {
+        match decoder.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                decompressed = decompressed.saturating_add(n as u64);
+                if decompressed >= MAX_STANDALONE_SAMPLE_BYTES {
+                    hit_cap = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+
+    let inner_name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("payload")
+        .to_string();
+
+    ArchiveSummary {
+        format_label,
+        entries: vec![ArchiveEntry {
+            path: inner_name,
+            is_dir: false,
+            uncompressed_size: decompressed,
+            compressed_size: Some(compressed_size),
+        }],
+        total_entries: 1,
+        total_uncompressed: decompressed,
+        total_compressed: Some(compressed_size),
+        truncated: hit_cap,
+        note: Some(if hit_cap {
+            format!("{description} Decompressed size measurement capped at 4 MB.")
+        } else {
+            description.to_string()
+        }),
+    }
+}
+
+fn inspect_standalone_gz(path: &Path) -> Result<ArchiveSummary, String> {
+    let file = File::open(path).map_err(|e| format!("Failed to open GZIP: {e}"))?;
+    let compressed_size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let decoder = MultiGzDecoder::new(BufReader::new(file));
+    Ok(inspect_standalone_stream(
+        path,
+        decoder,
+        "GZIP",
+        compressed_size,
+        "Single-file gzip compressed archive.",
+    ))
+}
+
+fn inspect_standalone_bz2(path: &Path) -> Result<ArchiveSummary, String> {
+    let file = File::open(path).map_err(|e| format!("Failed to open BZIP2: {e}"))?;
+    let compressed_size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let decoder = bzip2_rs::DecoderReader::new(BufReader::new(file));
+    Ok(inspect_standalone_stream(
+        path,
+        decoder,
+        "BZIP2",
+        compressed_size,
+        "Single-file bzip2 compressed archive.",
+    ))
+}
+
+fn inspect_standalone_xz(path: &Path) -> Result<ArchiveSummary, String> {
+    let file = File::open(path).map_err(|e| format!("Failed to open XZ: {e}"))?;
+    let compressed_size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut reader = BufReader::new(file);
+    let mut writer = CappedWriter::new(MAX_STANDALONE_SAMPLE_BYTES as usize);
+    let _ = lzma_rs::xz_decompress(&mut reader, &mut writer);
+    let hit_cap = writer.capped;
+    let decompressed = writer.buf.len() as u64;
+    let inner_name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("payload")
+        .to_string();
+
+    Ok(ArchiveSummary {
+        format_label: "XZ",
+        entries: vec![ArchiveEntry {
+            path: inner_name,
+            is_dir: false,
+            uncompressed_size: decompressed,
+            compressed_size: Some(compressed_size),
+        }],
+        total_entries: 1,
+        total_uncompressed: decompressed,
+        total_compressed: Some(compressed_size),
+        truncated: hit_cap,
+        note: Some(if hit_cap {
+            "Single-file XZ archive. Decompressed size measurement capped at 4 MB.".into()
+        } else {
+            "Single-file XZ compressed archive.".into()
+        }),
+    })
+}
+
 fn inspect_standalone_zst(path: &Path) -> Result<ArchiveSummary, String> {
     let file = File::open(path).map_err(|e| format!("Failed to open ZST: {e}"))?;
     let compressed_size = file.metadata().map(|m| m.len()).unwrap_or(0);
@@ -269,49 +391,15 @@ fn inspect_standalone_zst(path: &Path) -> Result<ArchiveSummary, String> {
         .seek(SeekFrom::Start(0))
         .map_err(|e| format!("Failed to rewind ZST file: {e}"))?;
 
-    let mut decoder = ruzstd::StreamingDecoder::new(reader)
+    let decoder = ruzstd::StreamingDecoder::new(reader)
         .map_err(|e| format!("Invalid ZST stream: {e}"))?;
-    let mut decompressed = 0u64;
-    let mut buf = [0u8; 16 * 1024];
-    let mut hit_cap = false;
-    loop {
-        match decoder.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                decompressed = decompressed.saturating_add(n as u64);
-                if decompressed >= MAX_ZST_SAMPLE_BYTES {
-                    hit_cap = true;
-                    break;
-                }
-            }
-            Err(_) => break,
-        }
-    }
-
-    let inner_name = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("payload")
-        .to_string();
-
-    Ok(ArchiveSummary {
-        format_label: "ZST",
-        entries: vec![ArchiveEntry {
-            path: inner_name,
-            is_dir: false,
-            uncompressed_size: decompressed,
-            compressed_size: Some(compressed_size),
-        }],
-        total_entries: 1,
-        total_uncompressed: decompressed,
-        total_compressed: Some(compressed_size),
-        truncated: hit_cap,
-        note: if hit_cap {
-            Some("Single-frame ZST stream; decompressed size measurement capped at 4 MB.".into())
-        } else {
-            Some("Single-frame Zstandard compressed file.".into())
-        },
-    })
+    Ok(inspect_standalone_stream(
+        path,
+        decoder,
+        "ZST",
+        compressed_size,
+        "Single-frame Zstandard compressed file.",
+    ))
 }
 
 fn inspect_rar(path: &Path, max_entries: usize) -> Result<ArchiveSummary, String> {

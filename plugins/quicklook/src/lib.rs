@@ -640,6 +640,11 @@ mod tests {
         };
         assert!(html.contains("<table>"));
         assert!(html.contains("markdown-body"));
+        assert!(html.contains("md-mode-preview"));
+        assert!(html.contains("md-mode-code"));
+        assert!(html.contains("md-segmented"));
+        assert!(html.contains("md-view-preview"));
+        assert!(html.contains("md-view-code"));
         assert!(html.contains("fn"));
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
@@ -798,6 +803,54 @@ mod tests {
         assert_eq!(sum4.format_label, "RAR4");
         assert!(sum4.note.as_deref().unwrap_or("").contains("Encrypted RAR4"));
         let _ = fs::remove_dir_all(path4.parent().unwrap());
+
+        // Non-encrypted RAR4 file header verifying filename + unpacked size parsing.
+        let mut rar4_file = vec![
+            0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00, // RAR4 sig
+        ];
+        let name = b"hello.txt";
+        let head_size = (7 + 25 + name.len()) as u16;
+        rar4_file.extend_from_slice(&[0x00, 0x00]); // CRC16
+        rar4_file.push(0x74); // file header
+        rar4_file.extend_from_slice(&0x0000u16.to_le_bytes()); // flags
+        rar4_file.extend_from_slice(&head_size.to_le_bytes());
+        rar4_file.extend_from_slice(&0u32.to_le_bytes()); // pack_size
+        rar4_file.extend_from_slice(&123u32.to_le_bytes()); // unp_size
+        rar4_file.extend_from_slice(&[0u8; 11]); // host_os, crc, ftime, ver, method
+        rar4_file.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        rar4_file.extend_from_slice(&0u32.to_le_bytes()); // attr
+        rar4_file.extend_from_slice(name);
+        let path4_ok = temp_file("sample.rar", &rar4_file);
+        let sum4_ok = crate::archive::inspect_archive(&path4_ok, 50).unwrap();
+        assert_eq!(sum4_ok.total_entries, 1);
+        assert_eq!(sum4_ok.entries[0].path, "hello.txt");
+        assert_eq!(sum4_ok.entries[0].uncompressed_size, 123);
+        let _ = fs::remove_dir_all(path4_ok.parent().unwrap());
+
+        // Non-encrypted RAR5 file header verifying filename + unpacked size parsing.
+        let mut rar5_file = vec![
+            0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00, // RAR5 sig
+            0x00, 0x00, 0x00, 0x00, // CRC32
+        ];
+        let body: Vec<u8> = vec![
+            0x02, // head_type = file header
+            0x00, // head_flags = 0 (no extra, no data)
+            0x00, // file_flags = 0 (not dir, no mtime, no data_crc)
+            0x2A, // unpacked_size = 42
+            0x00, // attributes
+            0x00, // comp_info
+            0x00, // host_os
+            0x05, // name_len = 5
+            b'a', b'.', b't', b'x', b't',
+        ];
+        rar5_file.push(body.len() as u8);
+        rar5_file.extend_from_slice(&body);
+        let path5_ok = temp_file("sample5.rar", &rar5_file);
+        let sum5_ok = crate::archive::inspect_archive(&path5_ok, 50).unwrap();
+        assert_eq!(sum5_ok.total_entries, 1);
+        assert_eq!(sum5_ok.entries[0].path, "a.txt");
+        assert_eq!(sum5_ok.entries[0].uncompressed_size, 42);
+        let _ = fs::remove_dir_all(path5_ok.parent().unwrap());
     }
 
     #[test]
