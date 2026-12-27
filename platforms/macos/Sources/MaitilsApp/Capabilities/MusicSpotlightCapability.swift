@@ -343,6 +343,7 @@ final class MusicSpotlightCapability: HostPluginCapability {
         self.onDispatchEvent = onDispatchEvent
         loadConfig()
         MusicSpotlightRegistry.shared.active = self
+        MusicSpotlightShortcuts.updateAppShortcutParameters()
         if isEnabled {
             startObserver()
             refreshNowPlaying()
@@ -725,7 +726,19 @@ final class MusicSpotlightCapability: HostPluginCapability {
         }
 
         if !items.isEmpty {
-            CSSearchableIndex.default().indexSearchableItems(items, completionHandler: nil)
+            CSSearchableIndex.default().indexSearchableItems(items) { [weak self] error in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if let error {
+                        self.statusIsWarning = true
+                        self.playbackStateNote = "Spotlight error: \(error.localizedDescription)"
+                    } else if let snap = self.currentSnapshot {
+                        self.statusIsWarning = false
+                        self.playbackStateNote = snap.isPlaying ? "Playing" : "Paused"
+                    }
+                    self.subject.send()
+                }
+            }
         }
     }
 

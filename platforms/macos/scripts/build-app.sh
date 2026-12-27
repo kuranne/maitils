@@ -39,6 +39,25 @@ PLUGIN_API_VERSION="2"
 RELEASE_BASE_URL="${RELEASE_BASE_URL:-}"
 ARCH="$(uname -m)"
 
+resolve_sign_identity() {
+    if [[ -n "${MAITILS_SIGN_IDENTITY:-}" ]]; then
+        printf '%s' "$MAITILS_SIGN_IDENTITY"
+        return
+    fi
+    local identity
+    identity="$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Developer ID Application:/{print $2; exit}')"
+    if [[ -z "$identity" ]]; then
+        identity="$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development:/{print $2; exit}')"
+    fi
+    if [[ -n "$identity" ]]; then
+        printf '%s' "$identity"
+    else
+        printf '%s' "-"
+    fi
+}
+SIGN_IDENTITY="$(resolve_sign_identity)"
+echo "Using code-signing identity: $SIGN_IDENTITY"
+
 cd "$ROOT_DIR"
 cargo build --release -p maitils-ffi -p maitils-plugin-music-hook -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-meter -p maitils-plugin-quicklook
 
@@ -79,7 +98,7 @@ mkdir -p "$BUNDLE_MACOS_DIR" "$BUNDLE_FRAMEWORKS_DIR" "$BUNDLE_RESOURCES_DIR" "$
 
 cp "$BRIDGE_DYLIB" "$BUNDLE_FRAMEWORKS_DIR/libMaitilsBridge.dylib"
 install_name_tool -id "@rpath/libMaitilsBridge.dylib" "$BUNDLE_FRAMEWORKS_DIR/libMaitilsBridge.dylib"
-codesign --force --sign - "$BUNDLE_FRAMEWORKS_DIR/libMaitilsBridge.dylib"
+codesign --force --sign "$SIGN_IDENTITY" "$BUNDLE_FRAMEWORKS_DIR/libMaitilsBridge.dylib"
 
 cp "$EXECUTABLE" "$BUNDLE_MACOS_DIR/$APP_NAME"
 chmod +x "$BUNDLE_MACOS_DIR/$APP_NAME"
@@ -162,7 +181,7 @@ fi
 rm -rf "$INTENTS_TMP_DIR"
 trap - EXIT
 
-codesign --force --deep --sign - "$APP_BUNDLE"
+codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
 
 package_rust_plugin() {
     local id="$1"
@@ -254,7 +273,7 @@ for p in json.loads(sys.argv[1]):
 ' "$permissions_json" >> "$contents/Resources/manifest.toml"
 
     if [[ -n "$companion_script" ]]; then
-        "$companion_script" "$contents/Resources" "$CHANNEL"
+        MAITILS_SIGN_IDENTITY="$SIGN_IDENTITY" "$companion_script" "$contents/Resources" "$CHANNEL"
         cat >> "$contents/Resources/manifest.toml" <<EOF
 
 [app_extension]
@@ -272,10 +291,10 @@ bundle_id = "${extra_appex_bundle_id}"
 EOF
         fi
         # Sign inside-out WITHOUT --deep to preserve sandbox entitlements on the nested .appex.
-        codesign --force --sign - "$contents/MacOS/$lib_file"
-        codesign --force --sign - "$bundle_dir"
+        codesign --force --sign "$SIGN_IDENTITY" "$contents/MacOS/$lib_file"
+        codesign --force --sign "$SIGN_IDENTITY" "$bundle_dir"
     else
-        codesign --force --deep --sign - "$bundle_dir"
+        codesign --force --deep --sign "$SIGN_IDENTITY" "$bundle_dir"
     fi
 
     local archive_name="${id}-${APP_VERSION}-macos-${ARCH}.tar.gz"

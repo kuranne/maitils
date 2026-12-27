@@ -126,8 +126,9 @@ if [[ -d "$ICON_BUNDLE" ]]; then
 fi
 
 # Sign inside-out WITHOUT --deep so sandbox entitlements on both .appex bundles remain intact.
-codesign --force --entitlements "$EXT_SRC_DIR/MaitilsQuickLook.entitlements" --sign - "$APPEX_BUNDLE"
-codesign --force --entitlements "$EXT_SRC_DIR/MaitilsQuickLook.entitlements" --sign - "$THUMB_APPEX_BUNDLE"
-codesign --force --sign - "$HOST_APP"
+SIGN_IDENTITY="${MAITILS_SIGN_IDENTITY:--}"
+codesign --force --entitlements "$EXT_SRC_DIR/MaitilsQuickLook.entitlements" --sign "$SIGN_IDENTITY" "$APPEX_BUNDLE"
+codesign --force --entitlements "$EXT_SRC_DIR/MaitilsQuickLook.entitlements" --sign "$SIGN_IDENTITY" "$THUMB_APPEX_BUNDLE"
+codesign --force --sign "$SIGN_IDENTITY" "$HOST_APP"
 
 echo "Built companion extension host app at $HOST_APP"
