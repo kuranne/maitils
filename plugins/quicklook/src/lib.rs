@@ -86,6 +86,7 @@ impl MaitilsPlugin for QuickLookPlugin {
         let enable_thumbnails = ctx_bool(ctx, "enable_thumbnails", true);
         let folder_show_hidden = ctx_bool(ctx, "folder_show_hidden", false);
         let folder_preview_readme = ctx_bool(ctx, "folder_preview_readme", true);
+        let archive_hide_macos_metadata = ctx_bool(ctx, "archive_hide_macos_metadata", true);
 
         let theme = ctx_str(ctx, "theme", "auto");
         let show_line_numbers = ctx_bool(ctx, "show_line_numbers", true);
@@ -345,6 +346,19 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 .into(),
                             ),
                         },
+                        UiRow::Toggle {
+                            id: "archive_hide_macos_metadata".into(),
+                            label: t(loc, "Hide macOS Metadata in Archives", &[("th", "ซ่อนไฟล์ระบบ macOS ใน Archive")]).into(),
+                            value: archive_hide_macos_metadata,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Hides AppleDouble (._*), __MACOSX/, and .DS_Store clutter when inspecting archives.",
+                                    &[("th", "ซ่อนไฟล์ AppleDouble (._*), __MACOSX/ และ .DS_Store ตอนพรีวิวไฟล์บีบอัด")],
+                                )
+                                .into(),
+                            ),
+                        },
                         UiRow::IntField {
                             id: "max_folder_items".into(),
                             label: t(loc, "Max Folder Items", &[("th", "จำนวนรายการสูงสุดในโฟลเดอร์")]).into(),
@@ -447,7 +461,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                 "enable_markdown" | "enable_code" | "enable_json" | "enable_config"
                 | "enable_archive" | "enable_folder" | "enable_binary"
                 | "enable_thumbnails" | "folder_show_hidden" | "folder_preview_readme"
-                | "show_line_numbers" | "wrap_lines" => PluginActionResponse::single(HostEffect::SetField {
+                | "archive_hide_macos_metadata" | "show_line_numbers" | "wrap_lines" => PluginActionResponse::single(HostEffect::SetField {
                     key: id,
                     value: Value::Bool(value),
                 }),
@@ -855,7 +869,7 @@ mod tests {
             enc.finish().unwrap();
         }
 
-        let summary = crate::archive::inspect_archive(&tgz_path, 50).unwrap();
+        let summary = crate::archive::inspect_archive(&tgz_path, 50, true).unwrap();
         assert_eq!(summary.format_label, "TAR.GZ");
         assert_eq!(summary.total_entries, 1);
 
@@ -866,6 +880,33 @@ mod tests {
         assert!(html.contains("docs"));
         assert!(html.contains("hello.txt"));
         assert!(html.contains("ql-tree-guide"));
+
+        // Verify AppleDouble (._*), __MACOSX/, and .DS_Store filtering.
+        let clutter_path = dir.join("clutter.tar");
+        {
+            let file = fs::File::create(&clutter_path).unwrap();
+            let mut builder = tar::Builder::new(file);
+            for name in [
+                "proj/main.c",
+                "proj/._main.c",
+                "proj/.DS_Store",
+                "__MACOSX/proj/._main.c",
+                "._proj",
+            ] {
+                let data = b"x";
+                let mut header = tar::Header::new_gnu();
+                header.set_size(data.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                builder.append_data(&mut header, name, &data[..]).unwrap();
+            }
+            builder.finish().unwrap();
+        }
+        let filtered = crate::archive::inspect_archive(&clutter_path, 50, true).unwrap();
+        assert_eq!(filtered.total_entries, 1);
+        assert_eq!(filtered.entries[0].path, "proj/main.c");
+        let unfiltered = crate::archive::inspect_archive(&clutter_path, 50, false).unwrap();
+        assert_eq!(unfiltered.total_entries, 5);
 
         // Verify plain uncompressed tar misnamed as .tar.gz still inspects via magic bytes.
         let misnamed_path = dir.join("misnamed.tar.gz");
@@ -880,7 +921,7 @@ mod tests {
             builder.append_data(&mut header, "plain.txt", &data[..]).unwrap();
             builder.finish().unwrap();
         }
-        let misnamed_sum = crate::archive::inspect_archive(&misnamed_path, 50).unwrap();
+        let misnamed_sum = crate::archive::inspect_archive(&misnamed_path, 50, true).unwrap();
         assert_eq!(misnamed_sum.total_entries, 1);
         assert_eq!(misnamed_sum.entries[0].path, "plain.txt");
 
@@ -893,7 +934,7 @@ mod tests {
                 .args(["-czf", bsd_tgz.to_str().unwrap(), "-C", dir.to_str().unwrap(), "bsdtar_input.txt"])
                 .status();
             if matches!(status, Ok(s) if s.success()) {
-                let bsd_sum = crate::archive::inspect_archive(&bsd_tgz, 50).unwrap();
+                let bsd_sum = crate::archive::inspect_archive(&bsd_tgz, 50, true).unwrap();
                 assert!(bsd_sum.total_entries >= 1);
                 assert!(bsd_sum.entries.iter().any(|e| e.path.ends_with("bsdtar_input.txt")));
             }
@@ -904,7 +945,7 @@ mod tests {
                 .args(["--zstd", "-cf", bsd_tzst.to_str().unwrap(), "-C", dir.to_str().unwrap(), "bsdtar_input.txt"])
                 .status();
             if matches!(zst_status, Ok(s) if s.success()) {
-                let zst_sum = crate::archive::inspect_archive(&bsd_tzst, 50).unwrap();
+                let zst_sum = crate::archive::inspect_archive(&bsd_tzst, 50, true).unwrap();
                 assert_eq!(zst_sum.format_label, "TAR.ZST");
                 assert!(zst_sum.total_entries >= 1);
                 assert!(zst_sum.entries.iter().any(|e| e.path.ends_with("bsdtar_input.txt")));
@@ -924,7 +965,7 @@ mod tests {
             0x00,
         ];
         let path5 = temp_file("locked.rar", &rar5_enc);
-        let sum5 = crate::archive::inspect_archive(&path5, 50).unwrap();
+        let sum5 = crate::archive::inspect_archive(&path5, 50, true).unwrap();
         assert_eq!(sum5.format_label, "RAR5");
         assert!(sum5.note.as_deref().unwrap_or("").contains("Encrypted RAR5"));
         let _ = fs::remove_dir_all(path5.parent().unwrap());
@@ -937,7 +978,7 @@ mod tests {
             0x07, 0x00,
         ];
         let path4 = temp_file("locked4.rar", &rar4_enc);
-        let sum4 = crate::archive::inspect_archive(&path4, 50).unwrap();
+        let sum4 = crate::archive::inspect_archive(&path4, 50, true).unwrap();
         assert_eq!(sum4.format_label, "RAR4");
         assert!(sum4.note.as_deref().unwrap_or("").contains("Encrypted RAR4"));
         let _ = fs::remove_dir_all(path4.parent().unwrap());
@@ -959,7 +1000,7 @@ mod tests {
         rar4_file.extend_from_slice(&0u32.to_le_bytes()); // attr
         rar4_file.extend_from_slice(name);
         let path4_ok = temp_file("sample.rar", &rar4_file);
-        let sum4_ok = crate::archive::inspect_archive(&path4_ok, 50).unwrap();
+        let sum4_ok = crate::archive::inspect_archive(&path4_ok, 50, true).unwrap();
         assert_eq!(sum4_ok.total_entries, 1);
         assert_eq!(sum4_ok.entries[0].path, "hello.txt");
         assert_eq!(sum4_ok.entries[0].uncompressed_size, 123);
@@ -984,7 +1025,7 @@ mod tests {
         rar5_file.push(body.len() as u8);
         rar5_file.extend_from_slice(&body);
         let path5_ok = temp_file("sample5.rar", &rar5_file);
-        let sum5_ok = crate::archive::inspect_archive(&path5_ok, 50).unwrap();
+        let sum5_ok = crate::archive::inspect_archive(&path5_ok, 50, true).unwrap();
         assert_eq!(sum5_ok.total_entries, 1);
         assert_eq!(sum5_ok.entries[0].path, "a.txt");
         assert_eq!(sum5_ok.entries[0].uncompressed_size, 42);

@@ -20,6 +20,7 @@ pub struct QuickLookConfig {
     pub enable_thumbnails: bool,
     pub folder_show_hidden: bool,
     pub folder_preview_readme: bool,
+    pub archive_hide_macos_metadata: bool,
     /// `"auto"`, `"light"`, or `"dark"`.
     pub theme: String,
     pub show_line_numbers: bool,
@@ -46,6 +47,7 @@ impl Default for QuickLookConfig {
             enable_thumbnails: true,
             folder_show_hidden: false,
             folder_preview_readme: true,
+            archive_hide_macos_metadata: true,
             theme: "auto".to_string(),
             show_line_numbers: true,
             wrap_lines: false,

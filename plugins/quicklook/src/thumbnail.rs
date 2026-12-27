@@ -99,7 +99,7 @@ pub fn build_thumbnail_data(path: &Path, config: &QuickLookConfig) -> ThumbnailD
     match classified.category {
         PreviewCategory::Archive => {
             let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-            let Ok(summary) = inspect_archive(path, 14) else {
+            let Ok(summary) = inspect_archive(path, 14, config.archive_hide_macos_metadata) else {
                 return ThumbnailData::skipped();
             };
             let subtitle = format!("{} items · {}", summary.total_entries, format_bytes(file_size));

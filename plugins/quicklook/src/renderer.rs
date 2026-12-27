@@ -96,7 +96,11 @@ pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
 
     if classified.category == PreviewCategory::Archive {
         let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        let body_html = match inspect_archive(path, config.max_archive_entries.max(1) as usize) {
+        let body_html = match inspect_archive(
+            path,
+            config.max_archive_entries.max(1) as usize,
+            config.archive_hide_macos_metadata,
+        ) {
             Ok(summary) => render_archive_html(&summary, file_size),
             Err(err) => format!(
                 r#"<div class="ql-stats-strip"><span class="badge">{}</span><span><strong>{}</strong></span></div><div class="ql-note-banner">{}</div>"#,
