@@ -303,9 +303,9 @@ package_rust_plugin \
     "Preview Markdown, source code, JSON, config files, archives (ZIP/RAR/TAR/ZST), and folders in Finder." \
     "eye" \
     "blue" \
-    '[{"id":"quicklook_extension","title":"macOS Quick Look Extension","reason":"Registers a sandboxed read-only companion extension with macOS Finder via pluginkit. Enable once in System Settings → Login Items & Extensions → Quick Look."}]' \
+    '[{"id":"quicklook_extension","title":"macOS Quick Look Extension","reason":"Registers the sandboxed read-only Maitils Extension with macOS Finder via pluginkit. Enable once in System Settings → Login Items & Extensions → Quick Look."}]' \
     "$SCRIPT_DIR/build-quicklook-appex.sh" \
-    "Maitils Quick Look.app" \
+    "Maitils Extension.app" \
     "MaitilsQuickLook.appex" \
     "local.kuranne.maitils.quicklook.preview" \
     "MaitilsQuickLook"

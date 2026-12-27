@@ -5,7 +5,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Maitils Quick Look</string>
+    <string>Maitils Extension</string>
     <key>CFBundleExecutable</key>
     <string>MaitilsQuickLook</string>
     <key>CFBundleIdentifier</key>

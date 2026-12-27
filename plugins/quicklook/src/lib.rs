@@ -46,11 +46,11 @@ impl MaitilsPlugin for QuickLookPlugin {
             permissions: vec![PluginPermission {
                 id: "quicklook_extension".into(),
                 title: "macOS Quick Look Extension".into(),
-                reason: "Registers a sandboxed read-only companion extension with macOS Finder via pluginkit. Enable once in System Settings → Login Items & Extensions → Quick Look.".into(),
+                reason: "Registers the sandboxed read-only Maitils Extension with macOS Finder via pluginkit. Enable once in System Settings → Login Items & Extensions → Quick Look.".into(),
             }],
             app_extension: Some(AppExtensionManifest {
-                companion_app: "Contents/Resources/Maitils Quick Look.app".into(),
-                appex_path: "Contents/Resources/Maitils Quick Look.app/Contents/PlugIns/MaitilsQuickLook.appex".into(),
+                companion_app: "Contents/Resources/Maitils Extension.app".into(),
+                appex_path: "Contents/Resources/Maitils Extension.app/Contents/PlugIns/MaitilsQuickLook.appex".into(),
                 bundle_id: APPEX_BUNDLE_ID.into(),
                 config_mirror_subdir: "MaitilsQuickLook".into(),
             }),
@@ -112,10 +112,10 @@ impl MaitilsPlugin for QuickLookPlugin {
                     info_text: Some(
                         t(
                             loc,
-                            "Enable Maitils Quick Look once under System Settings → Login Items & Extensions → Quick Look.",
+                            "Enable Maitils Extension once under System Settings → Login Items & Extensions → Quick Look.",
                             &[(
                                 "th",
-                                "เปิดใช้งาน Maitils Quick Look ครั้งแรกใน System Settings → Login Items & Extensions → Quick Look",
+                                "เปิดใช้งาน Maitils Extension ครั้งแรกใน System Settings → Login Items & Extensions → Quick Look",
                             )],
                         )
                         .into(),
@@ -802,6 +802,18 @@ mod tests {
                 let bsd_sum = crate::archive::inspect_archive(&bsd_tgz, 50).unwrap();
                 assert!(bsd_sum.total_entries >= 1);
                 assert!(bsd_sum.entries.iter().any(|e| e.path.ends_with("bsdtar_input.txt")));
+            }
+
+            // Verify real .tar.zst archive when host tar supports --zstd.
+            let bsd_tzst = dir.join("bsd.tar.zst");
+            let zst_status = std::process::Command::new("/usr/bin/tar")
+                .args(["--zstd", "-cf", bsd_tzst.to_str().unwrap(), "-C", dir.to_str().unwrap(), "bsdtar_input.txt"])
+                .status();
+            if matches!(zst_status, Ok(s) if s.success()) {
+                let zst_sum = crate::archive::inspect_archive(&bsd_tzst, 50).unwrap();
+                assert_eq!(zst_sum.format_label, "TAR.ZST");
+                assert!(zst_sum.total_entries >= 1);
+                assert!(zst_sum.entries.iter().any(|e| e.path.ends_with("bsdtar_input.txt")));
             }
         }
 

@@ -21,7 +21,7 @@ fi
 
 SDK_PATH="$(xcrun --show-sdk-path)"
 ARCH="$(uname -m)"
-HOST_APP="$OUTPUT_DIR/Maitils Quick Look.app"
+HOST_APP="$OUTPUT_DIR/Maitils Extension.app"
 HOST_CONTENTS="$HOST_APP/Contents"
 APPEX_BUNDLE="$HOST_CONTENTS/PlugIns/MaitilsQuickLook.appex"
 APPEX_CONTENTS="$APPEX_BUNDLE/Contents"
@@ -53,7 +53,7 @@ swiftc \
     -sdk "$SDK_PATH" \
     -target "${ARCH}-apple-macosx27.0" \
     "$EXT_SRC_DIR/HostAppMain.swift" \
-    -o "$HOST_CONTENTS/MacOS/MaitilsQuickLook"
+    -o "$HOST_CONTENTS/MacOS/MaitilsExtension"
 
 cp "$EXT_SRC_DIR/HostAppInfo.plist" "$HOST_CONTENTS/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$HOST_CONTENTS/Info.plist"
@@ -78,4 +78,4 @@ fi
 codesign --force --entitlements "$EXT_SRC_DIR/MaitilsQuickLook.entitlements" --sign - "$APPEX_BUNDLE"
 codesign --force --sign - "$HOST_APP"
 
-echo "Built companion Quick Look host app at $HOST_APP"
+echo "Built companion extension host app at $HOST_APP"
