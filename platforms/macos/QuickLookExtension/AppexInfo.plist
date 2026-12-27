@@ -58,8 +58,8 @@
                 <string>public.executable</string>
                 <string>public.object-code</string>
                 <string>com.apple.mach-o-dylib</string>
-                <string>com.rarlab.rar-archive</string>
-                <string>com.facebook.zst-archive</string>
+                <string>local.kuranne.maitils.type.rar</string>
+                <string>local.kuranne.maitils.type.zst</string>
                 <string>local.kuranne.maitils.type.tar-zst</string>
                 <string>local.kuranne.maitils.type.rust</string>
                 <string>local.kuranne.maitils.type.typescript</string>
@@ -79,7 +79,7 @@
     <array>
         <dict>
             <key>UTTypeIdentifier</key>
-            <string>com.rarlab.rar-archive</string>
+            <string>local.kuranne.maitils.type.rar</string>
             <key>UTTypeDescription</key>
             <string>RAR Archive</string>
             <key>UTTypeConformsTo</key>
@@ -96,7 +96,7 @@
         </dict>
         <dict>
             <key>UTTypeIdentifier</key>
-            <string>com.facebook.zst-archive</string>
+            <string>local.kuranne.maitils.type.zst</string>
             <key>UTTypeDescription</key>
             <string>Zstandard Archive</string>
             <key>UTTypeConformsTo</key>

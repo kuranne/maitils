@@ -110,40 +110,150 @@ fn detect_format(path: &Path) -> Option<ArchiveFormat> {
     }
 }
 
-/// Inspects an archive's headers using pure-Rust readers without extracting files to disk.
-pub fn inspect_archive(path: &Path, max_entries: usize) -> Result<ArchiveSummary, String> {
-    let format = detect_format(path).ok_or_else(|| "Unsupported archive format".to_string())?;
-    let max_entries = max_entries.max(1);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SniffedMagic {
+    Zip,
+    Rar,
+    Gzip,
+    Bzip2,
+    Xz,
+    Zstd,
+    Tar,
+    Unknown,
+}
 
-    match format {
-        ArchiveFormat::Zip => inspect_zip(path, max_entries),
-        ArchiveFormat::Tar => {
+fn sniff_magic(path: &Path) -> Result<(SniffedMagic, [u8; 8]), String> {
+    let mut file = File::open(path).map_err(|e| format!("Failed to open archive: {e}"))?;
+    let mut buf = [0u8; 512];
+    let n = file
+        .read(&mut buf)
+        .map_err(|e| format!("Failed to read archive header: {e}"))?;
+    let mut lead = [0u8; 8];
+    let copy_len = n.min(8);
+    lead[..copy_len].copy_from_slice(&buf[..copy_len]);
+    let s = &buf[..n];
+
+    let magic = if s.starts_with(b"PK\x03\x04")
+        || s.starts_with(b"PK\x05\x06")
+        || s.starts_with(b"PK\x07\x08")
+    {
+        SniffedMagic::Zip
+    } else if s.starts_with(b"Rar!") {
+        SniffedMagic::Rar
+    } else if s.starts_with(&[0x1F, 0x8B]) {
+        SniffedMagic::Gzip
+    } else if s.starts_with(b"BZh") {
+        SniffedMagic::Bzip2
+    } else if s.starts_with(&[0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00]) {
+        SniffedMagic::Xz
+    } else if s.starts_with(&[0x28, 0xB5, 0x2F, 0xFD]) {
+        SniffedMagic::Zstd
+    } else if looks_like_tar_header(s) {
+        SniffedMagic::Tar
+    } else {
+        SniffedMagic::Unknown
+    };
+    Ok((magic, lead))
+}
+
+fn looks_like_tar_header(buf: &[u8]) -> bool {
+    if buf.len() < 512 {
+        return false;
+    }
+    if &buf[257..262] == b"ustar" {
+        return true;
+    }
+    // Checksum fallback for pre-POSIX (v7) tar headers.
+    let Ok(cksum_str) = std::str::from_utf8(&buf[148..156]) else {
+        return false;
+    };
+    let trimmed = cksum_str.trim_matches(|c: char| c == '\0' || c.is_ascii_whitespace());
+    let Ok(expected) = u32::from_str_radix(trimmed, 8) else {
+        return false;
+    };
+    let mut sum = 0u32;
+    for (i, &b) in buf[..512].iter().enumerate() {
+        sum += if (148..156).contains(&i) { b' ' as u32 } else { b as u32 };
+    }
+    sum == expected && expected != 0
+}
+
+fn format_hex_lead(bytes: &[u8; 8]) -> String {
+    bytes
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Inspects an archive's headers using magic-byte sniffing first, then extension fallback.
+pub fn inspect_archive(path: &Path, max_entries: usize) -> Result<ArchiveSummary, String> {
+    let max_entries = max_entries.max(1);
+    let ext_hint = detect_format(path);
+    let (magic, lead) = sniff_magic(path)?;
+
+    match magic {
+        SniffedMagic::Zip => inspect_zip(path, max_entries),
+        SniffedMagic::Rar => inspect_rar(path, max_entries),
+        SniffedMagic::Tar => {
             let file = File::open(path).map_err(|e| format!("Failed to open TAR: {e}"))?;
-            inspect_tar_reader(BufReader::new(file).take(MAX_TAR_STREAM_BYTES), "TAR", max_entries)
+            let label = match ext_hint {
+                Some(ArchiveFormat::TarGz) => "TAR (uncompressed)",
+                Some(ArchiveFormat::TarZst) => "TAR (uncompressed)",
+                _ => "TAR",
+            };
+            inspect_tar_reader(BufReader::new(file).take(MAX_TAR_STREAM_BYTES), label, max_entries)
         }
-        ArchiveFormat::TarGz => {
-            let file = File::open(path).map_err(|e| format!("Failed to open TAR.GZ: {e}"))?;
+        SniffedMagic::Gzip => {
+            let file = File::open(path).map_err(|e| format!("Failed to open GZIP: {e}"))?;
             let decoder = MultiGzDecoder::new(BufReader::new(file)).take(MAX_TAR_STREAM_BYTES);
-            inspect_tar_reader(decoder, "TAR.GZ", max_entries)
+            match inspect_tar_reader(decoder, "TAR.GZ", max_entries) {
+                Ok(summary) if summary.total_entries > 0 || matches!(ext_hint, Some(ArchiveFormat::TarGz)) => {
+                    Ok(summary)
+                }
+                Ok(_) | Err(_) => inspect_standalone_gz(path),
+            }
         }
-        ArchiveFormat::TarBz2 => {
-            let file = File::open(path).map_err(|e| format!("Failed to open TAR.BZ2: {e}"))?;
+        SniffedMagic::Bzip2 => {
+            let file = File::open(path).map_err(|e| format!("Failed to open BZIP2: {e}"))?;
             let decoder = bzip2_rs::DecoderReader::new(BufReader::new(file)).take(MAX_TAR_STREAM_BYTES);
-            inspect_tar_reader(decoder, "TAR.BZ2", max_entries)
+            match inspect_tar_reader(decoder, "TAR.BZ2", max_entries) {
+                Ok(summary) if summary.total_entries > 0 || matches!(ext_hint, Some(ArchiveFormat::TarBz2)) => {
+                    Ok(summary)
+                }
+                Ok(_) | Err(_) => inspect_standalone_bz2(path),
+            }
         }
-        ArchiveFormat::TarXz => inspect_tar_xz(path, max_entries),
-        ArchiveFormat::TarZst => {
-            let file = File::open(path).map_err(|e| format!("Failed to open TAR.ZST: {e}"))?;
+        SniffedMagic::Xz => match inspect_tar_xz(path, max_entries) {
+            Ok(summary) if summary.total_entries > 0 || matches!(ext_hint, Some(ArchiveFormat::TarXz)) => {
+                Ok(summary)
+            }
+            Ok(_) | Err(_) => inspect_standalone_xz(path),
+        },
+        SniffedMagic::Zstd => {
+            let file = File::open(path).map_err(|e| format!("Failed to open ZST: {e}"))?;
             let decoder = ruzstd::StreamingDecoder::new(BufReader::new(file))
                 .map_err(|e| format!("Invalid ZST stream: {e}"))?
                 .take(MAX_TAR_STREAM_BYTES);
-            inspect_tar_reader(decoder, "TAR.ZST", max_entries)
+            match inspect_tar_reader(decoder, "TAR.ZST", max_entries) {
+                Ok(summary) if summary.total_entries > 0 || matches!(ext_hint, Some(ArchiveFormat::TarZst)) => {
+                    Ok(summary)
+                }
+                Ok(_) | Err(_) => inspect_standalone_zst(path),
+            }
         }
-        ArchiveFormat::Gz => inspect_standalone_gz(path),
-        ArchiveFormat::Bz2 => inspect_standalone_bz2(path),
-        ArchiveFormat::Xz => inspect_standalone_xz(path),
-        ArchiveFormat::Zst => inspect_standalone_zst(path),
-        ArchiveFormat::Rar => inspect_rar(path, max_entries),
+        SniffedMagic::Unknown => match ext_hint {
+            Some(ArchiveFormat::Zip) => inspect_zip(path, max_entries),
+            Some(ArchiveFormat::Rar) => inspect_rar(path, max_entries),
+            Some(ArchiveFormat::Tar) => {
+                let file = File::open(path).map_err(|e| format!("Failed to open TAR: {e}"))?;
+                inspect_tar_reader(BufReader::new(file).take(MAX_TAR_STREAM_BYTES), "TAR", max_entries)
+            }
+            _ => Err(format!(
+                "Unrecognized archive header (magic bytes: {}).",
+                format_hex_lead(&lead)
+            )),
+        },
     }
 }
 
@@ -223,14 +333,14 @@ fn inspect_tar_reader<R: Read>(
     for next in iter {
         let entry = match next {
             Ok(e) => e,
-            Err(_) => {
-                // Likely hit MAX_TAR_STREAM_BYTES cap on a very large compressed tar archive.
+            Err(err) => {
+                // Likely hit MAX_TAR_STREAM_BYTES cap or benign trailing padding after reading entries.
                 if total_entries > 0 {
                     truncated = true;
-                    note = Some("Stream inspection stopped early at the 64 MB safety cap.".into());
+                    note = Some(format!("Stream inspection stopped early: {err}"));
                     break;
                 }
-                return Err(format!("Failed reading {format_label} headers."));
+                return Err(format!("Failed reading {format_label} headers: {err}"));
             }
         };
         let header = entry.header();

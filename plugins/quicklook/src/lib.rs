@@ -773,6 +773,38 @@ mod tests {
         assert!(html.contains("hello.txt"));
         assert!(html.contains("ql-tree-guide"));
 
+        // Verify plain uncompressed tar misnamed as .tar.gz still inspects via magic bytes.
+        let misnamed_path = dir.join("misnamed.tar.gz");
+        {
+            let file = fs::File::create(&misnamed_path).unwrap();
+            let mut builder = tar::Builder::new(file);
+            let data = b"plain tar inside";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder.append_data(&mut header, "plain.txt", &data[..]).unwrap();
+            builder.finish().unwrap();
+        }
+        let misnamed_sum = crate::archive::inspect_archive(&misnamed_path, 50).unwrap();
+        assert_eq!(misnamed_sum.total_entries, 1);
+        assert_eq!(misnamed_sum.entries[0].path, "plain.txt");
+
+        // Verify real macOS bsdtar -czf archive when /usr/bin/tar is available.
+        if Path::new("/usr/bin/tar").is_file() {
+            let src_file = dir.join("bsdtar_input.txt");
+            fs::write(&src_file, b"hello bsdtar").unwrap();
+            let bsd_tgz = dir.join("bsd.tar.gz");
+            let status = std::process::Command::new("/usr/bin/tar")
+                .args(["-czf", bsd_tgz.to_str().unwrap(), "-C", dir.to_str().unwrap(), "bsdtar_input.txt"])
+                .status();
+            if matches!(status, Ok(s) if s.success()) {
+                let bsd_sum = crate::archive::inspect_archive(&bsd_tgz, 50).unwrap();
+                assert!(bsd_sum.total_entries >= 1);
+                assert!(bsd_sum.entries.iter().any(|e| e.path.ends_with("bsdtar_input.txt")));
+            }
+        }
+
         let _ = fs::remove_dir_all(&dir);
     }
 
