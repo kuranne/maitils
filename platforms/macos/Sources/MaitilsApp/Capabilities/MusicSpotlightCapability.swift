@@ -1,3 +1,4 @@
+import AppIntents
 import AppKit
 import Combine
 import CoreSpotlight
@@ -663,81 +664,119 @@ final class MusicSpotlightCapability: HostPluginCapability {
         recentTracks.removeAll()
         if !ids.isEmpty {
             CSSearchableIndex.default().deleteSearchableItems(withIdentifiers: ids, completionHandler: nil)
+            Task {
+                try? await CSSearchableIndex.default().deleteAppEntities(identifiedBy: ids, ofType: MusicTrackEntity.self)
+            }
         }
         subject.send()
     }
 
     private func removeNowPlayingItem() {
         CSSearchableIndex.default().deleteSearchableItems(withIdentifiers: [Self.nowPlayingItemID], completionHandler: nil)
+        Task {
+            try? await CSSearchableIndex.default().deleteAppEntities(identifiedBy: [Self.nowPlayingItemID], ofType: MusicTrackEntity.self)
+        }
     }
 
     private func clearSpotlightIndex() {
         CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: [Self.spotlightDomainID], completionHandler: nil)
+        Task {
+            try? await CSSearchableIndex.default().deleteAppEntities(ofType: MusicTrackEntity.self)
+        }
     }
 
-    private func syncSpotlightIndex() {
-        var items: [CSSearchableItem] = []
+    /// Returns live Now Playing and recent tracks as `IndexedEntity` items for Spotlight search.
+    func indexedEntities() -> [MusicTrackEntity] {
+        var entities: [MusicTrackEntity] = []
 
         if indexNowPlaying, let snap = currentSnapshot {
-            let attr = CSSearchableItemAttributeSet(contentType: .audio)
-            attr.title = snap.title
             let stateLabel = snap.isPlaying ? "Playing" : "Paused"
-            let subtitleParts = [snap.artist, snap.album, stateLabel].filter { !$0.isEmpty }
-            attr.contentDescription = subtitleParts.joined(separator: " · ")
-            attr.artist = snap.artist
-            attr.album = snap.album
-            attr.duration = NSNumber(value: snap.durationSec)
-            attr.thumbnailData = currentArtworkData
             var keywords = spotlightKeywords
             keywords.append(contentsOf: [snap.title, snap.artist, snap.album, targetAppName].filter { !$0.isEmpty })
-            attr.keywords = Array(Set(keywords))
-
-            let item = CSSearchableItem(
-                uniqueIdentifier: Self.nowPlayingItemID,
-                domainIdentifier: Self.spotlightDomainID,
-                attributeSet: attr
+            entities.append(
+                MusicTrackEntity(
+                    id: Self.nowPlayingItemID,
+                    title: snap.title,
+                    artist: snap.artist,
+                    album: snap.album,
+                    status: stateLabel,
+                    keywords: Array(Set(keywords)),
+                    artworkData: currentArtworkData,
+                    durationSec: snap.durationSec
+                )
             )
-            item.expirationDate = Date().addingTimeInterval(60 * 60 * 24)
-            items.append(item)
-        } else {
-            removeNowPlayingItem()
         }
 
         if indexRecentTracks {
             for record in recentTracks {
-                let attr = CSSearchableItemAttributeSet(contentType: .audio)
-                attr.title = record.title
-                let subtitleParts = [record.artist, record.album, "Recent · \(targetAppName)"].filter { !$0.isEmpty }
-                attr.contentDescription = subtitleParts.joined(separator: " · ")
-                attr.artist = record.artist
-                attr.album = record.album
-                attr.duration = NSNumber(value: record.durationSec)
-                attr.thumbnailData = record.artworkData
-                attr.keywords = [record.title, record.artist, record.album, "recent", targetAppName].filter { !$0.isEmpty }
-
-                let item = CSSearchableItem(
-                    uniqueIdentifier: Self.recentItemPrefix + record.key,
-                    domainIdentifier: Self.spotlightDomainID,
-                    attributeSet: attr
+                let keywords = [record.title, record.artist, record.album, "recent", targetAppName].filter { !$0.isEmpty }
+                entities.append(
+                    MusicTrackEntity(
+                        id: Self.recentItemPrefix + record.key,
+                        title: record.title,
+                        artist: record.artist,
+                        album: record.album,
+                        status: "Recent · \(targetAppName)",
+                        keywords: Array(Set(keywords)),
+                        artworkData: record.artworkData,
+                        durationSec: record.durationSec
+                    )
                 )
-                item.expirationDate = Date().addingTimeInterval(60 * 60 * 24 * 7)
-                items.append(item)
             }
         }
 
-        if !items.isEmpty {
-            CSSearchableIndex.default().indexSearchableItems(items) { [weak self] error in
-                Task { @MainActor [weak self] in
+        return entities
+    }
+
+    private func syncSpotlightIndex() {
+        let entities = indexedEntities()
+        var items: [CSSearchableItem] = []
+
+        if !indexNowPlaying || currentSnapshot == nil {
+            removeNowPlayingItem()
+        }
+
+        for entity in entities {
+            let attr = entity.attributeSet
+            attr.associateAppEntity(entity)
+            let item = CSSearchableItem(
+                uniqueIdentifier: entity.id,
+                domainIdentifier: Self.spotlightDomainID,
+                attributeSet: attr
+            )
+            let ttl: TimeInterval = (entity.id == Self.nowPlayingItemID)
+                ? 60 * 60 * 24
+                : 60 * 60 * 24 * 7
+            item.expirationDate = Date().addingTimeInterval(ttl)
+            items.append(item)
+        }
+
+        guard !entities.isEmpty else { return }
+
+        Task { [weak self] in
+            do {
+                try await CSSearchableIndex.default().indexAppEntities(entities)
+            } catch {
+                await MainActor.run { [weak self] in
                     guard let self else { return }
-                    if let error {
-                        self.statusIsWarning = true
-                        self.playbackStateNote = "Spotlight error: \(error.localizedDescription)"
-                    } else if let snap = self.currentSnapshot {
-                        self.statusIsWarning = false
-                        self.playbackStateNote = snap.isPlaying ? "Playing" : "Paused"
-                    }
+                    self.statusIsWarning = true
+                    self.playbackStateNote = "Spotlight error: \(error.localizedDescription)"
                     self.subject.send()
                 }
+            }
+        }
+
+        CSSearchableIndex.default().indexSearchableItems(items) { [weak self] error in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let error {
+                    self.statusIsWarning = true
+                    self.playbackStateNote = "Spotlight error: \(error.localizedDescription)"
+                } else if let snap = self.currentSnapshot {
+                    self.statusIsWarning = false
+                    self.playbackStateNote = snap.isPlaying ? "Playing" : "Paused"
+                }
+                self.subject.send()
             }
         }
     }

@@ -35,6 +35,12 @@
     <true/>
     <key>NSAppleEventsUsageDescription</key>
     <string>Maitils checks active browser tab URLs for Music Hook and reads/controls Spotify playback for Music Spotlight.</string>
+    <key>CoreSpotlightContinuation</key>
+    <true/>
+    <key>NSUserActivityTypes</key>
+    <array>
+        <string>com.apple.corespotlightitem</string>
+    </array>
     <key>UTImportedTypeDeclarations</key>
     <array>
         <dict>

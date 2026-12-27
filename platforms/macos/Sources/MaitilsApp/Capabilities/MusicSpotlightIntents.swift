@@ -1,6 +1,115 @@
 import AppKit
 import AppIntents
+import CoreSpotlight
 import SwiftUI
+import UniformTypeIdentifiers
+
+/// Searchable Spotify track entity surfaced directly in macOS Spotlight results without pressing Enter.
+struct MusicTrackEntity: IndexedEntity {
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Music Track"
+    static let defaultQuery = MusicTrackEntityQuery()
+
+    let id: String
+
+    @Property(title: "Title")
+    var title: String
+
+    @Property(title: "Artist")
+    var artist: String
+
+    @Property(title: "Album")
+    var album: String
+
+    @Property(title: "Status")
+    var status: String
+
+    @Property(title: "Keywords")
+    var keywords: [String]
+
+    let artworkData: Data?
+    let durationSec: Double
+
+    init(
+        id: String,
+        title: String,
+        artist: String,
+        album: String,
+        status: String,
+        keywords: [String],
+        artworkData: Data?,
+        durationSec: Double
+    ) {
+        self.id = id
+        self.artworkData = artworkData
+        self.durationSec = durationSec
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.status = status
+        self.keywords = keywords
+    }
+
+    var displayRepresentation: DisplayRepresentation {
+        let subtitleParts = [artist, status].filter { !$0.isEmpty }
+        let subtitle = subtitleParts.isEmpty ? nil : LocalizedStringResource(stringLiteral: subtitleParts.joined(separator: " · "))
+        let image: DisplayRepresentation.Image = if let artworkData {
+            .init(data: artworkData)
+        } else {
+            .init(systemName: "music.note")
+        }
+        return DisplayRepresentation(
+            title: "\(title)",
+            subtitle: subtitle,
+            image: image
+        )
+    }
+
+    var attributeSet: CSSearchableItemAttributeSet {
+        let attr = CSSearchableItemAttributeSet(contentType: .audio)
+        attr.displayName = title
+        attr.title = title
+        let parts = [artist, album, status].filter { !$0.isEmpty }
+        attr.contentDescription = parts.joined(separator: " · ")
+        attr.artist = artist
+        attr.album = album
+        attr.duration = NSNumber(value: durationSec)
+        attr.thumbnailData = artworkData
+        attr.keywords = keywords
+        return attr
+    }
+}
+
+/// Resolves live Now Playing and recent tracks for Spotlight entity indexing and search.
+struct MusicTrackEntityQuery: EntityStringQuery {
+    func entities(for identifiers: [String]) async throws -> [MusicTrackEntity] {
+        let all = await MainActor.run {
+            MusicSpotlightRegistry.shared.active?.indexedEntities() ?? []
+        }
+        let wanted = Set(identifiers)
+        return all.filter { wanted.contains($0.id) }
+    }
+
+    func entities(matching string: String) async throws -> [MusicTrackEntity] {
+        let query = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let all = await MainActor.run {
+            MusicSpotlightRegistry.shared.active?.indexedEntities() ?? []
+        }
+        guard !query.isEmpty else { return all }
+        return all.filter { entity in
+            entity.title.lowercased().contains(query)
+                || entity.artist.lowercased().contains(query)
+                || entity.album.lowercased().contains(query)
+                || entity.status.lowercased().contains(query)
+                || entity.keywords.contains(where: { $0.lowercased().contains(query) })
+        }
+    }
+
+    func suggestedEntities() async throws -> [MusicTrackEntity] {
+        await MainActor.run {
+            MusicSpotlightRegistry.shared.active?.indexedEntities() ?? []
+        }
+    }
+}
 
 private func requireActiveMusicSpotlight() async -> MusicSpotlightCapability? {
     await MainActor.run {
