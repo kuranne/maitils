@@ -75,31 +75,45 @@ jobs:
           python3 - <<'PY'
           import glob
           import plistlib
+          import re
           import sys
           import tomllib
+
+          semver_re = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
 
           with open("platforms/macos/Resources/Info.plist", "rb") as f:
               info_version = plistlib.load(f)["CFBundleShortVersionString"]
 
-          manifests = sorted(
-              [
-                  "core/maitils-core/Cargo.toml",
-                  "core/maitils-ffi/Cargo.toml",
-                  "core/maitils-plugin-sdk/Cargo.toml",
-                  *glob.glob("plugins/*/Cargo.toml"),
-              ]
-          )
+          core_manifests = [
+              "core/maitils-core/Cargo.toml",
+              "core/maitils-ffi/Cargo.toml",
+              "core/maitils-plugin-sdk/Cargo.toml",
+          ]
+          plugin_manifests = sorted(glob.glob("plugins/*/Cargo.toml"))
 
           mismatches = []
-          for path in manifests:
+          for path in core_manifests:
               with open(path, "rb") as f:
                   ver = tomllib.load(f)["package"]["version"]
               if ver != info_version:
                   mismatches.append(f"{path}={ver} (expected {info_version})")
 
-          if mismatches:
-              print("Version mismatch detected:\n  - " + "\n  - ".join(mismatches), file=sys.stderr)
+          invalid_plugins = []
+          for path in plugin_manifests:
+              with open(path, "rb") as f:
+                  ver = tomllib.load(f)["package"]["version"]
+              if not semver_re.match(ver):
+                  invalid_plugins.append(f"{path}={ver}")
+
+          if mismatches or invalid_plugins:
+              if mismatches:
+                  print("Core/app version mismatch:\n  - " + "\n  - ".join(mismatches), file=sys.stderr)
+              if invalid_plugins:
+                  print("Invalid plugin SemVer:\n  - " + "\n  - ".join(invalid_plugins), file=sys.stderr)
               sys.exit(1)
 
-          print(f"Version parity verified: {info_version} across {len(manifests)} Cargo manifests and Info.plist")
+          print(
+              f"Core/app parity verified ({info_version} across {len(core_manifests)} core crates and Info.plist); "
+              f"validated independent SemVer across {len(plugin_manifests)} plugins"
+          )
           PY
