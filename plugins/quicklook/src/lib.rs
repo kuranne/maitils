@@ -7,15 +7,17 @@ pub mod classifier;
 pub mod config;
 pub mod folder;
 pub mod renderer;
+pub mod thumbnail;
 
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::path::Path;
 
 use maitils_plugin_sdk::{
-    export_maitils_plugin, platform_library_filename, resolve_locale, t, AppExtensionManifest,
-    HostEffect, MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission,
-    UiActionButton, UiEvent, UiPage, UiPickerOption, UiRow, UiSection, PLUGIN_API_VERSION,
+    export_maitils_plugin, platform_library_filename, resolve_locale, t, AdditionalAppExtension,
+    AppExtensionManifest, HostEffect, MaitilsPlugin, PluginActionResponse, PluginManifest,
+    PluginPermission, UiActionButton, UiEvent, UiPage, UiPickerOption, UiRow, UiSection,
+    PLUGIN_API_VERSION,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -23,8 +25,11 @@ use serde_json::Value;
 use crate::config::QuickLookConfig;
 use crate::renderer::{render_file, RenderOutcome};
 
-/// Companion `.appex` bundle identifier shared with `AppexInfo.plist` and `pluginkit`.
+/// Companion preview `.appex` bundle identifier shared with `AppexInfo.plist` and `pluginkit`.
 pub const APPEX_BUNDLE_ID: &str = "local.kuranne.maitils.quicklook.preview";
+
+/// Companion thumbnail `.appex` bundle identifier shared with `ThumbnailAppexInfo.plist` and `pluginkit`.
+pub const THUMBNAIL_APPEX_BUNDLE_ID: &str = "local.kuranne.maitils.quicklook.thumbnail";
 
 /// Pure-Rust plugin descriptor for Quick Look previews.
 pub struct QuickLookPlugin;
@@ -53,6 +58,10 @@ impl MaitilsPlugin for QuickLookPlugin {
                 appex_path: "Contents/Resources/Maitils Extension.app/Contents/PlugIns/MaitilsQuickLook.appex".into(),
                 bundle_id: APPEX_BUNDLE_ID.into(),
                 config_mirror_subdir: "MaitilsQuickLook".into(),
+                extra_extensions: vec![AdditionalAppExtension {
+                    appex_path: "Contents/Resources/Maitils Extension.app/Contents/PlugIns/MaitilsQuickLookThumbnail.appex".into(),
+                    bundle_id: THUMBNAIL_APPEX_BUNDLE_ID.into(),
+                }],
             }),
         }
     }
@@ -62,6 +71,10 @@ impl MaitilsPlugin for QuickLookPlugin {
         let enabled = ctx_bool(ctx, "enabled", true);
         let status_token = ctx_str(ctx, "appex_status", "not_registered");
         let (status_text, is_warning) = format_appex_status(loc, &status_token);
+        let thumb_status_opt = ctx
+            .get("thumbnail_appex_status")
+            .and_then(Value::as_str)
+            .map(|s| format_appex_status(loc, s));
 
         let enable_markdown = ctx_bool(ctx, "enable_markdown", true);
         let enable_code = ctx_bool(ctx, "enable_code", true);
@@ -70,6 +83,7 @@ impl MaitilsPlugin for QuickLookPlugin {
         let enable_archive = ctx_bool(ctx, "enable_archive", true);
         let enable_folder = ctx_bool(ctx, "enable_folder", true);
         let enable_binary = ctx_bool(ctx, "enable_binary", true);
+        let enable_thumbnails = ctx_bool(ctx, "enable_thumbnails", true);
         let folder_show_hidden = ctx_bool(ctx, "folder_show_hidden", false);
         let folder_preview_readme = ctx_bool(ctx, "folder_preview_readme", true);
 
@@ -120,28 +134,39 @@ impl MaitilsPlugin for QuickLookPlugin {
                         )
                         .into(),
                     ),
-                    rows: vec![UiRow::StatusWithActions {
-                        label: t(loc, "Finder Quick Look", &[("th", "Quick Look ใน Finder")]).into(),
-                        value: status_text.into(),
-                        is_warning,
-                        actions: vec![
-                            UiActionButton {
-                                id: "open_extensions_settings".into(),
-                                label: t(loc, "Open System Settings", &[("th", "เปิดการตั้งค่าระบบ")]).into(),
-                                disabled: false,
-                            },
-                            UiActionButton {
-                                id: "reregister_appex".into(),
-                                label: t(loc, "Re-register", &[("th", "ลงทะเบียนใหม่")]).into(),
-                                disabled: false,
-                            },
-                            UiActionButton {
-                                id: "refresh_appex_status".into(),
-                                label: t(loc, "Refresh", &[("th", "รีเฟรช")]).into(),
-                                disabled: false,
-                            },
-                        ],
-                    }],
+                    rows: {
+                        let mut status_rows = vec![UiRow::StatusWithActions {
+                            label: t(loc, "Quick Look Preview", &[("th", "Quick Look Preview")]).into(),
+                            value: status_text.into(),
+                            is_warning,
+                            actions: vec![
+                                UiActionButton {
+                                    id: "open_extensions_settings".into(),
+                                    label: t(loc, "Open System Settings", &[("th", "เปิดการตั้งค่าระบบ")]).into(),
+                                    disabled: false,
+                                },
+                                UiActionButton {
+                                    id: "reregister_appex".into(),
+                                    label: t(loc, "Re-register", &[("th", "ลงทะเบียนใหม่")]).into(),
+                                    disabled: false,
+                                },
+                                UiActionButton {
+                                    id: "refresh_appex_status".into(),
+                                    label: t(loc, "Refresh", &[("th", "รีเฟรช")]).into(),
+                                    disabled: false,
+                                },
+                            ],
+                        }];
+                        if let Some((thumb_text, thumb_warn)) = thumb_status_opt {
+                            status_rows.push(UiRow::Status {
+                                label: t(loc, "Quick Look Thumbnail", &[("th", "Quick Look Thumbnail")]).into(),
+                                value: thumb_text.into(),
+                                is_warning: thumb_warn,
+                                monospace: false,
+                            });
+                        }
+                        status_rows
+                    },
                 },
                 UiSection {
                     title: Some(t(loc, "Preview Categories", &[("th", "ประเภทไฟล์ที่พรีวิว")]).into()),
@@ -264,6 +289,22 @@ impl MaitilsPlugin for QuickLookPlugin {
                                     &[(
                                         "th",
                                         "ตรวจสอบ header ของ Mach-O 64/Universal, ELF, PE/EXE/DLL, WebAssembly, .dylib, .so, .a, .o, .bin (arch, segments, dylibs, ลายเซ็น) พร้อมตาราง Hex + ASCII",
+                                    )],
+                                )
+                                .into(),
+                            ),
+                        },
+                        UiRow::Toggle {
+                            id: "enable_thumbnails".into(),
+                            label: t(loc, "Finder Thumbnails", &[("th", "ภาพพรีวิวไอคอน (Thumbnails)")]).into(),
+                            value: enable_thumbnails,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Renders lightweight document card thumbnails in Finder Icon and Column View (folders keep native blue icons).",
+                                    &[(
+                                        "th",
+                                        "แสดงภาพพรีวิวเนื้อหาบนไอคอนไฟล์ใน Finder โหมด Icon/Column View (โฟลเดอร์คงไอคอนสีฟ้าเดิม)",
                                     )],
                                 )
                                 .into(),
@@ -402,8 +443,8 @@ impl MaitilsPlugin for QuickLookPlugin {
             UiEvent::SetBool { id, value } => match id.as_str() {
                 "enable_markdown" | "enable_code" | "enable_json" | "enable_config"
                 | "enable_archive" | "enable_folder" | "enable_binary"
-                | "folder_show_hidden" | "folder_preview_readme" | "show_line_numbers"
-                | "wrap_lines" => PluginActionResponse::single(HostEffect::SetField {
+                | "enable_thumbnails" | "folder_show_hidden" | "folder_preview_readme"
+                | "show_line_numbers" | "wrap_lines" => PluginActionResponse::single(HostEffect::SetField {
                     key: id,
                     value: Value::Bool(value),
                 }),
@@ -579,7 +620,57 @@ pub unsafe extern "C" fn maitils_ql_render_file(
         .unwrap_or(std::ptr::null_mut())
 }
 
-/// Frees a JSON string previously returned by [`maitils_ql_render_file`].
+/// Extracts compact thumbnail metadata and preview lines for `MaitilsQuickLookThumbnail.appex`.
+///
+/// # Safety
+/// `file_path` must be a valid NUL-terminated UTF-8 C string; `config_path` may be null or valid UTF-8.
+/// The returned pointer must be released with [`maitils_ql_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn maitils_ql_thumbnail_data(
+    file_path: *const c_char,
+    config_path: *const c_char,
+) -> *mut c_char {
+    let payload = if file_path.is_null() {
+        crate::thumbnail::ThumbnailData {
+            ok: false,
+            skipped: false,
+            badge: String::new(),
+            accent_hex: String::new(),
+            title: String::new(),
+            subtitle: String::new(),
+            lines: Vec::new(),
+            error: "file_path is null".into(),
+        }
+    } else {
+        let raw_file = CStr::from_ptr(file_path).to_string_lossy();
+        let cfg_path_str = if config_path.is_null() {
+            None
+        } else {
+            let s = CStr::from_ptr(config_path).to_string_lossy().into_owned();
+            if s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
+        };
+        let cfg = QuickLookConfig::load_from_path(cfg_path_str.as_deref().map(Path::new));
+        crate::thumbnail::build_thumbnail_data(Path::new(raw_file.as_ref()), &cfg)
+    };
+
+    let json = serde_json::to_string(&payload).unwrap_or_else(|_| {
+        r#"{"ok":false,"skipped":false,"badge":"","accent_hex":"","title":"","subtitle":"","lines":[],"error":"serialization failed"}"#.into()
+    });
+    let safe = if json.contains('\0') {
+        json.replace('\0', "")
+    } else {
+        json
+    };
+    CString::new(safe)
+        .map(CString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// Frees a JSON string previously returned by [`maitils_ql_render_file`] or [`maitils_ql_thumbnail_data`].
 ///
 /// # Safety
 /// `ptr` must be null or a pointer returned by [`maitils_ql_render_file`] that has not been freed yet.
@@ -930,6 +1021,57 @@ mod tests {
         let mut disabled = QuickLookConfig::default();
         disabled.enable_folder = false;
         assert_eq!(render_file(&dir, &disabled), RenderOutcome::Skipped);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn builds_thumbnail_data_for_text_json_archive_binary_and_skips_folders() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("maitils-ql-thumb-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Folder must be skipped so macOS keeps native blue folder icons.
+        assert!(crate::thumbnail::build_thumbnail_data(&dir, &QuickLookConfig::default()).skipped);
+
+        // Minified JSON gets pretty-printed into multiple preview lines.
+        let json_path = dir.join("data.json");
+        fs::write(&json_path, br#"{"name":"maitils","ok":true}"#).unwrap();
+        let jd = crate::thumbnail::build_thumbnail_data(&json_path, &QuickLookConfig::default());
+        assert!(jd.ok && !jd.skipped);
+        assert_eq!(jd.badge, "JSON");
+        assert!(jd.lines.len() >= 3);
+
+        // Disabled thumbnails toggle skips cleanly.
+        let mut disabled = QuickLookConfig::default();
+        disabled.enable_thumbnails = false;
+        assert!(crate::thumbnail::build_thumbnail_data(&json_path, &disabled).skipped);
+
+        // C-ABI round-trip test.
+        let c_file = CString::new(json_path.to_str().unwrap()).unwrap();
+        let ptr = unsafe { maitils_ql_thumbnail_data(c_file.as_ptr(), std::ptr::null()) };
+        assert!(!ptr.is_null());
+        let raw = unsafe { CStr::from_ptr(ptr).to_string_lossy().into_owned() };
+        unsafe { maitils_ql_free_string(ptr) };
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], true);
+        assert_eq!(parsed["skipped"], false);
+        assert_eq!(parsed["badge"], "JSON");
+
+        // Binary ELF thumbnail shows format badge and hex lines.
+        let mut elf = vec![0u8; 64];
+        elf[0..8].copy_from_slice(b"\x7FELF\x02\x01\x01\x00");
+        elf[16..18].copy_from_slice(&2u16.to_le_bytes());
+        elf[18..20].copy_from_slice(&0xB7u16.to_le_bytes());
+        let bin_path = dir.join("tool.bin");
+        fs::write(&bin_path, &elf).unwrap();
+        let bd = crate::thumbnail::build_thumbnail_data(&bin_path, &QuickLookConfig::default());
+        assert!(bd.ok && !bd.skipped);
+        assert_eq!(bd.badge, "ELF64");
+        assert!(bd.lines.iter().any(|l| l.starts_with("0000:")));
 
         let _ = fs::remove_dir_all(&dir);
     }

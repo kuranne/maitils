@@ -554,18 +554,37 @@ public struct PluginPermissionDTO: Identifiable, Codable, Equatable, Hashable, S
     }
 }
 
-/// Metadata describing a companion macOS `.app` wrapping a sandboxed `.appex` extension.
+/// Additional `.appex` bundle packaged inside the same companion host `.app`.
+public struct AdditionalAppExtensionDTO: Codable, Equatable, Sendable {
+    public let appexPath: String
+    public let bundleID: String
+
+    enum CodingKeys: String, CodingKey {
+        case appexPath = "appex_path"
+        case bundleID = "bundle_id"
+    }
+}
+
+/// Metadata describing a companion macOS `.app` wrapping one or more sandboxed `.appex` extensions.
 public struct AppExtensionManifestDTO: Codable, Equatable, Sendable {
     public let companionApp: String
     public let appexPath: String
     public let bundleID: String
     public let configMirrorSubdir: String
+    public let extraExtensions: [AdditionalAppExtensionDTO]
 
     enum CodingKeys: String, CodingKey {
         case companionApp = "companion_app"
         case appexPath = "appex_path"
         case bundleID = "bundle_id"
         case configMirrorSubdir = "config_mirror_subdir"
+        case extraExtensions = "extra_extensions"
+    }
+
+    /// Returns primary and additional `.appex` targets packaged inside `companionApp`.
+    public var allExtensions: [(appexPath: String, bundleID: String)] {
+        [(appexPath: appexPath, bundleID: bundleID)]
+            + extraExtensions.map { (appexPath: $0.appexPath, bundleID: $0.bundleID) }
     }
 
     public init(from decoder: Decoder) throws {
@@ -574,6 +593,7 @@ public struct AppExtensionManifestDTO: Codable, Equatable, Sendable {
         self.appexPath = try container.decode(String.self, forKey: .appexPath)
         self.bundleID = try container.decode(String.self, forKey: .bundleID)
         self.configMirrorSubdir = try container.decodeIfPresent(String.self, forKey: .configMirrorSubdir) ?? ""
+        self.extraExtensions = try container.decodeIfPresent([AdditionalAppExtensionDTO].self, forKey: .extraExtensions) ?? []
     }
 }
 

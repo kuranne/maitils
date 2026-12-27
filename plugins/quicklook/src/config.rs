@@ -17,6 +17,7 @@ pub struct QuickLookConfig {
     pub enable_archive: bool,
     pub enable_folder: bool,
     pub enable_binary: bool,
+    pub enable_thumbnails: bool,
     pub folder_show_hidden: bool,
     pub folder_preview_readme: bool,
     /// `"auto"`, `"light"`, or `"dark"`.
@@ -42,6 +43,7 @@ impl Default for QuickLookConfig {
             enable_archive: true,
             enable_folder: true,
             enable_binary: true,
+            enable_thumbnails: true,
             folder_show_hidden: false,
             folder_preview_readme: true,
             theme: "auto".to_string(),

@@ -28,35 +28,40 @@ enum AppExtensionManager {
     private static let lsregisterPath = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister"
     private static let qlmanagePath = "/usr/bin/qlmanage"
 
-    /// Registers a plugin's companion `.app` with Launch Services and its nested `.appex` with `pluginkit`.
+    /// Registers a plugin's companion `.app` with Launch Services and all nested `.appex` bundles with `pluginkit`.
     static func register(bundlePath: String, manifest: AppExtensionManifestDTO) {
         let companionURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(manifest.companionApp)
-        let appexURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(manifest.appexPath)
-
-        guard FileManager.default.fileExists(atPath: appexURL.path) else { return }
-
         if FileManager.default.fileExists(atPath: companionURL.path),
            FileManager.default.fileExists(atPath: lsregisterPath) {
             _ = runTool(lsregisterPath, arguments: ["-f", companionURL.path])
         }
-        _ = runTool(pluginkitPath, arguments: ["-a", appexURL.path])
+        for ext in manifest.allExtensions {
+            let appexURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(ext.appexPath)
+            if FileManager.default.fileExists(atPath: appexURL.path) {
+                _ = runTool(pluginkitPath, arguments: ["-a", appexURL.path])
+            }
+        }
         resetQuickLookCacheAsync()
     }
 
-    /// Enables or disables the registered `.appex` extension and resets Quick Look caches best-effort.
+    /// Enables or disables all registered `.appex` extensions and resets Quick Look caches best-effort.
     static func setEnabled(_ enabled: Bool, manifest: AppExtensionManifestDTO) {
         let election = enabled ? "use" : "ignore"
-        _ = runTool(pluginkitPath, arguments: ["-e", election, "-i", manifest.bundleID])
+        for ext in manifest.allExtensions {
+            _ = runTool(pluginkitPath, arguments: ["-e", election, "-i", ext.bundleID])
+        }
         resetQuickLookCacheAsync()
     }
 
-    /// Unregisters the `.appex` cleanly before its `.maitilsplugin` bundle is deleted from disk.
+    /// Unregisters all `.appex` bundles cleanly before their `.maitilsplugin` bundle is deleted from disk.
     static func unregister(bundlePath: String, manifest: AppExtensionManifestDTO) {
         let companionURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(manifest.companionApp)
-        let appexURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(manifest.appexPath)
-        _ = runTool(pluginkitPath, arguments: ["-e", "ignore", "-i", manifest.bundleID])
-        if FileManager.default.fileExists(atPath: appexURL.path) {
-            _ = runTool(pluginkitPath, arguments: ["-r", appexURL.path])
+        for ext in manifest.allExtensions {
+            let appexURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(ext.appexPath)
+            _ = runTool(pluginkitPath, arguments: ["-e", "ignore", "-i", ext.bundleID])
+            if FileManager.default.fileExists(atPath: appexURL.path) {
+                _ = runTool(pluginkitPath, arguments: ["-r", appexURL.path])
+            }
         }
         if FileManager.default.fileExists(atPath: lsregisterPath),
            FileManager.default.fileExists(atPath: companionURL.path) {
@@ -65,13 +70,18 @@ enum AppExtensionManager {
         resetQuickLookCacheAsync()
     }
 
-    /// Queries `pluginkit -m -v -i <bundleID>` to determine live extension approval/active state.
+    /// Queries `pluginkit -m -v -i <bundleID>` for the primary extension's live approval/active state.
     static func queryStatus(manifest: AppExtensionManifestDTO) -> AppExtensionStatus {
-        let result = runTool(pluginkitPath, arguments: ["-m", "-v", "-i", manifest.bundleID])
+        queryStatus(bundleID: manifest.bundleID)
+    }
+
+    /// Queries `pluginkit -m -v -i <bundleID>` for any specific `.appex` identifier.
+    static func queryStatus(bundleID: String) -> AppExtensionStatus {
+        let result = runTool(pluginkitPath, arguments: ["-m", "-v", "-i", bundleID])
         if result.exitCode != 0 && !result.stderr.isEmpty {
             return .error(result.stderr)
         }
-        return parsePluginkitStatus(stdout: result.stdout, bundleID: manifest.bundleID)
+        return parsePluginkitStatus(stdout: result.stdout, bundleID: bundleID)
     }
 
     /// Parses `pluginkit -m -v -i` output for the matching bundle ID entry.
@@ -93,7 +103,7 @@ enum AppExtensionManager {
         return .notRegistered
     }
 
-    /// Atomically mirrors a plugin's canonical XDG TOML file into the sandboxed `.appex` container.
+    /// Atomically mirrors a plugin's canonical XDG TOML file into every sandboxed `.appex` container.
     static func mirrorConfig(tomlPath: String, manifest: AppExtensionManifestDTO) {
         guard !tomlPath.isEmpty else { return }
         let sourceURL = URL(fileURLWithPath: tomlPath)
@@ -101,15 +111,18 @@ enum AppExtensionManager {
 
         let subdir = manifest.configMirrorSubdir.trimmingCharacters(in: .whitespacesAndNewlines)
         let folderName = subdir.isEmpty ? "MaitilsExtension" : subdir
-        let destDir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Containers/\(manifest.bundleID)/Data/Library/Application Support/\(folderName)", isDirectory: true)
-        let destURL = destDir.appendingPathComponent("config.toml")
+        let home = FileManager.default.homeDirectoryForCurrentUser
 
-        do {
-            try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
-            try data.write(to: destURL, options: .atomic)
-        } catch {
-            // Container directory may not be writable until the OS initializes it on first extension launch.
+        for ext in manifest.allExtensions {
+            let destDir = home
+                .appendingPathComponent("Library/Containers/\(ext.bundleID)/Data/Library/Application Support/\(folderName)", isDirectory: true)
+            let destURL = destDir.appendingPathComponent("config.toml")
+            do {
+                try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+                try data.write(to: destURL, options: .atomic)
+            } catch {
+                // Container directory may not be writable until the OS initializes it on first extension launch.
+            }
         }
     }
 
@@ -131,6 +144,7 @@ enum AppExtensionManager {
         guard FileManager.default.fileExists(atPath: qlmanagePath) else { return }
         DispatchQueue.global(qos: .utility).async {
             _ = runTool(qlmanagePath, arguments: ["-r"])
+            _ = runTool(qlmanagePath, arguments: ["-r", "cache"])
         }
     }
 

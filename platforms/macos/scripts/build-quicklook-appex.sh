@@ -13,11 +13,13 @@ case "$CHANNEL" in
         HOST_DISPLAY_NAME="Maitils Extension"
         HOST_BUNDLE_ID="local.kuranne.maitils.extension.host"
         APPEX_BUNDLE_ID="local.kuranne.maitils.quicklook.preview"
+        THUMB_APPEX_BUNDLE_ID="local.kuranne.maitils.quicklook.thumbnail"
         ;;
     dev)
         HOST_DISPLAY_NAME="Maitils Dev Extension"
         HOST_BUNDLE_ID="local.kuranne.maitils.dev.extension.host"
         APPEX_BUNDLE_ID="local.kuranne.maitils.dev.quicklook.preview"
+        THUMB_APPEX_BUNDLE_ID="local.kuranne.maitils.dev.quicklook.thumbnail"
         ;;
     *)
         echo "Error: Unsupported channel '$CHANNEL' (expected 'prod' or 'dev')." >&2
@@ -43,11 +45,14 @@ HOST_APP="$OUTPUT_DIR/${HOST_DISPLAY_NAME}.app"
 HOST_CONTENTS="$HOST_APP/Contents"
 APPEX_BUNDLE="$HOST_CONTENTS/PlugIns/MaitilsQuickLook.appex"
 APPEX_CONTENTS="$APPEX_BUNDLE/Contents"
+THUMB_APPEX_BUNDLE="$HOST_CONTENTS/PlugIns/MaitilsQuickLookThumbnail.appex"
+THUMB_APPEX_CONTENTS="$THUMB_APPEX_BUNDLE/Contents"
 ICON_BUNDLE="$MACOS_DIR/Resources/AppIcon.icon"
 
 rm -rf "$HOST_APP"
-mkdir -p "$HOST_CONTENTS/MacOS" "$HOST_CONTENTS/Resources" "$APPEX_CONTENTS/MacOS"
+mkdir -p "$HOST_CONTENTS/MacOS" "$HOST_CONTENTS/Resources" "$APPEX_CONTENTS/MacOS" "$THUMB_APPEX_CONTENTS/MacOS"
 
+# 1. Quick Look Preview extension
 swiftc \
     -O \
     -sdk "$SDK_PATH" \
@@ -66,8 +71,31 @@ swiftc \
 cp "$EXT_SRC_DIR/AppexInfo.plist" "$APPEX_CONTENTS/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$APPEX_CONTENTS/Info.plist"
 plutil -replace CFBundleIdentifier -string "$APPEX_BUNDLE_ID" "$APPEX_CONTENTS/Info.plist"
-plutil -replace CFBundleDisplayName -string "$HOST_DISPLAY_NAME" "$APPEX_CONTENTS/Info.plist"
+plutil -replace CFBundleDisplayName -string "Quick Look Preview" "$APPEX_CONTENTS/Info.plist"
 
+# 2. Quick Look Thumbnail extension (grouped with Preview under the same host app in System Settings)
+swiftc \
+    -O \
+    -sdk "$SDK_PATH" \
+    -target "${ARCH}-apple-macosx27.0" \
+    -application-extension \
+    -module-name MaitilsQuickLookThumbnail \
+    -import-objc-header "$EXT_SRC_DIR/QuickLookFFI.h" \
+    -Xlinker -e -Xlinker _NSExtensionMain \
+    -framework QuickLookThumbnailing \
+    -framework AppKit \
+    -framework CoreGraphics \
+    -framework Foundation \
+    "$EXT_SRC_DIR/ThumbnailProvider.swift" \
+    "$STATIC_LIB" \
+    -o "$THUMB_APPEX_CONTENTS/MacOS/MaitilsQuickLookThumbnail"
+
+cp "$EXT_SRC_DIR/ThumbnailAppexInfo.plist" "$THUMB_APPEX_CONTENTS/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$THUMB_APPEX_CONTENTS/Info.plist"
+plutil -replace CFBundleIdentifier -string "$THUMB_APPEX_BUNDLE_ID" "$THUMB_APPEX_CONTENTS/Info.plist"
+plutil -replace CFBundleDisplayName -string "Quick Look Thumbnail" "$THUMB_APPEX_CONTENTS/Info.plist"
+
+# 3. Companion host executable
 swiftc \
     -O \
     -sdk "$SDK_PATH" \
@@ -97,8 +125,9 @@ if [[ -d "$ICON_BUNDLE" ]]; then
     trap - EXIT
 fi
 
-# Sign inside-out WITHOUT --deep so sandbox entitlements on the .appex remain intact.
+# Sign inside-out WITHOUT --deep so sandbox entitlements on both .appex bundles remain intact.
 codesign --force --entitlements "$EXT_SRC_DIR/MaitilsQuickLook.entitlements" --sign - "$APPEX_BUNDLE"
+codesign --force --entitlements "$EXT_SRC_DIR/MaitilsQuickLook.entitlements" --sign - "$THUMB_APPEX_BUNDLE"
 codesign --force --sign - "$HOST_APP"
 
 echo "Built companion extension host app at $HOST_APP"
