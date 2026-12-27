@@ -355,4 +355,41 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertTrue(runtime2.clearPluginQuarantine(id: "hybrid"))
         XCTAssertTrue(runtime2.listQuarantinedPlugins().isEmpty)
     }
+
+    /// Verifies stateless workspace ID sanitization and TOML round-trip through `maitils-core` FFI.
+    func testWorkspaceTOMLRoundTripAndSanitizeID() throws {
+        XCTAssertEqual(RustRuntime.sanitizeWorkspaceID("Coding Mode!"), "coding-mode")
+        XCTAssertEqual(RustRuntime.sanitizeWorkspaceID("../../etc/passwd"), "etcpasswd")
+        XCTAssertNil(RustRuntime.sanitizeWorkspaceID("  ___ "))
+
+        let profile = WorkspaceProfileDTO(
+            id: "coding",
+            name: "Coding",
+            dockProfile: "dev",
+            toggleMode: true,
+            openApps: ["com.microsoft.VSCode"],
+            quitApps: ["com.spotify.client"],
+            openURLs: ["https://github.com"],
+            openPaths: ["~/Projects"],
+            environment: WorkspaceEnvironmentDTO(darkMode: "dark", hideDesktopIcons: "invalid", dockAutohide: "on"),
+            onEnterShell: ["echo hi"]
+        )
+
+        let toml = try RustRuntime.serializeWorkspaceTOML(profile).get()
+        XCTAssertTrue(toml.contains("dock_profile = \"dev\""))
+        XCTAssertTrue(toml.contains("hide_desktop_icons = \"keep\""))
+
+        let decoded = try RustRuntime.parseWorkspaceTOML(toml, fallbackID: "fallback").get()
+        XCTAssertEqual(decoded.id, "coding")
+        XCTAssertEqual(decoded.dockProfile, "dev")
+        XCTAssertEqual(decoded.environment.darkMode, "dark")
+        XCTAssertEqual(decoded.environment.hideDesktopIcons, "keep")
+        XCTAssertEqual(decoded.environment.dockAutohide, "on")
+        XCTAssertEqual(decoded.openApps, ["com.microsoft.VSCode"])
+        XCTAssertEqual(decoded.onEnterShell, ["echo hi"])
+
+        if case .success = RustRuntime.parseWorkspaceTOML("toggle_mode = [broken", fallbackID: "bad") {
+            XCTFail("Expected TOML parse error")
+        }
+    }
 }

@@ -1,8 +1,6 @@
 //! Pure-Rust `Workspace Flow` plugin combining DockFlow-style Dock Profiles
 //! and Bunch-style TOML Workspaces with reusable triggers.
 
-pub mod schema;
-
 use maitils_plugin_sdk::{
     export_maitils_plugin, platform_library_filename, resolve_locale, t, HostEffect,
     MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission, UiActionButton,

@@ -26,6 +26,7 @@ use maitils_core::plugins::{
 use maitils_core::superkey::{
     SuperKeyActionKind, SuperKeyConfig, SuperKeyEngine, SuperKeyEventKind, SuperKeyStatus,
 };
+use maitils_core::workspace::{sanitize_profile_id, WorkspaceProfile};
 use serde::Serialize;
 
 /// C-ABI representation of a zero-allocation `Super Key` decision.
@@ -1483,6 +1484,147 @@ fn into_c_string(text: String) -> *mut c_char {
     CString::new(safe)
         .map(CString::into_raw)
         .unwrap_or(ptr::null_mut())
+}
+
+/// Sanitizes a raw Workspace or Dock profile name into a safe lowercase slug.
+#[no_mangle]
+pub extern "C" fn maitils_workspace_sanitize_id(raw: *const c_char) -> *mut c_char {
+    #[derive(Serialize)]
+    struct SanitizeResult {
+        id: Option<String>,
+    }
+
+    let result = catch_unwind(|| {
+        let input = if raw.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(raw) }.to_string_lossy().into_owned()
+        };
+        SanitizeResult {
+            id: sanitize_profile_id(&input),
+        }
+    })
+    .unwrap_or(SanitizeResult { id: None });
+    into_c_string(to_json(&result))
+}
+
+/// Parses and sanitizes a Workspace Flow TOML profile string using `maitils-core`.
+#[no_mangle]
+pub extern "C" fn maitils_workspace_parse_toml_json(
+    toml_text: *const c_char,
+    fallback_id: *const c_char,
+) -> *mut c_char {
+    #[derive(Serialize)]
+    struct ParseResult {
+        ok: bool,
+        profile: Option<WorkspaceProfile>,
+        error: Option<String>,
+    }
+
+    let result = catch_unwind(|| {
+        if toml_text.is_null() {
+            return ParseResult {
+                ok: false,
+                profile: None,
+                error: Some("Missing TOML input".into()),
+            };
+        }
+        let raw = unsafe { CStr::from_ptr(toml_text) }
+            .to_string_lossy()
+            .into_owned();
+        let fallback = if fallback_id.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(fallback_id) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        match WorkspaceProfile::from_toml_str(&raw) {
+            Ok(mut profile) => {
+                if profile.id.trim().is_empty() {
+                    profile.id = fallback.clone();
+                }
+                if profile.name.trim().is_empty() {
+                    profile.name = if !profile.id.is_empty() {
+                        profile.id.clone()
+                    } else {
+                        fallback
+                    };
+                }
+                ParseResult {
+                    ok: true,
+                    profile: Some(profile),
+                    error: None,
+                }
+            }
+            Err(err) => ParseResult {
+                ok: false,
+                profile: None,
+                error: Some(err.to_string()),
+            },
+        }
+    })
+    .unwrap_or_else(|_| ParseResult {
+        ok: false,
+        profile: None,
+        error: Some("Panic while parsing workspace TOML".into()),
+    });
+    into_c_string(to_json(&result))
+}
+
+/// Serializes a JSON `WorkspaceProfile` into formatted TOML using `maitils-core`.
+#[no_mangle]
+pub extern "C" fn maitils_workspace_serialize_toml_json(
+    profile_json: *const c_char,
+) -> *mut c_char {
+    #[derive(Serialize)]
+    struct SerializeResult {
+        ok: bool,
+        toml: Option<String>,
+        error: Option<String>,
+    }
+
+    let result = catch_unwind(|| {
+        if profile_json.is_null() {
+            return SerializeResult {
+                ok: false,
+                toml: None,
+                error: Some("Missing workspace profile JSON".into()),
+            };
+        }
+        let raw = unsafe { CStr::from_ptr(profile_json) }
+            .to_string_lossy()
+            .into_owned();
+        let mut profile: WorkspaceProfile = match serde_json::from_str(&raw) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                return SerializeResult {
+                    ok: false,
+                    toml: None,
+                    error: Some(format!("Invalid workspace JSON: {err}")),
+                };
+            }
+        };
+        profile.environment = profile.environment.sanitized();
+        match profile.to_toml_string() {
+            Ok(toml) => SerializeResult {
+                ok: true,
+                toml: Some(toml),
+                error: None,
+            },
+            Err(err) => SerializeResult {
+                ok: false,
+                toml: None,
+                error: Some(err.to_string()),
+            },
+        }
+    })
+    .unwrap_or_else(|_| SerializeResult {
+        ok: false,
+        toml: None,
+        error: Some("Panic while serializing workspace TOML".into()),
+    });
+    into_c_string(to_json(&result))
 }
 
 #[cfg(test)]
