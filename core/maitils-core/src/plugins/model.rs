@@ -6,9 +6,11 @@ pub use maitils_plugin_sdk::{
 };
 use serde::{Deserialize, Serialize};
 
-/// Parses a [`PluginManifest`] from TOML text.
+/// Parses a [`PluginManifest`] from TOML text and normalizes its resolved categories.
 pub fn parse_manifest_toml(input: &str) -> Result<PluginManifest, toml::de::Error> {
-    toml::from_str(input)
+    let mut manifest: PluginManifest = toml::from_str(input)?;
+    manifest.categories = manifest.resolved_categories();
+    Ok(manifest)
 }
 
 /// Summary of an installed `.maitilsplugin` bundle discovered on disk.
@@ -144,6 +146,7 @@ tint = "blue"
 "#;
         let single = parse_manifest_toml(single_toml).unwrap();
         assert_eq!(single.resolved_categories(), vec!["Utilities"]);
+        assert_eq!(single.categories, vec!["Utilities"]);
 
         let multi_toml = r#"
 id = "multi"
@@ -158,6 +161,7 @@ tint = "green"
 "#;
         let multi = parse_manifest_toml(multi_toml).unwrap();
         assert_eq!(multi.resolved_categories(), vec!["Media", "Spotlight"]);
+        assert_eq!(multi.categories, vec!["Media", "Spotlight"]);
     }
 
     #[test]

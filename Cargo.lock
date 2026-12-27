@@ -406,7 +406,6 @@ dependencies = [
  "maitils-plugin-sdk",
  "serde",
  "serde_json",
- "toml",
 ]
 
 [[package]]

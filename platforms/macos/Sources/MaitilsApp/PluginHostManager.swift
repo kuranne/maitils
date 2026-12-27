@@ -305,7 +305,7 @@ public final class PluginHostManager: ObservableObject {
     private func disableModuleAfterCrash(_ pluginID: String) {
         if let state = runtime.getState() {
             switch pluginID {
-            case "music-hook":
+            case "music-hook", "music-action":
                 if state.muactlnConfig.enabled {
                     var cfg = state.muactlnConfig
                     cfg.enabled = false
@@ -880,8 +880,8 @@ public final class PluginHostManager: ObservableObject {
 
         let capability: any HostPluginCapability
         switch info.id {
-        case "music-hook":
-            capability = MusicActionCapability(runtime: runtime)
+        case "music-hook", "music-action":
+            capability = MusicActionCapability(id: info.id, runtime: runtime)
         case "music-spotlight":
             capability = MusicSpotlightCapability(
                 runtime: runtime,

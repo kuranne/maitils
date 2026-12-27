@@ -69,7 +69,8 @@ impl MaitilsPlugin for QuickLookPlugin {
 
     fn render_ui(ctx: &Value) -> UiPage {
         let loc = resolve_locale(ctx);
-        let enabled = ctx_bool(ctx, "enabled", true);
+        let defaults = QuickLookConfig::default();
+        let enabled = ctx_bool(ctx, "enabled", defaults.enabled);
         let status_token = ctx_str(ctx, "appex_status", "not_registered");
         let (status_text, is_warning) = format_appex_status(loc, &status_token);
         let thumb_status_opt = ctx
@@ -77,27 +78,33 @@ impl MaitilsPlugin for QuickLookPlugin {
             .and_then(Value::as_str)
             .map(|s| format_appex_status(loc, s));
 
-        let enable_markdown = ctx_bool(ctx, "enable_markdown", true);
-        let enable_code = ctx_bool(ctx, "enable_code", true);
-        let enable_json = ctx_bool(ctx, "enable_json", true);
-        let enable_config = ctx_bool(ctx, "enable_config", true);
-        let enable_archive = ctx_bool(ctx, "enable_archive", true);
-        let enable_folder = ctx_bool(ctx, "enable_folder", true);
-        let enable_binary = ctx_bool(ctx, "enable_binary", true);
-        let enable_thumbnails = ctx_bool(ctx, "enable_thumbnails", true);
-        let folder_show_hidden = ctx_bool(ctx, "folder_show_hidden", false);
-        let folder_preview_readme = ctx_bool(ctx, "folder_preview_readme", true);
-        let archive_hide_macos_metadata = ctx_bool(ctx, "archive_hide_macos_metadata", true);
+        let enable_markdown = ctx_bool(ctx, "enable_markdown", defaults.enable_markdown);
+        let enable_code = ctx_bool(ctx, "enable_code", defaults.enable_code);
+        let enable_json = ctx_bool(ctx, "enable_json", defaults.enable_json);
+        let enable_config = ctx_bool(ctx, "enable_config", defaults.enable_config);
+        let enable_archive = ctx_bool(ctx, "enable_archive", defaults.enable_archive);
+        let enable_folder = ctx_bool(ctx, "enable_folder", defaults.enable_folder);
+        let enable_binary = ctx_bool(ctx, "enable_binary", defaults.enable_binary);
+        let enable_thumbnails = ctx_bool(ctx, "enable_thumbnails", defaults.enable_thumbnails);
+        let folder_show_hidden = ctx_bool(ctx, "folder_show_hidden", defaults.folder_show_hidden);
+        let folder_preview_readme =
+            ctx_bool(ctx, "folder_preview_readme", defaults.folder_preview_readme);
+        let archive_hide_macos_metadata = ctx_bool(
+            ctx,
+            "archive_hide_macos_metadata",
+            defaults.archive_hide_macos_metadata,
+        );
 
-        let theme = ctx_str(ctx, "theme", "auto");
-        let show_line_numbers = ctx_bool(ctx, "show_line_numbers", true);
-        let wrap_lines = ctx_bool(ctx, "wrap_lines", false);
-        let font_size_px = ctx_i64(ctx, "font_size_px", 13);
-        let max_file_size_kb = ctx_i64(ctx, "max_file_size_kb", 512);
-        let max_lines = ctx_i64(ctx, "max_lines", 2000);
-        let max_archive_entries = ctx_i64(ctx, "max_archive_entries", 500);
-        let max_folder_items = ctx_i64(ctx, "max_folder_items", 200);
-        let max_hex_bytes = ctx_i64(ctx, "max_hex_bytes", 4096);
+        let theme = ctx_str(ctx, "theme", &defaults.theme);
+        let show_line_numbers = ctx_bool(ctx, "show_line_numbers", defaults.show_line_numbers);
+        let wrap_lines = ctx_bool(ctx, "wrap_lines", defaults.wrap_lines);
+        let font_size_px = ctx_i64(ctx, "font_size_px", defaults.font_size_px);
+        let max_file_size_kb = ctx_i64(ctx, "max_file_size_kb", defaults.max_file_size_kb);
+        let max_lines = ctx_i64(ctx, "max_lines", defaults.max_lines);
+        let max_archive_entries =
+            ctx_i64(ctx, "max_archive_entries", defaults.max_archive_entries);
+        let max_folder_items = ctx_i64(ctx, "max_folder_items", defaults.max_folder_items);
+        let max_hex_bytes = ctx_i64(ctx, "max_hex_bytes", defaults.max_hex_bytes);
 
         UiPage {
             title: "Quick Look".into(),
@@ -1182,6 +1189,11 @@ mod tests {
         assert!(apk_thumb.ok && !apk_thumb.skipped);
         assert_eq!(apk_thumb.badge, "ZIP");
         assert!(apk_thumb.lines.iter().any(|l| l.contains("AndroidManifest.xml")));
+
+        // Binary plist exceeding max_bytes must be skipped by decode_binary_plist.
+        let plist_len = fs::metadata(&plist_path).unwrap().len() as usize;
+        assert!(crate::renderer::decode_binary_plist(&plist_path, plist_len).is_some());
+        assert!(crate::renderer::decode_binary_plist(&plist_path, plist_len.saturating_sub(1)).is_none());
 
         let _ = fs::remove_dir_all(&dir);
     }

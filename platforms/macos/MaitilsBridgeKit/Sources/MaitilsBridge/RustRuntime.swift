@@ -652,7 +652,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         let primaryCategory = try container.decode(String.self, forKey: .category)
         self.category = primaryCategory
         let decodedCategories = try container.decodeIfPresent([String].self, forKey: .categories) ?? []
-        self.categories = Self.resolveCategories(primary: primaryCategory, list: decodedCategories)
+        self.categories = decodedCategories.isEmpty ? [primaryCategory].filter { !$0.isEmpty } : decodedCategories
         self.version = try container.decode(String.self, forKey: .version)
         self.pluginAPIVersion = try container.decode(Int.self, forKey: .pluginAPIVersion)
         self.summary = try container.decode(String.self, forKey: .summary)
@@ -937,6 +937,87 @@ public struct PluginUiFloatingRingDTO: Codable, Equatable, Sendable {
         case autoHideSecs = "auto_hide_secs"
         case posX = "pos_x"
         case posY = "pos_y"
+    }
+}
+
+/// Optional per-workspace system environment toggles mirroring `maitils_core::workspace::WorkspaceEnvironment`.
+public struct WorkspaceEnvironmentDTO: Codable, Equatable, Sendable {
+    public var darkMode: String
+    public var hideDesktopIcons: String
+    public var dockAutohide: String
+
+    enum CodingKeys: String, CodingKey {
+        case darkMode = "dark_mode"
+        case hideDesktopIcons = "hide_desktop_icons"
+        case dockAutohide = "dock_autohide"
+    }
+
+    public init(darkMode: String = "keep", hideDesktopIcons: String = "keep", dockAutohide: String = "keep") {
+        self.darkMode = darkMode
+        self.hideDesktopIcons = hideDesktopIcons
+        self.dockAutohide = dockAutohide
+    }
+}
+
+/// Bunch + DockFlow workspace definition mirroring `maitils_core::workspace::WorkspaceProfile`.
+public struct WorkspaceProfileDTO: Codable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var dockProfile: String
+    public var toggleMode: Bool
+    public var openApps: [String]
+    public var quitApps: [String]
+    public var openURLs: [String]
+    public var openPaths: [String]
+    public var environment: WorkspaceEnvironmentDTO
+    public var onEnterURLs: [String]
+    public var onExitURLs: [String]
+    public var onEnterShell: [String]
+    public var onExitShell: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case dockProfile = "dock_profile"
+        case toggleMode = "toggle_mode"
+        case openApps = "open_apps"
+        case quitApps = "quit_apps"
+        case openURLs = "open_urls"
+        case openPaths = "open_paths"
+        case environment
+        case onEnterURLs = "on_enter_urls"
+        case onExitURLs = "on_exit_urls"
+        case onEnterShell = "on_enter_shell"
+        case onExitShell = "on_exit_shell"
+    }
+
+    public init(
+        id: String,
+        name: String,
+        dockProfile: String = "",
+        toggleMode: Bool = true,
+        openApps: [String] = [],
+        quitApps: [String] = [],
+        openURLs: [String] = [],
+        openPaths: [String] = [],
+        environment: WorkspaceEnvironmentDTO = WorkspaceEnvironmentDTO(),
+        onEnterURLs: [String] = [],
+        onExitURLs: [String] = [],
+        onEnterShell: [String] = [],
+        onExitShell: [String] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.dockProfile = dockProfile
+        self.toggleMode = toggleMode
+        self.openApps = openApps
+        self.quitApps = quitApps
+        self.openURLs = openURLs
+        self.openPaths = openPaths
+        self.environment = environment
+        self.onEnterURLs = onEnterURLs
+        self.onExitURLs = onExitURLs
+        self.onEnterShell = onEnterShell
+        self.onExitShell = onExitShell
     }
 }
 
@@ -2009,6 +2090,80 @@ public final class RustRuntime: @unchecked Sendable {
             }
         }
         return envelope?.ok ?? false
+    }
+
+    /// Sanitizes a raw Workspace or Dock profile name using `maitils-core`.
+    public static func sanitizeWorkspaceID(_ raw: String) -> String? {
+        struct Envelope: Decodable { let id: String? }
+        return raw.withCString { ptr in
+            guard let resPtr = maitils_workspace_sanitize_id(ptr) else { return nil }
+            defer { maitils_string_free(resPtr) }
+            guard let data = String(cString: resPtr).data(using: .utf8),
+                  let env = try? JSONDecoder().decode(Envelope.self, from: data) else {
+                return nil
+            }
+            return env.id
+        }
+    }
+
+    /// Parses and sanitizes a Workspace Flow TOML profile via `maitils-core`.
+    public static func parseWorkspaceTOML(_ raw: String, fallbackID: String) -> Result<WorkspaceProfileDTO, Error> {
+        struct Envelope: Decodable {
+            let ok: Bool
+            let profile: WorkspaceProfileDTO?
+            let error: String?
+        }
+        return raw.withCString { tomlPtr in
+            fallbackID.withCString { fallbackPtr in
+                guard let resPtr = maitils_workspace_parse_toml_json(tomlPtr, fallbackPtr) else {
+                    return .failure(Self.bridgeError("Rust workspace TOML parser returned null."))
+                }
+                defer { maitils_string_free(resPtr) }
+                guard let data = String(cString: resPtr).data(using: .utf8),
+                      let env = try? JSONDecoder().decode(Envelope.self, from: data) else {
+                    return .failure(Self.bridgeError("Failed to decode workspace TOML response."))
+                }
+                if env.ok, let profile = env.profile {
+                    return .success(profile)
+                }
+                return .failure(Self.bridgeError(env.error ?? "Invalid workspace TOML."))
+            }
+        }
+    }
+
+    /// Serializes a `WorkspaceProfileDTO` into formatted TOML via `maitils-core`.
+    public static func serializeWorkspaceTOML(_ profile: WorkspaceProfileDTO) -> Result<String, Error> {
+        struct Envelope: Decodable {
+            let ok: Bool
+            let toml: String?
+            let error: String?
+        }
+        guard let encoded = try? JSONEncoder().encode(profile),
+              let json = String(data: encoded, encoding: .utf8) else {
+            return .failure(Self.bridgeError("Failed to encode workspace profile JSON."))
+        }
+        return json.withCString { jsonPtr in
+            guard let resPtr = maitils_workspace_serialize_toml_json(jsonPtr) else {
+                return .failure(Self.bridgeError("Rust workspace TOML serializer returned null."))
+            }
+            defer { maitils_string_free(resPtr) }
+            guard let data = String(cString: resPtr).data(using: .utf8),
+                  let env = try? JSONDecoder().decode(Envelope.self, from: data) else {
+                return .failure(Self.bridgeError("Failed to decode workspace serialize response."))
+            }
+            if env.ok, let toml = env.toml {
+                return .success(toml)
+            }
+            return .failure(Self.bridgeError(env.error ?? "Failed to serialize workspace TOML."))
+        }
+    }
+
+    private static func bridgeError(_ message: String) -> NSError {
+        NSError(
+            domain: "MaitilsWorkspaceFFI",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: message]
+        )
     }
 
     /// Encodes a config DTO as JSON and forwards it to a Rust C-ABI save function.

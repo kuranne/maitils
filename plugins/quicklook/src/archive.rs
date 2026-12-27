@@ -456,6 +456,7 @@ fn inspect_standalone_stream<R: Read>(
     let mut decompressed = 0u64;
     let mut buf = [0u8; 16 * 1024];
     let mut hit_cap = false;
+    let mut read_error: Option<String> = None;
     loop {
         match decoder.read(&mut buf) {
             Ok(0) => break,
@@ -466,7 +467,10 @@ fn inspect_standalone_stream<R: Read>(
                     break;
                 }
             }
-            Err(_) => break,
+            Err(err) => {
+                read_error = Some(err.to_string());
+                break;
+            }
         }
     }
 
@@ -475,6 +479,14 @@ fn inspect_standalone_stream<R: Read>(
         .and_then(|s| s.to_str())
         .unwrap_or("payload")
         .to_string();
+
+    let note = if let Some(err) = read_error {
+        format!("{description} Stream read stopped early: {err}")
+    } else if hit_cap {
+        format!("{description} Decompressed size measurement capped at 4 MB.")
+    } else {
+        description.to_string()
+    };
 
     ArchiveSummary {
         format_label,
@@ -488,11 +500,7 @@ fn inspect_standalone_stream<R: Read>(
         total_uncompressed: decompressed,
         total_compressed: Some(compressed_size),
         truncated: hit_cap,
-        note: Some(if hit_cap {
-            format!("{description} Decompressed size measurement capped at 4 MB.")
-        } else {
-            description.to_string()
-        }),
+        note: Some(note),
     }
 }
 

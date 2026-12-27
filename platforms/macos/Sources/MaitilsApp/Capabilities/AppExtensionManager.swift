@@ -33,12 +33,12 @@ enum AppExtensionManager {
         let companionURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(manifest.companionApp)
         if FileManager.default.fileExists(atPath: companionURL.path),
            FileManager.default.fileExists(atPath: lsregisterPath) {
-            _ = runTool(lsregisterPath, arguments: ["-f", companionURL.path])
+            _ = ProcessRunner.run(lsregisterPath, arguments: ["-f", companionURL.path])
         }
         for ext in manifest.allExtensions {
             let appexURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(ext.appexPath)
             if FileManager.default.fileExists(atPath: appexURL.path) {
-                _ = runTool(pluginkitPath, arguments: ["-a", appexURL.path])
+                _ = ProcessRunner.run(pluginkitPath, arguments: ["-a", appexURL.path])
             }
         }
         resetQuickLookCacheAsync()
@@ -48,7 +48,7 @@ enum AppExtensionManager {
     static func setEnabled(_ enabled: Bool, manifest: AppExtensionManifestDTO) {
         let election = enabled ? "use" : "ignore"
         for ext in manifest.allExtensions {
-            _ = runTool(pluginkitPath, arguments: ["-e", election, "-i", ext.bundleID])
+            _ = ProcessRunner.run(pluginkitPath, arguments: ["-e", election, "-i", ext.bundleID])
         }
         resetQuickLookCacheAsync()
     }
@@ -58,14 +58,14 @@ enum AppExtensionManager {
         let companionURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(manifest.companionApp)
         for ext in manifest.allExtensions {
             let appexURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(ext.appexPath)
-            _ = runTool(pluginkitPath, arguments: ["-e", "ignore", "-i", ext.bundleID])
+            _ = ProcessRunner.run(pluginkitPath, arguments: ["-e", "ignore", "-i", ext.bundleID])
             if FileManager.default.fileExists(atPath: appexURL.path) {
-                _ = runTool(pluginkitPath, arguments: ["-r", appexURL.path])
+                _ = ProcessRunner.run(pluginkitPath, arguments: ["-r", appexURL.path])
             }
         }
         if FileManager.default.fileExists(atPath: lsregisterPath),
            FileManager.default.fileExists(atPath: companionURL.path) {
-            _ = runTool(lsregisterPath, arguments: ["-u", companionURL.path])
+            _ = ProcessRunner.run(lsregisterPath, arguments: ["-u", companionURL.path])
         }
         resetQuickLookCacheAsync()
     }
@@ -77,7 +77,7 @@ enum AppExtensionManager {
 
     /// Queries `pluginkit -m -v -i <bundleID>` for any specific `.appex` identifier.
     static func queryStatus(bundleID: String) -> AppExtensionStatus {
-        let result = runTool(pluginkitPath, arguments: ["-m", "-v", "-i", bundleID])
+        let result = ProcessRunner.run(pluginkitPath, arguments: ["-m", "-v", "-i", bundleID])
         if result.exitCode != 0 && !result.stderr.isEmpty {
             return .error(result.stderr)
         }
@@ -143,40 +143,8 @@ enum AppExtensionManager {
     private static func resetQuickLookCacheAsync() {
         guard FileManager.default.fileExists(atPath: qlmanagePath) else { return }
         DispatchQueue.global(qos: .utility).async {
-            _ = runTool(qlmanagePath, arguments: ["-r"])
-            _ = runTool(qlmanagePath, arguments: ["-r", "cache"])
+            _ = ProcessRunner.run(qlmanagePath, arguments: ["-r"])
+            _ = ProcessRunner.run(qlmanagePath, arguments: ["-r", "cache"])
         }
-    }
-
-    private struct ToolOutput {
-        let exitCode: Int32
-        let stdout: String
-        let stderr: String
-    }
-
-    private static func runTool(_ executablePath: String, arguments: [String]) -> ToolOutput {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = arguments
-
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-
-        do {
-            try process.run()
-            process.waitUntilExit()
-        } catch {
-            return ToolOutput(exitCode: -1, stdout: "", stderr: error.localizedDescription)
-        }
-
-        let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-        return ToolOutput(
-            exitCode: process.terminationStatus,
-            stdout: String(decoding: stdoutData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines),
-            stderr: String(decoding: stderrData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        )
     }
 }
