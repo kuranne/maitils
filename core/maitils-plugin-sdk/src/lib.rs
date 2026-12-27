@@ -262,6 +262,8 @@ pub enum UiRow {
         id: String,
         label: String,
         value: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        info_text: Option<String>,
     },
     TextField {
         id: String,

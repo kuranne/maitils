@@ -131,14 +131,21 @@ struct DeclarativePluginView: View {
                 }
             }
 
-        case .toggle(let id, let label, let value):
-            Toggle(
-                label,
-                isOn: Binding(
-                    get: { value },
-                    set: { plugin.dispatch(.setBool(id: id, value: $0)) }
-                )
+        case .toggle(let id, let label, let value, let infoText):
+            let binding = Binding(
+                get: { value },
+                set: { plugin.dispatch(.setBool(id: id, value: $0)) }
             )
+            if let infoText, !infoText.isEmpty {
+                Toggle(isOn: binding) {
+                    HStack(spacing: 5) {
+                        Text(label)
+                        HoverInfoButton(text: infoText)
+                    }
+                }
+            } else {
+                Toggle(label, isOn: binding)
+            }
 
         case .textField(let id, let label, let value, let placeholder, let actionID, let actionLabel):
             DeclarativeTextFieldRow(

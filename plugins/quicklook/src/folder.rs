@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::classifier::is_likely_binary;
+use crate::renderer::{escape_html, file_icon_svg, file_kind_label, folder_icon_svg, format_bytes};
 
 const MAX_README_BYTES: u64 = 128 * 1024;
 
@@ -131,7 +132,7 @@ fn read_readme_text(path: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Renders a folder summary into an Apple-native HTML table with optional rendered README below.
+/// Renders a folder summary as a clean Finder / BetterZip-style table with optional README card.
 pub fn render_folder_html(summary: &FolderSummary, render_md: impl Fn(&str) -> String) -> String {
     let total_items = summary.total_dirs + summary.total_files;
     let trunc_html = if summary.truncated {
@@ -144,14 +145,12 @@ pub fn render_folder_html(summary: &FolderSummary, render_md: impl Fn(&str) -> S
         String::new()
     };
 
-    let mut rows = String::with_capacity(summary.items.len() * 140);
+    let mut rows = String::with_capacity(summary.items.len() * 200);
     for item in &summary.items {
-        let icon = if item.is_symlink {
-            "↪"
-        } else if item.is_dir {
-            "📁"
+        let icon = if item.is_dir && !item.is_symlink {
+            folder_icon_svg()
         } else {
-            "📄"
+            file_icon_svg(&item.name, item.is_symlink)
         };
         let cls = if item.is_dir { "ql-row-dir" } else { "ql-row-file" };
         let size_cell = if item.is_dir {
@@ -160,8 +159,9 @@ pub fn render_folder_html(summary: &FolderSummary, render_md: impl Fn(&str) -> S
             format_bytes(item.size)
         };
         rows.push_str(&format!(
-            r#"<tr class="{cls}"><td class="col-name"><span class="ql-icon">{icon}</span><span>{}</span></td><td class="col-size">{size_cell}</td><td class="col-date">{}</td></tr>"#,
+            r#"<tr class="{cls}"><td class="col-name"><div class="ql-name-cell">{icon}<span class="ql-name-text">{}</span></div></td><td class="col-kind">{}</td><td class="col-size">{size_cell}</td><td class="col-date">{}</td></tr>"#,
             escape_html(&item.name),
+            escape_html(&file_kind_label(&item.name, item.is_dir)),
             escape_html(&item.modified_display)
         ));
     }
@@ -170,30 +170,39 @@ pub fn render_folder_html(summary: &FolderSummary, render_md: impl Fn(&str) -> S
         r#"<div class="ql-empty">Folder is empty.</div>"#.to_string()
     } else {
         format!(
-            r#"<table class="ql-table"><thead><tr><th class="col-name">Name</th><th class="col-size">Size</th><th class="col-date">Modified (UTC)</th></tr></thead><tbody>{rows}</tbody></table>"#
+            r#"<table class="ql-table"><thead><tr><th class="col-name">Name</th><th class="col-kind">Kind</th><th class="col-size">Size</th><th class="col-date">Modified (UTC)</th></tr></thead><tbody>{rows}</tbody></table>"#
         )
     };
 
     let readme_html = match (&summary.readme_name, &summary.readme_content) {
         (Some(name), Some(content)) => format!(
-            r#"<section class="ql-readme-section"><div class="ql-readme-header">{}</div>{}</section>"#,
+            r#"<section class="ql-readme-card"><div class="ql-readme-header">{}<span>{}</span></div><div class="ql-readme-body">{}</div></section>"#,
+            file_icon_svg(name, false),
             escape_html(name),
             render_md(content)
         ),
         _ => String::new(),
     };
 
+    let mut parts = Vec::new();
+    if summary.total_dirs > 0 {
+        let label = if summary.total_dirs == 1 { "folder" } else { "folders" };
+        parts.push(format!("<strong>{}</strong> {label}", summary.total_dirs));
+    }
+    let file_label = if summary.total_files == 1 { "file" } else { "files" };
+    parts.push(format!("<strong>{}</strong> {file_label}", summary.total_files));
+    let stats_html = parts.join(r#" <span class="ql-stats-sep">·</span> "#);
+
     format!(
         r#"<div class="ql-stats-strip">
-  <span><strong>{}</strong> folders</span>
-  <span><strong>{}</strong> files</span>
-  <span>Immediate size: <strong>{}</strong></span>
+  <span class="badge">Folder</span>
+  <span>{stats_html}</span>
+  <span class="ql-stats-sep">·</span>
+  <span><strong>{}</strong></span>
 </div>
 {trunc_html}
 {listing_html}
 {readme_html}"#,
-        summary.total_dirs,
-        summary.total_files,
         escape_html(&format_bytes(summary.immediate_bytes)),
     )
 }
@@ -225,31 +234,4 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
     (year, m as u32, d as u32)
-}
-
-fn escape_html(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-fn format_bytes(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else if bytes < 1024 * 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    } else {
-        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
-    }
 }

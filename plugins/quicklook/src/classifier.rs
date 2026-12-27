@@ -13,6 +13,7 @@ pub enum PreviewCategory {
     Code,
     Archive,
     Folder,
+    Binary,
     Unsupported,
 }
 
@@ -207,6 +208,36 @@ pub fn classify_path(path: &Path) -> ClassifiedFile {
         "diff" | "patch" => code("Diff", "diff"),
         "csv" => code("CSV", "txt"),
         "tsv" => code("TSV", "txt"),
+        "dylib" => ClassifiedFile {
+            category: PreviewCategory::Binary,
+            language_label: "Dylib",
+            syntax_token: "txt",
+        },
+        "so" => ClassifiedFile {
+            category: PreviewCategory::Binary,
+            language_label: "Shared Library",
+            syntax_token: "txt",
+        },
+        "a" => ClassifiedFile {
+            category: PreviewCategory::Binary,
+            language_label: "Static Archive",
+            syntax_token: "txt",
+        },
+        "o" => ClassifiedFile {
+            category: PreviewCategory::Binary,
+            language_label: "Object File",
+            syntax_token: "txt",
+        },
+        "wasm" => ClassifiedFile {
+            category: PreviewCategory::Binary,
+            language_label: "WASM",
+            syntax_token: "txt",
+        },
+        "elf" | "exe" | "dll" | "bin" => ClassifiedFile {
+            category: PreviewCategory::Binary,
+            language_label: "Binary",
+            syntax_token: "txt",
+        },
         _ => ClassifiedFile {
             category: PreviewCategory::Unsupported,
             language_label: "Text",

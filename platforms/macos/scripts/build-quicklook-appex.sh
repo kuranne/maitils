@@ -53,7 +53,7 @@ swiftc \
     -sdk "$SDK_PATH" \
     -target "${ARCH}-apple-macosx27.0" \
     "$EXT_SRC_DIR/HostAppMain.swift" \
-    -o "$HOST_CONTENTS/MacOS/MaitilsQuickLookHost"
+    -o "$HOST_CONTENTS/MacOS/MaitilsQuickLook"
 
 cp "$EXT_SRC_DIR/HostAppInfo.plist" "$HOST_CONTENTS/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$HOST_CONTENTS/Info.plist"

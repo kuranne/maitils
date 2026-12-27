@@ -683,7 +683,7 @@ public struct PluginUiPickerOptionDTO: Identifiable, Codable, Equatable, Sendabl
 public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
     case status(label: String, value: String, isWarning: Bool, monospace: Bool)
     case statusWithActions(label: String, value: String, isWarning: Bool, actions: [PluginUiActionButtonDTO])
-    case toggle(id: String, label: String, value: Bool)
+    case toggle(id: String, label: String, value: Bool, infoText: String?)
     case textField(id: String, label: String, value: String, placeholder: String, actionID: String?, actionLabel: String?)
     case intField(id: String, label: String, value: Int, defaultValue: Int, min: Int, max: Int)
     case doubleField(id: String, label: String, value: Double, defaultValue: Double, min: Double)
@@ -696,6 +696,7 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case type, id, label, value, placeholder, options, segmented, items, icon, title, caption, text, leading, trailing, actions, min, max
         case isWarning = "is_warning"
+        case infoText = "info_text"
         case monospace
         case actionID = "action_id"
         case actionLabel = "action_label"
@@ -732,7 +733,8 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
             self = .toggle(
                 id: try c.decode(String.self, forKey: .id),
                 label: try c.decode(String.self, forKey: .label),
-                value: try c.decode(Bool.self, forKey: .value)
+                value: try c.decode(Bool.self, forKey: .value),
+                infoText: try c.decodeIfPresent(String.self, forKey: .infoText)
             )
         case "text_field":
             self = .textField(

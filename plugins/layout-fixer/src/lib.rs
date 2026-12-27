@@ -206,6 +206,7 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                             )
                             .into(),
                             value: switch_input,
+                            info_text: None,
                         },
                     ],
                 },

@@ -187,6 +187,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             id: "allow_display_sleep".into(),
                             label: "Allow Display Sleep".into(),
                             value: allow_display_sleep,
+                            info_text: None,
                         },
                         UiRow::Picker {
                             id: "duration_preset".into(),

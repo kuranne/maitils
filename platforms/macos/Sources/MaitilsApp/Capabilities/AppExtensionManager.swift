@@ -40,6 +40,7 @@ enum AppExtensionManager {
             _ = runTool(lsregisterPath, arguments: ["-f", companionURL.path])
         }
         _ = runTool(pluginkitPath, arguments: ["-a", appexURL.path])
+        resetQuickLookCacheAsync()
     }
 
     /// Enables or disables the registered `.appex` extension and resets Quick Look caches best-effort.
@@ -51,10 +52,15 @@ enum AppExtensionManager {
 
     /// Unregisters the `.appex` cleanly before its `.maitilsplugin` bundle is deleted from disk.
     static func unregister(bundlePath: String, manifest: AppExtensionManifestDTO) {
+        let companionURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(manifest.companionApp)
         let appexURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(manifest.appexPath)
         _ = runTool(pluginkitPath, arguments: ["-e", "ignore", "-i", manifest.bundleID])
         if FileManager.default.fileExists(atPath: appexURL.path) {
             _ = runTool(pluginkitPath, arguments: ["-r", appexURL.path])
+        }
+        if FileManager.default.fileExists(atPath: lsregisterPath),
+           FileManager.default.fileExists(atPath: companionURL.path) {
+            _ = runTool(lsregisterPath, arguments: ["-u", companionURL.path])
         }
         resetQuickLookCacheAsync()
     }

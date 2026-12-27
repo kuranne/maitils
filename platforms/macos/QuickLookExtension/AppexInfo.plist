@@ -69,6 +69,16 @@
                 <string>local.kuranne.maitils.type.tar-zst</string>
                 <string>local.kuranne.maitils.type.tar-xz</string>
                 <string>local.kuranne.maitils.type.tar-bz2</string>
+                <string>public.archive</string>
+                <string>public.gzip-archive</string>
+                <string>com.pkware.zip-archive</string>
+                <string>com.facebook.zst-archive</string>
+                <string>public.unix-executable</string>
+                <string>com.apple.mach-o-binary</string>
+                <string>public.executable</string>
+                <string>public.object-code</string>
+                <string>com.apple.mach-o-dylib</string>
+                <string>local.kuranne.maitils.type.binary</string>
             </array>
         </dict>
         <key>NSExtensionPointIdentifier</key>
@@ -326,6 +336,31 @@
                 <array>
                     <string>tbz2</string>
                     <string>tbz</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>local.kuranne.maitils.type.binary</string>
+            <key>UTTypeDescription</key>
+            <string>Executable or Binary Object</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>dylib</string>
+                    <string>so</string>
+                    <string>a</string>
+                    <string>o</string>
+                    <string>wasm</string>
+                    <string>elf</string>
+                    <string>exe</string>
+                    <string>dll</string>
+                    <string>bin</string>
                 </array>
             </dict>
         </dict>

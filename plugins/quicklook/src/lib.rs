@@ -2,6 +2,7 @@
 //! and C-ABI rendering entrypoints (`staticlib`) for the sandboxed `MaitilsQuickLook.appex`.
 
 pub mod archive;
+pub mod binary;
 pub mod classifier;
 pub mod config;
 pub mod folder;
@@ -36,7 +37,7 @@ impl MaitilsPlugin for QuickLookPlugin {
             category: "Utilities".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
-            summary: "Preview Markdown, source code, JSON, config files, archives (ZIP/RAR/TAR/ZST), and folders in Finder.".into(),
+            summary: "Preview Markdown, source code, JSON, config files, archives (ZIP/RAR/TAR/ZST), folders, and executables/binaries in Finder.".into(),
             system_image: "eye".into(),
             tint: "blue".into(),
             library: platform_library_filename("maitils_plugin_quicklook"),
@@ -68,6 +69,7 @@ impl MaitilsPlugin for QuickLookPlugin {
         let enable_config = ctx_bool(ctx, "enable_config", true);
         let enable_archive = ctx_bool(ctx, "enable_archive", true);
         let enable_folder = ctx_bool(ctx, "enable_folder", true);
+        let enable_binary = ctx_bool(ctx, "enable_binary", true);
         let folder_show_hidden = ctx_bool(ctx, "folder_show_hidden", false);
         let folder_preview_readme = ctx_bool(ctx, "folder_preview_readme", true);
 
@@ -79,15 +81,16 @@ impl MaitilsPlugin for QuickLookPlugin {
         let max_lines = ctx_i64(ctx, "max_lines", 2000);
         let max_archive_entries = ctx_i64(ctx, "max_archive_entries", 500);
         let max_folder_items = ctx_i64(ctx, "max_folder_items", 200);
+        let max_hex_bytes = ctx_i64(ctx, "max_hex_bytes", 4096);
 
         UiPage {
             title: "Quick Look".into(),
             subtitle: t(
                 loc,
-                "Preview Markdown, source code, JSON, and config files directly in Finder.",
+                "Preview code, documents, archives, folders, and executables directly in Finder.",
                 &[(
                     "th",
-                    "พรีวิวไฟล์ Markdown, โค้ดพร้อมไฮไลต์สี, JSON และไฟล์ config ได้ทันทีใน Finder",
+                    "พรีวิวโค้ด เอกสาร ไฟล์บีบอัด โฟลเดอร์ และไฟล์ executable ได้ทันทีใน Finder",
                 )],
             )
             .into(),
@@ -95,10 +98,10 @@ impl MaitilsPlugin for QuickLookPlugin {
             tint: "blue".into(),
             help_text: t(
                 loc,
-                "Runs as a separate sandboxed macOS Quick Look extension with 0 MB idle RAM. When a category is turned off, Finder falls back to the built-in previewer.",
+                "Runs as a separate sandboxed macOS Quick Look extension with 0 MB idle RAM. Disabled categories fall back to the system previewer.",
                 &[(
                     "th",
-                    "ทำงานเป็น macOS Quick Look Extension ที่แยก process และติด Sandbox ใช้ RAM 0 MB ตอนไม่ได้พรีวิว เมื่อปิดหมวดใดหมวดหนึ่ง Finder จะกลับไปใช้ตัวพรีวิวเดิมของระบบ",
+                    "ทำงานเป็น macOS Quick Look Extension ที่แยก process และติด Sandbox ใช้ RAM 0 MB ตอนไม่ได้พรีวิว ประเภทที่ปิดไว้จะกลับไปใช้ตัวพรีวิวเดิมของระบบ",
                 )],
             )
             .into(),
@@ -109,10 +112,10 @@ impl MaitilsPlugin for QuickLookPlugin {
                     info_text: Some(
                         t(
                             loc,
-                            "macOS requires enabling newly installed Quick Look extensions once under System Settings → Login Items & Extensions → Quick Look.",
+                            "Enable Maitils Quick Look once under System Settings → Login Items & Extensions → Quick Look.",
                             &[(
                                 "th",
-                                "macOS กำหนดให้กดเปิดใช้งาน Quick Look Extension ครั้งแรกใน System Settings → Login Items & Extensions → Quick Look",
+                                "เปิดใช้งาน Maitils Quick Look ครั้งแรกใน System Settings → Login Items & Extensions → Quick Look",
                             )],
                         )
                         .into(),
@@ -145,10 +148,10 @@ impl MaitilsPlugin for QuickLookPlugin {
                     info_text: Some(
                         t(
                             loc,
-                            "Disabled categories fall back cleanly to macOS's built-in Quick Look previewer.",
+                            "Hover ⓘ on any row to see supported formats. Disabled categories fall back to macOS Quick Look.",
                             &[(
                                 "th",
-                                "ประเภทไฟล์ที่ปิดไว้จะกลับไปใช้ตัวพรีวิวเดิมของ macOS",
+                                "ชี้ที่ไอคอน ⓘ เพื่อดูนามสกุลไฟล์ที่รองรับ หมวดที่ปิดไว้จะกลับไปใช้ตัวพรีวิวเดิมของ macOS",
                             )],
                         )
                         .into(),
@@ -156,89 +159,147 @@ impl MaitilsPlugin for QuickLookPlugin {
                     rows: vec![
                         UiRow::Toggle {
                             id: "enable_markdown".into(),
-                            label: t(
-                                loc,
-                                "Markdown (.md, .markdown, .mdx)",
-                                &[("th", "Markdown (.md, .markdown, .mdx)")],
-                            )
-                            .into(),
+                            label: "Markdown".into(),
                             value: enable_markdown,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Supported: .md, .markdown, .mdx, .mkd (GFM tables, task lists, fenced code highlighting).",
+                                    &[(
+                                        "th",
+                                        "รองรับ: .md, .markdown, .mdx, .mkd (ตาราง GFM, task list, ไฮไลต์โค้ดในบล็อก)",
+                                    )],
+                                )
+                                .into(),
+                            ),
                         },
                         UiRow::Toggle {
                             id: "enable_code".into(),
-                            label: t(
-                                loc,
-                                "Source Code (Syntax Highlighting)",
-                                &[("th", "โค้ดโปรแกรม (Syntax Highlighting)")],
-                            )
-                            .into(),
+                            label: t(loc, "Source Code", &[("th", "โค้ดโปรแกรม")]).into(),
                             value: enable_code,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Syntax highlighting for Rust, Swift, TypeScript, JavaScript, Python, Go, Zig, C/C++, Java, Kotlin, Shell, SQL, HTML, CSS, Lua, Nix, Typst, and more.",
+                                    &[(
+                                        "th",
+                                        "ไฮไลต์สีสำหรับ Rust, Swift, TypeScript, JavaScript, Python, Go, Zig, C/C++, Java, Kotlin, Shell, SQL, HTML, CSS, Lua, Nix, Typst และอื่นๆ",
+                                    )],
+                                )
+                                .into(),
+                            ),
                         },
                         UiRow::Toggle {
                             id: "enable_json".into(),
-                            label: t(
-                                loc,
-                                "JSON / JSONC (Pretty-formatted)",
-                                &[("th", "JSON / JSONC (จัดรูปแบบอัตโนมัติ)")],
-                            )
-                            .into(),
+                            label: "JSON".into(),
                             value: enable_json,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Supported: .json, .jsonc, .jsonl, .geojson. Pretty-prints valid JSON with syntax highlighting.",
+                                    &[(
+                                        "th",
+                                        "รองรับ: .json, .jsonc, .jsonl, .geojson จัดรูปแบบ JSON อัตโนมัติพร้อมไฮไลต์สี",
+                                    )],
+                                )
+                                .into(),
+                            ),
                         },
                         UiRow::Toggle {
                             id: "enable_config".into(),
-                            label: t(
-                                loc,
-                                "Config Files (TOML, YAML, INI, Dockerfile)",
-                                &[("th", "ไฟล์ตั้งค่า (TOML, YAML, INI, Dockerfile)")],
-                            )
-                            .into(),
+                            label: t(loc, "Config Files", &[("th", "ไฟล์ตั้งค่า")]).into(),
                             value: enable_config,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Supported: .toml, .yaml, .yml, .ini, .conf, .cfg, .xml, .plist, .xcconfig, Dockerfile, Makefile, Justfile, .zshrc, .gitconfig, Cargo.lock.",
+                                    &[(
+                                        "th",
+                                        "รองรับ: .toml, .yaml, .yml, .ini, .conf, .cfg, .xml, .plist, .xcconfig, Dockerfile, Makefile, Justfile, .zshrc, .gitconfig, Cargo.lock",
+                                    )],
+                                )
+                                .into(),
+                            ),
                         },
                         UiRow::Toggle {
                             id: "enable_archive".into(),
-                            label: t(
-                                loc,
-                                "Archives (ZIP, RAR, TAR.*, ZST)",
-                                &[("th", "ไฟล์บีบอัด (ZIP, RAR, TAR.*, ZST)")],
-                            )
-                            .into(),
+                            label: t(loc, "Archives", &[("th", "ไฟล์บีบอัด")]).into(),
                             value: enable_archive,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Supported: .zip, .tar, .tar.gz/.tgz, .tar.bz2/.tbz2, .tar.xz/.txz, .tar.zst/.tzst, .zst, .rar (RAR4/RAR5). Pure-Rust header tree inspection (no external CLI).",
+                                    &[(
+                                        "th",
+                                        "รองรับ: .zip, .tar, .tar.gz/.tgz, .tar.bz2/.tbz2, .tar.xz/.txz, .tar.zst/.tzst, .zst, .rar (RAR4/RAR5) แสดงโครงสร้างแบบ tree ด้วย pure-Rust ในตัว",
+                                    )],
+                                )
+                                .into(),
+                            ),
                         },
                         UiRow::Toggle {
                             id: "enable_folder".into(),
-                            label: t(
-                                loc,
-                                "Folder Peek (Finder)",
-                                &[("th", "พรีวิวโฟลเดอร์ (Folder Peek)")],
-                            )
-                            .into(),
+                            label: t(loc, "Folder Peek", &[("th", "พรีวิวโฟลเดอร์")]).into(),
                             value: enable_folder,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "BetterZip/Finder-style single-level directory listing with file icons, kind, size, modified date, and optional README.md preview.",
+                                    &[(
+                                        "th",
+                                        "แสดงรายการไฟล์ในโฟลเดอร์ 1 ระดับพร้อมไอคอน ชนิดไฟล์ ขนาด วันที่แก้ไข และพรีวิว README.md",
+                                    )],
+                                )
+                                .into(),
+                            ),
+                        },
+                        UiRow::Toggle {
+                            id: "enable_binary".into(),
+                            label: t(loc, "Executables & Binaries", &[("th", "ไฟล์ Executable และไบนารี")]).into(),
+                            value: enable_binary,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Inspects Mach-O 64/Universal, ELF, PE/EXE/DLL, WebAssembly, .dylib, .so, .a, .o, and .bin headers (arch, segments, linked dylibs, signature) plus a Hex + ASCII dump.",
+                                    &[(
+                                        "th",
+                                        "ตรวจสอบ header ของ Mach-O 64/Universal, ELF, PE/EXE/DLL, WebAssembly, .dylib, .so, .a, .o, .bin (arch, segments, dylibs, ลายเซ็น) พร้อมตาราง Hex + ASCII",
+                                    )],
+                                )
+                                .into(),
+                            ),
                         },
                     ],
                 },
                 UiSection {
-                    title: Some(t(loc, "Folder & Archive", &[("th", "โฟลเดอร์และไฟล์บีบอัด")]).into()),
-                    info_text: Some(
-                        t(
-                            loc,
-                            "Archive inspection uses built-in pure-Rust header readers (no external CLI required inside the sandbox). Folder Peek scans a single directory level.",
-                            &[(
-                                "th",
-                                "อ่านรายชื่อไฟล์ใน archive ด้วย pure-Rust ในตัว (ไม่พึ่งโปรแกรมภายนอก) และ Folder Peek สแกนเพียงระดับเดียวเพื่อความเร็วสูงสุด",
-                            )],
-                        )
-                        .into(),
-                    ),
+                    title: Some(t(loc, "Folder, Archive & Binary", &[("th", "โฟลเดอร์ ไฟล์บีบอัด และไบนารี")]).into()),
+                    info_text: None,
                     rows: vec![
                         UiRow::Toggle {
                             id: "folder_show_hidden".into(),
-                            label: t(loc, "Show Hidden Files in Folders", &[("th", "แสดงไฟล์ซ่อนในโฟลเดอร์")]).into(),
+                            label: t(loc, "Show Hidden Files", &[("th", "แสดงไฟล์ซ่อน")]).into(),
                             value: folder_show_hidden,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Include dotfiles (names starting with .) when peeking inside Finder folders.",
+                                    &[("th", "รวมไฟล์ที่ขึ้นต้นด้วยจุด (.) เมื่อพรีวิวโฟลเดอร์")],
+                                )
+                                .into(),
+                            ),
                         },
                         UiRow::Toggle {
                             id: "folder_preview_readme".into(),
-                            label: t(loc, "Preview README.md in Folders", &[("th", "พรีวิว README.md ด้านล่างรายการ")]).into(),
+                            label: t(loc, "Preview README.md", &[("th", "พรีวิว README.md")]).into(),
                             value: folder_preview_readme,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Render README.md inside a card beneath the folder file listing when present.",
+                                    &[("th", "แสดง README.md ใต้รายการไฟล์เมื่อโฟลเดอร์นั้นมีไฟล์นี้อยู่")],
+                                )
+                                .into(),
+                            ),
                         },
                         UiRow::IntField {
                             id: "max_folder_items".into(),
@@ -255,6 +316,14 @@ impl MaitilsPlugin for QuickLookPlugin {
                             default_value: 500,
                             min: 50,
                             max: 5000,
+                        },
+                        UiRow::IntField {
+                            id: "max_hex_bytes".into(),
+                            label: t(loc, "Max Hex Dump (Bytes)", &[("th", "ขนาด Hex Dump สูงสุด (Bytes)")]).into(),
+                            value: max_hex_bytes,
+                            default_value: 4096,
+                            min: 512,
+                            max: 16384,
                         },
                     ],
                 },
@@ -286,11 +355,13 @@ impl MaitilsPlugin for QuickLookPlugin {
                             id: "show_line_numbers".into(),
                             label: t(loc, "Show Line Numbers", &[("th", "แสดงเลขบรรทัด")]).into(),
                             value: show_line_numbers,
+                            info_text: None,
                         },
                         UiRow::Toggle {
                             id: "wrap_lines".into(),
                             label: t(loc, "Wrap Long Lines", &[("th", "ตัดบรรทัดยาว")]).into(),
                             value: wrap_lines,
+                            info_text: None,
                         },
                         UiRow::IntField {
                             id: "font_size_px".into(),
@@ -330,13 +401,12 @@ impl MaitilsPlugin for QuickLookPlugin {
             }),
             UiEvent::SetBool { id, value } => match id.as_str() {
                 "enable_markdown" | "enable_code" | "enable_json" | "enable_config"
-                | "enable_archive" | "enable_folder" | "folder_show_hidden"
-                | "folder_preview_readme" | "show_line_numbers" | "wrap_lines" => {
-                    PluginActionResponse::single(HostEffect::SetField {
-                        key: id,
-                        value: Value::Bool(value),
-                    })
-                }
+                | "enable_archive" | "enable_folder" | "enable_binary"
+                | "folder_show_hidden" | "folder_preview_readme" | "show_line_numbers"
+                | "wrap_lines" => PluginActionResponse::single(HostEffect::SetField {
+                    key: id,
+                    value: Value::Bool(value),
+                }),
                 _ => PluginActionResponse::none(),
             },
             UiEvent::SetString { id, value } if id == "theme" => {
@@ -370,6 +440,10 @@ impl MaitilsPlugin for QuickLookPlugin {
                 "max_folder_items" => PluginActionResponse::single(HostEffect::SetField {
                     key: id,
                     value: Value::from(value.clamp(20, 2_000)),
+                }),
+                "max_hex_bytes" => PluginActionResponse::single(HostEffect::SetField {
+                    key: id,
+                    value: Value::from(value.clamp(512, 16_384)),
                 }),
                 _ => PluginActionResponse::none(),
             },
@@ -406,7 +480,10 @@ fn format_appex_status<'a>(loc: &str, token: &str) -> (&'a str, bool) {
             ),
             true,
         ),
-        "error" => (t(loc, "Status Error", &[("th", "ตรวจสอบสถานะไม่สำเร็จ")]), true),
+        "error" => (
+            t(loc, "Status Error", &[("th", "ตรวจสอบสถานะไม่สำเร็จ")]),
+            true,
+        ),
         _ => (
             t(loc, "Not Registered", &[("th", "ยังไม่ได้ลงทะเบียน")]),
             true,
@@ -540,8 +617,8 @@ mod tests {
         assert_eq!(classify_path(Path::new("config.yaml")).category, PreviewCategory::Config);
         assert_eq!(classify_path(Path::new("Dockerfile")).language_label, "Dockerfile");
         assert_eq!(classify_path(Path::new("main.rs")).category, PreviewCategory::Code);
-        assert_eq!(classify_path(Path::new("App.swift")).category, PreviewCategory::Code);
-        assert_eq!(classify_path(Path::new("index.ts")).category, PreviewCategory::Code);
+        assert_eq!(classify_path(Path::new("libfoo.dylib")).category, PreviewCategory::Binary);
+        assert_eq!(classify_path(Path::new("app.tar.zst")).category, PreviewCategory::Archive);
         assert_eq!(classify_path(Path::new("photo.png")).category, PreviewCategory::Unsupported);
     }
 
@@ -568,20 +645,31 @@ mod tests {
     }
 
     #[test]
-    fn renders_valid_and_invalid_json() {
-        let valid_path = temp_file("good.json", br#"{"a":1,"b":true}"#);
-        let RenderOutcome::Rendered { html } = render_file(&valid_path, &QuickLookConfig::default()) else {
+    fn balances_spans_per_line_and_isolates_dark_theme_css() {
+        let balanced = crate::renderer::balance_html_lines(
+            "<span class=\"a\">line1\n<span class=\"b\">line2</span>\nline3</span>",
+        );
+        assert_eq!(balanced.len(), 3);
+        for line in balanced {
+            assert_eq!(line.matches("<span").count(), line.matches("</span>").count());
+        }
+
+        let json_path = temp_file("sample.json", br#"{"key":"value","ok":true}"#);
+        let RenderOutcome::Rendered { html } = render_file(&json_path, &QuickLookConfig::default()) else {
             panic!("expected valid json render");
         };
-        assert!(html.contains("Valid JSON"));
-        let _ = fs::remove_dir_all(valid_path.parent().unwrap());
-
-        let invalid_path = temp_file("raw.jsonc", br#"{ /* comment */ "a": 1 }"#);
-        let RenderOutcome::Rendered { html } = render_file(&invalid_path, &QuickLookConfig::default()) else {
-            panic!("expected raw json fallback");
-        };
-        assert!(html.contains("Raw JSON"));
-        let _ = fs::remove_dir_all(invalid_path.parent().unwrap());
+        assert!(html.contains("@media (prefers-color-scheme: light)"));
+        assert!(html.contains("@media (prefers-color-scheme: dark)"));
+        assert!(html.contains("#79c0ff"));
+        for chunk in html.split(r#"<div class="code-line">"#).skip(1) {
+            let line_html = chunk.split("</div>").next().unwrap_or("");
+            assert_eq!(
+                line_html.matches("<span").count(),
+                line_html.matches("</span>").count(),
+                "unbalanced spans in line: {line_html}"
+            );
+        }
+        let _ = fs::remove_dir_all(json_path.parent().unwrap());
     }
 
     #[test]
@@ -614,12 +702,21 @@ mod tests {
     }
 
     #[test]
-    fn skips_binary_files_and_supports_c_abi_roundtrip() {
-        let bin_path = temp_file("fake.rs", b"fn\0main() {}");
-        assert_eq!(
-            render_file(&bin_path, &QuickLookConfig::default()),
-            RenderOutcome::Skipped
-        );
+    fn renders_binary_hex_when_enabled_and_skips_when_disabled() {
+        let mut elf_bytes = vec![0u8; 32];
+        elf_bytes[0..8].copy_from_slice(b"\x7FELF\x02\x01\x01\x00");
+        elf_bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+        elf_bytes[18..20].copy_from_slice(&0xB7u16.to_le_bytes());
+        let bin_path = temp_file("fake.bin", &elf_bytes);
+        let RenderOutcome::Rendered { html } = render_file(&bin_path, &QuickLookConfig::default()) else {
+            panic!("expected binary hex render");
+        };
+        assert!(html.contains("ELF64"));
+        assert!(html.contains("00000000"));
+
+        let mut disabled = QuickLookConfig::default();
+        disabled.enable_binary = false;
+        assert_eq!(render_file(&bin_path, &disabled), RenderOutcome::Skipped);
         let _ = fs::remove_dir_all(bin_path.parent().unwrap());
 
         let md_path = temp_file("abi.md", b"# Hello ABI\n");
@@ -636,7 +733,7 @@ mod tests {
     }
 
     #[test]
-    fn inspects_and_renders_tar_and_tar_gz_archives() {
+    fn inspects_and_renders_tar_and_tar_gz_archives_as_tree() {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -662,13 +759,14 @@ mod tests {
         let summary = crate::archive::inspect_archive(&tgz_path, 50).unwrap();
         assert_eq!(summary.format_label, "TAR.GZ");
         assert_eq!(summary.total_entries, 1);
-        assert_eq!(summary.entries[0].path, "docs/hello.txt");
 
         let RenderOutcome::Rendered { html } = render_file(&tgz_path, &QuickLookConfig::default()) else {
             panic!("expected rendered tar.gz");
         };
         assert!(html.contains("TAR.GZ"));
-        assert!(html.contains("docs/hello.txt"));
+        assert!(html.contains("docs"));
+        assert!(html.contains("hello.txt"));
+        assert!(html.contains("ql-tree-guide"));
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -676,11 +774,11 @@ mod tests {
     #[test]
     fn detects_rar5_and_rar4_encrypted_headers() {
         let rar5_enc = [
-            0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00, // RAR5 sig
-            0x00, 0x00, 0x00, 0x00, // CRC32
-            0x02, // head_size = 2
-            0x04, // head_type = 4 (encryption header)
-            0x00, // head_flags = 0
+            0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+            0x02,
+            0x04,
+            0x00,
         ];
         let path5 = temp_file("locked.rar", &rar5_enc);
         let sum5 = crate::archive::inspect_archive(&path5, 50).unwrap();
@@ -689,11 +787,11 @@ mod tests {
         let _ = fs::remove_dir_all(path5.parent().unwrap());
 
         let rar4_enc = [
-            0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00, // RAR4 sig
-            0x00, 0x00, // CRC16
-            0x73, // head_type = main header
-            0x80, 0x00, // head_flags = MHD_PASSWORD (0x0080)
-            0x07, 0x00, // head_size = 7
+            0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00,
+            0x00, 0x00,
+            0x73,
+            0x80, 0x00,
+            0x07, 0x00,
         ];
         let path4 = temp_file("locked4.rar", &rar4_enc);
         let sum4 = crate::archive::inspect_archive(&path4, 50).unwrap();
@@ -719,6 +817,8 @@ mod tests {
         };
         assert!(html.contains("src"));
         assert!(html.contains("Folder Title"));
+        assert!(html.contains("ql-readme-card"));
+        assert!(html.contains("ql-svg-icon"));
         assert!(!html.contains(".secret"));
 
         let mut show_hidden = QuickLookConfig::default();

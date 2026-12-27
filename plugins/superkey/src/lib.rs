@@ -152,6 +152,7 @@ impl MaitilsPlugin for SuperKeyPlugin {
                             id: "include_shift".into(),
                             label: "Include Shift (Hyper ⌃⌥⇧⌘)".into(),
                             value: include_shift,
+                            info_text: None,
                         },
                         UiRow::Status {
                             label: "Active Chord".into(),

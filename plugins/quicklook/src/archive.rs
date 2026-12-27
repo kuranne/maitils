@@ -1,10 +1,13 @@
 //! Pure-Rust archive header inspector supporting ZIP, TAR (plain/gz/bz2/xz/zst), ZST, and RAR4/RAR5.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use flate2::read::GzDecoder;
+
+use crate::renderer::{escape_html, file_icon_svg, file_kind_label, folder_icon_svg, format_bytes};
 
 const MAX_TAR_STREAM_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ZST_SAMPLE_BYTES: u64 = 4 * 1024 * 1024;
@@ -512,7 +515,9 @@ fn parse_rar4<R: Read + Seek>(reader: &mut R, max_entries: usize) -> Result<Arch
             if name_size <= 16_384 && cur + (name_size as u64) <= max_name_end {
                 let mut name_bytes = vec![0u8; name_size];
                 if reader.read_exact(&mut name_bytes).is_ok() {
-                    let path_str = String::from_utf8_lossy(&name_bytes).into_owned();
+                    // Strip RAR4 LHD_UNICODE encoded suffix following the ASCII NUL separator.
+                    let clean_bytes = name_bytes.split(|&b| b == 0).next().unwrap_or(&name_bytes);
+                    let path_str = String::from_utf8_lossy(clean_bytes).into_owned();
                     let is_dir = (head_flags & 0x00E0) == 0x00E0;
                     total_entries += 1;
                     total_uncompressed = total_uncompressed.saturating_add(unp_size);
@@ -611,7 +616,7 @@ impl Write for CappedWriter {
     }
 }
 
-/// Renders an inspected archive summary into an Apple-native HTML table.
+/// Renders an inspected archive summary as a BetterZip-style hierarchical tree table.
 pub fn render_archive_html(summary: &ArchiveSummary, file_size: u64) -> String {
     let ratio_text = match summary.total_compressed {
         Some(comp) if summary.total_uncompressed > 0 => {
@@ -620,7 +625,7 @@ pub fn render_archive_html(summary: &ArchiveSummary, file_size: u64) -> String {
         }
         _ if file_size > 0 && summary.total_uncompressed > 0 => {
             let saved = 100.0 - ((file_size as f64 / summary.total_uncompressed as f64) * 100.0);
-            format!("{saved:.0}% ratio")
+            format!("{saved:.0}% saved")
         }
         _ => "—".to_string(),
     };
@@ -642,32 +647,9 @@ pub fn render_archive_html(summary: &ArchiveSummary, file_size: u64) -> String {
     };
 
     let has_compressed = summary.entries.iter().any(|e| e.compressed_size.is_some());
-    let mut rows = String::with_capacity(summary.entries.len() * 120);
-    for entry in &summary.entries {
-        let icon = if entry.is_dir { "📁" } else { "📄" };
-        let row_cls = if entry.is_dir { "ql-row-dir" } else { "ql-row-file" };
-        let size_cell = if entry.is_dir {
-            "—".to_string()
-        } else {
-            format_bytes(entry.uncompressed_size)
-        };
-        if has_compressed {
-            let comp_cell = if entry.is_dir {
-                "—".to_string()
-            } else {
-                entry.compressed_size.map(format_bytes).unwrap_or_else(|| "—".into())
-            };
-            rows.push_str(&format!(
-                r#"<tr class="{row_cls}"><td class="col-name"><span class="ql-icon">{icon}</span><span class="ql-mono">{}</span></td><td class="col-size">{size_cell}</td><td class="col-size">{comp_cell}</td></tr>"#,
-                escape_html(&entry.path)
-            ));
-        } else {
-            rows.push_str(&format!(
-                r#"<tr class="{row_cls}"><td class="col-name"><span class="ql-icon">{icon}</span><span class="ql-mono">{}</span></td><td class="col-size">{size_cell}</td></tr>"#,
-                escape_html(&entry.path)
-            ));
-        }
-    }
+    let tree = build_archive_tree(&summary.entries);
+    let mut rows = String::with_capacity(summary.entries.len() * 200);
+    render_tree_rows(&tree, 0, has_compressed, &mut rows);
 
     let empty_html = if summary.entries.is_empty() && summary.note.is_none() {
         r#"<div class="ql-empty">Archive is empty.</div>"#
@@ -675,8 +657,8 @@ pub fn render_archive_html(summary: &ArchiveSummary, file_size: u64) -> String {
         ""
     };
 
-    let comp_header = if has_compressed {
-        r#"<th class="col-size">Packed</th>"#
+    let extra_headers = if has_compressed {
+        r#"<th class="col-size">Packed</th><th class="col-ratio">Ratio</th>"#
     } else {
         ""
     };
@@ -685,21 +667,22 @@ pub fn render_archive_html(summary: &ArchiveSummary, file_size: u64) -> String {
         String::new()
     } else {
         format!(
-            r#"<table class="ql-table"><thead><tr><th class="col-name">Path</th><th class="col-size">Size</th>{comp_header}</tr></thead><tbody>{rows}</tbody></table>"#
+            r#"<table class="ql-table"><thead><tr><th class="col-name">Name</th><th class="col-kind">Kind</th><th class="col-size">Size</th>{extra_headers}</tr></thead><tbody>{rows}</tbody></table>"#
         )
     };
 
     format!(
         r#"<div class="ql-stats-strip">
-  <span><strong>{}</strong> entries</span>
-  <span>Unpacked: <strong>{}</strong></span>
-  <span>Archive: <strong>{}</strong></span>
-  <span>{}</span>
+  <span class="badge">{}</span>
+  <span><strong>{}</strong> items</span>
+  <span class="ql-stats-sep">·</span>
+  <span>{} → <strong>{}</strong> ({})</span>
 </div>
 {note_html}
 {trunc_html}
 {empty_html}
 {table_html}"#,
+        escape_html(summary.format_label),
         summary.total_entries,
         escape_html(&format_bytes(summary.total_uncompressed)),
         escape_html(&format_bytes(file_size)),
@@ -707,29 +690,82 @@ pub fn render_archive_html(summary: &ArchiveSummary, file_size: u64) -> String {
     )
 }
 
-fn escape_html(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
-    }
-    out
+#[derive(Default)]
+struct TreeNode {
+    dirs: BTreeMap<String, TreeNode>,
+    files: Vec<(String, u64, Option<u64>)>,
 }
 
-fn format_bytes(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else if bytes < 1024 * 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    } else {
-        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+fn build_archive_tree(entries: &[ArchiveEntry]) -> TreeNode {
+    let mut root = TreeNode::default();
+    for entry in entries {
+        let cleaned = entry
+            .path
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .trim_matches('/')
+            .to_string();
+        if cleaned.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = cleaned.split('/').filter(|s| !s.is_empty()).collect();
+        if parts.is_empty() {
+            continue;
+        }
+        let mut cur = &mut root;
+        if entry.is_dir {
+            for seg in parts {
+                cur = cur.dirs.entry(seg.to_string()).or_default();
+            }
+        } else {
+            for seg in &parts[..parts.len() - 1] {
+                cur = cur.dirs.entry((*seg).to_string()).or_default();
+            }
+            let file_name = parts[parts.len() - 1].to_string();
+            cur.files
+                .push((file_name, entry.uncompressed_size, entry.compressed_size));
+        }
+    }
+    root
+}
+
+fn render_tree_rows(node: &TreeNode, depth: usize, has_compressed: bool, out: &mut String) {
+    let guides = r#"<span class="ql-tree-guide"></span>"#.repeat(depth);
+
+    for (dir_name, child) in &node.dirs {
+        let extra = if has_compressed {
+            r#"<td class="col-size">—</td><td class="col-ratio">—</td>"#
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            r#"<tr class="ql-row-dir"><td class="col-name"><div class="ql-name-cell">{guides}{}<span class="ql-name-text">{}</span></div></td><td class="col-kind">Folder</td><td class="col-size">—</td>{extra}</tr>"#,
+            folder_icon_svg(),
+            escape_html(dir_name),
+        ));
+        render_tree_rows(child, depth + 1, has_compressed, out);
+    }
+
+    let mut files = node.files.clone();
+    files.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+
+    for (file_name, size, comp) in files {
+        let extra = if has_compressed {
+            let comp_cell = comp.map(format_bytes).unwrap_or_else(|| "—".into());
+            let ratio_cell = match comp {
+                Some(c) if size > 0 => format!("{:.0}%", 100.0 - (c as f64 / size as f64) * 100.0),
+                _ => "—".into(),
+            };
+            format!(r#"<td class="col-size">{comp_cell}</td><td class="col-ratio">{ratio_cell}</td>"#)
+        } else {
+            String::new()
+        };
+        out.push_str(&format!(
+            r#"<tr class="ql-row-file"><td class="col-name"><div class="ql-name-cell">{guides}{}<span class="ql-name-text">{}</span></div></td><td class="col-kind">{}</td><td class="col-size">{}</td>{extra}</tr>"#,
+            file_icon_svg(&file_name, false),
+            escape_html(&file_name),
+            escape_html(&file_kind_label(&file_name, false)),
+            format_bytes(size),
+        ));
     }
 }
