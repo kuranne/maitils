@@ -1,0 +1,82 @@
+# Plugin Guide
+
+All 9 official plugins ship as pure-Rust `.maitilsplugin` bundles built from `plugins/<id>/` with independent SemVer versions.
+
+## Workspace Flow (`workspace-flow`, `v0.1.0`)
+
+Decoupled **DockFlow-style Dock Profiles** and **Bunch-style TOML Workspaces** so multiple workspaces can reuse any Dock layout (or keep the current one).
+
+- **Categories**: `Productivity`, `Automation`, `System`
+- **Dock Profiles**: Captures/applies `persistent-apps`, `persistent-others`, `autohide`, `tilesize`, `orientation`, `magnification`, and `largesize` under `~/.config/maitils/dock-profiles/`. Automatically saves `original.plist` before the first switch and supports adding spacer tiles.
+- **Workspaces**: Readable TOML files under `~/.config/maitils/workspaces/<id>.toml` supporting `dock_profile`, `toggle_mode`, `open_apps`, `quit_apps`, `open_urls`, `open_paths`, `on_enter_*`/`on_exit_*` hooks (async `/bin/zsh -lc`), Appearance (`dark_mode`), Desktop icons (`hide_desktop_icons`), and Dock `autohide`.
+- **Triggers**:
+  - Searchable floating switcher (`OverlayListController`) with global hotkey.
+  - Per-workspace and per-dock hotkeys grouped in a single collapsible dropdown under **Shortcuts**.
+  - Spotlight & Shortcuts `AppIntents` (`Switch Workspace`, `Switch Dock`, `Toggle Workspace`, `Restore Original Dock`).
+  - URL schemes: `maitils://workspace/<id>[/toggle]`, `maitils://dock/<id|restore>`, `maitils://switcher` (`maitils-dev://` in Dev channel).
+  - Dynamic Dock right-click menu (`Workspace ▸`, `Dock Profile ▸`, `Restore Original Dock`, `Open Switcher…`).
+- **HUD Toast**: Click-through Liquid Glass capsule above the Dock on switch (`show_switch_hud`, default `true`).
+
+## Quick Look (`quicklook`, `v0.2.0`)
+
+Sandboxed read-only Finder preview and document-card thumbnail extensions bundled inside `Maitils Extension.app` (`Maitils Dev Extension.app` on Dev).
+
+- **Categories**: `Utilities`
+- **Supported formats**: Markdown (pure-CSS `Preview | Code` toggle), source code with light/dark syntax highlighting, JSON, TOML/YAML/config files, binary `.plist` decoding, archives (`zip`, `rar`, `tar.*`, `zst`, magic-byte sniffing, optional macOS AppleDouble filter), folder peek, and executable/binary inspection.
+- **Activation**: Enable once in **System Settings → Login Items & Extensions → Quick Look**. Maitils mirrors config into the sandboxed containers and manages registration via `lsregister` and `pluginkit`.
+
+## Music Spotlight (`music-spotlight`, `v0.1.0`)
+
+Non-OAuth Spotify playback controls and Now Playing snippet directly inside macOS Spotlight via `AppIntents` and `CoreSpotlight`.
+
+- **Categories**: `Media`, `Spotlight`
+- **Actions**: `Now Playing` (`ShowsSnippetView` with bordered controls), `Play / Pause`, `Next Track`, `Previous Track`, `Toggle Shuffle`, `Toggle Repeat`, `Set Volume` (inline parameter summary), `Copy Track Link`, `Open Music Player`.
+- **Permissions**: Automation (Apple Events) only — no OAuth, API keys, or background polling.
+
+## Music Hook (`music-hook`, `v0.4.0`)
+
+Formerly `Music Action` / `Muactln`. Listens to playback state changes via `MediaRemoteAdapter` (event-driven, zero polling) and opens configured URLs on play/pause.
+
+- **Categories**: `Media`, `Automation`
+- **Key features**: Accepts any URL scheme (`shortcuts://`, `https://`, custom app schemes), optional `required_running_apps` watch list, app bundle/name whitelist, and active browser tab domain whitelist (Safari, Chrome, Arc, Brave, Edge, Vivaldi, Opera).
+- **Config**: `~/.config/maitils/modules/music-hook.toml` (auto-migrates legacy `music-action.toml`, `muactln.toml`, and `config.toml` without deleting them).
+
+## Clipboard (`clipboard`, `v0.3.0`)
+
+Non-activating floating history popup plus **always-on FIFO/LIFO sequential paste**.
+
+- **Categories**: `Input`, `Productivity`
+- **Default hotkeys** (independent of Super Key, configurable in GUI):
+  - `⌥V` — Searchable history popup
+  - `⌥⇧V` — Sequential paste (FIFO/LIFO)
+  - `⌥⇧R` — Clear sequential queue
+- **Storage & privacy**: Text inline (default 256 KB cap), file URLs stored by reference (zero copying), images saved under `$XDG_DATA_HOME/maitils/clipboard/blobs/` (default 5 MB cap, cleaned on delete/eviction), ignores concealed/transient pasteboard types and `ignored_apps`.
+- **Permissions**: Accessibility (for synthetic `⌘V` auto-paste).
+
+## Super Key (`superkey`, `v0.3.0`)
+
+Zero-allocation Rust state machine behind a `CGEventTap` turning one physical key into a modifier chord on hold or a tap key on quick release.
+
+- **Categories**: `Input`, `Productivity`
+- **Defaults**: **Right Option (`⌥`)** trigger, **`⌃⌥⌘` Super** chord (`include_shift = false`), **Escape** on quick tap (`250ms`). Optional **Caps Lock** trigger remaps Caps Lock → F18 via `hidutil` while active and restores on disable/exit.
+- **Permissions**: Accessibility.
+
+## Layout Typo Fixer (`layout-fixer`, `v0.3.0`)
+
+Fixes text typed in the wrong keyboard layout (e.g. `l;ylfu ↔ สวัสดี`) supporting EN QWERTY ↔ TH Kedmanee/Pattachote, with optional input-source switching.
+
+- **Categories**: `Input`, `Productivity`
+- **Permissions**: Accessibility (copy/replace selected text via `⌘C` / `⌘V`).
+
+## Keep Awake (`keep-awake`, `v0.3.0`)
+
+Prevents macOS from sleeping indefinitely or for a configured duration using native `IOPMAssertion` power assertions.
+
+- **Categories**: `System`, `Power`
+
+## Agent Token Ring (`agent-meter`, `v0.3.0`)
+
+Draggable `76×76` circular Liquid Glass HUD ring that appears only while AI coding agents are actively consuming tokens.
+
+- **Categories**: `Developer`, `AI`
+- **Data sources**: Incrementally watches local Antigravity, Claude Code, and Codex JSONL logs plus `~/.cache/maitils/agent-meter.json` (no API keys or network calls).
