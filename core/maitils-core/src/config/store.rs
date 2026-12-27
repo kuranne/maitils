@@ -631,4 +631,30 @@ app_whitelist = ["com.spotify.client"]
 
         let _ = fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn migrates_music_action_toml_to_music_hook_without_deleting_legacy() {
+        let dir = temp_dir("migrate-music-action");
+        let legacy_mod = legacy_music_action_module_path(&dir);
+        fs::create_dir_all(legacy_mod.parent().expect("parent")).expect("mkdir");
+        let old_toml = r#"
+enabled = false
+play_url = "shortcuts://run-shortcut?name=Hook"
+app_whitelist = ["com.spotify.client"]
+"#;
+        fs::write(&legacy_mod, old_toml).expect("write legacy music-action.toml");
+
+        let store = ConfigStore::open(dir.clone());
+        assert!(store.muactln_path().ends_with("modules/music-hook.toml"));
+        assert!(store.muactln_path().exists());
+        assert!(legacy_mod.exists());
+        assert!(!store.muactln().enabled);
+        assert_eq!(store.muactln().play_url, "shortcuts://run-shortcut?name=Hook");
+        assert_eq!(
+            fs::read_to_string(&legacy_mod).expect("read legacy"),
+            old_toml
+        );
+
+        let _ = fs::remove_dir_all(dir);
+    }
 }

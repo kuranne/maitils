@@ -51,7 +51,7 @@ private func encodeContextDict(_ dict: [String: Any]) -> String {
 /// Host capability backing the pure-Rust `music-hook` plugin.
 @MainActor
 final class MusicActionCapability: HostPluginCapability {
-    let id = "music-hook"
+    let id: String
     private let controller: MuactlnController
     private let subject = PassthroughSubject<Void, Never>()
     private var cancellable: AnyCancellable?
@@ -67,7 +67,8 @@ final class MusicActionCapability: HostPluginCapability {
         subject.eraseToAnyPublisher()
     }
 
-    init(runtime: RustRuntime) {
+    init(id: String = "music-hook", runtime: RustRuntime) {
+        self.id = id
         self.controller = MuactlnController(
             runtime: runtime,
             autoStartStream: true,

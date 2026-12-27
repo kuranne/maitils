@@ -12,8 +12,6 @@ use syntect::parsing::{SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
 
 use crate::archive::{detect_archive_magic_label, inspect_archive, render_archive_html};
-
-const MAX_BINARY_PLIST_BYTES: u64 = 4 * 1024 * 1024;
 use crate::binary::{has_binary_magic, inspect_binary, render_binary_html};
 use crate::classifier::{classify_path_with_dir, is_likely_binary, PreviewCategory};
 use crate::config::QuickLookConfig;
@@ -152,7 +150,7 @@ pub fn render_file(path: &Path, config: &QuickLookConfig) -> RenderOutcome {
     }
 
     if classified.category == PreviewCategory::Config && bytes.starts_with(b"bplist") {
-        if let Some(xml_text) = decode_binary_plist(path) {
+        if let Some(xml_text) = decode_binary_plist(path, max_bytes) {
             let (content, total_lines, truncated_by_lines) =
                 truncate_lines(&xml_text, config.max_lines.max(1) as usize);
             let body_html =
@@ -1270,9 +1268,9 @@ const DARK_SYNTAX_OVERRIDES: &str = r#"
 .punctuation.section { color: #c9d1d9; }
 "#;
 
-/// Decodes a binary property list (`bplist*`) into pretty-printed XML text.
-pub(crate) fn decode_binary_plist(path: &Path) -> Option<String> {
-    if std::fs::metadata(path).ok()?.len() > MAX_BINARY_PLIST_BYTES {
+/// Decodes a binary property list (`bplist*`) into pretty-printed XML text when within `max_bytes`.
+pub(crate) fn decode_binary_plist(path: &Path, max_bytes: usize) -> Option<String> {
+    if std::fs::metadata(path).ok()?.len() > max_bytes as u64 {
         return None;
     }
     let value = plist::Value::from_file(path).ok()?;
