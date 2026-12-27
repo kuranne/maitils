@@ -4,6 +4,25 @@ import Foundation
 import MaitilsBridge
 import SwiftUI
 
+/// Parsed Bunch + DockFlow workspace definition stored at `<configDir>/workspaces/<id>.toml`.
+struct WorkspaceProfileData: Sendable, Equatable {
+    var id: String
+    var name: String
+    var dockProfile: String = ""
+    var toggleMode: Bool = true
+    var openApps: [String] = []
+    var quitApps: [String] = []
+    var openURLs: [String] = []
+    var openPaths: [String] = []
+    var darkMode: String = "keep"           // keep | light | dark
+    var hideDesktopIcons: String = "keep"   // keep | show | hide
+    var dockAutohide: String = "keep"       // keep | on | off
+    var onEnterURLs: [String] = []
+    var onExitURLs: [String] = []
+    var onEnterShell: [String] = []
+    var onExitShell: [String] = []
+}
+
 /// Shared registry exposing the active `WorkspaceFlowCapability` to `AppIntents`, URL handlers, and hotkeys.
 @MainActor
 final class WorkspaceFlowRegistry {
@@ -145,7 +164,7 @@ final class DockManager: @unchecked Sendable {
         }
         CFPreferencesAppSynchronize(Self.dockDomain as CFString)
         if restartDock {
-            Self.restartDock()
+            Self.restartProcess(named: "Dock")
         }
     }
 
@@ -162,13 +181,13 @@ final class DockManager: @unchecked Sendable {
         apps.append(spacer)
         CFPreferencesSetAppValue("persistent-apps" as CFString, apps as CFPropertyList, Self.dockDomain as CFString)
         CFPreferencesAppSynchronize(Self.dockDomain as CFString)
-        Self.restartDock()
+        Self.restartProcess(named: "Dock")
     }
 
-    static func restartDock() {
+    static func restartProcess(named name: String) {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
-        task.arguments = ["Dock"]
+        task.arguments = [name]
         try? task.run()
         task.waitUntilExit()
     }
@@ -180,13 +199,354 @@ final class DockManager: @unchecked Sendable {
     }
 }
 
+/// Lightweight, dependency-free TOML store for `<configDir>/workspaces/<id>.toml`.
+final class WorkspaceStore: @unchecked Sendable {
+    let workspacesDir: URL
+
+    init(configDir: String) {
+        self.workspacesDir = URL(fileURLWithPath: configDir, isDirectory: true)
+            .appendingPathComponent("workspaces", isDirectory: true)
+    }
+
+    func fileURL(for id: String) -> URL {
+        workspacesDir.appendingPathComponent("\(id).toml")
+    }
+
+    func listIDs() -> [String] {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: workspacesDir,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+        return entries
+            .filter { $0.pathExtension.lowercased() == "toml" }
+            .map { $0.deletingPathExtension().lastPathComponent }
+            .sorted()
+    }
+
+    func load(id: String) -> WorkspaceProfileData? {
+        let url = fileURL(for: id)
+        guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return Self.parseTOML(raw, fallbackID: id)
+    }
+
+    func save(_ ws: WorkspaceProfileData) throws {
+        try FileManager.default.createDirectory(at: workspacesDir, withIntermediateDirectories: true)
+        let text = Self.serializeTOML(ws)
+        try text.write(to: fileURL(for: ws.id), atomically: true, encoding: .utf8)
+    }
+
+    func delete(id: String) throws {
+        let url = fileURL(for: id)
+        if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private static func serializeTOML(_ ws: WorkspaceProfileData) -> String {
+        func quote(_ s: String) -> String {
+            let esc = s
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            return "\"\(esc)\""
+        }
+        func array(_ items: [String]) -> String {
+            if items.isEmpty { return "[]" }
+            return "[" + items.map(quote).joined(separator: ", ") + "]"
+        }
+        return """
+        # Maitils Workspace Flow profile (Bunch + DockFlow).
+        # Edit open_apps, quit_apps, open_urls, open_paths, or enter/exit hooks directly.
+
+        id = \(quote(ws.id))
+        name = \(quote(ws.name))
+        dock_profile = \(quote(ws.dockProfile))
+        toggle_mode = \(ws.toggleMode ? "true" : "false")
+        open_apps = \(array(ws.openApps))
+        quit_apps = \(array(ws.quitApps))
+        open_urls = \(array(ws.openURLs))
+        open_paths = \(array(ws.openPaths))
+        on_enter_urls = \(array(ws.onEnterURLs))
+        on_exit_urls = \(array(ws.onExitURLs))
+        on_enter_shell = \(array(ws.onEnterShell))
+        on_exit_shell = \(array(ws.onExitShell))
+
+        [environment]
+        dark_mode = \(quote(ws.darkMode))
+        hide_desktop_icons = \(quote(ws.hideDesktopIcons))
+        dock_autohide = \(quote(ws.dockAutohide))
+        """
+    }
+
+    private static func parseTOML(_ raw: String, fallbackID: String) -> WorkspaceProfileData {
+        var ws = WorkspaceProfileData(id: fallbackID, name: fallbackID)
+        var section = ""
+
+        var currentKey: String?
+        var pendingArray = ""
+
+        func apply(key: String, value: String, section: String) {
+            if section == "environment" {
+                let s = unquote(value)
+                switch key {
+                case "dark_mode": ws.darkMode = ["light", "dark"].contains(s) ? s : "keep"
+                case "hide_desktop_icons": ws.hideDesktopIcons = ["show", "hide"].contains(s) ? s : "keep"
+                case "dock_autohide": ws.dockAutohide = ["on", "off"].contains(s) ? s : "keep"
+                default: break
+                }
+                return
+            }
+
+            switch key {
+            case "id": ws.id = unquote(value)
+            case "name": ws.name = unquote(value)
+            case "dock_profile": ws.dockProfile = unquote(value)
+            case "toggle_mode": ws.toggleMode = value.trimmingCharacters(in: .whitespaces).lowercased() == "true"
+            case "open_apps": ws.openApps = parseStringArray(value)
+            case "quit_apps": ws.quitApps = parseStringArray(value)
+            case "open_urls": ws.openURLs = parseStringArray(value)
+            case "open_paths": ws.openPaths = parseStringArray(value)
+            case "on_enter_urls": ws.onEnterURLs = parseStringArray(value)
+            case "on_exit_urls": ws.onExitURLs = parseStringArray(value)
+            case "on_enter_shell": ws.onEnterShell = parseStringArray(value)
+            case "on_exit_shell": ws.onExitShell = parseStringArray(value)
+            default: break
+            }
+        }
+
+        for rawLine in raw.components(separatedBy: .newlines) {
+            let line = stripInlineComment(rawLine).trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+
+            if let key = currentKey {
+                pendingArray += " " + line
+                if line.contains("]") {
+                    apply(key: key, value: pendingArray, section: section)
+                    currentKey = nil
+                    pendingArray = ""
+                }
+                continue
+            }
+
+            if line.hasPrefix("[") && line.hasSuffix("]") {
+                section = String(line.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+                continue
+            }
+
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            let val = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            if val.hasPrefix("[") && !val.contains("]") {
+                currentKey = key
+                pendingArray = val
+            } else {
+                apply(key: key, value: val, section: section)
+            }
+        }
+
+        if ws.name.isEmpty { ws.name = ws.id }
+        return ws
+    }
+
+    private static func stripInlineComment(_ line: String) -> String {
+        var inQuote = false
+        var escaped = false
+        var out = ""
+        for ch in line {
+            if escaped {
+                out.append(ch)
+                escaped = false
+                continue
+            }
+            if ch == "\\" && inQuote {
+                out.append(ch)
+                escaped = true
+                continue
+            }
+            if ch == "\"" {
+                inQuote.toggle()
+                out.append(ch)
+                continue
+            }
+            if ch == "#" && !inQuote {
+                break
+            }
+            out.append(ch)
+        }
+        return out
+    }
+
+    private static func unquote(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        guard trimmed.count >= 2, trimmed.hasPrefix("\""), trimmed.hasSuffix("\"") else {
+            return trimmed
+        }
+        let inner = String(trimmed.dropFirst().dropLast())
+        return inner
+            .replacingOccurrences(of: "\\\"", with: "\"")
+            .replacingOccurrences(of: "\\\\", with: "\\")
+    }
+
+    private static func parseStringArray(_ raw: String) -> [String] {
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("["), trimmed.hasSuffix("]") else { return [] }
+        let inner = String(trimmed.dropFirst().dropLast())
+        var result: [String] = []
+        var buf = ""
+        var inQuote = false
+        var escaped = false
+        for ch in inner {
+            if escaped {
+                buf.append(ch)
+                escaped = false
+                continue
+            }
+            if ch == "\\" && inQuote {
+                escaped = true
+                continue
+            }
+            if ch == "\"" {
+                inQuote.toggle()
+                continue
+            }
+            if ch == "," && !inQuote {
+                let item = buf.trimmingCharacters(in: .whitespaces)
+                if !item.isEmpty { result.append(item) }
+                buf = ""
+                continue
+            }
+            buf.append(ch)
+        }
+        let last = buf.trimmingCharacters(in: .whitespaces)
+        if !last.isEmpty { result.append(last) }
+        return result
+    }
+}
+
+/// Applies environment settings, launches/quits apps, opens links/paths, and runs shell hooks.
+enum WorkspaceRunner {
+    @MainActor
+    static func applyEnvironment(
+        darkMode: String,
+        hideDesktopIcons: String,
+        dockAutohide: String,
+        dockAlreadyRestarted: Bool
+    ) {
+        if darkMode == "dark" || darkMode == "light" {
+            let boolVal = (darkMode == "dark") ? "true" : "false"
+            let script = NSAppleScript(
+                source: "tell application \"System Events\" to tell appearance preferences to set dark mode to \(boolVal)"
+            )
+            var err: NSDictionary?
+            script?.executeAndReturnError(&err)
+        }
+
+        if hideDesktopIcons == "hide" || hideDesktopIcons == "show" {
+            let wantCreate = (hideDesktopIcons == "show")
+            let finderDomain = "com.apple.finder" as CFString
+            let current = (CFPreferencesCopyAppValue("CreateDesktop" as CFString, finderDomain) as? Bool) ?? true
+            if current != wantCreate {
+                CFPreferencesSetAppValue("CreateDesktop" as CFString, wantCreate as CFBoolean, finderDomain)
+                CFPreferencesAppSynchronize(finderDomain)
+                DockManager.restartProcess(named: "Finder")
+            }
+        }
+
+        if dockAutohide == "on" || dockAutohide == "off" {
+            let wantAutohide = (dockAutohide == "on")
+            let dockDomain = DockManager.dockDomain as CFString
+            let current = (CFPreferencesCopyAppValue("autohide" as CFString, dockDomain) as? Bool) ?? false
+            CFPreferencesSetAppValue("autohide" as CFString, wantAutohide as CFBoolean, dockDomain)
+            CFPreferencesAppSynchronize(dockDomain)
+            if !dockAlreadyRestarted && current != wantAutohide {
+                DockManager.restartProcess(named: "Dock")
+            }
+        }
+    }
+
+    @MainActor
+    static func launchApps(_ apps: [String]) {
+        for raw in apps {
+            let entry = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !entry.isEmpty else { continue }
+            if entry.hasPrefix("/") || entry.hasPrefix("~") {
+                let expanded = NSString(string: entry).expandingTildeInPath
+                NSWorkspace.shared.openApplication(
+                    at: URL(fileURLWithPath: expanded),
+                    configuration: NSWorkspace.OpenConfiguration()
+                )
+            } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: entry) {
+                NSWorkspace.shared.openApplication(
+                    at: url,
+                    configuration: NSWorkspace.OpenConfiguration()
+                )
+            } else {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                proc.arguments = ["-a", entry]
+                try? proc.run()
+            }
+        }
+    }
+
+    @MainActor
+    static func quitAppsGently(_ apps: [String]) {
+        let targets = Set(apps.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        guard !targets.isEmpty else { return }
+        for app in NSWorkspace.shared.runningApplications {
+            let bundle = app.bundleIdentifier?.lowercased() ?? ""
+            let name = app.localizedName?.lowercased() ?? ""
+            if (!bundle.isEmpty && targets.contains(bundle)) || (!name.isEmpty && targets.contains(name)) {
+                _ = app.terminate()
+            }
+        }
+    }
+
+    @MainActor
+    static func openURLs(_ urls: [String]) {
+        for raw in urls {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, let url = URL(string: trimmed) {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    @MainActor
+    static func openPaths(_ paths: [String]) {
+        for raw in paths {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let expanded = NSString(string: trimmed).expandingTildeInPath
+            NSWorkspace.shared.open(URL(fileURLWithPath: expanded))
+        }
+    }
+
+    static func runShellHooks(_ commands: [String]) {
+        let cleaned = commands.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !cleaned.isEmpty else { return }
+        DispatchQueue.global(qos: .utility).async {
+            for cmd in cleaned {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
+                proc.arguments = ["-lc", cmd]
+                try? proc.run()
+                proc.waitUntilExit()
+            }
+        }
+    }
+}
+
 /// Host capability backing the pure-Rust `workspace-flow` plugin.
 @MainActor
 final class WorkspaceFlowCapability: HostPluginCapability {
     let id = "workspace-flow"
 
     private let runtime: RustRuntime
-    private let dockManager: DockManager
+    let dockManager: DockManager
+    let workspaceStore: WorkspaceStore
     private let subject = PassthroughSubject<Void, Never>()
     private var config: [String: Any] = [:]
 
@@ -204,10 +564,13 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         subject.eraseToAnyPublisher()
     }
 
-    private var activeDockProfile: String = ""
+    private(set) var activeDockProfile: String = ""
+    private(set) var previousDockProfile: String = ""
+    private(set) var activeWorkspaceID: String = ""
     private var selectedDockProfile: String = ""
     private var newDockProfileName: String = ""
-    private var activeWorkspaceID: String = ""
+    private var selectedWorkspaceID: String = ""
+    private var newWorkspaceName: String = ""
     private var lastActionNote: String = "Idle"
     private var statusIsWarning: Bool = false
 
@@ -215,13 +578,20 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         self.runtime = runtime
         let configDir = runtime.getState()?.configDir ?? ""
         self.dockManager = DockManager(configDir: configDir)
+        self.workspaceStore = WorkspaceStore(configDir: configDir)
         loadConfig()
         syncSelections()
         WorkspaceFlowRegistry.shared.active = self
     }
 
+    func listWorkspaceIDs() -> [String] { workspaceStore.listIDs() }
+    func listDockProfileIDs() -> [String] { dockManager.listProfiles() }
+
     func contextJSON() -> String {
         let dockProfiles = dockManager.listProfiles()
+        let workspaces = workspaceStore.listIDs()
+        let selectedWS = workspaceStore.load(id: selectedWorkspaceID)
+
         let dict: [String: Any] = [
             "enabled": isEnabled,
             "active_dock_profile": activeDockProfile.isEmpty ? "Original / Unmanaged" : activeDockProfile,
@@ -232,6 +602,14 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             "dock_profiles": dockProfiles,
             "selected_dock_profile": selectedDockProfile,
             "new_dock_profile_name": newDockProfileName,
+            "workspaces": workspaces,
+            "selected_workspace": selectedWorkspaceID,
+            "new_workspace_name": newWorkspaceName,
+            "workspace_dock_profile": selectedWS?.dockProfile ?? "",
+            "workspace_toggle_mode": selectedWS?.toggleMode ?? true,
+            "workspace_dark_mode": selectedWS?.darkMode ?? "keep",
+            "workspace_hide_desktop": selectedWS?.hideDesktopIcons ?? "keep",
+            "workspace_dock_autohide": selectedWS?.dockAutohide ?? "keep",
             "locale": AppLocale.effectiveLanguageCode(),
         ]
         guard JSONSerialization.isValidJSONObject(dict),
@@ -253,6 +631,20 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                     newDockProfileName = v
                 case ("selected_dock_profile", .string(let v)):
                     selectedDockProfile = v
+                case ("new_workspace_name", .string(let v)):
+                    newWorkspaceName = v
+                case ("selected_workspace", .string(let v)):
+                    selectedWorkspaceID = v
+                case ("workspace_dock_profile", .string(let v)):
+                    updateSelectedWorkspace { $0.dockProfile = v }
+                case ("workspace_toggle_mode", .bool(let v)):
+                    updateSelectedWorkspace { $0.toggleMode = v }
+                case ("workspace_dark_mode", .string(let v)):
+                    updateSelectedWorkspace { $0.darkMode = v }
+                case ("workspace_hide_desktop", .string(let v)):
+                    updateSelectedWorkspace { $0.hideDesktopIcons = v }
+                case ("workspace_dock_autohide", .string(let v)):
+                    updateSelectedWorkspace { $0.dockAutohide = v }
                 default:
                     break
                 }
@@ -260,6 +652,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 handleCapabilityAction(action)
             case .resetDefaults:
                 newDockProfileName = ""
+                newWorkspaceName = ""
                 statusIsWarning = false
                 lastActionNote = "Reset UI fields"
             default:
@@ -326,6 +719,113 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         subject.send()
     }
 
+    /// Switches to `rawID`, or closes it when `toggleIfActive` is true and it is already active with `toggleMode`.
+    func activateWorkspace(id rawID: String, toggleIfActive: Bool) {
+        guard isEnabled else { return }
+        guard let slug = DockManager.sanitizeID(rawID),
+              let target = workspaceStore.load(id: slug) else {
+            statusIsWarning = true
+            lastActionNote = "Workspace '\(rawID)' not found."
+            subject.send()
+            return
+        }
+
+        if toggleIfActive && activeWorkspaceID == target.id && target.toggleMode {
+            closeWorkspace(target)
+            return
+        }
+
+        // Run previous workspace exit hooks before switching.
+        if !activeWorkspaceID.isEmpty && activeWorkspaceID != target.id,
+           let prev = workspaceStore.load(id: activeWorkspaceID) {
+            WorkspaceRunner.openURLs(prev.onExitURLs)
+            WorkspaceRunner.runShellHooks(prev.onExitShell)
+        }
+
+        WorkspaceRunner.quitAppsGently(target.quitApps)
+
+        var dockRestarted = false
+        if !target.dockProfile.isEmpty {
+            do {
+                if activeWorkspaceID != target.id {
+                    previousDockProfile = activeDockProfile
+                }
+                try dockManager.applyProfile(id: target.dockProfile, restartDock: true)
+                activeDockProfile = target.dockProfile
+                dockRestarted = true
+            } catch {
+                statusIsWarning = true
+                lastActionNote = error.localizedDescription
+            }
+        }
+
+        WorkspaceRunner.applyEnvironment(
+            darkMode: target.darkMode,
+            hideDesktopIcons: target.hideDesktopIcons,
+            dockAutohide: target.dockAutohide,
+            dockAlreadyRestarted: dockRestarted
+        )
+        WorkspaceRunner.launchApps(target.openApps)
+        WorkspaceRunner.openURLs(target.openURLs)
+        WorkspaceRunner.openPaths(target.openPaths)
+        WorkspaceRunner.openURLs(target.onEnterURLs)
+        WorkspaceRunner.runShellHooks(target.onEnterShell)
+
+        activeWorkspaceID = target.id
+        config["active_workspace"] = activeWorkspaceID
+        config["active_dock_profile"] = activeDockProfile
+        config["previous_dock_profile"] = previousDockProfile
+        persistConfig()
+        statusIsWarning = false
+        lastActionNote = "Switched to workspace '\(target.name)'"
+        subject.send()
+    }
+
+    private func closeWorkspace(_ ws: WorkspaceProfileData) {
+        WorkspaceRunner.openURLs(ws.onExitURLs)
+        WorkspaceRunner.runShellHooks(ws.onExitShell)
+        WorkspaceRunner.quitAppsGently(ws.openApps)
+
+        if !ws.dockProfile.isEmpty {
+            do {
+                if !previousDockProfile.isEmpty && previousDockProfile != ws.dockProfile {
+                    try dockManager.applyProfile(id: previousDockProfile, restartDock: true)
+                    activeDockProfile = previousDockProfile
+                } else if dockManager.hasOriginalBackup {
+                    try dockManager.restoreOriginal(restartDock: true)
+                    activeDockProfile = ""
+                }
+            } catch {
+                statusIsWarning = true
+                lastActionNote = error.localizedDescription
+            }
+        }
+
+        activeWorkspaceID = ""
+        previousDockProfile = ""
+        config["active_workspace"] = ""
+        config["active_dock_profile"] = activeDockProfile
+        config["previous_dock_profile"] = ""
+        persistConfig()
+        statusIsWarning = false
+        lastActionNote = "Closed workspace '\(ws.name)'"
+        subject.send()
+    }
+
+    private func updateSelectedWorkspace(_ mutate: (inout WorkspaceProfileData) -> Void) {
+        guard !selectedWorkspaceID.isEmpty,
+              var ws = workspaceStore.load(id: selectedWorkspaceID) else { return }
+        mutate(&ws)
+        do {
+            try workspaceStore.save(ws)
+            statusIsWarning = false
+            lastActionNote = "Updated workspace '\(ws.id)'"
+        } catch {
+            statusIsWarning = true
+            lastActionNote = error.localizedDescription
+        }
+    }
+
     private func handleCapabilityAction(_ action: String) {
         switch action {
         case "capture_dock_profile":
@@ -389,6 +889,53 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             }
         case "restore_original_dock":
             restoreOriginalDock()
+        case "create_workspace":
+            let displayName = newWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let slug = DockManager.sanitizeID(displayName) else {
+                statusIsWarning = true
+                lastActionNote = "Enter a valid workspace name."
+                return
+            }
+            let ws = WorkspaceProfileData(
+                id: slug,
+                name: displayName,
+                dockProfile: selectedDockProfile
+            )
+            do {
+                try workspaceStore.save(ws)
+                selectedWorkspaceID = slug
+                newWorkspaceName = ""
+                statusIsWarning = false
+                lastActionNote = "Created workspace '\(slug)'"
+            } catch {
+                statusIsWarning = true
+                lastActionNote = error.localizedDescription
+            }
+        case "trigger_workspace":
+            activateWorkspace(id: selectedWorkspaceID, toggleIfActive: true)
+        case "open_workspace_toml":
+            guard !selectedWorkspaceID.isEmpty else { return }
+            NSWorkspace.shared.open(workspaceStore.fileURL(for: selectedWorkspaceID))
+        case "reveal_workspaces_dir":
+            try? FileManager.default.createDirectory(at: workspaceStore.workspacesDir, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(workspaceStore.workspacesDir)
+        case "delete_workspace":
+            guard !selectedWorkspaceID.isEmpty else { return }
+            do {
+                let removed = selectedWorkspaceID
+                try workspaceStore.delete(id: removed)
+                if activeWorkspaceID == removed {
+                    activeWorkspaceID = ""
+                    config["active_workspace"] = ""
+                    persistConfig()
+                }
+                syncSelections()
+                statusIsWarning = false
+                lastActionNote = "Deleted workspace '\(removed)'"
+            } catch {
+                statusIsWarning = true
+                lastActionNote = error.localizedDescription
+            }
         default:
             break
         }
@@ -398,6 +945,10 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         let profiles = dockManager.listProfiles()
         if selectedDockProfile.isEmpty || !profiles.contains(selectedDockProfile) {
             selectedDockProfile = profiles.first ?? ""
+        }
+        let workspaces = workspaceStore.listIDs()
+        if selectedWorkspaceID.isEmpty || !workspaces.contains(selectedWorkspaceID) {
+            selectedWorkspaceID = workspaces.first ?? ""
         }
     }
 
@@ -409,6 +960,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         }
         isEnabled = (config["enabled"] as? Bool) ?? true
         activeDockProfile = (config["active_dock_profile"] as? String) ?? ""
+        previousDockProfile = (config["previous_dock_profile"] as? String) ?? ""
         activeWorkspaceID = (config["active_workspace"] as? String) ?? ""
     }
 

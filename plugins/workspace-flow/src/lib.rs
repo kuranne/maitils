@@ -86,8 +86,150 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                 label: t(loc, "No profiles captured yet", &[("th", "ยังไม่มี Dock Profile")]).into(),
             });
         }
-
         let has_selected_dock = !selected_dock.is_empty() && dock_profiles.iter().any(|p| p == &selected_dock);
+
+        let workspaces = ctx_str_vec(ctx, "workspaces");
+        let selected_ws = ctx_str(ctx, "selected_workspace", "");
+        let new_ws_name = ctx_str(ctx, "new_workspace_name", "");
+        let ws_dock_profile = ctx_str(ctx, "workspace_dock_profile", "");
+        let ws_toggle_mode = ctx_bool(ctx, "workspace_toggle_mode", true);
+        let ws_dark_mode = ctx_str(ctx, "workspace_dark_mode", "keep");
+        let ws_hide_desktop = ctx_str(ctx, "workspace_hide_desktop", "keep");
+        let ws_dock_autohide = ctx_str(ctx, "workspace_dock_autohide", "keep");
+        let has_selected_ws = !selected_ws.is_empty() && workspaces.iter().any(|w| w == &selected_ws);
+
+        let mut ws_options: Vec<UiPickerOption> = workspaces
+            .iter()
+            .map(|id| UiPickerOption {
+                value: id.clone(),
+                label: id.clone(),
+            })
+            .collect();
+        if ws_options.is_empty() {
+            ws_options.push(UiPickerOption {
+                value: String::new(),
+                label: t(loc, "No workspaces created yet", &[("th", "ยังไม่มี Workspace")]).into(),
+            });
+        }
+
+        let mut ws_dock_options = vec![UiPickerOption {
+            value: String::new(),
+            label: t(loc, "Keep Current Dock", &[("th", "คง Dock ปัจจุบัน")]).into(),
+        }];
+        for id in &dock_profiles {
+            ws_dock_options.push(UiPickerOption {
+                value: id.clone(),
+                label: id.clone(),
+            });
+        }
+
+        let mut workspace_rows = vec![
+            UiRow::TextField {
+                id: "new_workspace_name".into(),
+                label: t(loc, "New Workspace", &[("th", "สร้าง Workspace ใหม่")]).into(),
+                value: new_ws_name,
+                placeholder: "e.g. coding, writing".into(),
+                action_id: Some("create_workspace".into()),
+                action_label: Some(t(loc, "Create", &[("th", "สร้าง")]).into()),
+            },
+            UiRow::Picker {
+                id: "selected_workspace".into(),
+                label: t(loc, "Workspace", &[("th", "Workspace")]).into(),
+                value: if has_selected_ws { selected_ws.clone() } else { ws_options[0].value.clone() },
+                segmented: false,
+                options: ws_options,
+            },
+        ];
+
+        if has_selected_ws {
+            workspace_rows.extend([
+                UiRow::Picker {
+                    id: "workspace_dock_profile".into(),
+                    label: t(loc, "Dock Profile", &[("th", "Dock Profile")]).into(),
+                    value: if ws_dock_options.iter().any(|o| o.value == ws_dock_profile) {
+                        ws_dock_profile
+                    } else {
+                        String::new()
+                    },
+                    segmented: false,
+                    options: ws_dock_options,
+                },
+                UiRow::Toggle {
+                    id: "workspace_toggle_mode".into(),
+                    label: t(loc, "Toggle Mode", &[("th", "โหมด Toggle (เรียกซ้ำเพื่อปิด)")]).into(),
+                    value: ws_toggle_mode,
+                    info_text: Some(
+                        t(
+                            loc,
+                            "When enabled, triggering the active workspace again gently quits its open_apps, runs exit hooks, and restores the previous Dock.",
+                            &[(
+                                "th",
+                                "เมื่อเปิดไว้ การเรียก Workspace ที่กำลังใช้งานซ้ำจะปิดแอพใน open_apps แบบนุ่มนวล รัน exit hooks และคืน Dock ก่อนหน้า",
+                            )],
+                        )
+                        .into(),
+                    ),
+                },
+                UiRow::Picker {
+                    id: "workspace_dark_mode".into(),
+                    label: t(loc, "Appearance", &[("th", "ธีมสีระบบ")]).into(),
+                    value: ws_dark_mode,
+                    segmented: true,
+                    options: vec![
+                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into() },
+                        UiPickerOption { value: "light".into(), label: t(loc, "Light", &[("th", "สว่าง")]).into() },
+                        UiPickerOption { value: "dark".into(), label: t(loc, "Dark", &[("th", "มืด")]).into() },
+                    ],
+                },
+                UiRow::Picker {
+                    id: "workspace_hide_desktop".into(),
+                    label: t(loc, "Desktop Icons", &[("th", "ไอคอน Desktop")]).into(),
+                    value: ws_hide_desktop,
+                    segmented: true,
+                    options: vec![
+                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into() },
+                        UiPickerOption { value: "show".into(), label: t(loc, "Show", &[("th", "แสดง")]).into() },
+                        UiPickerOption { value: "hide".into(), label: t(loc, "Hide", &[("th", "ซ่อน")]).into() },
+                    ],
+                },
+                UiRow::Picker {
+                    id: "workspace_dock_autohide".into(),
+                    label: t(loc, "Dock Autohide", &[("th", "ซ่อน Dock อัตโนมัติ")]).into(),
+                    value: ws_dock_autohide,
+                    segmented: true,
+                    options: vec![
+                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into() },
+                        UiPickerOption { value: "on".into(), label: t(loc, "On", &[("th", "เปิด")]).into() },
+                        UiPickerOption { value: "off".into(), label: t(loc, "Off", &[("th", "ปิด")]).into() },
+                    ],
+                },
+            ]);
+        }
+
+        workspace_rows.push(UiRow::ActionBar {
+            leading: vec![
+                UiActionButton {
+                    id: "trigger_workspace".into(),
+                    label: t(loc, "Switch / Toggle", &[("th", "สลับ / เปิดปิด")]).into(),
+                    disabled: !has_selected_ws,
+                },
+                UiActionButton {
+                    id: "open_workspace_toml".into(),
+                    label: t(loc, "Edit TOML…", &[("th", "แก้ไฟล์ TOML…")]).into(),
+                    disabled: !has_selected_ws,
+                },
+                UiActionButton {
+                    id: "delete_workspace".into(),
+                    label: t(loc, "Delete", &[("th", "ลบ")]).into(),
+                    disabled: !has_selected_ws,
+                },
+            ],
+            trailing: vec![UiActionButton {
+                id: "reveal_workspaces_dir".into(),
+                label: t(loc, "Reveal Folder", &[("th", "เปิดโฟลเดอร์")]).into(),
+                disabled: false,
+            }],
+        });
 
         UiPage {
             title: "Workspace Flow".into(),
@@ -101,10 +243,10 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
             tint: "blue".into(),
             help_text: t(
                 loc,
-                "Captures only Dock layout and appearance keys (persistent apps, others, autohide, icon size, orientation, magnification) without touching Hot Corners or Mission Control. An original backup is created automatically before the first switch.",
+                "Dock Profiles and Workspaces are decoupled so multiple workspaces can reuse the same Dock layout. Edit each workspace TOML to configure open_apps, quit_apps, open_urls, open_paths, and enter/exit hooks.",
                 &[(
                     "th",
-                    "บันทึกเฉพาะโครงสร้างและลักษณะของ Dock (แอพ, โฟลเดอร์, autohide, ขนาดไอคอน, ตำแหน่ง, magnification) โดยไม่แตะ Hot Corners หรือ Mission Control และสำรอง Dock เดิมอัตโนมัติก่อนสลับครั้งแรก",
+                    "Dock Profile และ Workspace แยกออกจากกันเพื่อให้หลาย Workspace ใช้ Dock เดียวกันได้ เปิดแก้ไฟล์ TOML ของแต่ละ Workspace เพื่อตั้ง open_apps, quit_apps, open_urls, open_paths และ enter/exit hooks",
                 )],
             )
             .into(),
@@ -196,6 +338,21 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                         },
                     ],
                 },
+                UiSection {
+                    title: Some(t(loc, "Workspaces", &[("th", "Workspaces")]).into()),
+                    info_text: Some(
+                        t(
+                            loc,
+                            "Each workspace is stored as a readable TOML file under ~/.config/maitils/workspaces/. Link any Dock Profile or choose Keep Current.",
+                            &[(
+                                "th",
+                                "แต่ละ Workspace เก็บเป็นไฟล์ TOML ใน ~/.config/maitils/workspaces/ เลือกผูก Dock Profile หรือคง Dock เดิมได้",
+                            )],
+                        )
+                        .into(),
+                    ),
+                    rows: workspace_rows,
+                },
             ],
         }
     }
@@ -206,13 +363,24 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                 key: "enabled".into(),
                 value: json!(value),
             }),
+            UiEvent::SetBool { id, value } if id == "workspace_toggle_mode" => {
+                PluginActionResponse::single(HostEffect::SetField {
+                    key: id,
+                    value: json!(value),
+                })
+            }
             UiEvent::SetString { id, value } => match id.as_str() {
-                "new_dock_profile_name" | "selected_dock_profile" => {
-                    PluginActionResponse::single(HostEffect::SetField {
-                        key: id,
-                        value: json!(value),
-                    })
-                }
+                "new_dock_profile_name"
+                | "selected_dock_profile"
+                | "new_workspace_name"
+                | "selected_workspace"
+                | "workspace_dock_profile"
+                | "workspace_dark_mode"
+                | "workspace_hide_desktop"
+                | "workspace_dock_autohide" => PluginActionResponse::single(HostEffect::SetField {
+                    key: id,
+                    value: json!(value),
+                }),
                 _ => PluginActionResponse::none(),
             },
             UiEvent::TriggerAction { id } => match id.as_str() {
@@ -221,7 +389,12 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                 | "update_dock_profile"
                 | "delete_dock_profile"
                 | "add_dock_spacer"
-                | "restore_original_dock" => {
+                | "restore_original_dock"
+                | "create_workspace"
+                | "trigger_workspace"
+                | "open_workspace_toml"
+                | "reveal_workspaces_dir"
+                | "delete_workspace" => {
                     PluginActionResponse::single(HostEffect::CapabilityAction { action: id })
                 }
                 _ => PluginActionResponse::none(),
@@ -252,26 +425,29 @@ mod tests {
     }
 
     #[test]
-    fn renders_dock_profiles_and_routes_actions() {
+    fn renders_dock_profiles_and_workspaces_and_routes_actions() {
         let page = WorkspaceFlowPlugin::render_ui(&json!({
             "enabled": true,
             "dock_profiles": ["coding", "focus"],
             "selected_dock_profile": "coding",
-            "has_original_backup": true
+            "has_original_backup": true,
+            "workspaces": ["rust"],
+            "selected_workspace": "rust",
+            "workspace_dock_profile": "coding"
         }));
         assert_eq!(page.title, "Workspace Flow");
-        assert_eq!(page.sections.len(), 2);
+        assert_eq!(page.sections.len(), 3);
 
         let resp = WorkspaceFlowPlugin::handle_event(
             &json!({}),
             UiEvent::TriggerAction {
-                id: "capture_dock_profile".into(),
+                id: "trigger_workspace".into(),
             },
         );
         assert_eq!(
             resp.effects,
             vec![HostEffect::CapabilityAction {
-                action: "capture_dock_profile".into(),
+                action: "trigger_workspace".into(),
             }]
         );
     }
