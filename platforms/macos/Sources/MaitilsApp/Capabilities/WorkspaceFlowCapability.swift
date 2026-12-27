@@ -547,13 +547,28 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     private let runtime: RustRuntime
     let dockManager: DockManager
     let workspaceStore: WorkspaceStore
+    private let overlayController = OverlayListController()
+    private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C57) // 'MTLW'
     private let subject = PassthroughSubject<Void, Never>()
     private var config: [String: Any] = [:]
+
+    var switcherHotkey: HotkeyBindingDTO = .unassigned {
+        didSet {
+            guard oldValue != switcherHotkey else { return }
+            persistHotkeys()
+            syncHotkeys()
+            subject.send()
+        }
+    }
+
+    private var itemHotkeys: [String: HotkeyBindingDTO] = [:]
+    private(set) var hotkeyErrorMessage: String?
 
     var isEnabled: Bool = true {
         didSet {
             guard oldValue != isEnabled else { return }
             persistConfig()
+            syncHotkeys()
             subject.send()
         }
     }
@@ -580,12 +595,120 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         self.dockManager = DockManager(configDir: configDir)
         self.workspaceStore = WorkspaceStore(configDir: configDir)
         loadConfig()
+        loadHotkeys()
         syncSelections()
+        syncHotkeys()
         WorkspaceFlowRegistry.shared.active = self
     }
 
     func listWorkspaceIDs() -> [String] { workspaceStore.listIDs() }
     func listDockProfileIDs() -> [String] { dockManager.listProfiles() }
+
+    func shortcutWorkspaceEntities() -> [WorkspaceFlowEntity] {
+        workspaceStore.listIDs().compactMap { id in
+            guard let ws = workspaceStore.load(id: id) else { return nil }
+            return WorkspaceFlowEntity(id: ws.id, name: ws.name, dockProfile: ws.dockProfile)
+        }
+    }
+
+    func shortcutDockEntities() -> [DockProfileEntity] {
+        dockManager.listProfiles().map { DockProfileEntity(id: $0) }
+    }
+
+    func itemHotkey(for key: String) -> HotkeyBindingDTO {
+        itemHotkeys[key] ?? .unassigned
+    }
+
+    func setItemHotkey(_ binding: HotkeyBindingDTO, for key: String) {
+        if binding.enabled && binding.modifiers != 0 {
+            itemHotkeys[key] = binding
+        } else {
+            itemHotkeys.removeValue(forKey: key)
+        }
+        persistHotkeys()
+        syncHotkeys()
+        subject.send()
+    }
+
+    func showSwitcher() {
+        guard isEnabled else { return }
+        var items: [PluginUiOverlayItemDTO] = []
+
+        for id in workspaceStore.listIDs() {
+            let ws = workspaceStore.load(id: id)
+            let isActive = (activeWorkspaceID == id)
+            let subtitle: String?
+            if let dock = ws?.dockProfile, !dock.isEmpty {
+                subtitle = "Dock: \(dock)"
+            } else {
+                subtitle = "Workspace"
+            }
+            items.append(
+                PluginUiOverlayItemDTO(
+                    id: "workspace:\(id)",
+                    title: ws?.name ?? id,
+                    subtitle: subtitle,
+                    badge: isActive ? "Active" : "Workspace",
+                    systemImage: "rectangle.3.group"
+                )
+            )
+        }
+
+        for id in dockManager.listProfiles() {
+            let isActive = (activeDockProfile == id)
+            items.append(
+                PluginUiOverlayItemDTO(
+                    id: "dock:\(id)",
+                    title: id,
+                    subtitle: "Dock Profile",
+                    badge: isActive ? "Active" : "Dock",
+                    systemImage: "dock.rectangle"
+                )
+            )
+        }
+
+        if dockManager.hasOriginalBackup {
+            items.append(
+                PluginUiOverlayItemDTO(
+                    id: "dock:restore",
+                    title: "Restore Original Dock",
+                    subtitle: "Revert to automatic backup",
+                    badge: "Restore",
+                    systemImage: "arrow.uturn.backward"
+                )
+            )
+        }
+
+        if items.isEmpty {
+            items.append(
+                PluginUiOverlayItemDTO(
+                    id: "noop",
+                    title: "No workspaces or Dock profiles yet",
+                    subtitle: "Open Maitils → Workspace Flow to create one",
+                    badge: nil,
+                    systemImage: "plus.circle"
+                )
+            )
+        }
+
+        let list = PluginUiOverlayListDTO(
+            title: "Workspace Flow",
+            placeholder: "Switch workspace or Dock profile…",
+            items: items
+        )
+        overlayController.show(list: list) { [weak self] selectedID in
+            guard let self else { return }
+            if selectedID.hasPrefix("workspace:") {
+                let wsID = String(selectedID.dropFirst("workspace:".count))
+                self.activateWorkspace(id: wsID, toggleIfActive: true)
+            } else if selectedID == "dock:restore" {
+                self.restoreOriginalDock()
+            } else if selectedID.hasPrefix("dock:") {
+                let dockID = String(selectedID.dropFirst("dock:".count))
+                self.applyDockProfile(id: dockID)
+            }
+        }
+    }
 
     func contextJSON() -> String {
         let dockProfiles = dockManager.listProfiles()
@@ -662,28 +785,138 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         subject.send()
     }
 
-    func makeShortcutsSectionView() -> AnyView? { nil }
+    func makeShortcutsSectionView() -> AnyView? {
+        AnyView(WorkspaceFlowShortcutsSection(capability: self))
+    }
+
     func makeToolbarActionView() -> AnyView? { nil }
 
     func applyExternalReload(_ result: OperationResultDTO) {
         loadConfig()
+        loadHotkeys()
         syncSelections()
+        syncHotkeys()
         subject.send()
     }
 
     func refreshPermissionStatus() {
         syncSelections()
+        syncHotkeys()
         subject.send()
     }
 
     func shutdown() {
+        hotkeyManager.unregisterAll()
+        overlayController.hide()
         if WorkspaceFlowRegistry.shared.active === self {
             WorkspaceFlowRegistry.shared.active = nil
         }
     }
 
+    /// Handles `maitils://workspace/<id>[/toggle]` and `maitils://dock/<id|restore>`.
     func handleURL(_ url: URL) -> Bool {
-        false
+        guard isEnabled else { return false }
+        let scheme = url.scheme?.lowercased() ?? ""
+        guard scheme == "maitils" || scheme == "maitils-dev" else { return false }
+        let host = url.host?.lowercased() ?? ""
+        let parts = url.pathComponents.filter { $0 != "/" }
+
+        switch host {
+        case "workspace":
+            guard let wsID = parts.first, !wsID.isEmpty else { return false }
+            let isToggle = parts.dropFirst().first?.lowercased() == "toggle"
+            activateWorkspace(id: wsID, toggleIfActive: isToggle)
+            return true
+        case "dock":
+            guard let dockID = parts.first, !dockID.isEmpty else { return false }
+            if dockID.lowercased() == "restore" {
+                restoreOriginalDock()
+            } else {
+                applyDockProfile(id: dockID)
+            }
+            return true
+        case "switcher":
+            showSwitcher()
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func syncHotkeys() {
+        guard isEnabled else {
+            hotkeyManager.unregisterAll()
+            hotkeyErrorMessage = nil
+            return
+        }
+
+        var registrations: [(id: UInt32, binding: HotkeyBindingDTO, handler: GlobalHotkeyManager.Handler)] = []
+        if switcherHotkey.enabled && switcherHotkey.modifiers != 0 {
+            registrations.append((
+                id: 1,
+                binding: switcherHotkey,
+                handler: { [weak self] in
+                    self?.showSwitcher()
+                }
+            ))
+        }
+
+        var nextID: UInt32 = 100
+        let sortedKeys = itemHotkeys.keys.sorted()
+        for key in sortedKeys {
+            guard let binding = itemHotkeys[key], binding.enabled, binding.modifiers != 0 else { continue }
+            if key.hasPrefix("workspace:") {
+                let wsID = String(key.dropFirst("workspace:".count))
+                registrations.append((
+                    id: nextID,
+                    binding: binding,
+                    handler: { [weak self] in
+                        self?.activateWorkspace(id: wsID, toggleIfActive: true)
+                    }
+                ))
+            } else if key.hasPrefix("dock:") {
+                let dockID = String(key.dropFirst("dock:".count))
+                registrations.append((
+                    id: nextID,
+                    binding: binding,
+                    handler: { [weak self] in
+                        self?.applyDockProfile(id: dockID)
+                    }
+                ))
+            }
+            nextID += 1
+        }
+
+        let failed = hotkeyManager.replaceBindings(registrations)
+        hotkeyErrorMessage = failed.isEmpty ? nil : "One or more shortcuts could not be registered (already in use)."
+    }
+
+    private func loadHotkeys() {
+        if let raw = config["hotkeys_json"] as? String,
+           let data = raw.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode([String: HotkeyBindingDTO].self, from: data) {
+            switcherHotkey = decoded["switcher"] ?? .unassigned
+            var items = decoded
+            items.removeValue(forKey: "switcher")
+            itemHotkeys = items
+        } else {
+            switcherHotkey = .unassigned
+            itemHotkeys = [:]
+        }
+    }
+
+    private func persistHotkeys() {
+        var all = itemHotkeys
+        if switcherHotkey.enabled && switcherHotkey.modifiers != 0 {
+            all["switcher"] = switcherHotkey
+        } else {
+            all.removeValue(forKey: "switcher")
+        }
+        if let data = try? JSONEncoder().encode(all),
+           let text = String(data: data, encoding: .utf8) {
+            config["hotkeys_json"] = text
+        }
+        persistConfig()
     }
 
     func applyDockProfile(id rawID: String) {
@@ -967,5 +1200,85 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     private func persistConfig() {
         config["enabled"] = isEnabled
         runtime.writePluginConfig(id: id, config: config)
+    }
+}
+
+/// Shortcuts tab contribution: main floating switcher hotkey plus a single collapsible dropdown
+/// grouping per-Workspace and per-Dock Profile hotkeys to keep the UI compact.
+private struct WorkspaceFlowShortcutsSection: View {
+    let capability: WorkspaceFlowCapability
+
+    var body: some View {
+        let loc = AppLocale.effectiveLanguageCode()
+        let workspaces = capability.listWorkspaceIDs()
+        let dockProfiles = capability.listDockProfileIDs()
+
+        Section {
+            ShortcutRecorderRow(
+                title: loc == "th" ? "ตัวสลับ Workspace & Dock" : "Workspace & Dock Switcher",
+                infoText: loc == "th"
+                    ? "เปิดหน้าต่างค้นหาลอยเพื่อสลับ Workspace, Dock Profile หรือคืนค่า Dock เดิม"
+                    : "Opens a searchable floating switcher for Workspaces, Dock Profiles, and Restore Original Dock.",
+                binding: Binding(
+                    get: { capability.switcherHotkey },
+                    set: { capability.switcherHotkey = $0 }
+                ),
+                onClear: {
+                    capability.switcherHotkey = .unassigned
+                }
+            )
+
+            ShortcutDisclosureGroup(
+                title: loc == "th" ? "คีย์ลัดแยกตาม Workspace และ Dock" : "Workspace & Dock Shortcuts"
+            ) {
+                if workspaces.isEmpty && dockProfiles.isEmpty {
+                    Text(loc == "th" ? "ยังไม่มี Workspace หรือ Dock Profile" : "No workspaces or Dock profiles saved yet.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 4)
+                }
+
+                ForEach(workspaces, id: \.self) { wsID in
+                    let key = "workspace:\(wsID)"
+                    ShortcutRecorderRow(
+                        title: "Workspace · \(wsID)",
+                        infoText: loc == "th"
+                            ? "สลับหรือเปิดปิด Workspace '\(wsID)'"
+                            : "Switches or toggles workspace '\(wsID)'.",
+                        binding: Binding(
+                            get: { capability.itemHotkey(for: key) },
+                            set: { capability.setItemHotkey($0, for: key) }
+                        ),
+                        onClear: {
+                            capability.setItemHotkey(.unassigned, for: key)
+                        }
+                    )
+                }
+
+                ForEach(dockProfiles, id: \.self) { dockID in
+                    let key = "dock:\(dockID)"
+                    ShortcutRecorderRow(
+                        title: "Dock · \(dockID)",
+                        infoText: loc == "th"
+                            ? "เปลี่ยน Dock เป็นโปรไฟล์ '\(dockID)'"
+                            : "Applies Dock profile '\(dockID)'.",
+                        binding: Binding(
+                            get: { capability.itemHotkey(for: key) },
+                            set: { capability.setItemHotkey($0, for: key) }
+                        ),
+                        onClear: {
+                            capability.setItemHotkey(.unassigned, for: key)
+                        }
+                    )
+                }
+            }
+
+            if let error = capability.hotkeyErrorMessage {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }

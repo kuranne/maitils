@@ -115,6 +115,7 @@ if [[ "$CHANNEL" == "dev" ]]; then
     plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$CONTENTS_DIR/Info.plist"
     plutil -replace CFBundleName -string "$BUNDLE_DISPLAY_NAME" "$CONTENTS_DIR/Info.plist"
     plutil -replace CFBundleDisplayName -string "$BUNDLE_DISPLAY_NAME" "$CONTENTS_DIR/Info.plist"
+    plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes.0 -string "maitils-dev" "$CONTENTS_DIR/Info.plist"
 fi
 printf 'APPL????' > "$CONTENTS_DIR/PkgInfo"
 

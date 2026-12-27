@@ -887,6 +887,20 @@ public struct PluginUiOverlayItemDTO: Identifiable, Codable, Equatable, Sendable
     public let badge: String?
     public let systemImage: String?
 
+    public init(
+        id: String,
+        title: String,
+        subtitle: String? = nil,
+        badge: String? = nil,
+        systemImage: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.badge = badge
+        self.systemImage = systemImage
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, title, subtitle, badge
         case systemImage = "system_image"
@@ -898,6 +912,12 @@ public struct PluginUiOverlayListDTO: Codable, Equatable, Sendable {
     public let title: String
     public let placeholder: String
     public let items: [PluginUiOverlayItemDTO]
+
+    public init(title: String, placeholder: String, items: [PluginUiOverlayItemDTO]) {
+        self.title = title
+        self.placeholder = placeholder
+        self.items = items
+    }
 }
 
 /// Draggable circular floating progress ring HUD emitted by a pure-Rust plugin.
