@@ -9,5 +9,6 @@ pub use crash_guard::{InFlightPlugin, PluginCrashGuard, QuarantinedPlugin};
 pub use loader::NativePluginLoader;
 pub use manager::{resolve_manifest_path, PluginManager};
 pub use model::{
-    parse_manifest_toml, InstalledPluginInfo, PluginManifest, PluginPermission, PLUGIN_API_VERSION,
+    parse_manifest_toml, AdditionalAppExtension, AppExtensionManifest, InstalledPluginInfo,
+    PluginManifest, PluginPermission, PLUGIN_API_VERSION,
 };

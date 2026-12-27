@@ -26,7 +26,7 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.3.0</string>
+    <string>0.4.0</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
@@ -34,6 +34,236 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Maitils checks the active browser tab URL to match your whitelisted websites in Music Action.</string>
+    <string>Maitils checks active browser tab URLs for Music Hook and reads/controls Spotify playback for Music Spotlight.</string>
+    <key>CoreSpotlightContinuation</key>
+    <true/>
+    <key>NSUserActivityTypes</key>
+    <array>
+        <string>com.apple.corespotlightitem</string>
+    </array>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>local.kuranne.Maitils.url</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>maitils</string>
+            </array>
+        </dict>
+    </array>
+    <key>UTImportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>local.kuranne.maitils.type.rar</string>
+            <key>UTTypeDescription</key>
+            <string>RAR Archive</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+                <string>public.archive</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>rar</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>local.kuranne.maitils.type.zst</string>
+            <key>UTTypeDescription</key>
+            <string>Zstandard Archive</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+                <string>public.archive</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>zst</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>local.kuranne.maitils.type.tar-zst</string>
+            <key>UTTypeDescription</key>
+            <string>Zstandard Tar Archive</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.tar-archive</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>tzst</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>local.kuranne.maitils.type.zip-container</string>
+            <key>UTTypeDescription</key>
+            <string>ZIP-Based Package Archive</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+                <string>public.archive</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>apk</string>
+                    <string>whl</string>
+                    <string>vsix</string>
+                    <string>xpi</string>
+                    <string>crx</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>local.kuranne.maitils.type.rust</string>
+            <key>UTTypeDescription</key>
+            <string>Rust Source Code</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.source-code</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>rs</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>local.kuranne.maitils.type.typescript</string>
+            <key>UTTypeDescription</key>
+            <string>TypeScript Source Code</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.source-code</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>ts</string>
+                    <string>tsx</string>
+                    <string>mts</string>
+                    <string>cts</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>local.kuranne.maitils.type.go</string>
+            <key>UTTypeDescription</key>
+            <string>Go Source Code</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.source-code</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>go</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>local.kuranne.maitils.type.zig</string>
+            <key>UTTypeDescription</key>
+            <string>Zig Source Code</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.source-code</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>zig</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>local.kuranne.maitils.type.typst</string>
+            <key>UTTypeDescription</key>
+            <string>Typst Document</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.plain-text</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>typ</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>local.kuranne.maitils.type.config</string>
+            <key>UTTypeDescription</key>
+            <string>Configuration File</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.plain-text</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>ini</string>
+                    <string>conf</string>
+                    <string>cfg</string>
+                    <string>properties</string>
+                    <string>hcl</string>
+                    <string>tf</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>local.kuranne.maitils.type.binary</string>
+            <key>UTTypeDescription</key>
+            <string>Executable or Binary Object</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>dylib</string>
+                    <string>so</string>
+                    <string>a</string>
+                    <string>o</string>
+                    <string>wasm</string>
+                    <string>elf</string>
+                    <string>exe</string>
+                    <string>dll</string>
+                    <string>bin</string>
+                </array>
+            </dict>
+        </dict>
+    </array>
 </dict>
 </plist>

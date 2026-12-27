@@ -42,7 +42,8 @@ impl MaitilsPlugin for ClipboardPlugin {
         PluginManifest {
             id: "clipboard".into(),
             name: "Clipboard".into(),
-            category: "Input & Productivity".into(),
+            category: "Input".into(),
+            categories: vec!["Input".into(), "Productivity".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
             summary: "Maccy-style searchable history with FIFO/LIFO sequential paste and Command-hold reordering.".into(),
@@ -63,6 +64,7 @@ impl MaitilsPlugin for ClipboardPlugin {
                     reason: "Monitors system pasteboard changes to record text, images, and file references locally.".into(),
                 },
             ],
+            app_extension: None,
         }
     }
 
@@ -196,11 +198,13 @@ impl MaitilsPlugin for ClipboardPlugin {
                             id: "persist_history".into(),
                             label: "Persist History to Disk".into(),
                             value: persist_history,
+                            info_text: None,
                         },
                         UiRow::Toggle {
                             id: "store_images".into(),
                             label: "Store Images (under size limit)".into(),
                             value: store_images,
+                            info_text: None,
                         },
                         UiRow::IntField {
                             id: "max_image_mb".into(),

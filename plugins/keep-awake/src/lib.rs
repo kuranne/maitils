@@ -113,7 +113,8 @@ impl MaitilsPlugin for KeepAwakePlugin {
         PluginManifest {
             id: "keep-awake".into(),
             name: "Keep Awake".into(),
-            category: "System & Power".into(),
+            category: "System".into(),
+            categories: vec!["System".into(), "Power".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
             summary: "Prevents your Mac from sleeping indefinitely or for a timed duration using native power assertions.".into(),
@@ -127,6 +128,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
                 title: "Prevent System Sleep".into(),
                 reason: "Creates a macOS IOPMAssertion to keep your Mac awake until turned off or the timer expires.".into(),
             }],
+            app_extension: None,
         }
     }
 
@@ -186,6 +188,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             id: "allow_display_sleep".into(),
                             label: "Allow Display Sleep".into(),
                             value: allow_display_sleep,
+                            info_text: None,
                         },
                         UiRow::Picker {
                             id: "duration_preset".into(),
@@ -361,7 +364,8 @@ mod tests {
     fn renders_keep_awake_ui_and_emits_overlay_and_assertion_effects() {
         let manifest = KeepAwakePlugin::manifest();
         assert_eq!(manifest.id, "keep-awake");
-        assert_eq!(manifest.category, "System & Power");
+        assert_eq!(manifest.category, "System");
+        assert_eq!(manifest.resolved_categories(), vec!["System", "Power"]);
         assert_eq!(manifest.plugin_api_version, PLUGIN_API_VERSION);
 
         let page = KeepAwakePlugin::render_ui(&json!({

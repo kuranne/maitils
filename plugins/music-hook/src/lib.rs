@@ -1,4 +1,4 @@
-//! Pure-Rust `Music Action` plugin declaring its native settings UI and event handlers.
+//! Pure-Rust `Music Hook` plugin declaring its native settings UI and event handlers.
 
 use maitils_plugin_sdk::{
     export_maitils_plugin, platform_library_filename, HostEffect, MaitilsPlugin,
@@ -7,8 +7,8 @@ use maitils_plugin_sdk::{
 };
 use serde_json::{json, Value};
 
-/// Pure-Rust implementation of the `Music Action` Maitils plugin.
-pub struct MusicActionPlugin;
+/// Pure-Rust implementation of the `Music Hook` Maitils plugin.
+pub struct MusicHookPlugin;
 
 fn ctx_bool(ctx: &Value, key: &str, default: bool) -> bool {
     ctx.get(key).and_then(Value::as_bool).unwrap_or(default)
@@ -37,18 +37,19 @@ fn ctx_str_vec(ctx: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-impl MaitilsPlugin for MusicActionPlugin {
+impl MaitilsPlugin for MusicHookPlugin {
     fn manifest() -> PluginManifest {
         PluginManifest {
-            id: "music-action".into(),
-            name: "Music Action".into(),
-            category: "Media & Automation".into(),
+            id: "music-hook".into(),
+            name: "Music Hook".into(),
+            category: "Media".into(),
+            categories: vec!["Media".into(), "Automation".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
             summary: "Runs configurable links when whitelisted media apps or browser tabs play or pause.".into(),
             system_image: "music.note".into(),
             tint: "orange".into(),
-            library: platform_library_filename("maitils_plugin_music_action"),
+            library: platform_library_filename("maitils_plugin_music_hook"),
             platforms: vec!["macos".into()],
             native_ui: Default::default(),
             permissions: vec![
@@ -63,6 +64,7 @@ impl MaitilsPlugin for MusicActionPlugin {
                     reason: "Reads the active browser tab domain only when a browser is added to your website whitelist.".into(),
                 },
             ],
+            app_extension: None,
         }
     }
 
@@ -84,7 +86,7 @@ impl MaitilsPlugin for MusicActionPlugin {
         let last_config_error = ctx
             .get("last_config_error")
             .and_then(Value::as_str)
-            .filter(|s| s.contains("music-action.toml"))
+            .filter(|s| s.contains("music-hook.toml"))
             .map(String::from);
 
         let (watched_value, watched_warning) = if required_apps.is_empty() {
@@ -99,7 +101,7 @@ impl MaitilsPlugin for MusicActionPlugin {
         };
 
         let mut config_rows = vec![UiRow::CompactDetail {
-            title: "music-action.toml".into(),
+            title: "music-hook.toml".into(),
             value: config_path,
             caption: "Edits on disk reload automatically.".into(),
             secondary_action_id: Some("reveal_config".into()),
@@ -112,7 +114,7 @@ impl MaitilsPlugin for MusicActionPlugin {
         }
 
         UiPage {
-            title: "Music Action".into(),
+            title: "Music Hook".into(),
             subtitle: "Runs custom links when whitelisted music apps or browser tabs play or pause.".into(),
             system_image: "music.note".into(),
             tint: "orange".into(),
@@ -273,30 +275,32 @@ impl MaitilsPlugin for MusicActionPlugin {
     }
 }
 
-export_maitils_plugin!(MusicActionPlugin);
+export_maitils_plugin!(MusicHookPlugin);
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn renders_music_action_page_and_handles_events() {
-        let manifest = MusicActionPlugin::manifest();
-        assert_eq!(manifest.id, "music-action");
+    fn renders_music_hook_page_and_handles_events() {
+        let manifest = MusicHookPlugin::manifest();
+        assert_eq!(manifest.id, "music-hook");
+        assert_eq!(manifest.name, "Music Hook");
+        assert_eq!(manifest.resolved_categories(), vec!["Media", "Automation"]);
         assert_eq!(manifest.plugin_api_version, PLUGIN_API_VERSION);
         assert_eq!(manifest.permissions.len(), 2);
 
-        let page = MusicActionPlugin::render_ui(&json!({
+        let page = MusicHookPlugin::render_ui(&json!({
             "enabled": true,
             "is_playing_now": true,
             "current_source_label": "com.spotify.client",
             "required_running_apps": ["app.example.target"],
             "active_watched_apps": []
         }));
-        assert_eq!(page.title, "Music Action");
+        assert_eq!(page.title, "Music Hook");
         assert_eq!(page.sections.len(), 6);
 
-        let resp = MusicActionPlugin::handle_event(
+        let resp = MusicHookPlugin::handle_event(
             &json!({}),
             UiEvent::TriggerAction {
                 id: "test_play".into(),

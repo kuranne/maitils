@@ -38,6 +38,8 @@
 /* General Settings */
 "Startup" = "Startup";
 "Launch at Login" = "Launch at Login";
+"Keep Dock Icon When Closed" = "Keep Dock Icon When Closed";
+"Closing the window keeps the Maitils icon in the Dock so you can right-click it anytime for Workspace & Dock menus while still releasing window memory." = "Closing the window keeps the Maitils icon in the Dock so you can right-click it anytime for Workspace & Dock menus while still releasing window memory.";
 "Closing the window hides Maitils from the Dock while keeping it running in the background. Reopen Maitils from Spotlight or Applications, or press ⌘Q to quit." = "Closing the window hides Maitils from the Dock while keeping it running in the background. Reopen Maitils from Spotlight or Applications, or press ⌘Q to quit.";
 "Permissions" = "Permissions";
 "Accessibility" = "Accessibility";

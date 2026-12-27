@@ -1,4 +1,5 @@
 import AppKit
+import CoreSpotlight
 import Foundation
 import MaitilsBridge
 import ServiceManagement
@@ -31,6 +32,9 @@ final class AppModel: ObservableObject {
     /// Controls whether the heavy Settings view tree is mounted (torn down while hidden in background).
     @Published var isMainWindowVisible: Bool = true
 
+    /// Whether closing the main window keeps the Maitils icon visible in the macOS Dock.
+    @Published var keepDockIconWhenClosed: Bool = false
+
     private var configWatcher: ConfigFileWatcher?
 
     /// Creates the application graph backed by the Rust runtime core and dynamic plugin host.
@@ -60,6 +64,7 @@ final class AppModel: ObservableObject {
         if let state = rustRuntime.getState() {
             self.configDir = state.configDir
             self.lastConfigError = state.lastConfigError
+            self.keepDockIconWhenClosed = state.keepDockIconWhenClosed
             let watcher = ConfigFileWatcher(
                 configDir: state.configDir,
                 filePaths: [
@@ -84,7 +89,38 @@ final class AppModel: ObservableObject {
     func reloadAllConfigs() {
         guard let result = runtime.reloadConfig() else { return }
         lastConfigError = result.error ?? result.state.lastConfigError
+        keepDockIconWhenClosed = result.state.keepDockIconWhenClosed
+        syncDockActivationPolicy()
         plugins.reloadAllConfigs(result)
+    }
+
+    /// Persists whether closing the main window keeps the Maitils icon in the Dock.
+    func setKeepDockIconWhenClosed(_ enabled: Bool) {
+        guard let state = runtime.getState() else { return }
+        let primary = state.pluginRegistryURL
+        let extras = state.pluginRegistryURLs.filter { $0 != primary }
+        if let res = runtime.saveGeneralConfig(
+            GeneralConfigDTO(
+                pluginRegistryURL: primary,
+                pluginRegistryURLs: extras,
+                pluginToggleHotkeys: state.pluginToggleHotkeys,
+                keepDockIconWhenClosed: enabled
+            )
+        ) {
+            keepDockIconWhenClosed = res.state.keepDockIconWhenClosed
+        } else {
+            keepDockIconWhenClosed = enabled
+        }
+        syncDockActivationPolicy()
+    }
+
+    /// Updates `NSApp` activation policy when the main window is closed based on `keepDockIconWhenClosed`.
+    func syncDockActivationPolicy() {
+        guard !isMainWindowVisible else { return }
+        let target: NSApplication.ActivationPolicy = keepDockIconWhenClosed ? .regular : .accessory
+        if NSApp.activationPolicy() != target {
+            NSApp.setActivationPolicy(target)
+        }
     }
 
     /// Opens the root Maitils XDG configuration directory in Finder.
@@ -144,9 +180,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let hasVisibleMainWindow = NSApp.windows.contains {
                     !($0 is NSPanel) && $0.sheetParent == nil && $0.isVisible && $0.canBecomeMain
                 }
-                if !hasVisibleMainWindow && NSApp.activationPolicy() != .accessory {
+                if !hasVisibleMainWindow {
                     self?.appModel?.isMainWindowVisible = false
-                    NSApp.setActivationPolicy(.accessory)
+                    if self?.appModel?.keepDockIconWhenClosed != true && NSApp.activationPolicy() != .accessory {
+                        NSApp.setActivationPolicy(.accessory)
+                    }
                 }
             }
         }
@@ -168,6 +206,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sender.activate(ignoringOtherApps: true)
         }
         return true
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        WorkspaceFlowRegistry.shared.buildDockMenu()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            _ = WorkspaceFlowRegistry.shared.handleURL(url)
+        }
+    }
+
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard userActivity.activityType == CSSearchableItemActionType,
+              let identifier = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String else {
+            return false
+        }
+        return MusicSpotlightRegistry.shared.handleSpotlightActivity(identifier: identifier)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

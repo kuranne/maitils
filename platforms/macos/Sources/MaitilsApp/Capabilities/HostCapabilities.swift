@@ -48,10 +48,10 @@ private func encodeContextDict(_ dict: [String: Any]) -> String {
     return string
 }
 
-/// Host capability backing the pure-Rust `music-action` plugin.
+/// Host capability backing the pure-Rust `music-hook` plugin.
 @MainActor
 final class MusicActionCapability: HostPluginCapability {
-    let id = "music-action"
+    let id = "music-hook"
     private let controller: MuactlnController
     private let subject = PassthroughSubject<Void, Never>()
     private var cancellable: AnyCancellable?
@@ -610,11 +610,15 @@ final class GenericPureRustCapability: HostPluginCapability {
     )
 
     let id: String
+    private let bundlePath: String
+    private let appExtension: AppExtensionManifestDTO?
     private let runtime: RustRuntime
     private let onDispatchEvent: @MainActor (PluginUiEventDTO) -> Void
     private var configPath: String = ""
     private var enabled: Bool = false
     private var values: [String: Any] = [:]
+    private var appexStatus: AppExtensionStatus = .notRegistered
+    private var extraAppexStatus: AppExtensionStatus?
     private let overlayController = OverlayListController()
     private let floatingRingController = FloatingRingController()
     private let textTransformService = SelectedTextTransformService()
@@ -634,6 +638,11 @@ final class GenericPureRustCapability: HostPluginCapability {
                 keepAwakeService.update(active: newValue, minutes: mins > 0 ? mins : nil, allowDisplaySleep: allowDisplay)
             }
             persistConfig()
+            if let appExtension {
+                AppExtensionManager.setEnabled(newValue, manifest: appExtension)
+                appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
+                extraAppexStatus = Self.queryExtraStatus(for: appExtension)
+            }
             syncActionHotkeys()
             syncAgentMeterWatcher()
             subject.send()
@@ -641,7 +650,13 @@ final class GenericPureRustCapability: HostPluginCapability {
     }
 
     var needsAttention: Bool {
-        id == "layout-fixer" && enabled && !AXIsProcessTrusted()
+        if id == "layout-fixer" && enabled && !AXIsProcessTrusted() {
+            return true
+        }
+        if appExtension != nil && enabled && appexStatus != .active {
+            return true
+        }
+        return false
     }
 
     var stateChangedPublisher: AnyPublisher<Void, Never> {
@@ -681,10 +696,14 @@ final class GenericPureRustCapability: HostPluginCapability {
 
     init(
         id: String,
+        bundlePath: String = "",
+        appExtension: AppExtensionManifestDTO? = nil,
         runtime: RustRuntime,
         onDispatchEvent: @escaping @MainActor (PluginUiEventDTO) -> Void
     ) {
         self.id = id
+        self.bundlePath = bundlePath
+        self.appExtension = appExtension
         self.runtime = runtime
         self.onDispatchEvent = onDispatchEvent
         if let loaded = runtime.readPluginConfig(id: id) {
@@ -712,8 +731,20 @@ final class GenericPureRustCapability: HostPluginCapability {
                 )
             )
         }
+        if let appExtension {
+            self.appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
+            self.extraAppexStatus = Self.queryExtraStatus(for: appExtension)
+            if !self.configPath.isEmpty {
+                AppExtensionManager.mirrorConfig(tomlPath: self.configPath, manifest: appExtension)
+            }
+        }
         syncActionHotkeys()
         syncAgentMeterWatcher()
+    }
+
+    private static func queryExtraStatus(for manifest: AppExtensionManifestDTO) -> AppExtensionStatus? {
+        guard let extra = manifest.extraExtensions.first else { return nil }
+        return AppExtensionManager.queryStatus(bundleID: extra.bundleID)
     }
 
     func contextJSON() -> String {
@@ -721,6 +752,12 @@ final class GenericPureRustCapability: HostPluginCapability {
         dict["enabled"] = enabled
         dict["config_path"] = configPath
         dict["has_accessibility"] = AXIsProcessTrusted()
+        if appExtension != nil {
+            dict["appex_status"] = appexStatus.statusToken
+            if let extraAppexStatus {
+                dict["thumbnail_appex_status"] = extraAppexStatus.statusToken
+            }
+        }
         if id == "keep-awake" {
             dict["keep_awake_active"] = keepAwakeService.isActive
             dict["keep_awake_status"] = keepAwakeService.statusSummary
@@ -800,6 +837,23 @@ final class GenericPureRustCapability: HostPluginCapability {
                     if !configPath.isEmpty {
                         NSWorkspace.shared.open(URL(fileURLWithPath: configPath))
                     }
+                case "open_extensions_settings":
+                    AppExtensionManager.openExtensionsSettings()
+                case "reregister_appex":
+                    if let appExtension {
+                        AppExtensionManager.register(bundlePath: bundlePath, manifest: appExtension)
+                        if enabled {
+                            AppExtensionManager.setEnabled(true, manifest: appExtension)
+                        }
+                        AppExtensionManager.mirrorConfig(tomlPath: configPath, manifest: appExtension)
+                        appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
+                        extraAppexStatus = Self.queryExtraStatus(for: appExtension)
+                    }
+                case "refresh_appex_status":
+                    if let appExtension {
+                        appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
+                        extraAppexStatus = Self.queryExtraStatus(for: appExtension)
+                    }
                 default:
                     break
                 }
@@ -841,6 +895,9 @@ final class GenericPureRustCapability: HostPluginCapability {
             if let persistedEnabled = loaded.config["enabled"] as? Bool {
                 enabled = persistedEnabled
             }
+            if let appExtension, !configPath.isEmpty {
+                AppExtensionManager.mirrorConfig(tomlPath: configPath, manifest: appExtension)
+            }
             syncActionHotkeys()
             syncAgentMeterWatcher()
             subject.send()
@@ -848,6 +905,10 @@ final class GenericPureRustCapability: HostPluginCapability {
     }
 
     func refreshPermissionStatus() {
+        if let appExtension {
+            appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
+            extraAppexStatus = Self.queryExtraStatus(for: appExtension)
+        }
         subject.send()
     }
 
@@ -907,6 +968,12 @@ final class GenericPureRustCapability: HostPluginCapability {
         var toSave = values
         toSave["enabled"] = enabled
         runtime.writePluginConfig(id: id, config: toSave)
+        if let appExtension {
+            if configPath.isEmpty, let loaded = runtime.readPluginConfig(id: id) {
+                configPath = loaded.path
+            }
+            AppExtensionManager.mirrorConfig(tomlPath: configPath, manifest: appExtension)
+        }
     }
 }
 

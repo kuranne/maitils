@@ -85,6 +85,32 @@ pub struct PluginPermission {
     pub reason: String,
 }
 
+/// Additional `.appex` bundle packaged inside the same companion host `.app`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdditionalAppExtension {
+    /// Relative path inside `<id>.maitilsplugin` to the additional `.appex` bundle.
+    pub appex_path: String,
+    /// `CFBundleIdentifier` of the additional `.appex`.
+    pub bundle_id: String,
+}
+
+/// Metadata describing a headless companion macOS `.app` wrapping one or more `.appex` extensions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppExtensionManifest {
+    /// Relative path inside `<id>.maitilsplugin` to the companion `.app` bundle.
+    pub companion_app: String,
+    /// Relative path inside `<id>.maitilsplugin` to the primary `.appex` bundle.
+    pub appex_path: String,
+    /// `CFBundleIdentifier` of the primary `.appex` (used for `pluginkit` and sandbox config mirroring).
+    pub bundle_id: String,
+    /// Subdirectory name inside the extension container's `Library/Application Support/`.
+    #[serde(default)]
+    pub config_mirror_subdir: String,
+    /// Optional additional `.appex` bundles grouped under the same companion host `.app`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_extensions: Vec<AdditionalAppExtension>,
+}
+
 /// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml` and exported via FFI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginManifest {
@@ -92,8 +118,11 @@ pub struct PluginManifest {
     pub id: String,
     /// Human-readable display name.
     pub name: String,
-    /// Settings/Store grouping category label declared by the plugin itself.
+    /// Primary Settings/Store grouping category label declared by the plugin itself.
     pub category: String,
+    /// Optional list of categories this plugin belongs to (falls back to `[category]` when empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
     /// Semantic version string of this plugin bundle.
     pub version: String,
     /// Host ABI version required by this plugin.
@@ -116,9 +145,30 @@ pub struct PluginManifest {
     /// Permissions declared by the plugin and reviewed before installation.
     #[serde(default)]
     pub permissions: Vec<PluginPermission>,
+    /// Optional companion macOS app extension metadata registered via `pluginkit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_extension: Option<AppExtensionManifest>,
 }
 
 impl PluginManifest {
+    /// Returns deduplicated non-empty categories for this plugin, falling back to `[self.category]`.
+    pub fn resolved_categories(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for raw in &self.categories {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !out.iter().any(|existing: &String| existing == trimmed) {
+                out.push(trimmed.to_string());
+            }
+        }
+        if out.is_empty() {
+            let primary = self.category.trim();
+            if !primary.is_empty() {
+                out.push(primary.to_string());
+            }
+        }
+        out
+    }
+
     /// Returns `true` when this plugin supports `os` (empty `platforms` means cross-platform).
     pub fn supports_os(&self, os: &str) -> bool {
         if self.platforms.is_empty() {
@@ -245,6 +295,8 @@ pub enum UiRow {
         id: String,
         label: String,
         value: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        info_text: Option<String>,
     },
     TextField {
         id: String,
@@ -594,6 +646,7 @@ mod tests {
             id: "demo".into(),
             name: "Demo".into(),
             category: "Utilities".into(),
+            categories: Vec::new(),
             version: "0.2.0".into(),
             plugin_api_version: PLUGIN_API_VERSION,
             summary: "Demo".into(),
@@ -603,6 +656,7 @@ mod tests {
             platforms: vec!["macOS".into()],
             native_ui,
             permissions: vec![],
+            app_extension: None,
         };
 
         assert!(manifest.supports_os("macos"));

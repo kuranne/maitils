@@ -38,6 +38,8 @@
 /* General Settings */
 "Startup" = "การเริ่มต้น";
 "Launch at Login" = "เปิดเมื่อเข้าสู่ระบบ";
+"Keep Dock Icon When Closed" = "แสดงไอคอนบน Dock เมื่อปิดหน้าต่าง";
+"Closing the window keeps the Maitils icon in the Dock so you can right-click it anytime for Workspace & Dock menus while still releasing window memory." = "การปิดหน้าต่างจะยังคงไอคอน Maitils ไว้บน Dock เพื่อให้คลิกขวาเลือก Workspace และ Dock Profile ได้ตลอดเวลา โดยยังคงคืนหน่วยความจำของหน้าต่างเหมือนเดิม";
 "Closing the window hides Maitils from the Dock while keeping it running in the background. Reopen Maitils from Spotlight or Applications, or press ⌘Q to quit." = "การปิดหน้าต่างจะซ่อน Maitils ออกจาก Dock โดยยังทำงานเบื้องหลัง เปิดกลับมาได้จาก Spotlight หรือ Applications และกด ⌘Q เพื่อออก";
 "Permissions" = "สิทธิ์การเข้าถึง";
 "Accessibility" = "การช่วยการเข้าถึง";

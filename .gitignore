@@ -6,3 +6,6 @@ platforms/macos/.swiftpm/
 dist/
 .DS_Store
 *.xcuserstate
+xcuserdata/
+DerivedData/
+platforms/macos/Local.xcconfig

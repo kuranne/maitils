@@ -40,7 +40,8 @@ impl MaitilsPlugin for LayoutFixerPlugin {
         PluginManifest {
             id: "layout-fixer".into(),
             name: "Layout Typo Fixer".into(),
-            category: "Input & Productivity".into(),
+            category: "Input".into(),
+            categories: vec!["Input".into(), "Productivity".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
             summary: "Converts text typed in the wrong keyboard layout (e.g. l;ylfu ↔ สวัสดี) and optionally switches the input source.".into(),
@@ -54,6 +55,7 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                 title: "Accessibility (Copy & Paste)".into(),
                 reason: "Captures selected text with ⌘C and replaces it with converted text via ⌘V when you press the shortcut.".into(),
             }],
+            app_extension: None,
         }
     }
 
@@ -205,6 +207,7 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                             )
                             .into(),
                             value: switch_input,
+                            info_text: None,
                         },
                     ],
                 },

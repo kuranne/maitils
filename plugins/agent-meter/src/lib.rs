@@ -97,7 +97,8 @@ impl MaitilsPlugin for AgentMeterPlugin {
         PluginManifest {
             id: "agent-meter".into(),
             name: "Agent Token Ring".into(),
-            category: "Developer & AI".into(),
+            category: "Developer".into(),
+            categories: vec!["Developer".into(), "AI".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
             summary: "Shows a draggable circular Liquid Glass ring only while AI agents are actively consuming tokens.".into(),
@@ -111,6 +112,7 @@ impl MaitilsPlugin for AgentMeterPlugin {
                 title: "Local Session Logs & Feed".into(),
                 reason: "Incrementally reads local Antigravity / Claude Code / Codex JSONL logs and ~/.cache/maitils/agent-meter.json (no API keys or network calls).".into(),
             }],
+            app_extension: None,
         }
     }
 
@@ -238,21 +240,25 @@ impl MaitilsPlugin for AgentMeterPlugin {
                             id: "watch_generic_feed".into(),
                             label: t(loc, "Generic JSON Feed (agent-meter.json)", &[("th", "ไฟล์ JSON กลาง (agent-meter.json)")]).into(),
                             value: watch_feed,
+                            info_text: None,
                         },
                         UiRow::Toggle {
                             id: "watch_antigravity_logs".into(),
                             label: t(loc, "Antigravity local logs (~/.gemini/antigravity/brain)", &[("th", "ล็อก Antigravity (~/.gemini/antigravity/brain)")]).into(),
                             value: watch_antigravity,
+                            info_text: None,
                         },
                         UiRow::Toggle {
                             id: "watch_claude_logs".into(),
                             label: t(loc, "Claude Code local logs (~/.claude/projects)", &[("th", "ล็อก Claude Code (~/.claude/projects)")]).into(),
                             value: watch_claude,
+                            info_text: None,
                         },
                         UiRow::Toggle {
                             id: "watch_codex_logs".into(),
                             label: t(loc, "Codex local logs (~/.codex/sessions)", &[("th", "ล็อก Codex (~/.codex/sessions)")]).into(),
                             value: watch_codex,
+                            info_text: None,
                         },
                     ],
                 },

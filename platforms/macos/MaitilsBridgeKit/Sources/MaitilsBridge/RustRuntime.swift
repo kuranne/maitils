@@ -554,11 +554,55 @@ public struct PluginPermissionDTO: Identifiable, Codable, Equatable, Hashable, S
     }
 }
 
+/// Additional `.appex` bundle packaged inside the same companion host `.app`.
+public struct AdditionalAppExtensionDTO: Codable, Equatable, Sendable {
+    public let appexPath: String
+    public let bundleID: String
+
+    enum CodingKeys: String, CodingKey {
+        case appexPath = "appex_path"
+        case bundleID = "bundle_id"
+    }
+}
+
+/// Metadata describing a companion macOS `.app` wrapping one or more sandboxed `.appex` extensions.
+public struct AppExtensionManifestDTO: Codable, Equatable, Sendable {
+    public let companionApp: String
+    public let appexPath: String
+    public let bundleID: String
+    public let configMirrorSubdir: String
+    public let extraExtensions: [AdditionalAppExtensionDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case companionApp = "companion_app"
+        case appexPath = "appex_path"
+        case bundleID = "bundle_id"
+        case configMirrorSubdir = "config_mirror_subdir"
+        case extraExtensions = "extra_extensions"
+    }
+
+    /// Returns primary and additional `.appex` targets packaged inside `companionApp`.
+    public var allExtensions: [(appexPath: String, bundleID: String)] {
+        [(appexPath: appexPath, bundleID: bundleID)]
+            + extraExtensions.map { (appexPath: $0.appexPath, bundleID: $0.bundleID) }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.companionApp = try container.decode(String.self, forKey: .companionApp)
+        self.appexPath = try container.decode(String.self, forKey: .appexPath)
+        self.bundleID = try container.decode(String.self, forKey: .bundleID)
+        self.configMirrorSubdir = try container.decodeIfPresent(String.self, forKey: .configMirrorSubdir) ?? ""
+        self.extraExtensions = try container.decodeIfPresent([AdditionalAppExtensionDTO].self, forKey: .extraExtensions) ?? []
+    }
+}
+
 /// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml` (or root `manifest.toml`).
 public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let id: String
     public let name: String
     public let category: String
+    public let categories: [String]
     public let version: String
     public let pluginAPIVersion: Int
     public let summary: String
@@ -568,11 +612,13 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let platforms: [String]
     public let nativeUI: [String: String]
     public let permissions: [PluginPermissionDTO]
+    public let appExtension: AppExtensionManifestDTO?
 
     enum CodingKeys: String, CodingKey {
         case id
         case name
         case category
+        case categories
         case version
         case pluginAPIVersion = "plugin_api_version"
         case summary
@@ -582,6 +628,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         case platforms
         case nativeUI = "native_ui"
         case permissions
+        case appExtension = "app_extension"
     }
 
     /// Returns `true` when this manifest supports macOS (empty `platforms` means all OSes).
@@ -602,7 +649,10 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decode(String.self, forKey: .id)
         self.name = try container.decode(String.self, forKey: .name)
-        self.category = try container.decode(String.self, forKey: .category)
+        let primaryCategory = try container.decode(String.self, forKey: .category)
+        self.category = primaryCategory
+        let decodedCategories = try container.decodeIfPresent([String].self, forKey: .categories) ?? []
+        self.categories = Self.resolveCategories(primary: primaryCategory, list: decodedCategories)
         self.version = try container.decode(String.self, forKey: .version)
         self.pluginAPIVersion = try container.decode(Int.self, forKey: .pluginAPIVersion)
         self.summary = try container.decode(String.self, forKey: .summary)
@@ -612,6 +662,24 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         self.platforms = try container.decodeIfPresent([String].self, forKey: .platforms) ?? []
         self.nativeUI = try container.decodeIfPresent([String: String].self, forKey: .nativeUI) ?? [:]
         self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
+        self.appExtension = try container.decodeIfPresent(AppExtensionManifestDTO.self, forKey: .appExtension)
+    }
+
+    fileprivate static func resolveCategories(primary: String, list: [String]) -> [String] {
+        var resolved: [String] = []
+        for raw in list {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && !resolved.contains(trimmed) {
+                resolved.append(trimmed)
+            }
+        }
+        if resolved.isEmpty {
+            let trimmedPrimary = primary.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedPrimary.isEmpty {
+                resolved.append(trimmedPrimary)
+            }
+        }
+        return resolved
     }
 }
 
@@ -657,7 +725,7 @@ public struct PluginUiPickerOptionDTO: Identifiable, Codable, Equatable, Sendabl
 public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
     case status(label: String, value: String, isWarning: Bool, monospace: Bool)
     case statusWithActions(label: String, value: String, isWarning: Bool, actions: [PluginUiActionButtonDTO])
-    case toggle(id: String, label: String, value: Bool)
+    case toggle(id: String, label: String, value: Bool, infoText: String?)
     case textField(id: String, label: String, value: String, placeholder: String, actionID: String?, actionLabel: String?)
     case intField(id: String, label: String, value: Int, defaultValue: Int, min: Int, max: Int)
     case doubleField(id: String, label: String, value: Double, defaultValue: Double, min: Double)
@@ -670,6 +738,7 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case type, id, label, value, placeholder, options, segmented, items, icon, title, caption, text, leading, trailing, actions, min, max
         case isWarning = "is_warning"
+        case infoText = "info_text"
         case monospace
         case actionID = "action_id"
         case actionLabel = "action_label"
@@ -706,7 +775,8 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
             self = .toggle(
                 id: try c.decode(String.self, forKey: .id),
                 label: try c.decode(String.self, forKey: .label),
-                value: try c.decode(Bool.self, forKey: .value)
+                value: try c.decode(Bool.self, forKey: .value),
+                infoText: try c.decodeIfPresent(String.self, forKey: .infoText)
             )
         case "text_field":
             self = .textField(
@@ -817,6 +887,20 @@ public struct PluginUiOverlayItemDTO: Identifiable, Codable, Equatable, Sendable
     public let badge: String?
     public let systemImage: String?
 
+    public init(
+        id: String,
+        title: String,
+        subtitle: String? = nil,
+        badge: String? = nil,
+        systemImage: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.badge = badge
+        self.systemImage = systemImage
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, title, subtitle, badge
         case systemImage = "system_image"
@@ -828,6 +912,12 @@ public struct PluginUiOverlayListDTO: Codable, Equatable, Sendable {
     public let title: String
     public let placeholder: String
     public let items: [PluginUiOverlayItemDTO]
+
+    public init(title: String, placeholder: String, items: [PluginUiOverlayItemDTO]) {
+        self.title = title
+        self.placeholder = placeholder
+        self.items = items
+    }
 }
 
 /// Draggable circular floating progress ring HUD emitted by a pure-Rust plugin.
@@ -855,21 +945,33 @@ public struct GeneralConfigDTO: Codable, Equatable, Sendable {
     public var pluginRegistryURL: String
     public var pluginRegistryURLs: [String]
     public var pluginToggleHotkeys: [String: HotkeyBindingDTO]
+    public var keepDockIconWhenClosed: Bool
 
     enum CodingKeys: String, CodingKey {
         case pluginRegistryURL = "plugin_registry_url"
         case pluginRegistryURLs = "plugin_registry_urls"
         case pluginToggleHotkeys = "plugin_toggle_hotkeys"
+        case keepDockIconWhenClosed = "keep_dock_icon_when_closed"
     }
 
     public init(
         pluginRegistryURL: String,
         pluginRegistryURLs: [String],
-        pluginToggleHotkeys: [String: HotkeyBindingDTO] = [:]
+        pluginToggleHotkeys: [String: HotkeyBindingDTO] = [:],
+        keepDockIconWhenClosed: Bool = false
     ) {
         self.pluginRegistryURL = pluginRegistryURL
         self.pluginRegistryURLs = pluginRegistryURLs
         self.pluginToggleHotkeys = pluginToggleHotkeys
+        self.keepDockIconWhenClosed = keepDockIconWhenClosed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.pluginRegistryURL = try c.decode(String.self, forKey: .pluginRegistryURL)
+        self.pluginRegistryURLs = try c.decodeIfPresent([String].self, forKey: .pluginRegistryURLs) ?? []
+        self.pluginToggleHotkeys = try c.decodeIfPresent([String: HotkeyBindingDTO].self, forKey: .pluginToggleHotkeys) ?? [:]
+        self.keepDockIconWhenClosed = try c.decodeIfPresent(Bool.self, forKey: .keepDockIconWhenClosed) ?? false
     }
 }
 
@@ -1128,6 +1230,7 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
     public let id: String
     public let name: String
     public let category: String
+    public let categories: [String]
     public let version: String
     public let pluginAPIVersion: Int
     public let summary: String
@@ -1143,6 +1246,7 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         case id
         case name
         case category
+        case categories
         case version
         case pluginAPIVersion = "plugin_api_version"
         case summary
@@ -1178,10 +1282,32 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         return osMatches && resolvedArtifact() != nil
     }
 
+    /// Human-readable OS compatibility summary (e.g. `"All Platforms"`, `"macOS only"`, `"macOS, Linux"`).
+    public var platformCompatibilityLabel: String {
+        let normalized = platforms
+            .map { raw -> String in
+                switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+                case "macos": return "macOS"
+                case "windows": return "Windows"
+                case "linux": return "Linux"
+                case let other: return other.isEmpty ? "" : other.capitalized
+                }
+            }
+            .filter { !$0.isEmpty }
+        if normalized.isEmpty {
+            return "All Platforms"
+        }
+        if normalized.count == 1 {
+            return "\(normalized[0]) only"
+        }
+        return normalized.joined(separator: ", ")
+    }
+
     public init(
         id: String,
         name: String,
         category: String,
+        categories: [String] = [],
         version: String,
         pluginAPIVersion: Int,
         summary: String,
@@ -1196,6 +1322,7 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         self.id = id
         self.name = name
         self.category = category
+        self.categories = PluginManifestDTO.resolveCategories(primary: category, list: categories)
         self.version = version
         self.pluginAPIVersion = pluginAPIVersion
         self.summary = summary
@@ -1212,7 +1339,10 @@ public struct PluginCatalogEntryDTO: Identifiable, Codable, Equatable, Sendable 
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decode(String.self, forKey: .id)
         self.name = try container.decode(String.self, forKey: .name)
-        self.category = try container.decode(String.self, forKey: .category)
+        let primaryCategory = try container.decode(String.self, forKey: .category)
+        self.category = primaryCategory
+        let decodedCategories = try container.decodeIfPresent([String].self, forKey: .categories) ?? []
+        self.categories = PluginManifestDTO.resolveCategories(primary: primaryCategory, list: decodedCategories)
         self.version = try container.decode(String.self, forKey: .version)
         self.pluginAPIVersion = try container.decode(Int.self, forKey: .pluginAPIVersion)
         self.summary = try container.decode(String.self, forKey: .summary)
@@ -1248,6 +1378,7 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
     public let pluginRegistryURL: String
     public let pluginRegistryURLs: [String]
     public let pluginToggleHotkeys: [String: HotkeyBindingDTO]
+    public let keepDockIconWhenClosed: Bool
     public let pluginAPIVersion: Int
     public let lastConfigError: String?
     public let lastSavedUnixMs: UInt64?
@@ -1269,6 +1400,7 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         case pluginRegistryURL = "plugin_registry_url"
         case pluginRegistryURLs = "plugin_registry_urls"
         case pluginToggleHotkeys = "plugin_toggle_hotkeys"
+        case keepDockIconWhenClosed = "keep_dock_icon_when_closed"
         case pluginAPIVersion = "plugin_api_version"
         case lastConfigError = "last_config_error"
         case lastSavedUnixMs = "last_saved_unix_ms"
@@ -1293,6 +1425,7 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         self.pluginRegistryURL = primaryURL
         self.pluginRegistryURLs = try c.decodeIfPresent([String].self, forKey: .pluginRegistryURLs) ?? (primaryURL.isEmpty ? [] : [primaryURL])
         self.pluginToggleHotkeys = try c.decodeIfPresent([String: HotkeyBindingDTO].self, forKey: .pluginToggleHotkeys) ?? [:]
+        self.keepDockIconWhenClosed = try c.decodeIfPresent(Bool.self, forKey: .keepDockIconWhenClosed) ?? false
         self.pluginAPIVersion = try c.decode(Int.self, forKey: .pluginAPIVersion)
         self.lastConfigError = try c.decodeIfPresent(String.self, forKey: .lastConfigError)
         self.lastSavedUnixMs = try c.decodeIfPresent(UInt64.self, forKey: .lastSavedUnixMs)

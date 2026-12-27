@@ -277,6 +277,15 @@ public final class PluginHostManager: ObservableObject {
             do {
                 try loadPluginBundle(info)
                 loadErrors.removeValue(forKey: info.id)
+                if let appex = info.manifest.appExtension {
+                    if AppExtensionManager.queryStatus(manifest: appex) == .notRegistered {
+                        AppExtensionManager.register(bundlePath: info.bundlePath, manifest: appex)
+                    }
+                    if let configPath = runtime.readPluginConfig(id: info.id)?.path {
+                        AppExtensionManager.mirrorConfig(tomlPath: configPath, manifest: appex)
+                    }
+                    loadedPlugins[info.id]?.refreshPermissionStatus()
+                }
             } catch {
                 loadErrors[info.id] = error.localizedDescription
             }
@@ -296,7 +305,7 @@ public final class PluginHostManager: ObservableObject {
     private func disableModuleAfterCrash(_ pluginID: String) {
         if let state = runtime.getState() {
             switch pluginID {
-            case "music-action":
+            case "music-hook":
                 if state.muactlnConfig.enabled {
                     var cfg = state.muactlnConfig
                     cfg.enabled = false
@@ -358,7 +367,8 @@ public final class PluginHostManager: ObservableObject {
             GeneralConfigDTO(
                 pluginRegistryURL: primary,
                 pluginRegistryURLs: extras,
-                pluginToggleHotkeys: state.pluginToggleHotkeys
+                pluginToggleHotkeys: state.pluginToggleHotkeys,
+                keepDockIconWhenClosed: state.keepDockIconWhenClosed
             )
         ) {
             registryURL = res.state.pluginRegistryURL
@@ -377,7 +387,8 @@ public final class PluginHostManager: ObservableObject {
             GeneralConfigDTO(
                 pluginRegistryURL: primary,
                 pluginRegistryURLs: extras,
-                pluginToggleHotkeys: state.pluginToggleHotkeys
+                pluginToggleHotkeys: state.pluginToggleHotkeys,
+                keepDockIconWhenClosed: state.keepDockIconWhenClosed
             )
         ) {
             registryURL = res.state.pluginRegistryURL
@@ -407,7 +418,8 @@ public final class PluginHostManager: ObservableObject {
             GeneralConfigDTO(
                 pluginRegistryURL: primary,
                 pluginRegistryURLs: extras,
-                pluginToggleHotkeys: updated
+                pluginToggleHotkeys: updated,
+                keepDockIconWhenClosed: state.keepDockIconWhenClosed
             )
         ) {
             pluginToggleHotkeys = res.state.pluginToggleHotkeys
@@ -490,29 +502,53 @@ public final class PluginHostManager: ObservableObject {
         .sorted(by: Self.sortEntries)
     }
 
-    /// Returns unique sorted categories declared by available plugins (no hardcoded categories).
-    public func dynamicCategories() -> [String] {
-        let categories = Set(
-            catalog
-                .map { $0.category.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-        )
-        return categories.sorted()
+    /// Returns category counts across all catalog plugins ordered by popularity descending, then name ascending.
+    public func categoryCounts() -> [(name: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for entry in catalog {
+            for category in entry.categories {
+                let trimmed = category.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    counts[trimmed, default: 0] += 1
+                }
+            }
+        }
+        return counts
+            .map { (name: $0.key, count: $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.count == rhs.count {
+                    return lhs.name < rhs.name
+                }
+                return lhs.count > rhs.count
+            }
     }
 
-    /// Returns catalog entries matching an optional search query and dynamic category filter.
-    public func storeEntries(search: String, category: String?) -> [PluginCatalogEntryDTO] {
+    /// Returns unique categories declared by available plugins ordered by popularity (no hardcoded categories).
+    public func dynamicCategories() -> [String] {
+        categoryCounts().map(\.name)
+    }
+
+    /// Returns catalog entries matching an optional search query, dynamic multi-category filter, and OS compatibility toggle.
+    public func storeEntries(
+        search: String,
+        category: String?,
+        hideIncompatible: Bool = false
+    ) -> [PluginCatalogEntryDTO] {
         let trimmedQuery = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let selectedCategory = category?.trimmingCharacters(in: .whitespacesAndNewlines)
         return catalog
             .filter { entry in
-                if let selectedCategory, !selectedCategory.isEmpty, entry.category != selectedCategory {
+                if hideIncompatible && !entry.isSupportedOnCurrentPlatform {
+                    return false
+                }
+                if let selectedCategory, !selectedCategory.isEmpty,
+                   !entry.categories.contains(selectedCategory) {
                     return false
                 }
                 guard !trimmedQuery.isEmpty else { return true }
                 return entry.name.lowercased().contains(trimmedQuery)
                     || entry.summary.lowercased().contains(trimmedQuery)
-                    || entry.category.lowercased().contains(trimmedQuery)
+                    || entry.categories.contains(where: { $0.lowercased().contains(trimmedQuery) })
                     || entry.id.lowercased().contains(trimmedQuery)
             }
             .sorted(by: Self.sortEntries)
@@ -523,6 +559,7 @@ public final class PluginHostManager: ObservableObject {
             id: info.id,
             name: info.manifest.name,
             category: info.manifest.category,
+            categories: info.manifest.categories,
             version: info.version,
             pluginAPIVersion: info.pluginAPIVersion,
             summary: info.manifest.summary,
@@ -711,6 +748,13 @@ public final class PluginHostManager: ObservableObject {
             do {
                 try loadPluginBundle(info)
                 loadErrors.removeValue(forKey: info.id)
+                if let appex = info.manifest.appExtension {
+                    AppExtensionManager.register(bundlePath: info.bundlePath, manifest: appex)
+                    if let configPath = runtime.readPluginConfig(id: info.id)?.path {
+                        AppExtensionManager.mirrorConfig(tomlPath: configPath, manifest: appex)
+                    }
+                    loadedPlugins[info.id]?.refreshPermissionStatus()
+                }
             } catch {
                 loadErrors[info.id] = error.localizedDescription
                 lastError = error.localizedDescription
@@ -725,6 +769,9 @@ public final class PluginHostManager: ObservableObject {
     /// Stops all hooks/timers, unloads the `libloading` handle, and removes `<pluginID>.maitilsplugin` from disk.
     public func uninstall(pluginID: String) {
         lastError = nil
+        if let info = installedInfo[pluginID], let appex = info.manifest.appExtension {
+            AppExtensionManager.unregister(bundlePath: info.bundlePath, manifest: appex)
+        }
         if let plugin = loadedPlugins.removeValue(forKey: pluginID) {
             plugin.shutdown()
         }
@@ -833,15 +880,27 @@ public final class PluginHostManager: ObservableObject {
 
         let capability: any HostPluginCapability
         switch info.id {
-        case "music-action":
+        case "music-hook":
             capability = MusicActionCapability(runtime: runtime)
+        case "music-spotlight":
+            capability = MusicSpotlightCapability(
+                runtime: runtime,
+                onDispatchEvent: { [weak self] event in
+                    guard let hosted = self?.loadedPlugins[info.id] as? NativeHostedPlugin else { return }
+                    hosted.dispatch(event)
+                }
+            )
         case "superkey":
             capability = SuperKeyCapability(runtime: runtime, openPluginPage: openFeatureSheet)
         case "clipboard":
             capability = ClipboardCapability(runtime: runtime)
+        case "workspace-flow":
+            capability = WorkspaceFlowCapability(runtime: runtime)
         default:
             capability = GenericPureRustCapability(
                 id: info.id,
+                bundlePath: info.bundlePath,
+                appExtension: info.manifest.appExtension,
                 runtime: runtime,
                 onDispatchEvent: { [weak self] event in
                     guard let hosted = self?.loadedPlugins[info.id] as? NativeHostedPlugin else { return }

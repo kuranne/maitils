@@ -4,12 +4,15 @@ members = [
     "core/maitils-plugin-sdk",
     "core/maitils-core",
     "core/maitils-ffi",
-    "plugins/music-action",
+    "plugins/music-hook",
+    "plugins/music-spotlight",
     "plugins/superkey",
     "plugins/clipboard",
     "plugins/keep-awake",
     "plugins/layout-fixer",
     "plugins/agent-meter",
+    "plugins/quicklook",
+    "plugins/workspace-flow",
 ]
 
 [profile.release]
