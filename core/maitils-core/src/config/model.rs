@@ -50,6 +50,9 @@ pub struct GeneralConfig {
     /// Optional global hotkeys toggling installed plugins on/off (`plugin_id -> HotkeyBinding`).
     #[serde(default)]
     pub plugin_toggle_hotkeys: BTreeMap<String, HotkeyBinding>,
+    /// Whether closing the main window keeps the app icon visible in the macOS Dock.
+    #[serde(default)]
+    pub keep_dock_icon_when_closed: bool,
 }
 
 impl Default for GeneralConfig {
@@ -58,6 +61,7 @@ impl Default for GeneralConfig {
             plugin_registry_url: DEFAULT_PLUGIN_REGISTRY_URL.to_string(),
             plugin_registry_urls: Vec::new(),
             plugin_toggle_hotkeys: BTreeMap::new(),
+            keep_dock_icon_when_closed: false,
         }
     }
 }
@@ -218,10 +222,15 @@ mod tests {
     #[test]
     fn parses_general_toml() {
         let mut cfg = GeneralConfig::default();
+        assert!(!cfg.keep_dock_icon_when_closed);
+        cfg.keep_dock_icon_when_closed = true;
         cfg.plugin_toggle_hotkeys
             .insert("keep-awake".to_string(), HotkeyBinding::popup_default());
         let encoded = cfg.to_toml_string().expect("serialize");
         let decoded = GeneralConfig::from_toml_str(&encoded).expect("parse");
         assert_eq!(decoded, cfg);
+
+        let legacy = GeneralConfig::from_toml_str("plugin_registry_url = \"\"").expect("legacy parse");
+        assert!(!legacy.keep_dock_icon_when_closed);
     }
 }

@@ -517,5 +517,21 @@ struct MusicSpotlightShortcuts: AppShortcutsProvider {
             shortTitle: "Copy Track Link",
             systemImageName: "link"
         )
+        AppShortcut(
+            intent: SwitchWorkspaceIntent(),
+            phrases: [
+                "Switch workspace in \(.applicationName)"
+            ],
+            shortTitle: "Switch Workspace",
+            systemImageName: "rectangle.3.group"
+        )
+        AppShortcut(
+            intent: SwitchDockProfileIntent(),
+            phrases: [
+                "Switch dock in \(.applicationName)"
+            ],
+            shortTitle: "Switch Dock",
+            systemImageName: "dock.rectangle"
+        )
     }
 }

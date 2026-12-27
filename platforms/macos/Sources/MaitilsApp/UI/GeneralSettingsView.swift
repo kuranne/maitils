@@ -45,7 +45,19 @@ struct GeneralSettingsView: View {
                 )
             )
 
-            Text(t("Closing the window hides Maitils from the Dock while keeping it running in the background. Reopen Maitils from Spotlight or Applications, or press ⌘Q to quit."))
+            Toggle(
+                t("Keep Dock Icon When Closed"),
+                isOn: Binding(
+                    get: { appModel.keepDockIconWhenClosed },
+                    set: { appModel.setKeepDockIconWhenClosed($0) }
+                )
+            )
+
+            Text(
+                appModel.keepDockIconWhenClosed
+                    ? t("Closing the window keeps the Maitils icon in the Dock so you can right-click it anytime for Workspace & Dock menus while still releasing window memory.")
+                    : t("Closing the window hides Maitils from the Dock while keeping it running in the background. Reopen Maitils from Spotlight or Applications, or press ⌘Q to quit.")
+            )
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

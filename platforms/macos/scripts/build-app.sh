@@ -59,7 +59,7 @@ SIGN_IDENTITY="$(resolve_sign_identity)"
 echo "Using code-signing identity: $SIGN_IDENTITY"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi -p maitils-plugin-music-hook -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-meter -p maitils-plugin-quicklook
+cargo build --release -p maitils-ffi -p maitils-plugin-music-hook -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-meter -p maitils-plugin-quicklook -p maitils-plugin-workspace-flow
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
 
@@ -115,6 +115,7 @@ if [[ "$CHANNEL" == "dev" ]]; then
     plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$CONTENTS_DIR/Info.plist"
     plutil -replace CFBundleName -string "$BUNDLE_DISPLAY_NAME" "$CONTENTS_DIR/Info.plist"
     plutil -replace CFBundleDisplayName -string "$BUNDLE_DISPLAY_NAME" "$CONTENTS_DIR/Info.plist"
+    plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes.0 -string "maitils-dev" "$CONTENTS_DIR/Info.plist"
 fi
 printf 'APPL????' > "$CONTENTS_DIR/PkgInfo"
 
@@ -411,6 +412,17 @@ package_rust_plugin \
     "MaitilsQuickLook" \
     "MaitilsQuickLookThumbnail.appex" \
     "$QL_THUMB_BUNDLE_ID"
+
+package_rust_plugin \
+    "workspace-flow" \
+    "maitils_plugin_workspace_flow" \
+    "Workspace Flow" \
+    "Productivity" \
+    '["Productivity", "Automation", "System"]' \
+    "Switch native macOS Dock profiles and Bunch-style TOML workspaces via hotkeys, floating switcher, Spotlight, or URL schemes." \
+    "rectangle.3.group" \
+    "blue" \
+    '[{"id":"automation","title":"Dock & Workspace Automation","reason":"Reads and updates native macOS Dock layout preferences, toggles appearance/desktop settings, launches or gently quits apps, and runs your configured workspace hooks."}]'
 
 python3 -c 'import json,sys; print(json.dumps({"plugin_api_version":int(sys.argv[1]),"plugins":[json.loads(x) for x in sys.argv[2:]]}, indent=2))' \
     "$PLUGIN_API_VERSION" "${PLUGIN_RECORDS[@]}" > "$PLUGINS_DIST_DIR/catalog.json"

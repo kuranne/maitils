@@ -41,6 +41,17 @@
     <array>
         <string>com.apple.corespotlightitem</string>
     </array>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>local.kuranne.Maitils.url</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>maitils</string>
+            </array>
+        </dict>
+    </array>
     <key>UTImportedTypeDeclarations</key>
     <array>
         <dict>
