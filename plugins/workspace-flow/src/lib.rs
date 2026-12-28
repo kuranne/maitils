@@ -1,8 +1,6 @@
 //! Pure-Rust `Workspace Flow` plugin combining DockFlow-style Dock Profiles
 //! and Bunch-style TOML Workspaces with reusable triggers.
 
-pub mod schema;
-
 use maitils_plugin_sdk::{
     export_maitils_plugin, platform_library_filename, resolve_locale, t, HostEffect,
     MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission, UiActionButton,
@@ -69,6 +67,8 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
         let status_is_warning = ctx_bool(ctx, "status_is_warning", false);
         let has_original_backup = ctx_bool(ctx, "has_original_backup", false);
         let show_switch_hud = ctx_bool(ctx, "show_switch_hud", true);
+        let allow_shell_hooks = ctx_bool(ctx, "allow_shell_hooks", false);
+        let allow_url_triggers = ctx_bool(ctx, "allow_url_triggers", false);
 
         let dock_profiles = ctx_str_vec(ctx, "dock_profiles");
         let selected_dock = ctx_str(ctx, "selected_dock_profile", "");
@@ -79,12 +79,14 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
             .map(|id| UiPickerOption {
                 value: id.clone(),
                 label: id.clone(),
+                system_image: None,
             })
             .collect();
         if dock_options.is_empty() {
             dock_options.push(UiPickerOption {
                 value: String::new(),
                 label: t(loc, "No profiles captured yet", &[("th", "ยังไม่มี Dock Profile")]).into(),
+                system_image: None,
             });
         }
         let has_selected_dock = !selected_dock.is_empty() && dock_profiles.iter().any(|p| p == &selected_dock);
@@ -104,23 +106,27 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
             .map(|id| UiPickerOption {
                 value: id.clone(),
                 label: id.clone(),
+                system_image: None,
             })
             .collect();
         if ws_options.is_empty() {
             ws_options.push(UiPickerOption {
                 value: String::new(),
                 label: t(loc, "No workspaces created yet", &[("th", "ยังไม่มี Workspace")]).into(),
+                system_image: None,
             });
         }
 
         let mut ws_dock_options = vec![UiPickerOption {
             value: String::new(),
             label: t(loc, "Keep Current Dock", &[("th", "คง Dock ปัจจุบัน")]).into(),
+            system_image: None,
         }];
         for id in &dock_profiles {
             ws_dock_options.push(UiPickerOption {
                 value: id.clone(),
                 label: id.clone(),
+                system_image: None,
             });
         }
 
@@ -170,6 +176,7 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                         )
                         .into(),
                     ),
+                    path_preview: None,
                 },
                 UiRow::Picker {
                     id: "workspace_dark_mode".into(),
@@ -177,9 +184,9 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     value: ws_dark_mode,
                     segmented: true,
                     options: vec![
-                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into() },
-                        UiPickerOption { value: "light".into(), label: t(loc, "Light", &[("th", "สว่าง")]).into() },
-                        UiPickerOption { value: "dark".into(), label: t(loc, "Dark", &[("th", "มืด")]).into() },
+                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into(), system_image: None },
+                        UiPickerOption { value: "light".into(), label: t(loc, "Light", &[("th", "สว่าง")]).into(), system_image: None },
+                        UiPickerOption { value: "dark".into(), label: t(loc, "Dark", &[("th", "มืด")]).into(), system_image: None },
                     ],
                 },
                 UiRow::Picker {
@@ -188,9 +195,9 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     value: ws_hide_desktop,
                     segmented: true,
                     options: vec![
-                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into() },
-                        UiPickerOption { value: "show".into(), label: t(loc, "Show", &[("th", "แสดง")]).into() },
-                        UiPickerOption { value: "hide".into(), label: t(loc, "Hide", &[("th", "ซ่อน")]).into() },
+                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into(), system_image: None },
+                        UiPickerOption { value: "show".into(), label: t(loc, "Show", &[("th", "แสดง")]).into(), system_image: None },
+                        UiPickerOption { value: "hide".into(), label: t(loc, "Hide", &[("th", "ซ่อน")]).into(), system_image: None },
                     ],
                 },
                 UiRow::Picker {
@@ -199,9 +206,9 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     value: ws_dock_autohide,
                     segmented: true,
                     options: vec![
-                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into() },
-                        UiPickerOption { value: "on".into(), label: t(loc, "On", &[("th", "เปิด")]).into() },
-                        UiPickerOption { value: "off".into(), label: t(loc, "Off", &[("th", "ปิด")]).into() },
+                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into(), system_image: None },
+                        UiPickerOption { value: "on".into(), label: t(loc, "On", &[("th", "เปิด")]).into(), system_image: None },
+                        UiPickerOption { value: "off".into(), label: t(loc, "Off", &[("th", "ปิด")]).into(), system_image: None },
                     ],
                 },
             ]);
@@ -355,21 +362,58 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     rows: workspace_rows,
                 },
                 UiSection {
-                    title: Some(t(loc, "Notifications", &[("th", "การแจ้งเตือน")]).into()),
+                    title: Some(t(loc, "Behavior & Notifications", &[("th", "พฤติกรรมและการแจ้งเตือน")]).into()),
                     info_text: None,
-                    rows: vec![UiRow::Toggle {
-                        id: "show_switch_hud".into(),
-                        label: t(loc, "Show HUD Above Dock", &[("th", "แสดงแถบแจ้งเตือนเหนือ Dock")]).into(),
-                        value: show_switch_hud,
-                        info_text: Some(
-                            t(
-                                loc,
-                                "Displays a brief Liquid Glass pill above the Dock when switching a Workspace or Dock Profile.",
-                                &[("th", "แสดงแถบ Liquid Glass ขนาดเล็กเหนือ Dock ชั่วคราวเมื่อสลับ Workspace หรือ Dock Profile")],
-                            )
-                            .into(),
-                        ),
-                    }],
+                    rows: vec![
+                        UiRow::Toggle {
+                            id: "allow_url_triggers".into(),
+                            label: t(loc, "Allow URL Scheme Triggers", &[("th", "อนุญาตการสั่งงานผ่านลิงก์ URL")]).into(),
+                            value: allow_url_triggers,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Allows external apps and links to trigger maitils://workspace/... and maitils://dock/... actions. Disabled by default; shell hooks never run from URL triggers.",
+                                    &[(
+                                        "th",
+                                        "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้ maitils://workspace/... และ maitils://dock/... ได้ (ปิดไว้เป็นค่าเริ่มต้น และจะไม่รัน shell hooks จากลิงก์ URL)",
+                                    )],
+                                )
+                                .into(),
+                            ),
+                            path_preview: None,
+                        },
+                        UiRow::Toggle {
+                            id: "allow_shell_hooks".into(),
+                            label: t(loc, "Allow Shell Hooks", &[("th", "อนุญาตการรัน Shell Hooks")]).into(),
+                            value: allow_shell_hooks,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "When enabled, on_enter_shell and on_exit_shell commands in workspace TOML files run via /bin/zsh -lc. Disabled by default for safety.",
+                                    &[(
+                                        "th",
+                                        "เมื่อเปิดไว้ คำสั่ง on_enter_shell และ on_exit_shell ในไฟล์ TOML ของ Workspace จะทำงานผ่าน /bin/zsh -lc (ปิดไว้เป็นค่าเริ่มต้นเพื่อความปลอดภัย)",
+                                    )],
+                                )
+                                .into(),
+                            ),
+                            path_preview: None,
+                        },
+                        UiRow::Toggle {
+                            id: "show_switch_hud".into(),
+                            label: t(loc, "Show HUD Above Dock", &[("th", "แสดงแถบแจ้งเตือนเหนือ Dock")]).into(),
+                            value: show_switch_hud,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Displays a brief Liquid Glass pill above the Dock when switching a Workspace or Dock Profile.",
+                                    &[("th", "แสดงแถบ Liquid Glass ขนาดเล็กเหนือ Dock ชั่วคราวเมื่อสลับ Workspace หรือ Dock Profile")],
+                                )
+                                .into(),
+                            ),
+                            path_preview: None,
+                        },
+                    ],
                 },
             ],
         }
@@ -382,7 +426,10 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                 value: json!(value),
             }),
             UiEvent::SetBool { id, value }
-                if id == "workspace_toggle_mode" || id == "show_switch_hud" =>
+                if id == "workspace_toggle_mode"
+                    || id == "show_switch_hud"
+                    || id == "allow_shell_hooks"
+                    || id == "allow_url_triggers" =>
             {
                 PluginActionResponse::single(HostEffect::SetField {
                     key: id,
@@ -483,6 +530,36 @@ mod tests {
             vec![HostEffect::SetField {
                 key: "show_switch_hud".into(),
                 value: json!(false),
+            }]
+        );
+
+        let hook_resp = WorkspaceFlowPlugin::handle_event(
+            &json!({}),
+            UiEvent::SetBool {
+                id: "allow_shell_hooks".into(),
+                value: true,
+            },
+        );
+        assert_eq!(
+            hook_resp.effects,
+            vec![HostEffect::SetField {
+                key: "allow_shell_hooks".into(),
+                value: json!(true),
+            }]
+        );
+
+        let url_resp = WorkspaceFlowPlugin::handle_event(
+            &json!({}),
+            UiEvent::SetBool {
+                id: "allow_url_triggers".into(),
+                value: true,
+            },
+        );
+        assert_eq!(
+            url_resp.effects,
+            vec![HostEffect::SetField {
+                key: "allow_url_triggers".into(),
+                value: json!(true),
             }]
         );
     }

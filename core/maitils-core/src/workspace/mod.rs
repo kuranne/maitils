@@ -76,7 +76,7 @@ pub struct WorkspaceProfile {
     pub name: String,
     /// Linked Dock Profile ID (empty string means keep current Dock).
     pub dock_profile: String,
-    /// When `true`, re-triggering the active workspace closes its `open_apps` and restores the previous Dock.
+    /// When `true`, re-triggering the active workspace closes apps launched by it and restores the previous Dock.
     pub toggle_mode: bool,
     pub open_apps: Vec<String>,
     pub quit_apps: Vec<String>,

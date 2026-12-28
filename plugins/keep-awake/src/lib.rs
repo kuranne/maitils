@@ -189,6 +189,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             label: "Allow Display Sleep".into(),
                             value: allow_display_sleep,
                             info_text: None,
+                            path_preview: None,
                         },
                         UiRow::Picker {
                             id: "duration_preset".into(),
@@ -196,12 +197,12 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             value: duration_preset,
                             segmented: false,
                             options: vec![
-                                UiPickerOption { value: "indefinite".into(), label: "Indefinitely".into() },
-                                UiPickerOption { value: "15".into(), label: "15 Minutes".into() },
-                                UiPickerOption { value: "30".into(), label: "30 Minutes".into() },
-                                UiPickerOption { value: "60".into(), label: "1 Hour".into() },
-                                UiPickerOption { value: "120".into(), label: "2 Hours".into() },
-                                UiPickerOption { value: "240".into(), label: "4 Hours".into() },
+                                UiPickerOption { value: "indefinite".into(), label: "Indefinitely".into(), system_image: None },
+                                UiPickerOption { value: "15".into(), label: "15 Minutes".into(), system_image: None },
+                                UiPickerOption { value: "30".into(), label: "30 Minutes".into(), system_image: None },
+                                UiPickerOption { value: "60".into(), label: "1 Hour".into(), system_image: None },
+                                UiPickerOption { value: "120".into(), label: "2 Hours".into(), system_image: None },
+                                UiPickerOption { value: "240".into(), label: "4 Hours".into(), system_image: None },
                             ],
                         },
                         UiRow::IntField {

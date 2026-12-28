@@ -270,6 +270,7 @@ impl MaitilsPlugin for MusicHookPlugin {
             UiEvent::SelectOverlayItem { .. }
             | UiEvent::TransformText { .. }
             | UiEvent::MeterUpdate { .. }
+            | UiEvent::AgentSignal { .. }
             | UiEvent::SavePosition { .. } => PluginActionResponse::none(),
         }
     }

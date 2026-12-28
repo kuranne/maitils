@@ -142,11 +142,11 @@ impl MaitilsPlugin for SuperKeyPlugin {
                             value: trigger_key,
                             segmented: false,
                             options: vec![
-                                UiPickerOption { value: "right_option".into(), label: "Right Option (⌥)".into() },
-                                UiPickerOption { value: "right_command".into(), label: "Right Command (⌘)".into() },
-                                UiPickerOption { value: "right_control".into(), label: "Right Control (⌃)".into() },
-                                UiPickerOption { value: "left_control".into(), label: "Left Control (⌃)".into() },
-                                UiPickerOption { value: "caps_lock".into(), label: "Caps Lock (hidutil → F18)".into() },
+                                UiPickerOption { value: "right_option".into(), label: "Right Option (⌥)".into(), system_image: None },
+                                UiPickerOption { value: "right_command".into(), label: "Right Command (⌘)".into(), system_image: None },
+                                UiPickerOption { value: "right_control".into(), label: "Right Control (⌃)".into(), system_image: None },
+                                UiPickerOption { value: "left_control".into(), label: "Left Control (⌃)".into(), system_image: None },
+                                UiPickerOption { value: "caps_lock".into(), label: "Caps Lock (hidutil → F18)".into(), system_image: None },
                             ],
                         },
                         UiRow::Toggle {
@@ -154,6 +154,7 @@ impl MaitilsPlugin for SuperKeyPlugin {
                             label: "Include Shift (Hyper ⌃⌥⇧⌘)".into(),
                             value: include_shift,
                             info_text: None,
+                            path_preview: None,
                         },
                         UiRow::Status {
                             label: "Active Chord".into(),
@@ -167,9 +168,9 @@ impl MaitilsPlugin for SuperKeyPlugin {
                             value: tap_action,
                             segmented: false,
                             options: vec![
-                                UiPickerOption { value: "escape".into(), label: "Escape (Esc)".into() },
-                                UiPickerOption { value: "caps_lock".into(), label: "Caps Lock".into() },
-                                UiPickerOption { value: "none".into(), label: "None".into() },
+                                UiPickerOption { value: "escape".into(), label: "Escape (Esc)".into(), system_image: None },
+                                UiPickerOption { value: "caps_lock".into(), label: "Caps Lock".into(), system_image: None },
+                                UiPickerOption { value: "none".into(), label: "None".into(), system_image: None },
                             ],
                         },
                         UiRow::IntField {

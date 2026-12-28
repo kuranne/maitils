@@ -305,7 +305,7 @@ public final class PluginHostManager: ObservableObject {
     private func disableModuleAfterCrash(_ pluginID: String) {
         if let state = runtime.getState() {
             switch pluginID {
-            case "music-hook":
+            case "music-hook", "music-action":
                 if state.muactlnConfig.enabled {
                     var cfg = state.muactlnConfig
                     cfg.enabled = false
@@ -354,10 +354,13 @@ public final class PluginHostManager: ObservableObject {
         return Self.compareSemver(latest.version, installed.version) == .orderedDescending
     }
 
-    /// Adds a custom/community `catalog.json` URL to `general.toml` and refreshes all catalogs.
+    /// Adds a custom/community `https://` `catalog.json` URL to `general.toml` and refreshes all catalogs.
     public func addRegistryURL(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, URL(string: trimmed) != nil else { return }
+        guard let parsed = URL(string: trimmed), Self.isSecureRemoteURL(parsed) else {
+            lastError = "Only https:// plugin catalog URLs are supported."
+            return
+        }
         guard let state = runtime.getState() else { return }
         let primary = state.pluginRegistryURL
         var extras = state.pluginRegistryURLs.filter { $0 != primary }
@@ -611,11 +614,15 @@ public final class PluginHostManager: ObservableObject {
             }
         }
 
-        // Fetch all configured remote/file catalogs concurrently (skipping primary GitHub URL when all local?).
+        // Fetch only HTTPS remote catalogs concurrently.
         let urlsToFetch = registryURLs.compactMap { raw -> URL? in
-            guard let url = URL(string: raw), !raw.isEmpty else { return nil }
+            guard !raw.isEmpty, let url = URL(string: raw) else { return nil }
             // In dev builds with a sibling catalog, only fetch extra custom registries to stay fast offline.
             if !localIDs.isEmpty && raw == registryURL {
+                return nil
+            }
+            guard Self.isSecureRemoteURL(url) else {
+                errors.append("\(raw): rejected non-HTTPS catalog URL")
                 return nil
             }
             return url
@@ -693,8 +700,13 @@ public final class PluginHostManager: ObservableObject {
             return
         }
 
+        guard Self.isValidSHA256Hex(artifact.sha256) else {
+            lastError = "Missing or invalid SHA-256 checksum for \(entry.name)."
+            return
+        }
+
         guard let url = resolveDownloadURL(for: artifact.downloadURL, pluginID: entry.id) else {
-            lastError = "Invalid download URL for \(entry.name)"
+            lastError = "Invalid or insecure download URL for \(entry.name)"
             return
         }
 
@@ -833,18 +845,61 @@ public final class PluginHostManager: ObservableObject {
         pluginCancellables.removeAll()
     }
 
+    private static func isSecureRemoteURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host,
+              !host.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    private static func isValidSHA256Hex(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count == 64 else { return false }
+        return trimmed.unicodeScalars.allSatisfy { scalar in
+            (scalar.value >= 48 && scalar.value <= 57)     // 0-9
+                || (scalar.value >= 65 && scalar.value <= 70)  // A-F
+                || (scalar.value >= 97 && scalar.value <= 102) // a-f
+        }
+    }
+
     private func resolveDownloadURL(for raw: String, pluginID: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+
+        let localCatalog = localCatalogURL()
+        let sourceURL = catalogBaseURLByPluginID[pluginID]
+        let isFromLocalCatalog = (localCatalog != nil && sourceURL == localCatalog)
+
+        if isFromLocalCatalog, let catalogDir = localCatalog?.deletingLastPathComponent() {
+            // Allow only HTTPS remote URLs or contained relative archive paths next to the dev catalog.
+            if let direct = URL(string: trimmed), direct.scheme != nil {
+                return Self.isSecureRemoteURL(direct) ? direct : nil
+            }
+            guard !trimmed.hasPrefix("/"),
+                  !trimmed.hasPrefix("-"),
+                  !trimmed.contains("\\"),
+                  trimmed.split(separator: "/").allSatisfy({ $0 != ".." && $0 != "." }) else {
+                return nil
+            }
+            let canonicalDir = catalogDir.resolvingSymlinksInPath().standardizedFileURL
+            let resolved = canonicalDir
+                .appendingPathComponent(trimmed)
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+            let prefix = canonicalDir.path.hasSuffix("/") ? canonicalDir.path : canonicalDir.path + "/"
+            return resolved.path.hasPrefix(prefix) ? resolved : nil
+        }
+
         if let direct = URL(string: trimmed), direct.scheme != nil {
-            return direct
+            return Self.isSecureRemoteURL(direct) ? direct : nil
         }
-        if let sourceURL = catalogBaseURLByPluginID[pluginID],
-           let resolved = URL(string: trimmed, relativeTo: sourceURL)?.absoluteURL {
+        if let sourceURL,
+           Self.isSecureRemoteURL(sourceURL),
+           let resolved = URL(string: trimmed, relativeTo: sourceURL)?.absoluteURL,
+           Self.isSecureRemoteURL(resolved) {
             return resolved
-        }
-        if let catalogDir = localCatalogURL()?.deletingLastPathComponent() {
-            return catalogDir.appendingPathComponent(trimmed)
         }
         return nil
     }
@@ -880,8 +935,8 @@ public final class PluginHostManager: ObservableObject {
 
         let capability: any HostPluginCapability
         switch info.id {
-        case "music-hook":
-            capability = MusicActionCapability(runtime: runtime)
+        case "music-hook", "music-action":
+            capability = MusicActionCapability(id: info.id, runtime: runtime)
         case "music-spotlight":
             capability = MusicSpotlightCapability(
                 runtime: runtime,

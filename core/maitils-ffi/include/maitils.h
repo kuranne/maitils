@@ -241,6 +241,15 @@ char *maitils_plugin_config_write_json(
     const char *config_json
 );
 
+/** Sanitizes a raw Workspace or Dock profile name into a safe lowercase slug (JSON envelope). */
+char *maitils_workspace_sanitize_id(const char *raw);
+
+/** Parses and sanitizes a Workspace Flow TOML profile string using `maitils-core`. */
+char *maitils_workspace_parse_toml_json(const char *toml_text, const char *fallback_id);
+
+/** Serializes a JSON `WorkspaceProfile` into formatted TOML using `maitils-core`. */
+char *maitils_workspace_serialize_toml_json(const char *profile_json);
+
 #ifdef __cplusplus
 }
 #endif

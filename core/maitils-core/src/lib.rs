@@ -6,3 +6,4 @@ pub mod modules;
 pub mod muactln;
 pub mod plugins;
 pub mod superkey;
+pub mod workspace;

@@ -69,7 +69,8 @@ impl MaitilsPlugin for QuickLookPlugin {
 
     fn render_ui(ctx: &Value) -> UiPage {
         let loc = resolve_locale(ctx);
-        let enabled = ctx_bool(ctx, "enabled", true);
+        let defaults = QuickLookConfig::default();
+        let enabled = ctx_bool(ctx, "enabled", defaults.enabled);
         let status_token = ctx_str(ctx, "appex_status", "not_registered");
         let (status_text, is_warning) = format_appex_status(loc, &status_token);
         let thumb_status_opt = ctx
@@ -77,27 +78,33 @@ impl MaitilsPlugin for QuickLookPlugin {
             .and_then(Value::as_str)
             .map(|s| format_appex_status(loc, s));
 
-        let enable_markdown = ctx_bool(ctx, "enable_markdown", true);
-        let enable_code = ctx_bool(ctx, "enable_code", true);
-        let enable_json = ctx_bool(ctx, "enable_json", true);
-        let enable_config = ctx_bool(ctx, "enable_config", true);
-        let enable_archive = ctx_bool(ctx, "enable_archive", true);
-        let enable_folder = ctx_bool(ctx, "enable_folder", true);
-        let enable_binary = ctx_bool(ctx, "enable_binary", true);
-        let enable_thumbnails = ctx_bool(ctx, "enable_thumbnails", true);
-        let folder_show_hidden = ctx_bool(ctx, "folder_show_hidden", false);
-        let folder_preview_readme = ctx_bool(ctx, "folder_preview_readme", true);
-        let archive_hide_macos_metadata = ctx_bool(ctx, "archive_hide_macos_metadata", true);
+        let enable_markdown = ctx_bool(ctx, "enable_markdown", defaults.enable_markdown);
+        let enable_code = ctx_bool(ctx, "enable_code", defaults.enable_code);
+        let enable_json = ctx_bool(ctx, "enable_json", defaults.enable_json);
+        let enable_config = ctx_bool(ctx, "enable_config", defaults.enable_config);
+        let enable_archive = ctx_bool(ctx, "enable_archive", defaults.enable_archive);
+        let enable_folder = ctx_bool(ctx, "enable_folder", defaults.enable_folder);
+        let enable_binary = ctx_bool(ctx, "enable_binary", defaults.enable_binary);
+        let enable_thumbnails = ctx_bool(ctx, "enable_thumbnails", defaults.enable_thumbnails);
+        let folder_show_hidden = ctx_bool(ctx, "folder_show_hidden", defaults.folder_show_hidden);
+        let folder_preview_readme =
+            ctx_bool(ctx, "folder_preview_readme", defaults.folder_preview_readme);
+        let archive_hide_macos_metadata = ctx_bool(
+            ctx,
+            "archive_hide_macos_metadata",
+            defaults.archive_hide_macos_metadata,
+        );
 
-        let theme = ctx_str(ctx, "theme", "auto");
-        let show_line_numbers = ctx_bool(ctx, "show_line_numbers", true);
-        let wrap_lines = ctx_bool(ctx, "wrap_lines", false);
-        let font_size_px = ctx_i64(ctx, "font_size_px", 13);
-        let max_file_size_kb = ctx_i64(ctx, "max_file_size_kb", 512);
-        let max_lines = ctx_i64(ctx, "max_lines", 2000);
-        let max_archive_entries = ctx_i64(ctx, "max_archive_entries", 500);
-        let max_folder_items = ctx_i64(ctx, "max_folder_items", 200);
-        let max_hex_bytes = ctx_i64(ctx, "max_hex_bytes", 4096);
+        let theme = ctx_str(ctx, "theme", &defaults.theme);
+        let show_line_numbers = ctx_bool(ctx, "show_line_numbers", defaults.show_line_numbers);
+        let wrap_lines = ctx_bool(ctx, "wrap_lines", defaults.wrap_lines);
+        let font_size_px = ctx_i64(ctx, "font_size_px", defaults.font_size_px);
+        let max_file_size_kb = ctx_i64(ctx, "max_file_size_kb", defaults.max_file_size_kb);
+        let max_lines = ctx_i64(ctx, "max_lines", defaults.max_lines);
+        let max_archive_entries =
+            ctx_i64(ctx, "max_archive_entries", defaults.max_archive_entries);
+        let max_folder_items = ctx_i64(ctx, "max_folder_items", defaults.max_folder_items);
+        let max_hex_bytes = ctx_i64(ctx, "max_hex_bytes", defaults.max_hex_bytes);
 
         UiPage {
             title: "Quick Look".into(),
@@ -202,6 +209,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "enable_code".into(),
@@ -218,6 +226,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "enable_json".into(),
@@ -234,6 +243,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "enable_config".into(),
@@ -250,6 +260,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "enable_archive".into(),
@@ -266,6 +277,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "enable_folder".into(),
@@ -282,6 +294,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "enable_binary".into(),
@@ -298,6 +311,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "enable_thumbnails".into(),
@@ -314,6 +328,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                     ],
                 },
@@ -333,6 +348,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "folder_preview_readme".into(),
@@ -346,6 +362,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "archive_hide_macos_metadata".into(),
@@ -359,6 +376,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::IntField {
                             id: "max_folder_items".into(),
@@ -399,14 +417,17 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 UiPickerOption {
                                     value: "auto".into(),
                                     label: t(loc, "Auto", &[("th", "อัตโนมัติ")]).into(),
+                                    system_image: None,
                                 },
                                 UiPickerOption {
                                     value: "light".into(),
                                     label: t(loc, "Light", &[("th", "สว่าง")]).into(),
+                                    system_image: None,
                                 },
                                 UiPickerOption {
                                     value: "dark".into(),
                                     label: t(loc, "Dark", &[("th", "มืด")]).into(),
+                                    system_image: None,
                                 },
                             ],
                         },
@@ -415,12 +436,14 @@ impl MaitilsPlugin for QuickLookPlugin {
                             label: t(loc, "Show Line Numbers", &[("th", "แสดงเลขบรรทัด")]).into(),
                             value: show_line_numbers,
                             info_text: None,
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "wrap_lines".into(),
                             label: t(loc, "Wrap Long Lines", &[("th", "ตัดบรรทัดยาว")]).into(),
                             value: wrap_lines,
                             info_text: None,
+                            path_preview: None,
                         },
                         UiRow::IntField {
                             id: "font_size_px".into(),
@@ -1182,6 +1205,58 @@ mod tests {
         assert!(apk_thumb.ok && !apk_thumb.skipped);
         assert_eq!(apk_thumb.badge, "ZIP");
         assert!(apk_thumb.lines.iter().any(|l| l.contains("AndroidManifest.xml")));
+
+        // Binary plist exceeding max_bytes must be skipped by decode_binary_plist.
+        let plist_len = fs::metadata(&plist_path).unwrap().len() as usize;
+        assert!(crate::renderer::decode_binary_plist(&plist_path, plist_len).is_some());
+        assert!(crate::renderer::decode_binary_plist(&plist_path, plist_len.saturating_sub(1)).is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitizes_markdown_html_and_dangerous_urls_with_csp() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("maitils-ql-xss-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let md_path = dir.join("README.md");
+        let payload = concat!(
+            "# Safe Title\n\n",
+            "<script>alert(1)</script>\n\n",
+            "<img src=x onerror=alert(1)>\n\n",
+            "[xss](javascript:alert(1))\n",
+            "[ok](https://example.com)\n\n",
+            "![svg](data:image/svg+xml,<svg/>)\n\n",
+            "```rust\nfn main() {}\n```\n"
+        );
+        fs::write(&md_path, payload).unwrap();
+
+        let RenderOutcome::Rendered { html } = render_file(&md_path, &QuickLookConfig::default()) else {
+            panic!("expected rendered markdown");
+        };
+        assert!(html.contains(r#"http-equiv="Content-Security-Policy""#));
+        assert!(html.contains("default-src 'none'"));
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!html.contains("<img src=x onerror=alert(1)>"));
+        assert!(!html.contains(r#"href="javascript:"#));
+        assert!(html.contains(r#"href="https://example.com""#));
+        assert!(!html.contains(r#"src="data:image/svg+xml"#));
+        assert!(html.contains(r#"class="md-code""#));
+
+        // Folder README preview uses the same sanitizer and CSP.
+        let RenderOutcome::Rendered { html: folder_html } =
+            render_file(&dir, &QuickLookConfig::default())
+        else {
+            panic!("expected rendered folder preview");
+        };
+        assert!(folder_html.contains(r#"http-equiv="Content-Security-Policy""#));
+        assert!(!folder_html.contains("<script>alert(1)</script>"));
+        assert!(!folder_html.contains(r#"href="javascript:"#));
 
         let _ = fs::remove_dir_all(&dir);
     }

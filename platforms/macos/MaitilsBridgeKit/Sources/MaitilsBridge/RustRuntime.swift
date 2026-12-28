@@ -652,7 +652,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         let primaryCategory = try container.decode(String.self, forKey: .category)
         self.category = primaryCategory
         let decodedCategories = try container.decodeIfPresent([String].self, forKey: .categories) ?? []
-        self.categories = Self.resolveCategories(primary: primaryCategory, list: decodedCategories)
+        self.categories = decodedCategories.isEmpty ? [primaryCategory].filter { !$0.isEmpty } : decodedCategories
         self.version = try container.decode(String.self, forKey: .version)
         self.pluginAPIVersion = try container.decode(Int.self, forKey: .pluginAPIVersion)
         self.summary = try container.decode(String.self, forKey: .summary)
@@ -719,13 +719,19 @@ public struct PluginUiPickerOptionDTO: Identifiable, Codable, Equatable, Sendabl
     public var id: String { value }
     public let value: String
     public let label: String
+    public let systemImage: String?
+
+    enum CodingKeys: String, CodingKey {
+        case value, label
+        case systemImage = "system_image"
+    }
 }
 
 /// Declarative row emitted by a pure-Rust plugin's `render_ui`.
 public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
     case status(label: String, value: String, isWarning: Bool, monospace: Bool)
     case statusWithActions(label: String, value: String, isWarning: Bool, actions: [PluginUiActionButtonDTO])
-    case toggle(id: String, label: String, value: Bool, infoText: String?)
+    case toggle(id: String, label: String, value: Bool, infoText: String?, pathPreview: String?)
     case textField(id: String, label: String, value: String, placeholder: String, actionID: String?, actionLabel: String?)
     case intField(id: String, label: String, value: Int, defaultValue: Int, min: Int, max: Int)
     case doubleField(id: String, label: String, value: Double, defaultValue: Double, min: Double)
@@ -739,6 +745,7 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
         case type, id, label, value, placeholder, options, segmented, items, icon, title, caption, text, leading, trailing, actions, min, max
         case isWarning = "is_warning"
         case infoText = "info_text"
+        case pathPreview = "path_preview"
         case monospace
         case actionID = "action_id"
         case actionLabel = "action_label"
@@ -776,7 +783,8 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
                 id: try c.decode(String.self, forKey: .id),
                 label: try c.decode(String.self, forKey: .label),
                 value: try c.decode(Bool.self, forKey: .value),
-                infoText: try c.decodeIfPresent(String.self, forKey: .infoText)
+                infoText: try c.decodeIfPresent(String.self, forKey: .infoText),
+                pathPreview: try c.decodeIfPresent(String.self, forKey: .pathPreview)
             )
         case "text_field":
             self = .textField(
@@ -920,7 +928,7 @@ public struct PluginUiOverlayListDTO: Codable, Equatable, Sendable {
     }
 }
 
-/// Draggable circular floating progress ring HUD emitted by a pure-Rust plugin.
+/// Draggable circular floating progress ring or Notch Box HUD emitted by a pure-Rust plugin.
 public struct PluginUiFloatingRingDTO: Codable, Equatable, Sendable {
     public let progress: Double
     public let centerText: String
@@ -929,14 +937,149 @@ public struct PluginUiFloatingRingDTO: Codable, Equatable, Sendable {
     public let autoHideSecs: Double
     public let posX: Double?
     public let posY: Double?
+    public let style: String
+    public let title: String?
+    public let subtitle: String?
+    public let deltaText: String?
+    public let usageText: String?
 
     enum CodingKeys: String, CodingKey {
-        case progress, tint
+        case progress, tint, style, title, subtitle
         case centerText = "center_text"
         case detailText = "detail_text"
         case autoHideSecs = "auto_hide_secs"
         case posX = "pos_x"
         case posY = "pos_y"
+        case deltaText = "delta_text"
+        case usageText = "usage_text"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.progress = try c.decode(Double.self, forKey: .progress)
+        self.centerText = try c.decode(String.self, forKey: .centerText)
+        self.detailText = try c.decodeIfPresent(String.self, forKey: .detailText)
+        self.tint = try c.decode(String.self, forKey: .tint)
+        self.autoHideSecs = try c.decode(Double.self, forKey: .autoHideSecs)
+        self.posX = try c.decodeIfPresent(Double.self, forKey: .posX)
+        self.posY = try c.decodeIfPresent(Double.self, forKey: .posY)
+        self.style = try c.decodeIfPresent(String.self, forKey: .style) ?? "ring"
+        self.title = try c.decodeIfPresent(String.self, forKey: .title)
+        self.subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
+        self.deltaText = try c.decodeIfPresent(String.self, forKey: .deltaText)
+        self.usageText = try c.decodeIfPresent(String.self, forKey: .usageText)
+    }
+}
+
+/// Liquid Glass notification toast emitted by a pure-Rust plugin (Notch or Dock).
+public struct PluginUiToastDTO: Codable, Equatable, Sendable {
+    public let title: String
+    public let subtitle: String?
+    public let systemImage: String
+    public let tint: String
+    public let position: String
+    public let durationSecs: Double
+    public let sound: String?
+    public let focusApp: String?
+
+    enum CodingKeys: String, CodingKey {
+        case title, subtitle, tint, position, sound
+        case systemImage = "system_image"
+        case durationSecs = "duration_secs"
+        case focusApp = "focus_app"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.title = try c.decode(String.self, forKey: .title)
+        self.subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
+        self.systemImage = try c.decode(String.self, forKey: .systemImage)
+        self.tint = try c.decode(String.self, forKey: .tint)
+        self.position = try c.decodeIfPresent(String.self, forKey: .position) ?? "notch"
+        self.durationSecs = try c.decodeIfPresent(Double.self, forKey: .durationSecs) ?? 4.0
+        self.sound = try c.decodeIfPresent(String.self, forKey: .sound)
+        self.focusApp = try c.decodeIfPresent(String.self, forKey: .focusApp)
+    }
+}
+
+/// Optional per-workspace system environment toggles mirroring `maitils_core::workspace::WorkspaceEnvironment`.
+public struct WorkspaceEnvironmentDTO: Codable, Equatable, Sendable {
+    public var darkMode: String
+    public var hideDesktopIcons: String
+    public var dockAutohide: String
+
+    enum CodingKeys: String, CodingKey {
+        case darkMode = "dark_mode"
+        case hideDesktopIcons = "hide_desktop_icons"
+        case dockAutohide = "dock_autohide"
+    }
+
+    public init(darkMode: String = "keep", hideDesktopIcons: String = "keep", dockAutohide: String = "keep") {
+        self.darkMode = darkMode
+        self.hideDesktopIcons = hideDesktopIcons
+        self.dockAutohide = dockAutohide
+    }
+}
+
+/// Bunch + DockFlow workspace definition mirroring `maitils_core::workspace::WorkspaceProfile`.
+public struct WorkspaceProfileDTO: Codable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var dockProfile: String
+    public var toggleMode: Bool
+    public var openApps: [String]
+    public var quitApps: [String]
+    public var openURLs: [String]
+    public var openPaths: [String]
+    public var environment: WorkspaceEnvironmentDTO
+    public var onEnterURLs: [String]
+    public var onExitURLs: [String]
+    public var onEnterShell: [String]
+    public var onExitShell: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case dockProfile = "dock_profile"
+        case toggleMode = "toggle_mode"
+        case openApps = "open_apps"
+        case quitApps = "quit_apps"
+        case openURLs = "open_urls"
+        case openPaths = "open_paths"
+        case environment
+        case onEnterURLs = "on_enter_urls"
+        case onExitURLs = "on_exit_urls"
+        case onEnterShell = "on_enter_shell"
+        case onExitShell = "on_exit_shell"
+    }
+
+    public init(
+        id: String,
+        name: String,
+        dockProfile: String = "",
+        toggleMode: Bool = true,
+        openApps: [String] = [],
+        quitApps: [String] = [],
+        openURLs: [String] = [],
+        openPaths: [String] = [],
+        environment: WorkspaceEnvironmentDTO = WorkspaceEnvironmentDTO(),
+        onEnterURLs: [String] = [],
+        onExitURLs: [String] = [],
+        onEnterShell: [String] = [],
+        onExitShell: [String] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.dockProfile = dockProfile
+        self.toggleMode = toggleMode
+        self.openApps = openApps
+        self.quitApps = quitApps
+        self.openURLs = openURLs
+        self.openPaths = openPaths
+        self.environment = environment
+        self.onEnterURLs = onEnterURLs
+        self.onExitURLs = onExitURLs
+        self.onEnterShell = onEnterShell
+        self.onExitShell = onExitShell
     }
 }
 
@@ -996,10 +1139,15 @@ public enum PluginUiEventDTO: Encodable, Sendable {
     case selectOverlayItem(id: String)
     case transformText(id: String, text: String)
     case meterUpdate(source: String, used: UInt64, limit: UInt64, delta: UInt64)
+    case agentSignal(source: String, state: String, title: String?, subtitle: String?, targetApp: String?, isForeground: Bool)
     case savePosition(x: Double, y: Double)
     case resetDefaults
 
-    enum CodingKeys: String, CodingKey { case type, id, value, text, source, used, limit, delta, x, y }
+    enum CodingKeys: String, CodingKey {
+        case type, id, value, text, source, used, limit, delta, x, y, state, title, subtitle
+        case targetApp = "target_app"
+        case isForeground = "is_foreground"
+    }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -1047,6 +1195,14 @@ public enum PluginUiEventDTO: Encodable, Sendable {
             try c.encode(used, forKey: .used)
             try c.encode(limit, forKey: .limit)
             try c.encode(delta, forKey: .delta)
+        case .agentSignal(let source, let state, let title, let subtitle, let targetApp, let isForeground):
+            try c.encode("agent_signal", forKey: .type)
+            try c.encode(source, forKey: .source)
+            try c.encode(state, forKey: .state)
+            try c.encodeIfPresent(title, forKey: .title)
+            try c.encodeIfPresent(subtitle, forKey: .subtitle)
+            try c.encodeIfPresent(targetApp, forKey: .targetApp)
+            try c.encode(isForeground, forKey: .isForeground)
         case .savePosition(let x, let y):
             try c.encode("save_position", forKey: .type)
             try c.encode(x, forKey: .x)
@@ -1090,10 +1246,13 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
     case replaceSelectedText(text: String, switchInputSource: String?)
     case showFloatingRing(ring: PluginUiFloatingRingDTO)
     case hideFloatingRing
+    case showToast(toast: PluginUiToastDTO)
+    case playSound(name: String)
+    case copyText(text: String)
     case resetDefaults
 
     enum CodingKeys: String, CodingKey {
-        case type, key, value, action, list, url, path, active, minutes, text, ring
+        case type, key, value, action, list, url, path, active, minutes, text, ring, toast, name
         case allowDisplaySleep = "allow_display_sleep"
         case switchInputSource = "switch_input_source"
     }
@@ -1142,6 +1301,12 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
             self = .showFloatingRing(ring: try c.decode(PluginUiFloatingRingDTO.self, forKey: .ring))
         case "hide_floating_ring":
             self = .hideFloatingRing
+        case "show_toast":
+            self = .showToast(toast: try c.decode(PluginUiToastDTO.self, forKey: .toast))
+        case "play_sound":
+            self = .playSound(name: try c.decode(String.self, forKey: .name))
+        case "copy_text":
+            self = .copyText(text: try c.decode(String.self, forKey: .text))
         case "reset_defaults":
             self = .resetDefaults
         default:
@@ -2009,6 +2174,80 @@ public final class RustRuntime: @unchecked Sendable {
             }
         }
         return envelope?.ok ?? false
+    }
+
+    /// Sanitizes a raw Workspace or Dock profile name using `maitils-core`.
+    public static func sanitizeWorkspaceID(_ raw: String) -> String? {
+        struct Envelope: Decodable { let id: String? }
+        return raw.withCString { ptr in
+            guard let resPtr = maitils_workspace_sanitize_id(ptr) else { return nil }
+            defer { maitils_string_free(resPtr) }
+            guard let data = String(cString: resPtr).data(using: .utf8),
+                  let env = try? JSONDecoder().decode(Envelope.self, from: data) else {
+                return nil
+            }
+            return env.id
+        }
+    }
+
+    /// Parses and sanitizes a Workspace Flow TOML profile via `maitils-core`.
+    public static func parseWorkspaceTOML(_ raw: String, fallbackID: String) -> Result<WorkspaceProfileDTO, Error> {
+        struct Envelope: Decodable {
+            let ok: Bool
+            let profile: WorkspaceProfileDTO?
+            let error: String?
+        }
+        return raw.withCString { tomlPtr in
+            fallbackID.withCString { fallbackPtr in
+                guard let resPtr = maitils_workspace_parse_toml_json(tomlPtr, fallbackPtr) else {
+                    return .failure(Self.bridgeError("Rust workspace TOML parser returned null."))
+                }
+                defer { maitils_string_free(resPtr) }
+                guard let data = String(cString: resPtr).data(using: .utf8),
+                      let env = try? JSONDecoder().decode(Envelope.self, from: data) else {
+                    return .failure(Self.bridgeError("Failed to decode workspace TOML response."))
+                }
+                if env.ok, let profile = env.profile {
+                    return .success(profile)
+                }
+                return .failure(Self.bridgeError(env.error ?? "Invalid workspace TOML."))
+            }
+        }
+    }
+
+    /// Serializes a `WorkspaceProfileDTO` into formatted TOML via `maitils-core`.
+    public static func serializeWorkspaceTOML(_ profile: WorkspaceProfileDTO) -> Result<String, Error> {
+        struct Envelope: Decodable {
+            let ok: Bool
+            let toml: String?
+            let error: String?
+        }
+        guard let encoded = try? JSONEncoder().encode(profile),
+              let json = String(data: encoded, encoding: .utf8) else {
+            return .failure(Self.bridgeError("Failed to encode workspace profile JSON."))
+        }
+        return json.withCString { jsonPtr in
+            guard let resPtr = maitils_workspace_serialize_toml_json(jsonPtr) else {
+                return .failure(Self.bridgeError("Rust workspace TOML serializer returned null."))
+            }
+            defer { maitils_string_free(resPtr) }
+            guard let data = String(cString: resPtr).data(using: .utf8),
+                  let env = try? JSONDecoder().decode(Envelope.self, from: data) else {
+                return .failure(Self.bridgeError("Failed to decode workspace serialize response."))
+            }
+            if env.ok, let toml = env.toml {
+                return .success(toml)
+            }
+            return .failure(Self.bridgeError(env.error ?? "Failed to serialize workspace TOML."))
+        }
+    }
+
+    private static func bridgeError(_ message: String) -> NSError {
+        NSError(
+            domain: "MaitilsWorkspaceFFI",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: message]
+        )
     }
 
     /// Encodes a config DTO as JSON and forwards it to a Rust C-ABI save function.

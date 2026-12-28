@@ -191,7 +191,7 @@ pub fn build_thumbnail_data(path: &Path, config: &QuickLookConfig) -> ThumbnailD
                 return ThumbnailData::err(format!("Failed to read file: {e}"));
             }
             if classified.category == PreviewCategory::Config && bytes.starts_with(b"bplist") {
-                if let Some(xml_text) = decode_binary_plist(path) {
+                if let Some(xml_text) = decode_binary_plist(path, config.max_bytes()) {
                     let lines: Vec<String> = xml_text
                         .lines()
                         .take(MAX_LINES)

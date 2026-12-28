@@ -10,7 +10,7 @@ members = [
     "plugins/clipboard",
     "plugins/keep-awake",
     "plugins/layout-fixer",
-    "plugins/agent-meter",
+    "plugins/agent-noti",
     "plugins/quicklook",
     "plugins/workspace-flow",
 ]

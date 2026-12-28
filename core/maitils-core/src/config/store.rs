@@ -198,18 +198,29 @@ impl ConfigStore {
     }
 
     /// Reads `<config_dir>/modules/<plugin_id>.toml` as a JSON object (returning `{}` when absent).
+    ///
+    /// For `agent-noti`, falls back non-destructively to legacy `modules/agent-meter.toml` when present.
     pub fn read_plugin_config_json(
         &self,
         plugin_id: &str,
     ) -> Result<(PathBuf, serde_json::Value), String> {
         let path = self.plugin_config_path(plugin_id)?;
-        if !path.exists() {
+        let read_path = if path.exists() {
+            path.clone()
+        } else if plugin_id == "agent-noti" {
+            let legacy = modules_directory(&self.config_dir).join("agent-meter.toml");
+            if legacy.exists() {
+                legacy
+            } else {
+                return Ok((path, serde_json::Value::Object(serde_json::Map::new())));
+            }
+        } else {
             return Ok((path, serde_json::Value::Object(serde_json::Map::new())));
-        }
-        let raw = fs::read_to_string(&path)
-            .map_err(|err| format!("Failed to read {}: {err}", path.display()))?;
+        };
+        let raw = fs::read_to_string(&read_path)
+            .map_err(|err| format!("Failed to read {}: {err}", read_path.display()))?;
         let toml_val: toml::Value = toml::from_str(&raw)
-            .map_err(|err| format!("Invalid TOML in {}: {err}", path.display()))?;
+            .map_err(|err| format!("Invalid TOML in {}: {err}", read_path.display()))?;
         let json_val = serde_json::to_value(toml_val)
             .map_err(|err| format!("Failed to convert TOML to JSON for {plugin_id}: {err}"))?;
         Ok((path, json_val))
@@ -627,6 +638,57 @@ app_whitelist = ["com.spotify.client"]
         assert_eq!(
             store.muactln().required_running_apps,
             vec!["app.wallpapermachine".to_string()]
+        );
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn migrates_music_action_toml_to_music_hook_without_deleting_legacy() {
+        let dir = temp_dir("migrate-music-action");
+        let legacy_mod = legacy_music_action_module_path(&dir);
+        fs::create_dir_all(legacy_mod.parent().expect("parent")).expect("mkdir");
+        let old_toml = r#"
+enabled = false
+play_url = "shortcuts://run-shortcut?name=Hook"
+app_whitelist = ["com.spotify.client"]
+"#;
+        fs::write(&legacy_mod, old_toml).expect("write legacy music-action.toml");
+
+        let store = ConfigStore::open(dir.clone());
+        assert!(store.muactln_path().ends_with("modules/music-hook.toml"));
+        assert!(store.muactln_path().exists());
+        assert!(legacy_mod.exists());
+        assert!(!store.muactln().enabled);
+        assert_eq!(store.muactln().play_url, "shortcuts://run-shortcut?name=Hook");
+        assert_eq!(
+            fs::read_to_string(&legacy_mod).expect("read legacy"),
+            old_toml
+        );
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reads_legacy_agent_meter_toml_for_agent_noti_without_deleting_legacy() {
+        let dir = temp_dir("migrate-agent-noti");
+        let legacy_path = modules_directory(&dir).join("agent-meter.toml");
+        fs::create_dir_all(legacy_path.parent().expect("parent")).expect("mkdir");
+        let old_toml = "enabled = true\nhud_style = \"notch_box\"\nquota_window = \"7d\"\n";
+        fs::write(&legacy_path, old_toml).expect("write legacy agent-meter.toml");
+
+        let store = ConfigStore::open(dir.clone());
+        let (target_path, loaded) = store
+            .read_plugin_config_json("agent-noti")
+            .expect("fallback read");
+        assert!(target_path.ends_with("modules/agent-noti.toml"));
+        assert_eq!(loaded["enabled"], serde_json::json!(true));
+        assert_eq!(loaded["hud_style"], serde_json::json!("notch_box"));
+        assert_eq!(loaded["quota_window"], serde_json::json!("7d"));
+        assert!(legacy_path.exists());
+        assert_eq!(
+            fs::read_to_string(&legacy_path).expect("read legacy"),
+            old_toml
         );
 
         let _ = fs::remove_dir_all(dir);
