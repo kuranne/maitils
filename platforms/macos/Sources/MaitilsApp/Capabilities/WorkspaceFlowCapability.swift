@@ -4,6 +4,12 @@ import Foundation
 import MaitilsBridge
 import SwiftUI
 
+extension Notification.Name {
+    static let maitilsWorkspaceDidEnter = Notification.Name("local.kuranne.maitils.workspaceDidEnter")
+    static let maitilsWorkspaceDidExit = Notification.Name("local.kuranne.maitils.workspaceDidExit")
+    static let maitilsDockDidSwitch = Notification.Name("local.kuranne.maitils.dockDidSwitch")
+}
+
 /// Shared registry exposing the active `WorkspaceFlowCapability` to `AppIntents`, URL handlers, Dock menus, and hotkeys.
 @MainActor
 final class WorkspaceFlowRegistry {
@@ -12,9 +18,9 @@ final class WorkspaceFlowRegistry {
 
     private init() {}
 
-    func handleURL(_ url: URL) -> Bool {
+    func handleURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
         guard let active else { return false }
-        return active.handleURL(url)
+        return active.handleURL(url, bypassExternalGate: bypassExternalGate)
     }
 
     func buildDockMenu() -> NSMenu? {
@@ -489,11 +495,11 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     }
 
     /// Handles `maitils://workspace/<id>[/toggle]`, `maitils://dock/<id|restore>`, and `maitils://switcher` when opted in.
-    func handleURL(_ url: URL) -> Bool {
+    func handleURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
         guard isEnabled else { return false }
         let scheme = url.scheme?.lowercased() ?? ""
         guard scheme == "maitils" || scheme == "maitils-dev" else { return false }
-        guard allowUrlTriggers else {
+        guard bypassExternalGate || allowUrlTriggers else {
             statusIsWarning = true
             lastActionNote = "URL trigger ignored (enable Allow URL Scheme Triggers in Workspace Flow settings)"
             notifyChanged()
@@ -632,6 +638,7 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
             statusIsWarning = (outcome.warning != nil)
             lastActionNote = outcome.warning ?? "Applied Dock profile '\(slug)'"
             presentSwitchToast(title: slug, subtitle: "Dock Profile", systemImage: "dock.rectangle", tint: "indigo")
+            NotificationCenter.default.post(name: .maitilsDockDidSwitch, object: nil, userInfo: ["id": slug])
         } catch {
             statusIsWarning = true
             lastActionNote = error.localizedDescription
@@ -655,6 +662,7 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
                 systemImage: "arrow.uturn.backward",
                 tint: "blue"
             )
+            NotificationCenter.default.post(name: .maitilsDockDidSwitch, object: nil, userInfo: ["id": "original"])
         } catch {
             statusIsWarning = true
             lastActionNote = error.localizedDescription
@@ -681,9 +689,11 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
 
         // Run previous workspace exit hooks before switching.
         var prevKeepAwake = "keep"
+        var exitedWorkspaceInfo: [String: String]?
         if !activeWorkspaceID.isEmpty && activeWorkspaceID != target.id,
            let prev = workspaceStore.load(id: activeWorkspaceID) {
             prevKeepAwake = prev.environment.keepAwake
+            exitedWorkspaceInfo = ["id": prev.id, "name": prev.name]
             WorkspaceRunner.openURLs(prev.onExitURLs)
             WorkspaceRunner.runShellHooks(prev.onExitShell, allowed: runHooks) { [weak self] msg in
                 self?.reportHookWarning(msg)
@@ -778,6 +788,14 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
 
         let subtitle = target.dockProfile.isEmpty ? "Workspace" : "Workspace · Dock: \(target.dockProfile)"
         presentSwitchToast(title: target.name, subtitle: subtitle, systemImage: "rectangle.3.group", tint: "blue")
+        if let exitedWorkspaceInfo {
+            NotificationCenter.default.post(name: .maitilsWorkspaceDidExit, object: nil, userInfo: exitedWorkspaceInfo)
+        }
+        NotificationCenter.default.post(
+            name: .maitilsWorkspaceDidEnter,
+            object: nil,
+            userInfo: ["id": target.id, "name": target.name]
+        )
         notifyChanged()
     }
 
@@ -852,6 +870,11 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
             subtitle: isTH ? "ปิด Workspace แล้ว" : "Workspace Closed",
             systemImage: "xmark.circle",
             tint: "orange"
+        )
+        NotificationCenter.default.post(
+            name: .maitilsWorkspaceDidExit,
+            object: nil,
+            userInfo: ["id": ws.id, "name": ws.name]
         )
         notifyChanged()
     }

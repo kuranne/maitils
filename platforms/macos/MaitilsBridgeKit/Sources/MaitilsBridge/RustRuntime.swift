@@ -1091,6 +1091,217 @@ public struct PluginUiToastDTO: Codable, Equatable, Sendable {
     }
 }
 
+/// Single condition predicate inside a `URL Hook` rule mirroring `maitils_core::url_hook::UrlHookCondition`.
+public struct UrlHookConditionDTO: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var kind: String
+    public var value: String
+    public var negate: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case kind, value, negate
+    }
+
+    public init(id: String = UUID().uuidString, kind: String = "app_running", value: String = "", negate: Bool = false) {
+        self.id = id
+        self.kind = kind
+        self.value = value
+        self.negate = negate
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = UUID().uuidString
+        self.kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "app_running"
+        self.value = try c.decodeIfPresent(String.self, forKey: .value) ?? ""
+        self.negate = try c.decodeIfPresent(Bool.self, forKey: .negate) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(value, forKey: .value)
+        try c.encode(negate, forKey: .negate)
+    }
+}
+
+/// One `WHEN` → `IF` → `THEN / ELSE` rule mirroring `maitils_core::url_hook::UrlHookRule`.
+public struct UrlHookRuleDTO: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var enabled: Bool
+    public var trigger: String
+    public var triggerTarget: String
+    public var matchMode: String
+    public var conditions: [UrlHookConditionDTO]
+    public var delay: Double
+    public var thenLinks: [HookLinkDTO]
+    public var elseLinks: [HookLinkDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, enabled, trigger, conditions, delay
+        case triggerTarget = "trigger_target"
+        case matchMode = "match_mode"
+        case thenLinks = "then_links"
+        case elseLinks = "else_links"
+    }
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        name: String = "New Rule",
+        enabled: Bool = true,
+        trigger: String = "media_play",
+        triggerTarget: String = "",
+        matchMode: String = "all",
+        conditions: [UrlHookConditionDTO] = [],
+        delay: Double = 0.0,
+        thenLinks: [HookLinkDTO] = [],
+        elseLinks: [HookLinkDTO] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.enabled = enabled
+        self.trigger = trigger
+        self.triggerTarget = triggerTarget
+        self.matchMode = matchMode
+        self.conditions = conditions
+        self.delay = delay
+        self.thenLinks = thenLinks
+        self.elseLinks = elseLinks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString.lowercased()
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? "New Rule"
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.trigger = try c.decodeIfPresent(String.self, forKey: .trigger) ?? "media_play"
+        self.triggerTarget = try c.decodeIfPresent(String.self, forKey: .triggerTarget) ?? ""
+        self.matchMode = try c.decodeIfPresent(String.self, forKey: .matchMode) ?? "all"
+        self.conditions = try c.decodeIfPresent([UrlHookConditionDTO].self, forKey: .conditions) ?? []
+        self.delay = try c.decodeIfPresent(Double.self, forKey: .delay) ?? 0.0
+        self.thenLinks = try c.decodeIfPresent([HookLinkDTO].self, forKey: .thenLinks) ?? []
+        self.elseLinks = try c.decodeIfPresent([HookLinkDTO].self, forKey: .elseLinks) ?? []
+    }
+}
+
+/// Top-level `URL Hook` configuration mirroring `maitils_core::url_hook::UrlHookConfig`.
+public struct UrlHookConfigDTO: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var cooldownMs: Int
+    public var maxLoopDepth: Int
+    public var adapterScript: String
+    public var adapterFramework: String
+    public var rules: [UrlHookRuleDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, rules
+        case cooldownMs = "cooldown_ms"
+        case maxLoopDepth = "max_loop_depth"
+        case adapterScript = "adapter_script"
+        case adapterFramework = "adapter_framework"
+    }
+
+    public init(
+        enabled: Bool = true,
+        cooldownMs: Int = 400,
+        maxLoopDepth: Int = 2,
+        adapterScript: String = "/Applications/WallpaperMachine.app/Contents/Resources/mediaremote-adapter.pl",
+        adapterFramework: String = "/Applications/WallpaperMachine.app/Contents/Frameworks/MediaRemoteAdapter.framework",
+        rules: [UrlHookRuleDTO] = []
+    ) {
+        self.enabled = enabled
+        self.cooldownMs = cooldownMs
+        self.maxLoopDepth = maxLoopDepth
+        self.adapterScript = adapterScript
+        self.adapterFramework = adapterFramework
+        self.rules = rules
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.cooldownMs = try c.decodeIfPresent(Int.self, forKey: .cooldownMs) ?? 400
+        self.maxLoopDepth = try c.decodeIfPresent(Int.self, forKey: .maxLoopDepth) ?? 2
+        self.adapterScript = try c.decodeIfPresent(String.self, forKey: .adapterScript)
+            ?? "/Applications/WallpaperMachine.app/Contents/Resources/mediaremote-adapter.pl"
+        self.adapterFramework = try c.decodeIfPresent(String.self, forKey: .adapterFramework)
+            ?? "/Applications/WallpaperMachine.app/Contents/Frameworks/MediaRemoteAdapter.framework"
+        self.rules = try c.decodeIfPresent([UrlHookRuleDTO].self, forKey: .rules) ?? []
+    }
+}
+
+/// Event input passed into `RustRuntime.evaluateUrlHook`.
+public struct UrlHookEventDTO: Codable, Equatable, Sendable {
+    public var trigger: String
+    public var target: String
+    public var targetNames: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case trigger, target
+        case targetNames = "target_names"
+    }
+
+    public init(trigger: String, target: String = "", targetNames: [String] = []) {
+        self.trigger = trigger
+        self.target = target
+        self.targetNames = targetNames
+    }
+}
+
+/// Live system context snapshot passed into `RustRuntime.evaluateUrlHook`.
+public struct UrlHookContextDTO: Codable, Equatable, Sendable {
+    public var runningApps: [String]
+    public var frontmostApp: String
+    public var frontmostNames: [String]
+    public var mediaPlaying: Bool
+    public var browserDomain: String
+    public var activeWorkspace: String
+    public var onAcPower: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case runningApps = "running_apps"
+        case frontmostApp = "frontmost_app"
+        case frontmostNames = "frontmost_names"
+        case mediaPlaying = "media_playing"
+        case browserDomain = "browser_domain"
+        case activeWorkspace = "active_workspace"
+        case onAcPower = "on_ac_power"
+    }
+
+    public init(
+        runningApps: [String] = [],
+        frontmostApp: String = "",
+        frontmostNames: [String] = [],
+        mediaPlaying: Bool = false,
+        browserDomain: String = "",
+        activeWorkspace: String = "",
+        onAcPower: Bool = true
+    ) {
+        self.runningApps = runningApps
+        self.frontmostApp = frontmostApp
+        self.frontmostNames = frontmostNames
+        self.mediaPlaying = mediaPlaying
+        self.browserDomain = browserDomain
+        self.activeWorkspace = activeWorkspace
+        self.onAcPower = onAcPower
+    }
+}
+
+/// Evaluated action returned by `RustRuntime.evaluateUrlHook`.
+public struct UrlHookActionDTO: Decodable, Equatable, Sendable {
+    public let ruleID: String
+    public let ruleName: String
+    public let branch: String
+    public let links: [ScheduledHookLinkDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case branch, links
+        case ruleID = "rule_id"
+        case ruleName = "rule_name"
+    }
+}
+
 /// Optional per-workspace system environment toggles mirroring `maitils_core::workspace::WorkspaceEnvironment`.
 public struct WorkspaceEnvironmentDTO: Codable, Equatable, Sendable {
     public var darkMode: String
@@ -2392,6 +2603,54 @@ public final class RustRuntime: @unchecked Sendable {
                 return .success(toml)
             }
             return .failure(Self.bridgeError(env.error ?? "Failed to serialize workspace TOML."))
+        }
+    }
+
+    /// Evaluates `UrlHookConfigDTO` against one event and context snapshot inside `maitils-core`.
+    public static func evaluateUrlHook(
+        config: UrlHookConfigDTO,
+        event: UrlHookEventDTO,
+        context: UrlHookContextDTO
+    ) -> [UrlHookActionDTO] {
+        let enc = JSONEncoder()
+        let dec = JSONDecoder()
+        guard let cfgData = try? enc.encode(config),
+              let evData = try? enc.encode(event),
+              let ctxData = try? enc.encode(context),
+              let cfgStr = String(data: cfgData, encoding: .utf8),
+              let evStr = String(data: evData, encoding: .utf8),
+              let ctxStr = String(data: ctxData, encoding: .utf8) else {
+            return []
+        }
+        return cfgStr.withCString { cfgPtr in
+            evStr.withCString { evPtr in
+                ctxStr.withCString { ctxPtr in
+                    guard let resPtr = maitils_url_hook_evaluate_json(cfgPtr, evPtr, ctxPtr) else {
+                        return []
+                    }
+                    defer { maitils_string_free(resPtr) }
+                    guard let data = String(cString: resPtr).data(using: .utf8) else {
+                        return []
+                    }
+                    return (try? dec.decode([UrlHookActionDTO].self, from: data)) ?? []
+                }
+            }
+        }
+    }
+
+    /// Reads legacy `music-hook.toml` / `music-action.toml` / `muactln.toml` without deleting them
+    /// and returns a migrated `UrlHookConfigDTO` if one exists.
+    public static func migrateLegacyMusicHookRules(configDir: String) -> UrlHookConfigDTO? {
+        configDir.withCString { dirPtr in
+            guard let resPtr = maitils_url_hook_migrate_legacy_json(dirPtr) else {
+                return nil
+            }
+            defer { maitils_string_free(resPtr) }
+            let raw = String(cString: resPtr)
+            guard !raw.isEmpty, let data = raw.data(using: .utf8) else {
+                return nil
+            }
+            return try? JSONDecoder().decode(UrlHookConfigDTO.self, from: data)
         }
     }
 

@@ -1645,6 +1645,53 @@ pub extern "C" fn maitils_workspace_serialize_toml_json(
     into_c_string(to_json(&result))
 }
 
+/// Evaluates `UrlHookConfig` JSON against an incoming `UrlHookEvent` and `UrlHookContext` JSON.
+#[no_mangle]
+pub extern "C" fn maitils_url_hook_evaluate_json(
+    config_json: *const c_char,
+    event_json: *const c_char,
+    context_json: *const c_char,
+) -> *mut c_char {
+    let result = std::panic::catch_unwind(|| {
+        let cfg_raw = read_optional_str(config_json).unwrap_or_default();
+        let ev_raw = read_optional_str(event_json).unwrap_or_default();
+        let ctx_raw = read_optional_str(context_json).unwrap_or_default();
+        let cfg: maitils_core::url_hook::UrlHookConfig =
+            match serde_json::from_str(&cfg_raw) {
+                Ok(parsed) => parsed,
+                Err(_) => return "[]".to_string(),
+            };
+        let ev: maitils_core::url_hook::UrlHookEvent =
+            match serde_json::from_str(&ev_raw) {
+                Ok(parsed) => parsed,
+                Err(_) => return "[]".to_string(),
+            };
+        let ctx: maitils_core::url_hook::UrlHookContext =
+            serde_json::from_str(&ctx_raw).unwrap_or_default();
+        let actions = maitils_core::url_hook::evaluate_event(&cfg.sanitized(), &ev, &ctx);
+        to_json(&actions)
+    })
+    .unwrap_or_else(|_| "[]".to_string());
+    into_c_string(result)
+}
+
+/// Reads legacy `music-hook.toml`/`music-action.toml`/`muactln.toml` without deleting them and
+/// returns migrated `UrlHookConfig` JSON (or empty string when no legacy file exists).
+#[no_mangle]
+pub extern "C" fn maitils_url_hook_migrate_legacy_json(config_dir: *const c_char) -> *mut c_char {
+    let result = std::panic::catch_unwind(|| {
+        let Some(dir) = read_optional_str(config_dir) else {
+            return String::new();
+        };
+        match maitils_core::url_hook::migrate_legacy_music_hook_toml(PathBuf::from(&dir).as_path()) {
+            Some(cfg) => to_json(&cfg),
+            None => String::new(),
+        }
+    })
+    .unwrap_or_default();
+    into_c_string(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

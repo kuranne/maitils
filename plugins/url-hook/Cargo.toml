@@ -1,10 +1,10 @@
 [package]
-name = "maitils-plugin-music-hook"
-version = "0.5.0"
+name = "maitils-plugin-url-hook"
+version = "0.1.0"
 edition = "2021"
 
 [lib]
-name = "maitils_plugin_music_hook"
+name = "maitils_plugin_url_hook"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

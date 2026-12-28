@@ -4,7 +4,7 @@ members = [
     "core/maitils-plugin-sdk",
     "core/maitils-core",
     "core/maitils-ffi",
-    "plugins/music-hook",
+    "plugins/url-hook",
     "plugins/music-spotlight",
     "plugins/superkey",
     "plugins/clipboard",

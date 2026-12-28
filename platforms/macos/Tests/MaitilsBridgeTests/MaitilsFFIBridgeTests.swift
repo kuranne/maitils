@@ -426,4 +426,55 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             XCTFail("Expected TOML parse error")
         }
     }
+
+    /// Verifies `URL Hook` WHEN/IF/THEN-ELSE rule evaluation and non-destructive legacy migration across the C ABI.
+    func testUrlHookEvaluateAndLegacyMigration() throws {
+        let rule = UrlHookRuleDTO(
+            id: "music-focus",
+            name: "Music Focus",
+            enabled: true,
+            trigger: "media_play",
+            matchMode: "all",
+            conditions: [UrlHookConditionDTO(kind: "app_running", value: "com.microsoft.VSCode", negate: false)],
+            delay: 0.5,
+            thenLinks: [
+                HookLinkDTO(url: "https://example.com/1", delay: 0.0),
+                HookLinkDTO(url: "maitils://workspace/coding", delay: 1.0),
+            ],
+            elseLinks: [HookLinkDTO(url: "https://example.com/4", delay: 0.25)]
+        )
+        let cfg = UrlHookConfigDTO(enabled: true, rules: [rule])
+        let ev = UrlHookEventDTO(trigger: "media_play", target: "com.spotify.client")
+
+        let thenActions = RustRuntime.evaluateUrlHook(
+            config: cfg,
+            event: ev,
+            context: UrlHookContextDTO(runningApps: ["com.microsoft.VSCode"], mediaPlaying: true)
+        )
+        XCTAssertEqual(thenActions.count, 1)
+        XCTAssertEqual(thenActions[0].branch, "then")
+        XCTAssertEqual(thenActions[0].links.map(\.delayMs), [500, 1500])
+
+        let elseActions = RustRuntime.evaluateUrlHook(
+            config: cfg,
+            event: ev,
+            context: UrlHookContextDTO(runningApps: [], mediaPlaying: true)
+        )
+        XCTAssertEqual(elseActions.count, 1)
+        XCTAssertEqual(elseActions[0].branch, "else")
+        XCTAssertEqual(elseActions[0].links.first?.url, "https://example.com/4")
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("maitils-url-hook-mig-\(UUID().uuidString)", isDirectory: true)
+        let modulesDir = tempDir.appendingPathComponent("modules", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try FileManager.default.createDirectory(at: modulesDir, withIntermediateDirectories: true)
+        let legacyURL = modulesDir.appendingPathComponent("music-hook.toml")
+        try "enabled = true\nplay_url = \"https://example.com/play\"\n".write(to: legacyURL, atomically: true, encoding: .utf8)
+
+        let migrated = try XCTUnwrap(RustRuntime.migrateLegacyMusicHookRules(configDir: tempDir.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacyURL.path))
+        XCTAssertEqual(migrated.rules.count, 1)
+        XCTAssertEqual(migrated.rules[0].trigger, "media_play")
+    }
 }
