@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "flate2",
  "libloading",
@@ -309,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-ffi"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "maitils-core",
  "serde",
@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-agent-noti"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",
@@ -326,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-clipboard"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",
@@ -334,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-keep-awake"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-layout-fixer"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",
@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-music-spotlight"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",
@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-quicklook"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "bzip2-rs",
  "flate2",
@@ -377,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-sdk"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-superkey"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",
@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-url-hook"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",
@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-workspace-flow"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde",
