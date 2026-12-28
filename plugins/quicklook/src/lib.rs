@@ -209,6 +209,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "enable_code".into(),
@@ -225,6 +226,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "enable_json".into(),
@@ -241,6 +243,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "enable_config".into(),
@@ -257,6 +260,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "enable_archive".into(),
@@ -273,6 +277,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "enable_folder".into(),
@@ -289,6 +294,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "enable_binary".into(),
@@ -305,6 +311,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "enable_thumbnails".into(),
@@ -321,6 +328,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                     ],
                 },
@@ -340,6 +348,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "folder_preview_readme".into(),
@@ -353,6 +362,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "archive_hide_macos_metadata".into(),
@@ -366,6 +376,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::IntField {
                             id: "max_folder_items".into(),
@@ -406,14 +417,17 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 UiPickerOption {
                                     value: "auto".into(),
                                     label: t(loc, "Auto", &[("th", "อัตโนมัติ")]).into(),
+                                    system_image: None,
                                 },
                                 UiPickerOption {
                                     value: "light".into(),
                                     label: t(loc, "Light", &[("th", "สว่าง")]).into(),
+                                    system_image: None,
                                 },
                                 UiPickerOption {
                                     value: "dark".into(),
                                     label: t(loc, "Dark", &[("th", "มืด")]).into(),
+                                    system_image: None,
                                 },
                             ],
                         },
@@ -422,12 +436,14 @@ impl MaitilsPlugin for QuickLookPlugin {
                             label: t(loc, "Show Line Numbers", &[("th", "แสดงเลขบรรทัด")]).into(),
                             value: show_line_numbers,
                             info_text: None,
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "wrap_lines".into(),
                             label: t(loc, "Wrap Long Lines", &[("th", "ตัดบรรทัดยาว")]).into(),
                             value: wrap_lines,
                             info_text: None,
+                            path_preview: None,
                         },
                         UiRow::IntField {
                             id: "font_size_px".into(),

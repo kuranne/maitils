@@ -154,8 +154,8 @@ impl MaitilsPlugin for ClipboardPlugin {
                             value: mode,
                             segmented: true,
                             options: vec![
-                                UiPickerOption { value: "fifo".into(), label: "FIFO (Oldest First)".into() },
-                                UiPickerOption { value: "lifo".into(), label: "LIFO (Newest First)".into() },
+                                UiPickerOption { value: "fifo".into(), label: "FIFO (Oldest First)".into(), system_image: None },
+                                UiPickerOption { value: "lifo".into(), label: "LIFO (Newest First)".into(), system_image: None },
                             ],
                         },
                         UiRow::Status {
@@ -199,12 +199,14 @@ impl MaitilsPlugin for ClipboardPlugin {
                             label: "Persist History to Disk".into(),
                             value: persist_history,
                             info_text: None,
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "store_images".into(),
                             label: "Store Images (under size limit)".into(),
                             value: store_images,
                             info_text: None,
+                            path_preview: None,
                         },
                         UiRow::IntField {
                             id: "max_image_mb".into(),

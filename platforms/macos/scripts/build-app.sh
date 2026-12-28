@@ -59,7 +59,7 @@ SIGN_IDENTITY="$(resolve_sign_identity)"
 echo "Using code-signing identity: $SIGN_IDENTITY"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi -p maitils-plugin-music-hook -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-meter -p maitils-plugin-quicklook -p maitils-plugin-workspace-flow
+cargo build --release -p maitils-ffi -p maitils-plugin-music-hook -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-workspace-flow
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
 
@@ -385,15 +385,15 @@ package_rust_plugin \
     '[{"id":"accessibility","title":"Accessibility (Copy & Paste)","reason":"Captures selected text with ⌘C and replaces it with converted text via ⌘V when you press the shortcut."}]'
 
 package_rust_plugin \
-    "agent-meter" \
-    "maitils_plugin_agent_meter" \
-    "Agent Token Ring" \
-    "Developer" \
-    '["Developer", "AI"]' \
-    "Shows a draggable circular Liquid Glass ring only while AI agents are actively consuming tokens." \
-    "gauge.with.dots.needle.67percent" \
+    "agent-noti" \
+    "maitils_plugin_agent_noti" \
+    "Agent Noti" \
+    "AI" \
+    '["AI", "Developer"]' \
+    "Floating token usage HUD (Ring or Notch Box) and Liquid Glass + sound completion pings for local AI agents." \
+    "bell.badge.waveform" \
     "purple" \
-    '[{"id":"local_files","title":"Local Session Logs & Feed","reason":"Incrementally reads local Antigravity / Claude Code / Codex JSONL logs and ~/.cache/maitils/agent-meter.json (no API keys or network calls)."}]'
+    '[{"id":"local_files","title":"Local Session Logs & Feed","reason":"Incrementally reads local Antigravity / Claude Code / Codex JSONL logs and ~/.cache/maitils/agent-noti.json (no API keys or network calls)."}]'
 
 package_rust_plugin \
     "quicklook" \

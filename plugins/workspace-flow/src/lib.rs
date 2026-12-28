@@ -79,12 +79,14 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
             .map(|id| UiPickerOption {
                 value: id.clone(),
                 label: id.clone(),
+                system_image: None,
             })
             .collect();
         if dock_options.is_empty() {
             dock_options.push(UiPickerOption {
                 value: String::new(),
                 label: t(loc, "No profiles captured yet", &[("th", "ยังไม่มี Dock Profile")]).into(),
+                system_image: None,
             });
         }
         let has_selected_dock = !selected_dock.is_empty() && dock_profiles.iter().any(|p| p == &selected_dock);
@@ -104,23 +106,27 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
             .map(|id| UiPickerOption {
                 value: id.clone(),
                 label: id.clone(),
+                system_image: None,
             })
             .collect();
         if ws_options.is_empty() {
             ws_options.push(UiPickerOption {
                 value: String::new(),
                 label: t(loc, "No workspaces created yet", &[("th", "ยังไม่มี Workspace")]).into(),
+                system_image: None,
             });
         }
 
         let mut ws_dock_options = vec![UiPickerOption {
             value: String::new(),
             label: t(loc, "Keep Current Dock", &[("th", "คง Dock ปัจจุบัน")]).into(),
+            system_image: None,
         }];
         for id in &dock_profiles {
             ws_dock_options.push(UiPickerOption {
                 value: id.clone(),
                 label: id.clone(),
+                system_image: None,
             });
         }
 
@@ -170,6 +176,7 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                         )
                         .into(),
                     ),
+                    path_preview: None,
                 },
                 UiRow::Picker {
                     id: "workspace_dark_mode".into(),
@@ -177,9 +184,9 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     value: ws_dark_mode,
                     segmented: true,
                     options: vec![
-                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into() },
-                        UiPickerOption { value: "light".into(), label: t(loc, "Light", &[("th", "สว่าง")]).into() },
-                        UiPickerOption { value: "dark".into(), label: t(loc, "Dark", &[("th", "มืด")]).into() },
+                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into(), system_image: None },
+                        UiPickerOption { value: "light".into(), label: t(loc, "Light", &[("th", "สว่าง")]).into(), system_image: None },
+                        UiPickerOption { value: "dark".into(), label: t(loc, "Dark", &[("th", "มืด")]).into(), system_image: None },
                     ],
                 },
                 UiRow::Picker {
@@ -188,9 +195,9 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     value: ws_hide_desktop,
                     segmented: true,
                     options: vec![
-                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into() },
-                        UiPickerOption { value: "show".into(), label: t(loc, "Show", &[("th", "แสดง")]).into() },
-                        UiPickerOption { value: "hide".into(), label: t(loc, "Hide", &[("th", "ซ่อน")]).into() },
+                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into(), system_image: None },
+                        UiPickerOption { value: "show".into(), label: t(loc, "Show", &[("th", "แสดง")]).into(), system_image: None },
+                        UiPickerOption { value: "hide".into(), label: t(loc, "Hide", &[("th", "ซ่อน")]).into(), system_image: None },
                     ],
                 },
                 UiRow::Picker {
@@ -199,9 +206,9 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     value: ws_dock_autohide,
                     segmented: true,
                     options: vec![
-                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into() },
-                        UiPickerOption { value: "on".into(), label: t(loc, "On", &[("th", "เปิด")]).into() },
-                        UiPickerOption { value: "off".into(), label: t(loc, "Off", &[("th", "ปิด")]).into() },
+                        UiPickerOption { value: "keep".into(), label: t(loc, "Keep", &[("th", "คงเดิม")]).into(), system_image: None },
+                        UiPickerOption { value: "on".into(), label: t(loc, "On", &[("th", "เปิด")]).into(), system_image: None },
+                        UiPickerOption { value: "off".into(), label: t(loc, "Off", &[("th", "ปิด")]).into(), system_image: None },
                     ],
                 },
             ]);
@@ -373,6 +380,7 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "allow_shell_hooks".into(),
@@ -389,6 +397,7 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "show_switch_hud".into(),
@@ -402,6 +411,7 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                     ],
                 },

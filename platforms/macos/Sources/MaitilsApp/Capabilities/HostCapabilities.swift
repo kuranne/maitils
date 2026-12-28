@@ -154,7 +154,7 @@ final class MusicActionCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
-            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing:
+            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing, .showToast, .playSound, .copyText:
                 break
             }
         }
@@ -249,7 +249,7 @@ final class SuperKeyCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
-            case .listAdd, .listRemove, .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing:
+            case .listAdd, .listRemove, .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing, .showToast, .playSound, .copyText:
                 break
             }
         }
@@ -378,7 +378,7 @@ final class ClipboardCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
-            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing:
+            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing, .showToast, .playSound, .copyText:
                 break
             }
         }
@@ -622,10 +622,11 @@ final class GenericPureRustCapability: HostPluginCapability {
     private var extraAppexStatus: AppExtensionStatus?
     private let overlayController = OverlayListController()
     private let floatingRingController = FloatingRingController()
+    private let toastController = DockToastController()
     private let textTransformService = SelectedTextTransformService()
     private let actionHotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C41) // 'MTLA'
     private var keepAwakeService: KeepAwakeService!
-    private var agentMeterWatcher: AgentMeterWatcher!
+    private var agentNotiWatcher: AgentNotiWatcher!
     private var actionHotkeyError: String?
     private let subject = PassthroughSubject<Void, Never>()
 
@@ -645,7 +646,7 @@ final class GenericPureRustCapability: HostPluginCapability {
                 extraAppexStatus = Self.queryExtraStatus(for: appExtension)
             }
             syncActionHotkeys()
-            syncAgentMeterWatcher()
+            syncAgentNotiWatcher()
             subject.send()
         }
     }
@@ -722,16 +723,30 @@ final class GenericPureRustCapability: HostPluginCapability {
             }
             self.subject.send()
         }
-        self.agentMeterWatcher = AgentMeterWatcher { [weak self] update in
-            self?.onDispatchEvent(
-                .meterUpdate(
-                    source: update.source,
-                    used: update.used,
-                    limit: update.limit,
-                    delta: update.delta
+        self.agentNotiWatcher = AgentNotiWatcher(
+            onMeterUpdate: { [weak self] update in
+                self?.onDispatchEvent(
+                    .meterUpdate(
+                        source: update.source,
+                        used: update.used,
+                        limit: update.limit,
+                        delta: update.delta
+                    )
                 )
-            )
-        }
+            },
+            onSignal: { [weak self] signal in
+                self?.onDispatchEvent(
+                    .agentSignal(
+                        source: signal.source,
+                        state: signal.state,
+                        title: signal.title,
+                        subtitle: signal.subtitle,
+                        targetApp: signal.targetApp,
+                        isForeground: signal.isForeground
+                    )
+                )
+            }
+        )
         if let appExtension {
             self.appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
             self.extraAppexStatus = Self.queryExtraStatus(for: appExtension)
@@ -740,7 +755,7 @@ final class GenericPureRustCapability: HostPluginCapability {
             }
         }
         syncActionHotkeys()
-        syncAgentMeterWatcher()
+        syncAgentNotiWatcher()
     }
 
     private static func queryExtraStatus(for manifest: AppExtensionManifestDTO) -> AppExtensionStatus? {
@@ -763,8 +778,8 @@ final class GenericPureRustCapability: HostPluginCapability {
             dict["keep_awake_active"] = keepAwakeService.isActive
             dict["keep_awake_status"] = keepAwakeService.statusSummary
         }
-        if id == "agent-meter" {
-            dict["feed_path"] = AgentMeterWatcher.defaultFeedURL.path
+        if id == "agent-noti" || id == "agent-meter" {
+            dict["feed_path"] = AgentNotiWatcher.defaultFeedURL.path
         }
         return encodeContextDict(dict)
     }
@@ -817,6 +832,29 @@ final class GenericPureRustCapability: HostPluginCapability {
                 }
             case .hideFloatingRing:
                 floatingRingController.hide()
+            case .showToast(let toast):
+                let pos: DockToastPosition = (toast.position == "dock") ? .dock : .notch
+                toastController.show(
+                    DockToastMessage(
+                        title: toast.title,
+                        subtitle: toast.subtitle,
+                        systemImage: toast.systemImage,
+                        tint: toast.tint,
+                        position: pos,
+                        sound: toast.sound,
+                        focusApp: toast.focusApp
+                    ),
+                    duration: toast.durationSecs
+                )
+            case .playSound(let name):
+                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    NSSound(named: NSSound.Name(trimmed))?.play()
+                }
+            case .copyText(let text):
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(text, forType: .string)
             case .resetDefaults:
                 values.removeAll()
                 enabled = false
@@ -863,7 +901,7 @@ final class GenericPureRustCapability: HostPluginCapability {
         if dirty {
             persistConfig()
             syncActionHotkeys()
-            syncAgentMeterWatcher()
+            syncAgentNotiWatcher()
         }
         subject.send()
     }
@@ -900,7 +938,7 @@ final class GenericPureRustCapability: HostPluginCapability {
                 AppExtensionManager.mirrorConfig(tomlPath: configPath, manifest: appExtension)
             }
             syncActionHotkeys()
-            syncAgentMeterWatcher()
+            syncAgentNotiWatcher()
             subject.send()
         }
     }
@@ -915,26 +953,39 @@ final class GenericPureRustCapability: HostPluginCapability {
 
     func shutdown() {
         actionHotkeyManager.unregisterAll()
-        agentMeterWatcher.stop()
+        agentNotiWatcher.stop()
+        toastController.hideImmediately()
         floatingRingController.hide()
         overlayController.hide()
         keepAwakeService.release()
     }
 
-    private func syncAgentMeterWatcher() {
-        guard id == "agent-meter" else { return }
+    private func syncAgentNotiWatcher() {
+        guard id == "agent-noti" || id == "agent-meter" else { return }
+        let meterEnabled = (values["meter_hud_enabled"] as? Bool) ?? true
+        let pingHudEnabled = (values["ping_hud_enabled"] as? Bool) ?? true
+        let pingSoundEnabled = (values["ping_sound_enabled"] as? Bool) ?? true
         let watchFeed = (values["watch_generic_feed"] as? Bool) ?? true
         let watchAntigravity = (values["watch_antigravity_logs"] as? Bool) ?? true
         let watchClaude = (values["watch_claude_logs"] as? Bool) ?? true
         let watchCodex = (values["watch_codex_logs"] as? Bool) ?? true
         let limit = (values["default_token_limit"] as? Int) ?? 200_000
-        agentMeterWatcher.configure(
+        let usageBasis = (values["usage_basis"] as? String) ?? "subscription"
+        let quotaWindow = (values["quota_window"] as? String) ?? "5h"
+        let windowHours = (quotaWindow == "7d") ? 168 : 5
+        let cooldownSecs = (values["ping_cooldown_secs"] as? Int) ?? 5
+        agentNotiWatcher.configure(
             enabled: enabled,
+            meterEnabled: meterEnabled,
+            pingEnabled: pingHudEnabled || pingSoundEnabled,
             watchFeed: watchFeed,
             watchAntigravity: watchAntigravity,
             watchClaude: watchClaude,
             watchCodex: watchCodex,
-            defaultLimit: UInt64(max(1_000, limit))
+            defaultLimit: UInt64(max(1_000, limit)),
+            usageBasis: usageBasis,
+            quotaWindowHours: windowHours,
+            cooldownSecs: Double(max(0, cooldownSecs))
         )
     }
 

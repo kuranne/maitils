@@ -13,7 +13,7 @@ utils/
 │   ├── maitils-core/           # XDG TOML config store, migrations, registry, core engines
 │   └── maitils-ffi/            # Panic-safe C ABI (staticlib/cdylib) + include/maitils.h
 ├── plugins/                    # 9 standalone pure-Rust cdylib plugins (independent SemVer)
-│   ├── agent-meter/
+│   ├── agent-noti/
 │   ├── clipboard/
 │   ├── keep-awake/
 │   ├── layout-fixer/

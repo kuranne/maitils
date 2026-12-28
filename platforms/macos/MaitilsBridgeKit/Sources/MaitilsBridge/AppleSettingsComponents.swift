@@ -85,6 +85,99 @@ public struct SettingsIconBadge: View {
     }
 }
 
+/// Circular magnifying-glass icon that previews a filesystem path on hover and reveals it in Finder on click.
+public struct HoverPathButton: View {
+    public let path: String
+    public var arrowEdge: Edge
+    public var iconSize: CGFloat
+
+    @State private var isPresented = false
+    @State private var isHoveringIcon = false
+    @State private var dismissTask: Task<Void, Never>?
+
+    public init(path: String, arrowEdge: Edge = .trailing, iconSize: CGFloat = 14) {
+        self.path = path
+        self.arrowEdge = arrowEdge
+        self.iconSize = iconSize
+    }
+
+    private var preferredNSRectEdge: NSRectEdge {
+        switch arrowEdge {
+        case .leading: return .minX
+        case .trailing: return .maxX
+        case .top: return .maxY
+        case .bottom: return .minY
+        }
+    }
+
+    public var body: some View {
+        Button {
+            dismissTask?.cancel()
+            isPresented = false
+            Self.revealInFinder(path: path)
+        } label: {
+            Image(systemName: "magnifyingglass.circle")
+                .font(.system(size: iconSize, weight: .regular))
+                .foregroundStyle(isPresented || isHoveringIcon ? Color.primary : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show \(path) in Finder")
+        .background(
+            InfoPopoverAnchor(
+                isPresented: $isPresented,
+                text: path,
+                preferredEdge: preferredNSRectEdge
+            )
+        )
+        .onHover { hovering in
+            isHoveringIcon = hovering
+            if hovering {
+                dismissTask?.cancel()
+                isPresented = true
+            } else {
+                scheduleDismiss()
+            }
+        }
+        .onDisappear {
+            dismissTask?.cancel()
+            dismissTask = nil
+            isPresented = false
+        }
+    }
+
+    private func scheduleDismiss() {
+        dismissTask?.cancel()
+        dismissTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard !Task.isCancelled else { return }
+            if !isHoveringIcon {
+                isPresented = false
+            }
+        }
+    }
+
+    private static func revealInFinder(path: String) {
+        let expanded = NSString(string: path).expandingTildeInPath
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        if fm.fileExists(atPath: expanded, isDirectory: &isDir) {
+            let url = URL(fileURLWithPath: expanded, isDirectory: isDir.boolValue)
+            if isDir.boolValue {
+                NSWorkspace.shared.open(url)
+            } else {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+            return
+        }
+        // Walk up to the nearest existing parent directory without creating files silently.
+        var parent = URL(fileURLWithPath: expanded).deletingLastPathComponent()
+        while parent.path != "/" && !fm.fileExists(atPath: parent.path) {
+            parent = parent.deletingLastPathComponent()
+        }
+        NSWorkspace.shared.open(parent)
+    }
+}
+
 /// Compact circular `i` / `?` icon that shows an accurately sized native `NSPopover` on hover or click.
 public struct HoverInfoButton: View {
     public let text: String

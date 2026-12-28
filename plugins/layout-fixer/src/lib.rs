@@ -166,6 +166,7 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                                         &[("th", "อังกฤษ ↔ ไทย (เกษมณี)")],
                                     )
                                     .into(),
+                                    system_image: None,
                                 },
                                 UiPickerOption {
                                     value: "en_th_pattachote".into(),
@@ -175,6 +176,7 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                                         &[("th", "อังกฤษ ↔ ไทย (ปัตตะโชติ)")],
                                     )
                                     .into(),
+                                    system_image: None,
                                 },
                             ],
                         },
@@ -187,14 +189,17 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                                 UiPickerOption {
                                     value: "auto".into(),
                                     label: t(loc, "Auto", &[("th", "อัตโนมัติ")]).into(),
+                                    system_image: None,
                                 },
                                 UiPickerOption {
                                     value: "en_to_th".into(),
                                     label: "EN → TH".into(),
+                                    system_image: None,
                                 },
                                 UiPickerOption {
                                     value: "th_to_en".into(),
                                     label: "TH → EN".into(),
+                                    system_image: None,
                                 },
                             ],
                         },
@@ -208,6 +213,7 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                             .into(),
                             value: switch_input,
                             info_text: None,
+                            path_preview: None,
                         },
                     ],
                 },

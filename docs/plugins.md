@@ -74,9 +74,10 @@ Prevents macOS from sleeping indefinitely or for a configured duration using nat
 
 - **Categories**: `System`, `Power`
 
-## Agent Token Ring (`agent-meter`, `v0.3.0`)
+## Agent Noti (`agent-noti`, `v0.4.0`)
 
-Draggable `76×76` circular Liquid Glass HUD ring that appears only while AI coding agents are actively consuming tokens.
+Combines a floating token usage HUD (draggable Ring or hover-expandable Notch Box) with clickable Liquid Glass + optional sound pings when local AI agents finish, wait for input/approval, or hit an error.
 
-- **Categories**: `Developer`, `AI`
-- **Data sources**: Incrementally watches local Antigravity, Claude Code, and Codex JSONL logs plus `~/.cache/maitils/agent-meter.json` (no API keys or network calls).
+- **Categories**: `AI`, `Developer`
+- **Data sources**: Incrementally watches local Antigravity, Claude Code, and Codex JSONL logs plus `~/.cache/maitils/agent-noti.json` (with non-destructive fallback to legacy `agent-meter.toml` / `agent-meter.json`, no API keys or network calls).
+- **Independent controls**: Toggle Token HUD, Ping HUD (Notch or Dock), Sound, and background-only suppression separately.
