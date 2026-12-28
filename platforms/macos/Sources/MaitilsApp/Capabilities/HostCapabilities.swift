@@ -67,6 +67,9 @@ protocol HostPluginCapability: AnyObject {
 
     /// Handles a generic `PluginBus` service invocation for a declared capability.
     func handleServiceCall(capability: String, action: String, payload: [String: Any]) -> Any?
+
+    /// Notifies the capability when plugins register or unregister on `PluginBus`.
+    func onBusTopologyChanged()
 }
 
 extension HostPluginCapability {
@@ -1010,6 +1013,12 @@ final class GenericPureRustCapability: HostPluginCapability {
     }
 
     // MARK: - PluginBus Protocol Hooks
+
+    func onBusTopologyChanged() {
+        if isAgentNotiPlugin {
+            syncAgentNotiWatcher()
+        }
+    }
 
     func onTriggerInterestChanged(activeTriggers: Set<String>) {
         guard isAgentNotiPlugin else { return }

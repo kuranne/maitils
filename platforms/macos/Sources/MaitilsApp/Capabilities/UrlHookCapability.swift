@@ -389,7 +389,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: configPath)])
     }
 
-    // MARK: - Persistence & Legacy Migration
+    // MARK: - Persistence
 
     private func loadInitialConfig() {
         if let loaded = runtime.readPluginConfig(id: id) {
@@ -400,16 +400,6 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
                     return
                 }
             }
-        }
-
-        // One-time non-destructive migration from legacy music-hook.toml / music-action.toml / muactln.toml.
-        let configDir = runtime.getState()?.configDir ?? ""
-        if !configDir.isEmpty,
-           let migrated = RustRuntime.migrateLegacyMusicHookRules(configDir: configDir) {
-            config = migrated
-            persistConfig()
-            lastActionNote = "Migrated \(migrated.rules.count) rule(s) from Music Hook"
-            return
         }
 
         if config.rules.isEmpty {

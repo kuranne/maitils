@@ -30,6 +30,7 @@ extension HostPluginCapability {
     func currentOverrideValue(id: String) -> String? { nil }
     func applyOverride(id: String, value: String) -> String? { nil }
     func handleServiceCall(capability: String, action: String, payload: [String: Any]) -> Any? { nil }
+    func onBusTopologyChanged() {}
 }
 
 /// Unified Host router enabling true manifest-driven Plugin-to-Plugin integration (ABI v3).
@@ -264,6 +265,9 @@ final class PluginBus: ObservableObject {
     private func scheduleAllRefreshes() {
         Task { @MainActor [weak self] in
             guard let self else { return }
+            for box in self.capabilities.values {
+                box.value?.onBusTopologyChanged()
+            }
             for handler in self.refreshHandlers.values {
                 handler()
             }

@@ -51,16 +51,22 @@ public final class ConfigFileWatcher {
 
         let modulesDir = (configDir as NSString).appendingPathComponent("modules")
         var authorDirs: [String] = []
+        var scopedConfigFiles: [String] = []
         if let children = try? FileManager.default.contentsOfDirectory(atPath: modulesDir) {
             for child in children where !child.hasPrefix(".") {
                 let full = (modulesDir as NSString).appendingPathComponent(child)
                 var isDir: ObjCBool = false
                 if FileManager.default.fileExists(atPath: full, isDirectory: &isDir), isDir.boolValue {
                     authorDirs.append(full)
+                    if let subChildren = try? FileManager.default.contentsOfDirectory(atPath: full) {
+                        for sub in subChildren where sub.hasSuffix(".toml") && !sub.hasPrefix(".") {
+                            scopedConfigFiles.append((full as NSString).appendingPathComponent(sub))
+                        }
+                    }
                 }
             }
         }
-        let targets = uniquePaths([configDir, modulesDir] + authorDirs + filePaths)
+        let targets = uniquePaths([configDir, modulesDir] + authorDirs + scopedConfigFiles + filePaths)
 
         for path in targets {
             let fd = open(path, O_EVTONLY)

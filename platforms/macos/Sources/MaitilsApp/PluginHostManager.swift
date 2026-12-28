@@ -338,13 +338,6 @@ public final class PluginHostManager: ObservableObject {
     private func disableModuleAfterCrash(_ pluginID: String) {
         if let state = runtime.getState() {
             switch pluginID {
-            case "music-hook", "music-action":
-                if state.muactlnConfig.enabled {
-                    var cfg = state.muactlnConfig
-                    cfg.enabled = false
-                    _ = runtime.saveMuactlnConfig(cfg)
-                }
-                return
             case "kuranne/superkey":
                 if state.superKeyConfig.enabled {
                     var cfg = state.superKeyConfig

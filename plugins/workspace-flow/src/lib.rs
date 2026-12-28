@@ -490,10 +490,10 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                             info_text: Some(
                                 t(
                                     loc,
-                                    "Allows external apps and links to trigger maitils://workspace/... and maitils://dock/... actions. Disabled by default; shell hooks never run from URL triggers.",
+                                    "Allows external apps and links to trigger maitils://kuranne/workspace-flow/enter|toggle|dock|switcher actions. Disabled by default; shell hooks never run from URL triggers.",
                                     &[(
                                         "th",
-                                        "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้ maitils://workspace/... และ maitils://dock/... ได้ (ปิดไว้เป็นค่าเริ่มต้น และจะไม่รัน shell hooks จากลิงก์ URL)",
+                                        "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้ maitils://kuranne/workspace-flow/enter|toggle|dock|switcher ได้ (ปิดไว้เป็นค่าเริ่มต้น และจะไม่รัน shell hooks จากลิงก์ URL)",
                                     )],
                                 )
                                 .into(),
