@@ -1258,6 +1258,7 @@ public struct UrlHookContextDTO: Codable, Equatable, Sendable {
     public var browserDomain: String
     public var activeWorkspace: String
     public var onAcPower: Bool
+    public var agentActive: Bool
 
     enum CodingKeys: String, CodingKey {
         case runningApps = "running_apps"
@@ -1267,6 +1268,7 @@ public struct UrlHookContextDTO: Codable, Equatable, Sendable {
         case browserDomain = "browser_domain"
         case activeWorkspace = "active_workspace"
         case onAcPower = "on_ac_power"
+        case agentActive = "agent_active"
     }
 
     public init(
@@ -1276,7 +1278,8 @@ public struct UrlHookContextDTO: Codable, Equatable, Sendable {
         mediaPlaying: Bool = false,
         browserDomain: String = "",
         activeWorkspace: String = "",
-        onAcPower: Bool = true
+        onAcPower: Bool = true,
+        agentActive: Bool = false
     ) {
         self.runningApps = runningApps
         self.frontmostApp = frontmostApp
@@ -1285,6 +1288,19 @@ public struct UrlHookContextDTO: Codable, Equatable, Sendable {
         self.browserDomain = browserDomain
         self.activeWorkspace = activeWorkspace
         self.onAcPower = onAcPower
+        self.agentActive = agentActive
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.runningApps = try c.decodeIfPresent([String].self, forKey: .runningApps) ?? []
+        self.frontmostApp = try c.decodeIfPresent(String.self, forKey: .frontmostApp) ?? ""
+        self.frontmostNames = try c.decodeIfPresent([String].self, forKey: .frontmostNames) ?? []
+        self.mediaPlaying = try c.decodeIfPresent(Bool.self, forKey: .mediaPlaying) ?? false
+        self.browserDomain = try c.decodeIfPresent(String.self, forKey: .browserDomain) ?? ""
+        self.activeWorkspace = try c.decodeIfPresent(String.self, forKey: .activeWorkspace) ?? ""
+        self.onAcPower = try c.decodeIfPresent(Bool.self, forKey: .onAcPower) ?? true
+        self.agentActive = try c.decodeIfPresent(Bool.self, forKey: .agentActive) ?? false
     }
 }
 

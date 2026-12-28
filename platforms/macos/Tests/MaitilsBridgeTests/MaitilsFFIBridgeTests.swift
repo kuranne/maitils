@@ -476,5 +476,38 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: legacyURL.path))
         XCTAssertEqual(migrated.rules.count, 1)
         XCTAssertEqual(migrated.rules[0].trigger, "media_play")
+
+        // Verify Agent Noti trigger + agent_active condition round-trip through C ABI.
+        let agentRule = UrlHookRuleDTO(
+            id: "agent-done-notify",
+            name: "Agent Done",
+            enabled: true,
+            trigger: "agent_completed",
+            triggerTarget: "claude",
+            matchMode: "all",
+            conditions: [UrlHookConditionDTO(kind: "agent_active", value: "", negate: true)],
+            thenLinks: [HookLinkDTO(url: "https://example.com/done", delay: 0.0)],
+            elseLinks: [HookLinkDTO(url: "https://example.com/still-busy", delay: 0.0)]
+        )
+        let agentCfg = UrlHookConfigDTO(enabled: true, rules: [agentRule])
+        let agentEv = UrlHookEventDTO(trigger: "agent_completed", target: "Claude Code", targetNames: ["claude", "Claude Code"])
+
+        let idleActions = RustRuntime.evaluateUrlHook(
+            config: agentCfg,
+            event: agentEv,
+            context: UrlHookContextDTO(agentActive: false)
+        )
+        XCTAssertEqual(idleActions.count, 1)
+        XCTAssertEqual(idleActions[0].branch, "then")
+        XCTAssertEqual(idleActions[0].links.first?.url, "https://example.com/done")
+
+        let busyActions = RustRuntime.evaluateUrlHook(
+            config: agentCfg,
+            event: agentEv,
+            context: UrlHookContextDTO(agentActive: true)
+        )
+        XCTAssertEqual(busyActions.count, 1)
+        XCTAssertEqual(busyActions[0].branch, "else")
+        XCTAssertEqual(busyActions[0].links.first?.url, "https://example.com/still-busy")
     }
 }

@@ -26,6 +26,10 @@ pub enum UrlHookTrigger {
     PowerAc,
     PowerBattery,
     SystemWake,
+    AgentActive,
+    AgentCompleted,
+    AgentNeedsInput,
+    AgentError,
 }
 
 impl UrlHookTrigger {
@@ -42,6 +46,10 @@ impl UrlHookTrigger {
             Self::PowerAc => "power_ac",
             Self::PowerBattery => "power_battery",
             Self::SystemWake => "system_wake",
+            Self::AgentActive => "agent_active",
+            Self::AgentCompleted => "agent_completed",
+            Self::AgentNeedsInput => "agent_needs_input",
+            Self::AgentError => "agent_error",
         }
     }
 
@@ -51,6 +59,13 @@ impl UrlHookTrigger {
 
     pub fn uses_power(self) -> bool {
         matches!(self, Self::PowerAc | Self::PowerBattery)
+    }
+
+    pub fn uses_agent(self) -> bool {
+        matches!(
+            self,
+            Self::AgentActive | Self::AgentCompleted | Self::AgentNeedsInput | Self::AgentError
+        )
     }
 }
 
@@ -64,6 +79,7 @@ pub enum UrlHookConditionKind {
     BrowserDomain,
     ActiveWorkspace,
     OnAcPower,
+    AgentActive,
 }
 
 /// Boolean combinator across a rule's `conditions`.
@@ -192,6 +208,17 @@ impl UrlHookConfig {
                             .any(|c| c.kind == UrlHookConditionKind::OnAcPower))
             })
     }
+
+    pub fn needs_agent_listener(&self) -> bool {
+        self.enabled
+            && self.rules.iter().any(|r| {
+                r.enabled
+                    && (r.trigger.uses_agent()
+                        || r.conditions
+                            .iter()
+                            .any(|c| c.kind == UrlHookConditionKind::AgentActive))
+            })
+    }
 }
 
 /// Incoming OS or internal Maitils event fed into [`evaluate_event`].
@@ -224,6 +251,7 @@ pub struct UrlHookContext {
     pub browser_domain: String,
     pub active_workspace: String,
     pub on_ac_power: bool,
+    pub agent_active: bool,
 }
 
 /// Executed branch returned by [`evaluate_event`] for one matching rule.
@@ -275,6 +303,7 @@ fn evaluate_condition(cond: &UrlHookCondition, ctx: &UrlHookContext) -> bool {
             !raw.is_empty() && ctx.active_workspace.eq_ignore_ascii_case(raw)
         }
         UrlHookConditionKind::OnAcPower => ctx.on_ac_power,
+        UrlHookConditionKind::AgentActive => ctx.agent_active,
     };
     if cond.negate {
         !matched
@@ -642,5 +671,205 @@ required_running_apps = ["com.microsoft.VSCode"]
         assert_eq!(migrated.rules[1].trigger, UrlHookTrigger::MediaPause);
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn agent_noti_triggers_and_condition_evaluate_correctly() {
+        let completed_claude = UrlHookRule {
+            id: "claude-done".into(),
+            name: "Claude Done".into(),
+            enabled: true,
+            trigger: UrlHookTrigger::AgentCompleted,
+            trigger_target: "claude".into(),
+            match_mode: UrlHookMatchMode::All,
+            conditions: Vec::new(),
+            delay: 0.0,
+            then_links: vec![HookLink {
+                url: "https://example.com/claude-done".into(),
+                delay: 0.0,
+            }],
+            else_links: Vec::new(),
+        };
+        let needs_input_any = UrlHookRule {
+            id: "any-input".into(),
+            name: "Any Input".into(),
+            enabled: true,
+            trigger: UrlHookTrigger::AgentNeedsInput,
+            trigger_target: String::new(),
+            match_mode: UrlHookMatchMode::All,
+            conditions: Vec::new(),
+            delay: 0.0,
+            then_links: vec![HookLink {
+                url: "https://example.com/input".into(),
+                delay: 0.0,
+            }],
+            else_links: Vec::new(),
+        };
+        let error_any = UrlHookRule {
+            id: "any-error".into(),
+            name: "Any Error".into(),
+            enabled: true,
+            trigger: UrlHookTrigger::AgentError,
+            trigger_target: String::new(),
+            match_mode: UrlHookMatchMode::All,
+            conditions: Vec::new(),
+            delay: 0.0,
+            then_links: vec![HookLink {
+                url: "https://example.com/error".into(),
+                delay: 0.0,
+            }],
+            else_links: Vec::new(),
+        };
+        let cond_active = UrlHookRule {
+            id: "media-when-agent".into(),
+            name: "Media When Agent Active".into(),
+            enabled: true,
+            trigger: UrlHookTrigger::MediaPlay,
+            trigger_target: String::new(),
+            match_mode: UrlHookMatchMode::All,
+            conditions: vec![UrlHookCondition {
+                kind: UrlHookConditionKind::AgentActive,
+                value: String::new(),
+                negate: false,
+            }],
+            delay: 0.0,
+            then_links: vec![HookLink {
+                url: "https://example.com/agent-on".into(),
+                delay: 0.0,
+            }],
+            else_links: vec![HookLink {
+                url: "https://example.com/agent-off".into(),
+                delay: 0.0,
+            }],
+        };
+        let cond_not_active = UrlHookRule {
+            id: "focus-when-idle".into(),
+            name: "Focus When Agent Idle".into(),
+            enabled: true,
+            trigger: UrlHookTrigger::AppFocus,
+            trigger_target: String::new(),
+            match_mode: UrlHookMatchMode::All,
+            conditions: vec![UrlHookCondition {
+                kind: UrlHookConditionKind::AgentActive,
+                value: String::new(),
+                negate: true,
+            }],
+            delay: 0.0,
+            then_links: vec![HookLink {
+                url: "https://example.com/idle".into(),
+                delay: 0.0,
+            }],
+            else_links: vec![HookLink {
+                url: "https://example.com/busy".into(),
+                delay: 0.0,
+            }],
+        };
+
+        let cfg = UrlHookConfig {
+            enabled: true,
+            rules: vec![
+                completed_claude,
+                needs_input_any,
+                error_any,
+                cond_active,
+                cond_not_active,
+            ],
+            ..Default::default()
+        };
+        assert!(cfg.needs_agent_listener());
+
+        // Trigger target alias match for Claude Code vs skip Codex.
+        let claude_done_ev = UrlHookEvent {
+            trigger: UrlHookTrigger::AgentCompleted,
+            target: "Claude Code".into(),
+            target_names: vec!["claude".into(), "Claude Code".into()],
+        };
+        let claude_actions = evaluate_event(&cfg, &claude_done_ev, &UrlHookContext::default());
+        assert_eq!(claude_actions.len(), 1);
+        assert_eq!(claude_actions[0].rule_id, "claude-done");
+
+        let codex_done_ev = UrlHookEvent {
+            trigger: UrlHookTrigger::AgentCompleted,
+            target: "Codex".into(),
+            target_names: vec!["codex".into(), "Codex".into()],
+        };
+        assert!(evaluate_event(&cfg, &codex_done_ev, &UrlHookContext::default()).is_empty());
+
+        // Empty trigger_target matches any source for AgentNeedsInput and AgentError.
+        let input_ev = UrlHookEvent {
+            trigger: UrlHookTrigger::AgentNeedsInput,
+            target: "Antigravity".into(),
+            target_names: vec!["antigravity".into()],
+        };
+        assert_eq!(
+            evaluate_event(&cfg, &input_ev, &UrlHookContext::default())[0].rule_id,
+            "any-input"
+        );
+        let err_ev = UrlHookEvent {
+            trigger: UrlHookTrigger::AgentError,
+            target: "Codex".into(),
+            target_names: vec!["codex".into()],
+        };
+        assert_eq!(
+            evaluate_event(&cfg, &err_ev, &UrlHookContext::default())[0].rule_id,
+            "any-error"
+        );
+
+        // AgentActive condition with negate false/true routes to then/else properly.
+        let media_ev = UrlHookEvent {
+            trigger: UrlHookTrigger::MediaPlay,
+            ..Default::default()
+        };
+        let active_ctx = UrlHookContext {
+            agent_active: true,
+            ..Default::default()
+        };
+        let idle_ctx = UrlHookContext {
+            agent_active: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            evaluate_event(&cfg, &media_ev, &active_ctx)[0].branch,
+            "then"
+        );
+        assert_eq!(evaluate_event(&cfg, &media_ev, &idle_ctx)[0].branch, "else");
+
+        let focus_ev = UrlHookEvent {
+            trigger: UrlHookTrigger::AppFocus,
+            ..Default::default()
+        };
+        assert_eq!(
+            evaluate_event(&cfg, &focus_ev, &idle_ctx)[0].branch,
+            "then"
+        );
+        assert_eq!(
+            evaluate_event(&cfg, &focus_ev, &active_ctx)[0].branch,
+            "else"
+        );
+
+        // needs_agent_listener is false when no enabled rule uses agent triggers or condition.
+        let disabled_agent_cfg = UrlHookConfig {
+            enabled: true,
+            rules: vec![UrlHookRule {
+                id: "off".into(),
+                enabled: false,
+                trigger: UrlHookTrigger::AgentActive,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(!disabled_agent_cfg.needs_agent_listener());
+
+        let app_only_cfg = UrlHookConfig {
+            enabled: true,
+            rules: vec![UrlHookRule {
+                id: "app".into(),
+                enabled: true,
+                trigger: UrlHookTrigger::AppLaunch,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(!app_only_cfg.needs_agent_listener());
     }
 }

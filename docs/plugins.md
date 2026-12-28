@@ -33,7 +33,7 @@ Non-OAuth Spotify playback controls and Now Playing snippet directly inside macO
 - **Actions**: `Now Playing` (`ShowsSnippetView` with bordered controls), `Play / Pause`, `Next Track`, `Previous Track`, `Toggle Shuffle`, `Toggle Repeat`, `Set Volume` (inline parameter summary), `Copy Track Link`, `Open Music Player`.
 - **Permissions**: Automation (Apple Events) only — no OAuth, API keys, or background polling.
 
-## URL Hook (`url-hook`, `v0.1.0`)
+## URL Hook (`url-hook`, `v0.2.0`)
 
 Replaces `Music Hook` (`music-hook`) with a general-purpose, event-driven **`WHEN / IF / THEN-ELSE`** URL automation engine (`url-hook.toml`) managed through an Apple Terminal Profiles-style master-detail UI.
 
@@ -43,7 +43,8 @@ Replaces `Music Hook` (`music-hook`) with a general-purpose, event-driven **`WHE
   - **App Lifecycle**: `app_launch`, `app_quit`, `app_focus` (`NSWorkspace` notifications).
   - **Workspace Flow**: `workspace_enter`, `workspace_exit`, `dock_switch` (internal notifications).
   - **Power**: `power_ac`, `power_battery`, `system_wake` (`IOKit.ps` run-loop source started lazily).
-- **Conditions (`match_mode`: `all` | `any`, supports `is` / `is not`)**: `app_running`, `frontmost_app`, `media_playing`, `browser_domain` (queried lazily via AppleScript), `active_workspace`, `on_ac_power`.
+  - **AI Agents (`Agent Noti`)**: `agent_active`, `agent_completed`, `agent_needs_input`, `agent_error` (subscribes lazily to `Agent Noti` events with optional source filter such as `antigravity`, `claude`, or `codex`).
+- **Conditions (`match_mode`: `all` | `any`, supports `is` / `is not`)**: `app_running`, `frontmost_app`, `media_playing`, `browser_domain` (queried lazily via AppleScript), `active_workspace`, `on_ac_power`, `agent_active`.
 - **Actions & Safety**: Separate `then_links` and `else_links` with staggered per-link delays (`url | 1.5s`), in-process `maitils://` dispatch (`workspace`, `dock`, `keep-awake`) guarded by `max_loop_depth` (default `2`) and per-rule `cooldown_ms` (default `400`).
 - **Migration**: Auto-migrates legacy `music-hook.toml`, `music-action.toml`, or `muactln.toml` into `Music Play` / `Music Pause` rules without deleting legacy files.
 
@@ -84,11 +85,12 @@ Prevents macOS from sleeping indefinitely or for a configured duration using nat
 - **Authorization**: Uses macOS Admin Prompt immediately, with an optional one-click `visudo`-validated `/etc/sudoers.d/maitils-pmset` rule scoped solely to `/usr/bin/pmset -a disablesleep 0/1` (removable in one click) so timers, low-battery cutoff, and quit restore sleep silently.
 - **URL Scheme**: Opt-in **Allow URL Scheme Triggers** enables `maitils://keep-awake/on|off|toggle|closed-lid` (`maitils-dev://` on Dev) independently of Workspace Flow.
 
-## Agent Noti (`agent-noti`, `v0.5.0`)
+## Agent Noti (`agent-noti`, `v0.6.0`)
 
 Combines a floating token usage HUD (Liquid Glass oval Pill default or circular Ring) with clickable Liquid Glass + optional sound pings when local AI agents finish, wait for input/approval, or hit an error.
 
 - **Categories**: `AI`, `Developer`
 - **Data sources**: Incrementally watches local Antigravity, Claude Code, and Codex JSONL logs plus `~/.cache/maitils/agent-noti.json` (with non-destructive fallback to legacy `agent-meter.toml` / `agent-meter.json`, no API keys or network calls).
 - **Left-mode alerts**: In `% Left` and `Tokens Left` modes, the HUD always pops up below `10%` remaining and when crossing enabled milestone checkpoints (`75%`, `50%`, `25%`). `Active Burn` mode remains always-on per update.
-- **Independent controls**: Toggle Token HUD, Ping HUD (Notch or Dock), Sound, and background-only suppression separately.
+- **Keep Awake integration**: Optionally keeps the Mac awake while an agent is actively consuming tokens, with configurable idle release timeout (`keep_awake_idle_minutes`, default `5`, `1..60`) and optional **Closed-Lid Mode**. Automatically releases or restores only when `Agent Noti` acquired or upgraded Keep Awake (never turns off a manual user toggle).
+- **Independent controls**: Toggle Token HUD, Ping HUD (Notch or Dock), Sound, Keep Awake integration, and background-only suppression separately.

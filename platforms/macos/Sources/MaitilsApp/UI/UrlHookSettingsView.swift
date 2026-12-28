@@ -1,7 +1,7 @@
 import MaitilsBridge
 import SwiftUI
 
-/// Apple Terminal Profiles-inspired master-detail settings UI for `URL Hook` (`url-hook`, `v0.1.0`).
+/// Apple Terminal Profiles-inspired master-detail settings UI for `URL Hook` (`url-hook`, `v0.2.0`).
 struct UrlHookSettingsView: View {
     private enum RuleSubTab: String, CaseIterable, Identifiable {
         case triggerAndConditions
@@ -421,6 +421,12 @@ struct UrlHookSettingsView: View {
                                 Text(triggerLabel("power_battery")).tag("power_battery")
                                 Text(triggerLabel("system_wake")).tag("system_wake")
                             }
+                            Section("AI Agents (Agent Noti)") {
+                                Text(triggerLabel("agent_active")).tag("agent_active")
+                                Text(triggerLabel("agent_completed")).tag("agent_completed")
+                                Text(triggerLabel("agent_needs_input")).tag("agent_needs_input")
+                                Text(triggerLabel("agent_error")).tag("agent_error")
+                            }
                         }
                         .labelsHidden()
                     }
@@ -509,6 +515,7 @@ struct UrlHookSettingsView: View {
                 Text(isTH ? "โดเมนเบราว์เซอร์" : "Browser Domain").tag("browser_domain")
                 Text("Active Workspace").tag("active_workspace")
                 Text(isTH ? "เสียบชาร์จ (AC)" : "On AC Power").tag("on_ac_power")
+                Text(isTH ? "Agent กำลังทำงาน" : "Agent Active").tag("agent_active")
             }
             .labelsHidden()
             .frame(width: 140)
@@ -689,6 +696,10 @@ struct UrlHookSettingsView: View {
                 Text(triggerLabel("power_ac")).tag("power_ac")
                 Text(triggerLabel("power_battery")).tag("power_battery")
                 Text(triggerLabel("system_wake")).tag("system_wake")
+                Text(triggerLabel("agent_active")).tag("agent_active")
+                Text(triggerLabel("agent_completed")).tag("agent_completed")
+                Text(triggerLabel("agent_needs_input")).tag("agent_needs_input")
+                Text(triggerLabel("agent_error")).tag("agent_error")
             }
 
             HStack {
@@ -731,6 +742,7 @@ struct UrlHookSettingsView: View {
         case "app_launch", "app_quit", "app_focus": return "app.badge"
         case "workspace_enter", "workspace_exit", "dock_switch": return "rectangle.3.group"
         case "power_ac", "power_battery", "system_wake": return "bolt.fill"
+        case "agent_active", "agent_completed", "agent_needs_input", "agent_error": return "bell.badge.waveform"
         default: return "link"
         }
     }
@@ -748,15 +760,24 @@ struct UrlHookSettingsView: View {
         case "power_ac": return isTH ? "เสียบสายชาร์จ (AC)" : "AC Power Connected"
         case "power_battery": return isTH ? "ถอดสายชาร์จ (แบต)" : "Switched to Battery"
         case "system_wake": return isTH ? "เครื่องตื่นจาก Sleep" : "System Wake"
+        case "agent_active": return isTH ? "Agent เริ่มทำงาน" : "Agent Active (Working)"
+        case "agent_completed": return isTH ? "Agent ทำงานเสร็จ" : "Agent Completed"
+        case "agent_needs_input": return isTH ? "Agent รอการยืนยัน / ถามคำถาม" : "Agent Needs Input / Approval"
+        case "agent_error": return isTH ? "Agent เกิดข้อผิดพลาด" : "Agent Error"
         default: return trigger
         }
     }
 
     private func triggerSupportsTarget(_ trigger: String) -> Bool {
-        trigger.hasPrefix("app_") || trigger.hasPrefix("workspace_") || trigger == "dock_switch"
+        trigger.hasPrefix("app_") || trigger.hasPrefix("workspace_") || trigger == "dock_switch" || trigger.hasPrefix("agent_")
     }
 
     private func triggerTargetPlaceholder(_ trigger: String) -> String {
+        if trigger.hasPrefix("agent_") {
+            return isTH
+                ? "กรองตามชื่อ Agent (antigravity, claude, codex; ว่าง = ทุกตัว)"
+                : "Optional agent source (antigravity, claude, codex; blank = any)"
+        }
         if trigger.hasPrefix("app_") {
             return isTH ? "กรองตาม Bundle ID / ชื่อแอพ (ว่าง = ทุกแอพ)" : "Optional app bundle ID or name (blank = any)"
         }
@@ -767,7 +788,7 @@ struct UrlHookSettingsView: View {
     }
 
     private func conditionNeedsValue(_ kind: String) -> Bool {
-        kind != "media_playing" && kind != "on_ac_power"
+        kind != "media_playing" && kind != "on_ac_power" && kind != "agent_active"
     }
 
     private func conditionPlaceholder(_ kind: String) -> String {

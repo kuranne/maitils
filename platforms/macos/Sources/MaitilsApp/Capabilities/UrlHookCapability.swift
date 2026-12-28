@@ -5,7 +5,7 @@ import IOKit.ps
 import MaitilsBridge
 import SwiftUI
 
-/// Native macOS host capability powering the rule-based `URL Hook` plugin (`url-hook`, `v0.1.0`).
+/// Native macOS host capability powering the rule-based `URL Hook` plugin (`url-hook`, `v0.2.0`).
 ///
 /// Zero idle overhead: `MediaRemoteAdapter`, `IOKit.ps`, and notification listeners are started
 /// strictly when at least one enabled rule references that event family or condition kind.
@@ -38,6 +38,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     private var appObservers: [NSObjectProtocol] = []
     private var workspaceObservers: [NSObjectProtocol] = []
     private var wakeObserver: NSObjectProtocol?
+    private var agentObserver: NSObjectProtocol?
     private let powerCallbackBox = PowerCallbackBox()
     private nonisolated(unsafe) var powerRunLoopSource: CFRunLoopSource?
 
@@ -108,6 +109,18 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     var needsWakeListener: Bool {
         config.enabled && config.rules.contains { rule in
             rule.enabled && rule.trigger == "system_wake"
+        }
+    }
+
+    var needsAgentListener: Bool {
+        config.enabled && config.rules.contains { rule in
+            rule.enabled && (
+                rule.trigger == "agent_active"
+                    || rule.trigger == "agent_completed"
+                    || rule.trigger == "agent_needs_input"
+                    || rule.trigger == "agent_error"
+                    || rule.conditions.contains { $0.kind == "agent_active" }
+            )
         }
     }
 
@@ -207,6 +220,8 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         removeAppObservers()
         removeWorkspaceObservers()
         removeWakeObserver()
+        removeAgentObserver()
+        AgentNotiStateRegistry.shared.setUrlHookNeedsAgentEvents(false)
         stopPowerMonitoring()
     }
 
@@ -443,6 +458,14 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         } else {
             removeWakeObserver()
         }
+
+        let agentNeeded = needsAgentListener
+        AgentNotiStateRegistry.shared.setUrlHookNeedsAgentEvents(agentNeeded)
+        if agentNeeded {
+            installAgentObserverIfNeeded()
+        } else {
+            removeAgentObserver()
+        }
     }
 
     private func startMediaStream() {
@@ -666,6 +689,29 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         }
     }
 
+    private func installAgentObserverIfNeeded() {
+        guard agentObserver == nil else { return }
+        agentObserver = NotificationCenter.default.addObserver(
+            forName: .maitilsAgentNotiEvent,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let trigger = note.userInfo?["trigger"] as? String else { return }
+            let source = (note.userInfo?["source"] as? String) ?? ""
+            let names = (note.userInfo?["names"] as? [String]) ?? []
+            Task { @MainActor [weak self] in
+                self?.dispatchEvent(UrlHookEventDTO(trigger: trigger, target: source, targetNames: names))
+            }
+        }
+    }
+
+    private func removeAgentObserver() {
+        if let agentObserver {
+            NotificationCenter.default.removeObserver(agentObserver)
+            self.agentObserver = nil
+        }
+    }
+
     private func startPowerMonitoringIfNeeded() {
         guard powerRunLoopSource == nil else { return }
         lastPowerOnAC = Self.readOnACPower()
@@ -769,7 +815,8 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             mediaPlaying: isPlayingNow,
             browserDomain: browserDomain,
             activeWorkspace: WorkspaceFlowRegistry.shared.active?.activeWorkspaceID ?? "",
-            onAcPower: Self.readOnACPower()
+            onAcPower: Self.readOnACPower(),
+            agentActive: AgentNotiStateRegistry.shared.isAgentActive
         )
     }
 

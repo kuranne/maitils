@@ -1,4 +1,4 @@
-//! Pure-Rust `URL Hook` plugin manifest & fallback metadata (`url-hook`, `v0.1.0`).
+//! Pure-Rust `URL Hook` plugin manifest & fallback metadata (`url-hook`, `v0.2.0`).
 //!
 //! Its Apple Terminal Profiles-style master-detail UI is rendered natively by `UrlHookSettingsView`,
 //! while rule evaluation and legacy `music-hook.toml` migration execute in `maitils-core::url_hook`.
@@ -22,7 +22,7 @@ impl MaitilsPlugin for UrlHookPlugin {
             categories: vec!["Automation".into(), "Media".into(), "Productivity".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
-            summary: "Rule-based WHEN/IF/THEN-ELSE URL automation triggered by media, app lifecycle, Workspace Flow, and power events.".into(),
+            summary: "Rule-based WHEN/IF/THEN-ELSE URL automation triggered by media, app lifecycle, Workspace Flow, power, and AI agent events.".into(),
             system_image: "link.badge.plus".into(),
             tint: "orange".into(),
             library: platform_library_filename("maitils_plugin_url_hook"),
@@ -52,8 +52,8 @@ impl MaitilsPlugin for UrlHookPlugin {
             title: t(loc, "URL Hook", &[("th", "URL Hook")]).into(),
             subtitle: t(
                 loc,
-                "Event-driven WHEN/IF/THEN-ELSE URL automation across media, apps, workspaces, and power.",
-                &[("th", "ระบบ Automation ยิง URL แบบ WHEN/IF/THEN-ELSE จากสื่อ แอพ Workspace และพลังงาน")],
+                "Event-driven WHEN/IF/THEN-ELSE URL automation across media, apps, workspaces, power, and AI agents.",
+                &[("th", "ระบบ Automation ยิง URL แบบ WHEN/IF/THEN-ELSE จากสื่อ แอพ Workspace พลังงาน และ AI Agent")],
             )
             .into(),
             system_image: "link.badge.plus".into(),
@@ -101,7 +101,7 @@ mod tests {
         let m = UrlHookPlugin::manifest();
         assert_eq!(m.id, "url-hook");
         assert_eq!(m.name, "URL Hook");
-        assert_eq!(m.version, "0.1.0");
+        assert_eq!(m.version, "0.2.0");
         assert_eq!(
             m.resolved_categories(),
             vec!["Automation", "Media", "Productivity"]
