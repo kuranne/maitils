@@ -721,6 +721,9 @@ struct WorkspaceFlowSettingsView: View {
                             }
                         }
                     },
+                    onEdit: { old, new in
+                        capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.openApps, old: old, new: new) }
+                    },
                     onRemove: { item in
                         capability.updateWorkspace(id: ws.id) { $0.openApps.removeAll { $0 == item } }
                     }
@@ -745,6 +748,9 @@ struct WorkspaceFlowSettingsView: View {
                             }
                         }
                     },
+                    onEdit: { old, new in
+                        capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.quitApps, old: old, new: new) }
+                    },
                     onRemove: { item in
                         capability.updateWorkspace(id: ws.id) { $0.quitApps.removeAll { $0 == item } }
                     }
@@ -761,6 +767,9 @@ struct WorkspaceFlowSettingsView: View {
                             if !$0.openURLs.contains(item) { $0.openURLs.append(item) }
                         }
                     },
+                    onEdit: { old, new in
+                        capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.openURLs, old: old, new: new) }
+                    },
                     onRemove: { item in
                         capability.updateWorkspace(id: ws.id) { $0.openURLs.removeAll { $0 == item } }
                     }
@@ -776,6 +785,9 @@ struct WorkspaceFlowSettingsView: View {
                         capability.updateWorkspace(id: ws.id) {
                             if !$0.openPaths.contains(item) { $0.openPaths.append(item) }
                         }
+                    },
+                    onEdit: { old, new in
+                        capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.openPaths, old: old, new: new) }
                     },
                     onRemove: { item in
                         capability.updateWorkspace(id: ws.id) { $0.openPaths.removeAll { $0 == item } }
@@ -794,6 +806,9 @@ struct WorkspaceFlowSettingsView: View {
                             if !$0.onEnterURLs.contains(item) { $0.onEnterURLs.append(item) }
                         }
                     },
+                    onEdit: { old, new in
+                        capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onEnterURLs, old: old, new: new) }
+                    },
                     onRemove: { item in
                         capability.updateWorkspace(id: ws.id) { $0.onEnterURLs.removeAll { $0 == item } }
                     }
@@ -810,6 +825,9 @@ struct WorkspaceFlowSettingsView: View {
                         capability.updateWorkspace(id: ws.id) {
                             if !$0.onExitURLs.contains(item) { $0.onExitURLs.append(item) }
                         }
+                    },
+                    onEdit: { old, new in
+                        capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onExitURLs, old: old, new: new) }
                     },
                     onRemove: { item in
                         capability.updateWorkspace(id: ws.id) { $0.onExitURLs.removeAll { $0 == item } }
@@ -838,6 +856,9 @@ struct WorkspaceFlowSettingsView: View {
                                 if !$0.onEnterShell.contains(item) { $0.onEnterShell.append(item) }
                             }
                         },
+                        onEdit: { old, new in
+                            capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onEnterShell, old: old, new: new) }
+                        },
                         onRemove: { item in
                             capability.updateWorkspace(id: ws.id) { $0.onEnterShell.removeAll { $0 == item } }
                         }
@@ -854,6 +875,9 @@ struct WorkspaceFlowSettingsView: View {
                                 if !$0.onExitShell.contains(item) { $0.onExitShell.append(item) }
                             }
                         },
+                        onEdit: { old, new in
+                            capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onExitShell, old: old, new: new) }
+                        },
                         onRemove: { item in
                             capability.updateWorkspace(id: ws.id) { $0.onExitShell.removeAll { $0 == item } }
                         }
@@ -862,6 +886,14 @@ struct WorkspaceFlowSettingsView: View {
             }
             .padding(16)
         }
+    }
+
+    private func replaceItem(in list: inout [String], old: String, new: String) {
+        guard let idx = list.firstIndex(of: old) else { return }
+        if list.enumerated().contains(where: { $0.offset != idx && $0.element == new }) {
+            return
+        }
+        list[idx] = new
     }
 
     private func editableListCard(
@@ -874,6 +906,7 @@ struct WorkspaceFlowSettingsView: View {
         showPluginActionPicker: Bool = false,
         onAdd: @escaping (String) -> Void,
         onExtraAction: (() -> Void)? = nil,
+        onEdit: ((String, String) -> Void)? = nil,
         onRemove: @escaping (String) -> Void
     ) -> some View {
         let locale = AppLocale.effectiveLanguageCode()
@@ -911,6 +944,7 @@ struct WorkspaceFlowSettingsView: View {
                 extraButtonTitle: extraButtonTitle,
                 onAdd: onAdd,
                 onExtraAction: onExtraAction,
+                onEdit: onEdit,
                 onRemove: onRemove
             )
         }

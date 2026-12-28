@@ -697,6 +697,20 @@ struct UrlHookSettingsView: View {
                             }
                         }
                     },
+                    onEdit: { oldEntry, newRaw in
+                        guard let parsed = HookLinkDTO.parseEntry(newRaw) else { return }
+                        capability.updateRule(id: rule.id) {
+                            if isElse {
+                                if let idx = $0.elseLinks.firstIndex(where: { $0.formattedEntry == oldEntry }) {
+                                    $0.elseLinks[idx] = parsed
+                                }
+                            } else {
+                                if let idx = $0.thenLinks.firstIndex(where: { $0.formattedEntry == oldEntry }) {
+                                    $0.thenLinks[idx] = parsed
+                                }
+                            }
+                        }
+                    },
                     onRemove: { entry in
                         capability.updateRule(id: rule.id) {
                             if isElse {
