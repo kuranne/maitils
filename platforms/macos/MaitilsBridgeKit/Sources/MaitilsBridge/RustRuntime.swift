@@ -971,6 +971,37 @@ public struct PluginUiFloatingRingDTO: Codable, Equatable, Sendable {
     }
 }
 
+/// Liquid Glass notification toast emitted by a pure-Rust plugin (Notch or Dock).
+public struct PluginUiToastDTO: Codable, Equatable, Sendable {
+    public let title: String
+    public let subtitle: String?
+    public let systemImage: String
+    public let tint: String
+    public let position: String
+    public let durationSecs: Double
+    public let sound: String?
+    public let focusApp: String?
+
+    enum CodingKeys: String, CodingKey {
+        case title, subtitle, tint, position, sound
+        case systemImage = "system_image"
+        case durationSecs = "duration_secs"
+        case focusApp = "focus_app"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.title = try c.decode(String.self, forKey: .title)
+        self.subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
+        self.systemImage = try c.decode(String.self, forKey: .systemImage)
+        self.tint = try c.decode(String.self, forKey: .tint)
+        self.position = try c.decodeIfPresent(String.self, forKey: .position) ?? "notch"
+        self.durationSecs = try c.decodeIfPresent(Double.self, forKey: .durationSecs) ?? 4.0
+        self.sound = try c.decodeIfPresent(String.self, forKey: .sound)
+        self.focusApp = try c.decodeIfPresent(String.self, forKey: .focusApp)
+    }
+}
+
 /// Optional per-workspace system environment toggles mirroring `maitils_core::workspace::WorkspaceEnvironment`.
 public struct WorkspaceEnvironmentDTO: Codable, Equatable, Sendable {
     public var darkMode: String
@@ -1108,10 +1139,15 @@ public enum PluginUiEventDTO: Encodable, Sendable {
     case selectOverlayItem(id: String)
     case transformText(id: String, text: String)
     case meterUpdate(source: String, used: UInt64, limit: UInt64, delta: UInt64)
+    case agentSignal(source: String, state: String, title: String?, subtitle: String?, targetApp: String?, isForeground: Bool)
     case savePosition(x: Double, y: Double)
     case resetDefaults
 
-    enum CodingKeys: String, CodingKey { case type, id, value, text, source, used, limit, delta, x, y }
+    enum CodingKeys: String, CodingKey {
+        case type, id, value, text, source, used, limit, delta, x, y, state, title, subtitle
+        case targetApp = "target_app"
+        case isForeground = "is_foreground"
+    }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -1159,6 +1195,14 @@ public enum PluginUiEventDTO: Encodable, Sendable {
             try c.encode(used, forKey: .used)
             try c.encode(limit, forKey: .limit)
             try c.encode(delta, forKey: .delta)
+        case .agentSignal(let source, let state, let title, let subtitle, let targetApp, let isForeground):
+            try c.encode("agent_signal", forKey: .type)
+            try c.encode(source, forKey: .source)
+            try c.encode(state, forKey: .state)
+            try c.encodeIfPresent(title, forKey: .title)
+            try c.encodeIfPresent(subtitle, forKey: .subtitle)
+            try c.encodeIfPresent(targetApp, forKey: .targetApp)
+            try c.encode(isForeground, forKey: .isForeground)
         case .savePosition(let x, let y):
             try c.encode("save_position", forKey: .type)
             try c.encode(x, forKey: .x)
@@ -1202,10 +1246,13 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
     case replaceSelectedText(text: String, switchInputSource: String?)
     case showFloatingRing(ring: PluginUiFloatingRingDTO)
     case hideFloatingRing
+    case showToast(toast: PluginUiToastDTO)
+    case playSound(name: String)
+    case copyText(text: String)
     case resetDefaults
 
     enum CodingKeys: String, CodingKey {
-        case type, key, value, action, list, url, path, active, minutes, text, ring
+        case type, key, value, action, list, url, path, active, minutes, text, ring, toast, name
         case allowDisplaySleep = "allow_display_sleep"
         case switchInputSource = "switch_input_source"
     }
@@ -1254,6 +1301,12 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
             self = .showFloatingRing(ring: try c.decode(PluginUiFloatingRingDTO.self, forKey: .ring))
         case "hide_floating_ring":
             self = .hideFloatingRing
+        case "show_toast":
+            self = .showToast(toast: try c.decode(PluginUiToastDTO.self, forKey: .toast))
+        case "play_sound":
+            self = .playSound(name: try c.decode(String.self, forKey: .name))
+        case "copy_text":
+            self = .copyText(text: try c.decode(String.self, forKey: .text))
         case "reset_defaults":
             self = .resetDefaults
         default:

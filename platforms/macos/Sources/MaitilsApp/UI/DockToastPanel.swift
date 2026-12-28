@@ -2,18 +2,28 @@ import AppKit
 import MaitilsBridge
 import SwiftUI
 
-/// Payload displayed by `DockToastController` above the macOS Dock.
+/// Screen placement for `DockToastController`.
+enum DockToastPosition: String, Equatable, Sendable {
+    case dock
+    case notch
+}
+
+/// Payload displayed by `DockToastController` above the Dock or below the Notch.
 struct DockToastMessage: Equatable, Sendable {
     let title: String
     let subtitle: String?
     let systemImage: String
     let tint: String
+    var position: DockToastPosition = .dock
+    var sound: String? = nil
+    var focusApp: String? = nil
 }
 
-/// Non-activating, click-through Liquid Glass capsule HUD positioned above the macOS Dock.
+/// Non-activating Liquid Glass capsule HUD positioned above the macOS Dock or below the Notch.
 ///
-/// Reuses its `NSPanel` across rapid switches and releases the window and hosting view
-/// automatically after fading out.
+/// Reuses its `NSPanel` across rapid updates and releases the window and hosting view
+/// automatically after fading out. When `focusApp` is set, clicking the HUD activates
+/// that app (or opens it via bundle ID) and dismisses the HUD.
 @MainActor
 final class DockToastController: ObservableObject {
     @Published var message: DockToastMessage?
@@ -25,24 +35,36 @@ final class DockToastController: ObservableObject {
     private var hostingView: NSHostingView<DockToastView>?
     private var hideTimer: DispatchSourceTimer?
     private var generation: UInt64 = 0
+    private var activePosition: DockToastPosition = .dock
 
     func show(_ message: DockToastMessage, duration: Double = 1.8) {
         generation &+= 1
         hideTimer?.cancel()
         hideTimer = nil
 
-        let wasVisible = panel?.isVisible == true
+        if let soundName = message.sound?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !soundName.isEmpty {
+            NSSound(named: NSSound.Name(soundName))?.play()
+        }
+
+        let positionChanged = (message.position != activePosition)
+        let wasVisible = panel?.isVisible == true && !positionChanged
+        activePosition = message.position
         self.message = message
 
         let activePanel = ensurePanel()
+        let isClickable = !(message.focusApp?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        activePanel.ignoresMouseEvents = !isClickable
+
         let panelSize = measuredPanelSize()
-        let targetOrigin = computeTargetOrigin(for: panelSize)
+        let targetOrigin = computeTargetOrigin(for: panelSize, position: message.position)
         let targetFrame = NSRect(origin: targetOrigin, size: panelSize)
+        let yOffset: CGFloat = (message.position == .notch) ? 8 : -10
 
         if !wasVisible {
             isVisible = false
             activePanel.setFrame(
-                NSRect(x: targetOrigin.x, y: targetOrigin.y - 10, width: panelSize.width, height: panelSize.height),
+                NSRect(x: targetOrigin.x, y: targetOrigin.y + yOffset, width: panelSize.width, height: panelSize.height),
                 display: true
             )
             activePanel.alphaValue = 0
@@ -71,6 +93,29 @@ final class DockToastController: ObservableObject {
         scheduleHide(after: max(0.8, duration))
     }
 
+    func handleTap() {
+        guard let target = message?.focusApp?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !target.isEmpty else {
+            return
+        }
+        let lower = target.lowercased()
+        let running = NSWorkspace.shared.runningApplications.first { app in
+            if let bid = app.bundleIdentifier?.lowercased(), bid == lower {
+                return true
+            }
+            if let name = app.localizedName?.lowercased(), name == lower {
+                return true
+            }
+            return false
+        }
+        if let running {
+            running.activate(options: [.activateAllWindows])
+        } else if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target) {
+            NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
+        }
+        hide()
+    }
+
     func hide() {
         hideTimer?.cancel()
         hideTimer = nil
@@ -84,7 +129,8 @@ final class DockToastController: ObservableObject {
         withAnimation(.easeIn(duration: 0.18)) {
             isVisible = false
         }
-        let targetOrigin = NSPoint(x: current.frame.origin.x, y: current.frame.origin.y - 6)
+        let yDelta: CGFloat = (activePosition == .notch) ? 6 : -6
+        let targetOrigin = NSPoint(x: current.frame.origin.x, y: current.frame.origin.y + yDelta)
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.2
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
@@ -155,7 +201,15 @@ final class DockToastController: ObservableObject {
         return NSSize(width: ceil(width), height: ceil(height))
     }
 
-    private func computeTargetOrigin(for panelSize: NSSize) -> NSPoint {
+    private func computeTargetOrigin(for panelSize: NSSize, position: DockToastPosition) -> NSPoint {
+        if position == .notch {
+            let screen = NSScreen.main ?? NSScreen.screens.first
+            guard let screen else { return NSPoint(x: 100, y: 100) }
+            let originX = screen.frame.midX - panelSize.width / 2
+            let topY = screen.visibleFrame.maxY - panelSize.height - 8
+            return NSPoint(x: round(originX), y: round(topY))
+        }
+
         let screen = NSScreen.screens.first(where: { $0.visibleFrame.minY > $0.frame.minY })
             ?? NSScreen.main
             ?? NSScreen.screens.first
@@ -212,10 +266,12 @@ private final class DockToastPanel: NSPanel {
 private struct DockToastView: View {
     @ObservedObject var controller: DockToastController
     @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
 
     var body: some View {
         if let msg = controller.message {
             let tint = settingsTintColor(for: msg.tint)
+            let isClickable = !(msg.focusApp?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             HStack(spacing: 8) {
                 Image(systemName: msg.systemImage)
                     .font(.system(size: 13, weight: .semibold))
@@ -236,19 +292,55 @@ private struct DockToastView: View {
                             .truncationMode(.tail)
                     }
                 }
+
+                if isClickable {
+                    Image(systemName: "arrow.up.forward.app")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isHovered ? tint : .secondary.opacity(0.65))
+                        .padding(.leading, 2)
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
             .frame(maxWidth: 380)
             .glassEffect(.regular, in: Capsule())
+            .overlay {
+                if isClickable && isHovered {
+                    Capsule()
+                        .strokeBorder(tint.opacity(0.45), lineWidth: 1)
+                }
+            }
             .shadow(
                 color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.14),
                 radius: 10,
                 x: 0,
                 y: 4
             )
-            .scaleEffect(controller.isVisible ? 1.0 : 0.92)
+            .scaleEffect(controller.isVisible ? (isClickable && isHovered ? 1.03 : 1.0) : 0.92)
             .fixedSize(horizontal: false, vertical: true)
+            .contentShape(Capsule())
+            .onHover { hovering in
+                guard isClickable else { return }
+                withAnimation(.easeOut(duration: 0.14)) {
+                    isHovered = hovering
+                }
+                if hovering {
+                    NSCursor.pointingHand.push()
+                } else {
+                    NSCursor.pop()
+                }
+            }
+            .onDisappear {
+                if isHovered {
+                    isHovered = false
+                    NSCursor.pop()
+                }
+            }
+            .onTapGesture {
+                if isClickable {
+                    controller.handleTap()
+                }
+            }
         } else {
             Color.clear
         }

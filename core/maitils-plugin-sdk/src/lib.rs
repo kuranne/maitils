@@ -280,6 +280,32 @@ fn default_hud_style() -> String {
     "ring".to_string()
 }
 
+fn default_toast_position() -> String {
+    "notch".to_string()
+}
+
+fn default_toast_duration() -> f64 {
+    4.0
+}
+
+/// Liquid Glass notification toast rendered natively by the host shell (Notch or Dock).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UiToast {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    pub system_image: String,
+    pub tint: String,
+    #[serde(default = "default_toast_position")]
+    pub position: String,
+    #[serde(default = "default_toast_duration")]
+    pub duration_secs: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus_app: Option<String>,
+}
+
 /// Draggable circular floating progress ring or Notch Box HUD rendered natively by the host shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UiFloatingRing {
@@ -431,6 +457,18 @@ pub enum UiEvent {
         limit: u64,
         delta: u64,
     },
+    AgentSignal {
+        source: String,
+        state: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subtitle: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_app: Option<String>,
+        #[serde(default)]
+        is_foreground: bool,
+    },
     SavePosition { x: f64, y: f64 },
     ResetDefaults,
 }
@@ -463,6 +501,15 @@ pub enum HostEffect {
         ring: UiFloatingRing,
     },
     HideFloatingRing,
+    ShowToast {
+        toast: UiToast,
+    },
+    PlaySound {
+        name: String,
+    },
+    CopyText {
+        text: String,
+    },
     ResetDefaults,
 }
 
@@ -686,6 +733,46 @@ mod tests {
         let ring_json = serde_json::to_string(&ring_effect).unwrap();
         assert!(ring_json.contains("\"type\":\"show_floating_ring\""));
         assert_eq!(serde_json::from_str::<HostEffect>(&ring_json).unwrap(), ring_effect);
+
+        let signal = UiEvent::AgentSignal {
+            source: "claude".into(),
+            state: "done".into(),
+            title: Some("Build passed".into()),
+            subtitle: Some("6/6 checks".into()),
+            target_app: Some("com.example.Terminal".into()),
+            is_foreground: false,
+        };
+        let sig_json = serde_json::to_string(&signal).unwrap();
+        assert!(sig_json.contains("\"type\":\"agent_signal\""));
+        assert_eq!(serde_json::from_str::<UiEvent>(&sig_json).unwrap(), signal);
+
+        let toast_effect = HostEffect::ShowToast {
+            toast: UiToast {
+                title: "Claude finished".into(),
+                subtitle: Some("6/6 checks".into()),
+                system_image: "checkmark.circle.fill".into(),
+                tint: "green".into(),
+                position: "notch".into(),
+                duration_secs: 4.0,
+                sound: Some("Glass".into()),
+                focus_app: Some("com.example.Terminal".into()),
+            },
+        };
+        let toast_json = serde_json::to_string(&toast_effect).unwrap();
+        assert!(toast_json.contains("\"type\":\"show_toast\""));
+        assert_eq!(serde_json::from_str::<HostEffect>(&toast_json).unwrap(), toast_effect);
+
+        let sound_effect = HostEffect::PlaySound { name: "Glass".into() };
+        assert_eq!(
+            serde_json::from_str::<HostEffect>(&serde_json::to_string(&sound_effect).unwrap()).unwrap(),
+            sound_effect
+        );
+
+        let copy_effect = HostEffect::CopyText { text: "echo hi".into() };
+        assert_eq!(
+            serde_json::from_str::<HostEffect>(&serde_json::to_string(&copy_effect).unwrap()).unwrap(),
+            copy_effect
+        );
     }
 
     #[test]

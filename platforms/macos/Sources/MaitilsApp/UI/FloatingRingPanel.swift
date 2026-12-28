@@ -363,7 +363,8 @@ private struct NotchBoxView: View {
     var body: some View {
         let tint = settingsTintColor(for: ring.tint)
         let clamped = min(1.0, max(0.0, ring.progress))
-        let radius: CGFloat = controller.isExpanded ? 16 : 11
+        let compactHeight = controller.notchCompactSize().height
+        let radius: CGFloat = controller.isExpanded ? 22 : (compactHeight / 2)
         let titleText = (ring.title?.isEmpty == false) ? ring.title! : "Agent"
 
         VStack(alignment: .leading, spacing: controller.isExpanded ? 8 : 0) {
@@ -447,17 +448,10 @@ private struct NotchBoxView: View {
                 }
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .padding(.vertical, controller.isExpanded ? 10 : 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .stroke(
-                    colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.08),
-                    lineWidth: 0.75
-                )
-        )
         .scaleEffect(controller.isAppearing ? 1.0 : 0.92)
         .onHover { hovering in
             controller.setHovering(hovering)
