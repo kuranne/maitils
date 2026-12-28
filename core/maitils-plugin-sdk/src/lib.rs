@@ -491,6 +491,12 @@ pub enum HostEffect {
         minutes: Option<u64>,
         #[serde(default)]
         allow_display_sleep: bool,
+        #[serde(default)]
+        prevent_lid_sleep: bool,
+        #[serde(default)]
+        only_on_ac_power: bool,
+        #[serde(default)]
+        low_battery_cutoff: u8,
     },
     ReplaceSelectedText {
         text: String,

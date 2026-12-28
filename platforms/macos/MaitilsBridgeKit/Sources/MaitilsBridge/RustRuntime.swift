@@ -1347,7 +1347,14 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
     case openUrl(url: String)
     case openPath(path: String)
     case revealPath(path: String)
-    case keepAwake(active: Bool, minutes: Int?, allowDisplaySleep: Bool)
+    case keepAwake(
+        active: Bool,
+        minutes: Int?,
+        allowDisplaySleep: Bool,
+        preventLidSleep: Bool,
+        onlyOnACPower: Bool,
+        lowBatteryCutoff: Int
+    )
     case replaceSelectedText(text: String, switchInputSource: String?)
     case showFloatingRing(ring: PluginUiFloatingRingDTO)
     case hideFloatingRing
@@ -1359,6 +1366,9 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case type, key, value, action, list, url, path, active, minutes, text, ring, toast, name
         case allowDisplaySleep = "allow_display_sleep"
+        case preventLidSleep = "prevent_lid_sleep"
+        case onlyOnACPower = "only_on_ac_power"
+        case lowBatteryCutoff = "low_battery_cutoff"
         case switchInputSource = "switch_input_source"
     }
 
@@ -1395,7 +1405,10 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
             self = .keepAwake(
                 active: try c.decode(Bool.self, forKey: .active),
                 minutes: try c.decodeIfPresent(Int.self, forKey: .minutes),
-                allowDisplaySleep: try c.decodeIfPresent(Bool.self, forKey: .allowDisplaySleep) ?? true
+                allowDisplaySleep: try c.decodeIfPresent(Bool.self, forKey: .allowDisplaySleep) ?? true,
+                preventLidSleep: try c.decodeIfPresent(Bool.self, forKey: .preventLidSleep) ?? false,
+                onlyOnACPower: try c.decodeIfPresent(Bool.self, forKey: .onlyOnACPower) ?? false,
+                lowBatteryCutoff: try c.decodeIfPresent(Int.self, forKey: .lowBatteryCutoff) ?? 0
             )
         case "replace_selected_text":
             self = .replaceSelectedText(

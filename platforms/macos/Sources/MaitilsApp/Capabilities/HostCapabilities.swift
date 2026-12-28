@@ -436,89 +436,6 @@ final class ClipboardCapability: HostPluginCapability {
     }
 }
 
-/// Manages a single native macOS `IOPMAssertion` with optional auto-expiry timer (zero polling).
-@MainActor
-final class KeepAwakeService {
-    private var assertionID: IOPMAssertionID = 0
-    private var hasAssertion = false
-    private var expiryTimer: DispatchSourceTimer?
-    private var expiryDate: Date?
-    private let onStateChange: @MainActor () -> Void
-
-    init(onStateChange: @escaping @MainActor () -> Void) {
-        self.onStateChange = onStateChange
-    }
-
-    var isActive: Bool { hasAssertion }
-
-    var statusSummary: String {
-        guard hasAssertion else { return "Inactive" }
-        guard let expiryDate else { return "Active · Indefinite" }
-        let remaining = max(0, expiryDate.timeIntervalSinceNow)
-        let minutes = Int(ceil(remaining / 60.0))
-        if minutes >= 60 {
-            let hours = minutes / 60
-            let mins = minutes % 60
-            return mins > 0 ? "Active · \(hours)h \(mins)m left" : "Active · \(hours)h left"
-        }
-        return "Active · \(max(1, minutes)) min left"
-    }
-
-    func update(active: Bool, minutes: Int?, allowDisplaySleep: Bool) {
-        release()
-        guard active else {
-            onStateChange()
-            return
-        }
-
-        let assertionType = (allowDisplaySleep ? kIOPMAssertionTypePreventUserIdleSystemSleep : kIOPMAssertionTypePreventUserIdleDisplaySleep) as CFString
-        let reason = "Maitils Keep Awake" as CFString
-        var createdID: IOPMAssertionID = 0
-        let status = IOPMAssertionCreateWithName(
-            assertionType,
-            IOPMAssertionLevel(kIOPMAssertionLevelOn),
-            reason,
-            &createdID
-        )
-        guard status == kIOReturnSuccess else {
-            onStateChange()
-            return
-        }
-
-        assertionID = createdID
-        hasAssertion = true
-
-        if let minutes, minutes > 0 {
-            expiryDate = Date().addingTimeInterval(Double(minutes) * 60.0)
-            let timer = DispatchSource.makeTimerSource(queue: .main)
-            timer.schedule(deadline: .now() + .seconds(minutes * 60))
-            timer.setEventHandler { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.release()
-                    self?.onStateChange()
-                }
-            }
-            timer.resume()
-            expiryTimer = timer
-        } else {
-            expiryDate = nil
-        }
-
-        onStateChange()
-    }
-
-    func release() {
-        expiryTimer?.cancel()
-        expiryTimer = nil
-        expiryDate = nil
-        if hasAssertion {
-            IOPMAssertionRelease(assertionID)
-            assertionID = 0
-            hasAssertion = false
-        }
-    }
-}
-
 /// Reusable service that captures selected text via `⌘C`, replaces it via `⌘V` while preserving
 /// clipboard contents, and optionally switches the active macOS keyboard input source.
 @MainActor
@@ -660,7 +577,17 @@ final class GenericPureRustCapability: HostPluginCapability {
             if id == "keep-awake" {
                 let mins = (values["duration_minutes"] as? Int) ?? 0
                 let allowDisplay = (values["allow_display_sleep"] as? Bool) ?? true
-                keepAwakeService.update(active: newValue, minutes: mins > 0 ? mins : nil, allowDisplaySleep: allowDisplay)
+                let preventLid = (values["prevent_lid_sleep"] as? Bool) ?? false
+                let onlyAC = (values["only_on_ac_power"] as? Bool) ?? false
+                let cutoff = (values["low_battery_cutoff"] as? Int) ?? 20
+                keepAwakeService.update(
+                    active: newValue,
+                    minutes: mins > 0 ? mins : nil,
+                    allowDisplaySleep: allowDisplay,
+                    preventLidSleep: preventLid,
+                    onlyOnACPower: onlyAC,
+                    lowBatteryCutoff: cutoff
+                )
             }
             persistConfig()
             if let appExtension {
@@ -675,6 +602,9 @@ final class GenericPureRustCapability: HostPluginCapability {
     }
 
     var needsAttention: Bool {
+        if id == "keep-awake" && keepAwakeService.needsSleepRestore {
+            return true
+        }
         if id == "layout-fixer" && enabled && !AXIsProcessTrusted() {
             return true
         }
@@ -742,7 +672,7 @@ final class GenericPureRustCapability: HostPluginCapability {
         }
         self.keepAwakeService = KeepAwakeService { [weak self] in
             guard let self else { return }
-            if !self.keepAwakeService.isActive && self.id == "keep-awake" {
+            if self.id == "keep-awake" && !self.keepAwakeService.isActive && self.enabled {
                 self.enabled = false
                 self.persistConfig()
             }
@@ -802,6 +732,12 @@ final class GenericPureRustCapability: HostPluginCapability {
         if id == "keep-awake" {
             dict["keep_awake_active"] = keepAwakeService.isActive
             dict["keep_awake_status"] = keepAwakeService.statusSummary
+            dict["closed_lid_active"] = keepAwakeService.closedLidActive
+            dict["closed_lid_status"] = keepAwakeService.closedLidStatusSummary
+            dict["closed_lid_is_warning"] = keepAwakeService.closedLidIsWarning
+            dict["has_passwordless_pmset"] = keepAwakeService.hasPasswordlessPmset
+            dict["sudoers_rule_installed"] = keepAwakeService.sudoersRuleInstalled
+            dict["needs_sleep_restore"] = keepAwakeService.needsSleepRestore
         }
         if id == "agent-noti" || id == "agent-meter" {
             dict["feed_path"] = AgentNotiWatcher.defaultFeedURL.path
@@ -847,8 +783,15 @@ final class GenericPureRustCapability: HostPluginCapability {
                 NSWorkspace.shared.open(URL(fileURLWithPath: path))
             case .revealPath(let path):
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-            case .keepAwake(let active, let minutes, let allowDisplaySleep):
-                keepAwakeService.update(active: active, minutes: minutes, allowDisplaySleep: allowDisplaySleep)
+            case .keepAwake(let active, let minutes, let allowDisplaySleep, let preventLidSleep, let onlyOnACPower, let lowBatteryCutoff):
+                keepAwakeService.update(
+                    active: active,
+                    minutes: minutes,
+                    allowDisplaySleep: allowDisplaySleep,
+                    preventLidSleep: preventLidSleep,
+                    onlyOnACPower: onlyOnACPower,
+                    lowBatteryCutoff: lowBatteryCutoff
+                )
             case .replaceSelectedText(let text, let switchInputSource):
                 textTransformService.replaceSelectedText(text, switchInputSource: switchInputSource)
             case .showFloatingRing(let ring):
@@ -918,6 +861,12 @@ final class GenericPureRustCapability: HostPluginCapability {
                         appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
                         extraAppexStatus = Self.queryExtraStatus(for: appExtension)
                     }
+                case "install_pmset_sudoers":
+                    keepAwakeService.installPasswordlessRule()
+                case "remove_pmset_sudoers":
+                    keepAwakeService.removePasswordlessRule()
+                case "restore_sleep_disabled":
+                    keepAwakeService.restoreSystemSleepInteractive()
                 default:
                     break
                 }
@@ -982,7 +931,7 @@ final class GenericPureRustCapability: HostPluginCapability {
         toastController.hideImmediately()
         floatingRingController.hide()
         overlayController.hide()
-        keepAwakeService.release()
+        keepAwakeService.release(allowInteractivePrompt: true, synchronousForShutdown: true)
     }
 
     private func syncAgentNotiWatcher() {

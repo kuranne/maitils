@@ -69,11 +69,13 @@ Fixes text typed in the wrong keyboard layout (e.g. `l;ylfu ↔ สวัสด�
 - **Categories**: `Input`, `Productivity`
 - **Permissions**: Accessibility (copy/replace selected text via `⌘C` / `⌘V`).
 
-## Keep Awake (`keep-awake`, `v0.3.0`)
+## Keep Awake (`keep-awake`, `v0.4.0`)
 
-Prevents macOS from sleeping indefinitely or for a configured duration using native `IOPMAssertion` power assertions.
+Prevents macOS from sleeping indefinitely or for a configured duration using native `IOPMAssertion` power assertions, plus optional **Closed-Lid Mode** (`pmset -a disablesleep 1/0`) so a MacBook keeps running with the lid closed.
 
 - **Categories**: `System`, `Power`
+- **Closed-Lid Safety**: Event-driven `IOKit.ps` monitoring with configurable low-battery auto-stop (default `20%`, turns Keep Awake off completely), optional **AC Power Only** pause/resume, and crash recovery marker restoration on startup.
+- **Authorization**: Uses macOS Admin Prompt immediately, with an optional one-click `visudo`-validated `/etc/sudoers.d/maitils-pmset` rule scoped solely to `/usr/bin/pmset -a disablesleep 0/1` (removable in one click) so timers, low-battery cutoff, and quit restore sleep silently.
 
 ## Agent Noti (`agent-noti`, `v0.5.0`)
 
