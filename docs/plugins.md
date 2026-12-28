@@ -74,10 +74,11 @@ Prevents macOS from sleeping indefinitely or for a configured duration using nat
 
 - **Categories**: `System`, `Power`
 
-## Agent Noti (`agent-noti`, `v0.4.0`)
+## Agent Noti (`agent-noti`, `v0.5.0`)
 
-Combines a floating token usage HUD (draggable Ring or hover-expandable Notch Box) with clickable Liquid Glass + optional sound pings when local AI agents finish, wait for input/approval, or hit an error.
+Combines a floating token usage HUD (Liquid Glass oval Pill default or circular Ring) with clickable Liquid Glass + optional sound pings when local AI agents finish, wait for input/approval, or hit an error.
 
 - **Categories**: `AI`, `Developer`
 - **Data sources**: Incrementally watches local Antigravity, Claude Code, and Codex JSONL logs plus `~/.cache/maitils/agent-noti.json` (with non-destructive fallback to legacy `agent-meter.toml` / `agent-meter.json`, no API keys or network calls).
+- **Left-mode alerts**: In `% Left` and `Tokens Left` modes, the HUD always pops up below `10%` remaining and when crossing enabled milestone checkpoints (`75%`, `50%`, `25%`). `Active Burn` mode remains always-on per update.
 - **Independent controls**: Toggle Token HUD, Ping HUD (Notch or Dock), Sound, and background-only suppression separately.

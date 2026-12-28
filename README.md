@@ -28,7 +28,7 @@ A lightweight modular macOS utility host powered by a **Rust core**, **dynamic p
 | **Super Key** | `0.3.0` | Hold Right Option (or Caps Lock) for `⌃⌥⌘` Super chord; quick-tap for Escape |
 | **Layout Typo Fixer** | `0.3.0` | Instant EN QWERTY ↔ TH Kedmanee/Pattachote selected-text conversion |
 | **Keep Awake** | `0.3.0` | Native `IOPMAssertion` sleep prevention (indefinite or timed) |
-| **Agent Noti** | `0.4.0` | Floating token HUD (Ring / Notch Box) and clickable Liquid Glass + sound completion pings for AI agents |
+| **Agent Noti** | `0.5.0` | Floating token HUD (oval Pill / Ring with `75%`/`50%`/`25%` + `<10%` Left alerts) and clickable Liquid Glass + sound completion pings for AI agents |
 
 ## Quick Start
 
