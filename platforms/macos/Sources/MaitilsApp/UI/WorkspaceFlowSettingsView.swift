@@ -909,31 +909,14 @@ struct WorkspaceFlowSettingsView: View {
         onEdit: ((String, String) -> Void)? = nil,
         onRemove: @escaping (String) -> Void
     ) -> some View {
-        let locale = AppLocale.effectiveLanguageCode()
-        let groupedActions = Dictionary(grouping: pluginBus.allUrlActions, by: \.pluginName)
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(title)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                if showPluginActionPicker && !pluginBus.allUrlActions.isEmpty {
-                    Menu {
-                        ForEach(groupedActions.keys.sorted(), id: \.self) { pluginName in
-                            Section(pluginName) {
-                                ForEach(groupedActions[pluginName] ?? []) { entry in
-                                    Button(entry.spec.localizedLabel(for: locale)) {
-                                        onAdd(entry.spec.example)
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        Label(isTH ? "แทรกคำสั่งปลั๊กอิน…" : "Insert Plugin Action…", systemImage: "plus.square.on.square")
-                            .font(.caption)
-                    }
-                    .controlSize(.small)
-                    .fixedSize()
+                if showPluginActionPicker {
+                    PluginActionPickerMenu(onSelect: onAdd)
                 }
             }
             SettingsEditableListBox(

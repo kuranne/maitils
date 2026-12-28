@@ -8,6 +8,47 @@ public enum MaitilsPluginABI {
     public static let currentVersion: Int = 3
 }
 
+/// Parsed canonical plugin URL (`maitils://<author>/<plugin>/<action>[/<arg>...]`).
+public struct MaitilsPluginURL: Equatable, Sendable {
+    /// Scoped plugin identifier (`"<author>/<plugin>"`).
+    public let pluginID: String
+
+    /// Lowercased action slug (`"enter"`, `"play"`, `"on"`, etc.).
+    public let action: String
+
+    /// Remaining path arguments following `<action>`.
+    public let args: [String]
+
+    /// Lowercased query parameters attached to the URL.
+    public let query: [String: String]
+
+    /// Parses a `maitils://` or `maitils-dev://` URL into canonical components, returning `nil` if invalid.
+    public static func parse(_ url: URL) -> MaitilsPluginURL? {
+        let scheme = url.scheme?.lowercased() ?? ""
+        guard scheme == "maitils" || scheme == "maitils-dev" else { return nil }
+        guard let author = url.host?.lowercased(), !author.isEmpty else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard let pluginName = parts.first?.lowercased(), !pluginName.isEmpty else { return nil }
+        let action = parts.dropFirst().first?.lowercased() ?? ""
+        guard !action.isEmpty else { return nil }
+        let args = Array(parts.dropFirst(2))
+        var query: [String: String] = [:]
+        if let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
+            for item in items {
+                if let val = item.value {
+                    query[item.name.lowercased()] = val
+                }
+            }
+        }
+        return MaitilsPluginURL(
+            pluginID: "\(author)/\(pluginName)",
+            action: action,
+            args: args,
+            query: query
+        )
+    }
+}
+
 /// Host services passed to a plugin factory when instantiating an installed bundle.
 @MainActor
 public struct MaitilsPluginHostContext {

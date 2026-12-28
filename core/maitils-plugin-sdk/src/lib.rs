@@ -13,6 +13,7 @@ use serde_json::Value;
 /// Host plugin ABI version matched against `maitils_plugin_abi_version()` and `manifest.toml`.
 pub const PLUGIN_API_VERSION: u32 = 3;
 
+/// Checks that an author or plugin ID segment is 1..=64 chars of `[a-z0-9-]` bounded by alphanumerics.
 fn is_valid_id_segment(seg: &str) -> bool {
     let bytes = seg.as_bytes();
     if bytes.is_empty() || bytes.len() > 64 {
@@ -195,6 +196,7 @@ pub struct LocalizedOption {
 }
 
 impl LocalizedOption {
+    /// Creates an option with an English default label and no extra translations.
     pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             value: value.into(),
@@ -203,6 +205,7 @@ impl LocalizedOption {
         }
     }
 
+    /// Creates an option with an English default label and a Thai (`"th"`) translation.
     pub fn with_th(
         value: impl Into<String>,
         en: impl Into<String>,

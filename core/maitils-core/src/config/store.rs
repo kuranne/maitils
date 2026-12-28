@@ -191,7 +191,6 @@ impl ConfigStore {
         Ok(())
     }
 
-    /// Returns the validated TOML path for a generic plugin (`<config_dir>/modules/<plugin_id>.toml`).
     /// Resolves `<config_dir>/modules/<author>/<plugin>.toml` for a scoped `<author>/<plugin>` ID.
     pub fn plugin_config_path(&self, plugin_id: &str) -> Result<PathBuf, String> {
         let (author, name) = maitils_plugin_sdk::parse_scoped_plugin_id(plugin_id)?;
@@ -452,7 +451,6 @@ fn atomic_write(target: &Path, content: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Restricts generic plugin config identifiers to safe lowercase slugs (`[a-z0-9-]+`).
 /// Removes `null` entries from JSON objects/arrays so `toml::Value` serialization succeeds cleanly.
 fn strip_json_nulls(value: &serde_json::Value) -> serde_json::Value {
     match value {

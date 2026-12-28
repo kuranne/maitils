@@ -21,6 +21,7 @@ struct LoadedNativePlugin {
 }
 
 impl LoadedNativePlugin {
+    /// Calls `maitils_plugin_manifest_json`, copies the JSON string, and frees it via the plugin's allocator.
     fn invoke_manifest_json(library: &Library) -> Result<String, String> {
         unsafe {
             let manifest_fn = library

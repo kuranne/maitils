@@ -407,7 +407,6 @@ struct UrlHookSettingsView: View {
 
                     HStack(spacing: 8) {
                         let locale = AppLocale.effectiveLanguageCode()
-                        let groupedTriggers = Dictionary(grouping: pluginBus.allTriggers) { $0.localizedGroup(for: locale) }
                         Picker(
                             "Trigger",
                             selection: Binding(
@@ -415,27 +414,7 @@ struct UrlHookSettingsView: View {
                                 set: { next in capability.updateRule(id: rule.id) { $0.trigger = next } }
                             )
                         ) {
-                            Section(isTH ? "สื่อ (Media)" : "Media") {
-                                Text(triggerLabel(UrlHookSystemIDs.mediaPlay)).tag(UrlHookSystemIDs.mediaPlay)
-                                Text(triggerLabel(UrlHookSystemIDs.mediaPause)).tag(UrlHookSystemIDs.mediaPause)
-                            }
-                            Section(isTH ? "แอพ (App Lifecycle)" : "App Lifecycle") {
-                                Text(triggerLabel(UrlHookSystemIDs.appLaunch)).tag(UrlHookSystemIDs.appLaunch)
-                                Text(triggerLabel(UrlHookSystemIDs.appQuit)).tag(UrlHookSystemIDs.appQuit)
-                                Text(triggerLabel(UrlHookSystemIDs.appFocus)).tag(UrlHookSystemIDs.appFocus)
-                            }
-                            Section(isTH ? "พลังงาน (Power)" : "Power") {
-                                Text(triggerLabel(UrlHookSystemIDs.powerAC)).tag(UrlHookSystemIDs.powerAC)
-                                Text(triggerLabel(UrlHookSystemIDs.powerBattery)).tag(UrlHookSystemIDs.powerBattery)
-                                Text(triggerLabel(UrlHookSystemIDs.powerWake)).tag(UrlHookSystemIDs.powerWake)
-                            }
-                            ForEach(groupedTriggers.keys.sorted(), id: \.self) { groupName in
-                                Section(groupName) {
-                                    ForEach(groupedTriggers[groupName] ?? []) { spec in
-                                        Text(spec.localizedLabel(for: locale)).tag(spec.id)
-                                    }
-                                }
-                            }
+                            triggerPickerOptions(locale: locale)
                             if let missingID = missingTriggerPluginID(rule.trigger) {
                                 Section(missingID) {
                                     Text("\(rule.trigger) (\(isTH ? "ไม่ได้ติดตั้ง" : "Not Installed"))")
@@ -617,10 +596,8 @@ struct UrlHookSettingsView: View {
     }
 
     private func linksTab(rule: UrlHookRuleDTO, isElse: Bool) -> some View {
-        let locale = AppLocale.effectiveLanguageCode()
         let links = isElse ? rule.elseLinks : rule.thenLinks
         let formatted = links.map(\.formattedEntry)
-        let groupedActions = Dictionary(grouping: pluginBus.allUrlActions, by: \.pluginName)
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if !isElse {
@@ -649,29 +626,16 @@ struct UrlHookSettingsView: View {
                 if !pluginBus.allUrlActions.isEmpty {
                     HStack {
                         Spacer()
-                        Menu {
-                            ForEach(groupedActions.keys.sorted(), id: \.self) { pluginName in
-                                Section(pluginName) {
-                                    ForEach(groupedActions[pluginName] ?? []) { entry in
-                                        Button(entry.spec.localizedLabel(for: locale)) {
-                                            let link = HookLinkDTO(url: entry.spec.example, delay: 0.0)
-                                            capability.updateRule(id: rule.id) {
-                                                if isElse {
-                                                    $0.elseLinks.append(link)
-                                                } else {
-                                                    $0.thenLinks.append(link)
-                                                }
-                                            }
-                                        }
-                                    }
+                        PluginActionPickerMenu { exampleURL in
+                            let link = HookLinkDTO(url: exampleURL, delay: 0.0)
+                            capability.updateRule(id: rule.id) {
+                                if isElse {
+                                    $0.elseLinks.append(link)
+                                } else {
+                                    $0.thenLinks.append(link)
                                 }
                             }
-                        } label: {
-                            Label(isTH ? "แทรกคำสั่งปลั๊กอิน…" : "Insert Plugin Action…", systemImage: "plus.square.on.square")
-                                .font(.caption)
                         }
-                        .controlSize(.small)
-                        .fixedSize()
                     }
                 }
 
@@ -776,29 +740,8 @@ struct UrlHookSettingsView: View {
                 .onSubmit { commitCreateRule() }
 
             let locale = AppLocale.effectiveLanguageCode()
-            let groupedTriggers = Dictionary(grouping: pluginBus.allTriggers) { $0.localizedGroup(for: locale) }
             Picker(isTH ? "เหตุการณ์เริ่มต้น" : "Trigger", selection: $draftRuleTrigger) {
-                Section(isTH ? "สื่อ (Media)" : "Media") {
-                    Text(triggerLabel("system.media.play")).tag("system.media.play")
-                    Text(triggerLabel("system.media.pause")).tag("system.media.pause")
-                }
-                Section(isTH ? "แอพ (App Lifecycle)" : "App Lifecycle") {
-                    Text(triggerLabel("system.app.launch")).tag("system.app.launch")
-                    Text(triggerLabel("system.app.quit")).tag("system.app.quit")
-                    Text(triggerLabel("system.app.focus")).tag("system.app.focus")
-                }
-                Section(isTH ? "พลังงาน (Power)" : "Power") {
-                    Text(triggerLabel("system.power.ac")).tag("system.power.ac")
-                    Text(triggerLabel("system.power.battery")).tag("system.power.battery")
-                    Text(triggerLabel("system.power.wake")).tag("system.power.wake")
-                }
-                ForEach(groupedTriggers.keys.sorted(), id: \.self) { groupName in
-                    Section(groupName) {
-                        ForEach(groupedTriggers[groupName] ?? []) { spec in
-                            Text(spec.localizedLabel(for: locale)).tag(spec.id)
-                        }
-                    }
-                }
+                triggerPickerOptions(locale: locale)
             }
 
             HStack {
@@ -818,6 +761,32 @@ struct UrlHookSettingsView: View {
         }
         .padding(18)
         .frame(width: 340)
+    }
+
+    @ViewBuilder
+    private func triggerPickerOptions(locale: String) -> some View {
+        let groupedTriggers = Dictionary(grouping: pluginBus.allTriggers) { $0.localizedGroup(for: locale) }
+        Section(isTH ? "สื่อ (Media)" : "Media") {
+            Text(triggerLabel(UrlHookSystemIDs.mediaPlay)).tag(UrlHookSystemIDs.mediaPlay)
+            Text(triggerLabel(UrlHookSystemIDs.mediaPause)).tag(UrlHookSystemIDs.mediaPause)
+        }
+        Section(isTH ? "แอพ (App Lifecycle)" : "App Lifecycle") {
+            Text(triggerLabel(UrlHookSystemIDs.appLaunch)).tag(UrlHookSystemIDs.appLaunch)
+            Text(triggerLabel(UrlHookSystemIDs.appQuit)).tag(UrlHookSystemIDs.appQuit)
+            Text(triggerLabel(UrlHookSystemIDs.appFocus)).tag(UrlHookSystemIDs.appFocus)
+        }
+        Section(isTH ? "พลังงาน (Power)" : "Power") {
+            Text(triggerLabel(UrlHookSystemIDs.powerAC)).tag(UrlHookSystemIDs.powerAC)
+            Text(triggerLabel(UrlHookSystemIDs.powerBattery)).tag(UrlHookSystemIDs.powerBattery)
+            Text(triggerLabel(UrlHookSystemIDs.powerWake)).tag(UrlHookSystemIDs.powerWake)
+        }
+        ForEach(groupedTriggers.keys.sorted(), id: \.self) { groupName in
+            Section(groupName) {
+                ForEach(groupedTriggers[groupName] ?? []) { spec in
+                    Text(spec.localizedLabel(for: locale)).tag(spec.id)
+                }
+            }
+        }
     }
 
     private func commitCreateRule() {

@@ -851,11 +851,12 @@ public struct SettingsEditableListBox: View {
                                     }
                                 )
                                 .contextMenu {
-                                    Button("Rename") {
+                                    let isTH = Locale.preferredLanguages.first?.lowercased().hasPrefix("th") == true
+                                    Button(isTH ? "เปลี่ยนชื่อ" : "Rename") {
                                         startEditing(index: idx, item: item)
                                     }
                                     Divider()
-                                    Button("Delete", role: .destructive) {
+                                    Button(isTH ? "ลบ" : "Delete", role: .destructive) {
                                         cancelEdit()
                                         onRemove(item)
                                         if selection == item {
@@ -964,6 +965,7 @@ public struct SettingsEditableListBox: View {
         }
     }
 
+    /// Begins inline editing for the row at `index`, committing any other active edit first.
     private func startEditing(index: Int, item: String) {
         if editingIndex != nil && editingIndex != index {
             commitEdit()
@@ -977,6 +979,7 @@ public struct SettingsEditableListBox: View {
         }
     }
 
+    /// Cancels the active inline edit without invoking `onEdit`.
     private func cancelEdit() {
         editingIndex = nil
         editingOriginal = ""
@@ -984,6 +987,7 @@ public struct SettingsEditableListBox: View {
         focusedEditIndex = nil
     }
 
+    /// Commits the trimmed inline edit value via `onEdit` (or `onRemove` + `onAdd` fallback).
     private func commitEdit() {
         guard editingIndex != nil else { return }
         let old = editingOriginal

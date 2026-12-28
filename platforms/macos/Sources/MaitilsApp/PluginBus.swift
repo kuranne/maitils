@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import MaitilsBridge
+import SwiftUI
 
 /// Trigger event broadcast generically across `PluginBus`.
 struct PluginTriggerEvent: Sendable {
@@ -60,18 +61,21 @@ final class PluginBus: ObservableObject {
         triggerSubject.eraseToAnyPublisher()
     }
 
+    /// All manifest-declared triggers sorted by contribution ID.
     var allTriggers: [TriggerContributionDTO] {
         manifests.values
             .flatMap(\.triggers)
             .sorted { $0.id < $1.id }
     }
 
+    /// All manifest-declared conditions sorted by contribution ID.
     var allConditions: [ConditionContributionDTO] {
         manifests.values
             .flatMap(\.conditions)
             .sorted { $0.id < $1.id }
     }
 
+    /// All manifest-declared URL actions grouped cleanly by plugin name.
     var allUrlActions: [RegisteredUrlAction] {
         manifests.values
             .sorted { $0.name < $1.name }
@@ -82,6 +86,7 @@ final class PluginBus: ObservableObject {
             }
     }
 
+    /// All manifest-declared workspace overrides sorted by group and ID.
     var allWorkspaceOverrides: [WorkspaceOverrideContributionDTO] {
         manifests.values
             .flatMap(\.workspaceOverrides)
@@ -91,6 +96,7 @@ final class PluginBus: ObservableObject {
             }
     }
 
+    /// Registers a loaded plugin capability and its live manifest on the bus.
     func register(
         id: String,
         manifest: PluginManifestDTO,
@@ -104,6 +110,7 @@ final class PluginBus: ObservableObject {
         scheduleAllRefreshes()
     }
 
+    /// Removes a plugin capability, its subscriptions, and its manifest from the bus.
     func unregister(id: String) {
         capabilities.removeValue(forKey: id)
         refreshHandlers.removeValue(forKey: id)
@@ -113,21 +120,25 @@ final class PluginBus: ObservableObject {
         scheduleAllRefreshes()
     }
 
+    /// Extracts the owning `<author>/<plugin>` ID from a dotted `<author>/<plugin>.<key>` contribution ID.
     func ownerPluginID(for contributionID: String) -> String? {
         guard let dotIndex = contributionID.firstIndex(of: ".") else { return nil }
         return String(contributionID[..<dotIndex])
     }
 
+    /// Returns `true` when the given scoped plugin ID is currently registered.
     func isInstalled(_ pluginID: String) -> Bool {
         manifests[pluginID] != nil
     }
 
     // MARK: - Triggers
 
+    /// Broadcasts a plugin trigger event to all subscribers on `triggerPublisher`.
     func emitTrigger(id: String, target: String = "", targetNames: [String] = []) {
         triggerSubject.send(PluginTriggerEvent(id: id, target: target, targetNames: targetNames))
     }
 
+    /// Updates the set of external trigger/condition IDs needed by `subscriberID`.
     func setTriggerInterest(subscriberID: String, triggerIDs: Set<String>) {
         if triggerIDs.isEmpty {
             triggerInterestsBySubscriber.removeValue(forKey: subscriberID)
@@ -155,6 +166,7 @@ final class PluginBus: ObservableObject {
 
     // MARK: - Conditions
 
+    /// Lazily evaluates a manifest-declared condition predicate on its owning plugin.
     func evaluateCondition(id: String) -> PluginJSONValueDTO? {
         guard let owner = ownerPluginID(for: id),
               let cap = capabilities[owner]?.value else {
@@ -165,36 +177,24 @@ final class PluginBus: ObservableObject {
 
     // MARK: - Canonical URL Routing (`maitils://<author>/<plugin>/<action>[/<arg>]`)
 
+    /// Routes a canonical `maitils://` or `maitils-dev://` URL to its owning plugin capability.
     @discardableResult
     func dispatchURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
-        let scheme = url.scheme?.lowercased() ?? ""
-        guard scheme == "maitils" || scheme == "maitils-dev" else { return false }
-        guard let author = url.host?.lowercased(), !author.isEmpty else { return false }
-        let parts = url.pathComponents.filter { $0 != "/" }
-        guard let pluginName = parts.first?.lowercased(), !pluginName.isEmpty else { return false }
-        let action = parts.dropFirst().first?.lowercased() ?? ""
-        guard !action.isEmpty else { return false }
-        let args = Array(parts.dropFirst(2))
-        var query: [String: String] = [:]
-        if let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
-            for item in items {
-                if let val = item.value {
-                    query[item.name.lowercased()] = val
-                }
-            }
+        guard let parsed = MaitilsPluginURL.parse(url),
+              let cap = capabilities[parsed.pluginID]?.value else {
+            return false
         }
-        let pluginID = "\(author)/\(pluginName)"
-        guard let cap = capabilities[pluginID]?.value else { return false }
         return cap.handleUrlAction(
-            action: action,
-            args: args,
-            query: query,
+            action: parsed.action,
+            args: parsed.args,
+            query: parsed.query,
             bypassExternalGate: bypassExternalGate
         )
     }
 
     // MARK: - Workspace Overrides
 
+    /// Returns the live value for a `snapshot_stack` workspace override on its owning plugin.
     func currentOverrideValue(id: String) -> String? {
         guard let owner = ownerPluginID(for: id),
               let cap = capabilities[owner]?.value else {
@@ -203,6 +203,7 @@ final class PluginBus: ObservableObject {
         return cap.currentOverrideValue(id: id)
     }
 
+    /// Applies a workspace override on its owning plugin and triggers a UI refresh.
     @discardableResult
     func applyOverride(id: String, value: String) -> String? {
         guard let owner = ownerPluginID(for: id),
@@ -216,10 +217,12 @@ final class PluginBus: ObservableObject {
 
     // MARK: - Generic Service Bus
 
+    /// Returns `true` when at least one registered plugin provides `capability`.
     func hasServiceProvider(_ capability: String) -> Bool {
         providerIDs(for: capability).isEmpty == false
     }
 
+    /// Invokes `action` on the first registered provider declaring `capability`.
     @discardableResult
     func invokeService(
         capability: String,
@@ -271,6 +274,39 @@ final class PluginBus: ObservableObject {
             for handler in self.refreshHandlers.values {
                 handler()
             }
+        }
+    }
+}
+
+/// Shared SwiftUI menu listing manifest-declared URL actions grouped by owning plugin name.
+struct PluginActionPickerMenu: View {
+    @ObservedObject private var pluginBus = PluginBus.shared
+    let onSelect: (String) -> Void
+
+    var body: some View {
+        let locale = AppLocale.effectiveLanguageCode()
+        let isTH = (locale == "th")
+        let groupedActions = Dictionary(grouping: pluginBus.allUrlActions, by: \.pluginName)
+        if !pluginBus.allUrlActions.isEmpty {
+            Menu {
+                ForEach(groupedActions.keys.sorted(), id: \.self) { pluginName in
+                    Section(pluginName) {
+                        ForEach(groupedActions[pluginName] ?? []) { entry in
+                            Button(entry.spec.localizedLabel(for: locale)) {
+                                onSelect(entry.spec.example)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Label(
+                    isTH ? "แทรกคำสั่งปลั๊กอิน…" : "Insert Plugin Action…",
+                    systemImage: "plus.square.on.square"
+                )
+                .font(.caption)
+            }
+            .controlSize(.small)
+            .fixedSize()
         }
     }
 }

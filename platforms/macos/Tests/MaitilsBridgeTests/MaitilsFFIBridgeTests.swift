@@ -524,4 +524,38 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertEqual(busyActions[0].branch, "else")
         XCTAssertEqual(busyActions[0].links.first?.url, "https://example.com/still-busy")
     }
+
+    /// Verifies canonical `maitils://<author>/<plugin>/<action>[/<arg>]` URL parsing and `system.power.on_ac` evaluation.
+    func testCanonicalPluginURLParsingAndOnACCondition() throws {
+        let valid = try XCTUnwrap(MaitilsPluginURL.parse(URL(string: "maitils://kuranne/workspace-flow/enter/coding?source=bar")!))
+        XCTAssertEqual(valid.pluginID, "kuranne/workspace-flow")
+        XCTAssertEqual(valid.action, "enter")
+        XCTAssertEqual(valid.args, ["coding"])
+        XCTAssertEqual(valid.query, ["source": "bar"])
+
+        let dev = try XCTUnwrap(MaitilsPluginURL.parse(URL(string: "maitils-dev://alice/pomodoro/start/25")!))
+        XCTAssertEqual(dev.pluginID, "alice/pomodoro")
+        XCTAssertEqual(dev.action, "start")
+        XCTAssertEqual(dev.args, ["25"])
+
+        XCTAssertNil(MaitilsPluginURL.parse(URL(string: "https://kuranne/workspace-flow/enter/coding")!))
+        XCTAssertNil(MaitilsPluginURL.parse(URL(string: "maitils://workspace/coding")!))
+        XCTAssertNil(MaitilsPluginURL.parse(URL(string: "maitils://kuranne/workspace-flow")!))
+
+        let acRule = UrlHookRuleDTO(
+            id: "ac-check",
+            name: "AC Check",
+            enabled: true,
+            trigger: "system.app.launch",
+            conditions: [UrlHookConditionDTO(kind: "system.power.on_ac", value: "", negate: false)],
+            thenLinks: [HookLinkDTO(url: "https://example.com/ac", delay: 0.0)],
+            elseLinks: [HookLinkDTO(url: "https://example.com/battery", delay: 0.0)]
+        )
+        let cfg = UrlHookConfigDTO(enabled: true, rules: [acRule])
+        let ev = UrlHookEventDTO(trigger: "system.app.launch")
+        let onAC = RustRuntime.evaluateUrlHook(config: cfg, event: ev, context: UrlHookContextDTO(onAcPower: true))
+        XCTAssertEqual(onAC.first?.branch, "then")
+        let onBattery = RustRuntime.evaluateUrlHook(config: cfg, event: ev, context: UrlHookContextDTO(onAcPower: false))
+        XCTAssertEqual(onBattery.first?.branch, "else")
+    }
 }
