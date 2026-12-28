@@ -1,10 +1,12 @@
 //! Pure-Rust `Music Spotlight` plugin indexing active media playback and recent tracks
 //! in macOS CoreSpotlight and exposing interactive AppIntents snippets (no OAuth required).
 
+use std::collections::BTreeMap;
+
 use maitils_plugin_sdk::{
     export_maitils_plugin, platform_library_filename, resolve_locale, t, HostEffect,
     MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission, UiActionButton,
-    UiEvent, UiPage, UiPickerOption, UiRow, UiSection, PLUGIN_API_VERSION,
+    UiEvent, UiPage, UiPickerOption, UiRow, UiSection, UrlActionContribution, PLUGIN_API_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -49,13 +51,13 @@ fn ctx_str_vec(ctx: &Value, key: &str, defaults: &[&str]) -> Vec<String> {
 impl MaitilsPlugin for MusicSpotlightPlugin {
     fn manifest() -> PluginManifest {
         PluginManifest {
-            id: "music-spotlight".into(),
+            id: "kuranne/music-spotlight".into(),
             name: "Music Spotlight".into(),
             category: "Media".into(),
             categories: vec!["Media".into(), "Spotlight".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
-            summary: "Shows live Spotify Now Playing, recent tracks, interactive Spotlight controls, and maitils://music/... URL controls (no OAuth).".into(),
+            summary: "Shows live Spotify Now Playing, recent tracks, interactive Spotlight controls, and maitils://kuranne/music-spotlight/... URL controls (no OAuth).".into(),
             system_image: "magnifyingglass.circle".into(),
             tint: "green".into(),
             library: platform_library_filename("maitils_plugin_music_spotlight"),
@@ -67,6 +69,54 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                 reason: "Reads current track metadata and runs playback commands via Apple Events when the target player is running (no OAuth or API keys).".into(),
             }],
             app_extension: None,
+            triggers: Vec::new(),
+            conditions: Vec::new(),
+            url_actions: vec![
+                UrlActionContribution {
+                    action: "play".into(),
+                    label: "Play Music".into(),
+                    labels: BTreeMap::from([("th".into(), "เล่นเพลง".into())]),
+                    arg_placeholder: None,
+                    example: "maitils://kuranne/music-spotlight/play".into(),
+                },
+                UrlActionContribution {
+                    action: "pause".into(),
+                    label: "Pause Music".into(),
+                    labels: BTreeMap::from([("th".into(), "หยุดเพลง".into())]),
+                    arg_placeholder: None,
+                    example: "maitils://kuranne/music-spotlight/pause".into(),
+                },
+                UrlActionContribution {
+                    action: "toggle".into(),
+                    label: "Toggle Play / Pause".into(),
+                    labels: BTreeMap::from([("th".into(), "สลับเล่น / หยุด".into())]),
+                    arg_placeholder: None,
+                    example: "maitils://kuranne/music-spotlight/toggle".into(),
+                },
+                UrlActionContribution {
+                    action: "next".into(),
+                    label: "Next Track".into(),
+                    labels: BTreeMap::from([("th".into(), "เพลงถัดไป".into())]),
+                    arg_placeholder: None,
+                    example: "maitils://kuranne/music-spotlight/next".into(),
+                },
+                UrlActionContribution {
+                    action: "previous".into(),
+                    label: "Previous Track".into(),
+                    labels: BTreeMap::from([("th".into(), "เพลงก่อนหน้า".into())]),
+                    arg_placeholder: None,
+                    example: "maitils://kuranne/music-spotlight/previous".into(),
+                },
+                UrlActionContribution {
+                    action: "volume".into(),
+                    label: "Set Volume".into(),
+                    labels: BTreeMap::from([("th".into(), "ปรับระดับเสียง".into())]),
+                    arg_placeholder: Some("0-100".into()),
+                    example: "maitils://kuranne/music-spotlight/volume/40".into(),
+                },
+            ],
+            workspace_overrides: Vec::new(),
+            services: Vec::new(),
         }
     }
 
@@ -299,10 +349,10 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                     info_text: Some(
                         t(
                             loc,
-                            "Workspace Flow and URL Hook always control playback in-process. Enable this only if external apps should call maitils://music/play, pause, toggle, next, previous, or volume/<0-100> (maitils-dev:// on Dev).",
+                            "Workspace Flow and URL Hook always control playback in-process. Enable this only if external apps should call maitils://kuranne/music-spotlight/play, pause, toggle, next, previous, or volume/<0-100> (maitils-dev:// on Dev).",
                             &[(
                                 "th",
-                                "Workspace Flow และ URL Hook สั่งคุมเพลงในแอปได้เสมอ เปิดตัวเลือกนี้เฉพาะเมื่อต้องการให้แอปภายนอกเรียก maitils://music/play, pause, toggle, next, previous หรือ volume/<0-100> (maitils-dev:// สำหรับ Dev)",
+                                "Workspace Flow และ URL Hook สั่งคุมเพลงในแอปได้เสมอ เปิดตัวเลือกนี้เฉพาะเมื่อต้องการให้แอปภายนอกเรียก maitils://kuranne/music-spotlight/play, pause, toggle, next, previous หรือ volume/<0-100> (maitils-dev:// สำหรับ Dev)",
                             )],
                         )
                         .into(),
@@ -401,7 +451,7 @@ mod tests {
     #[test]
     fn manifest_declares_multi_categories_and_automation_permission() {
         let manifest = MusicSpotlightPlugin::manifest();
-        assert_eq!(manifest.id, "music-spotlight");
+        assert_eq!(manifest.id, "kuranne/music-spotlight");
         assert_eq!(manifest.name, "Music Spotlight");
         assert_eq!(manifest.resolved_categories(), vec!["Media", "Spotlight"]);
         assert_eq!(manifest.plugin_api_version, PLUGIN_API_VERSION);

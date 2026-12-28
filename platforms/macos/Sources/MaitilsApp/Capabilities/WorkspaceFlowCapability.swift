@@ -4,24 +4,13 @@ import Foundation
 import MaitilsBridge
 import SwiftUI
 
-extension Notification.Name {
-    static let maitilsWorkspaceDidEnter = Notification.Name("local.kuranne.maitils.workspaceDidEnter")
-    static let maitilsWorkspaceDidExit = Notification.Name("local.kuranne.maitils.workspaceDidExit")
-    static let maitilsDockDidSwitch = Notification.Name("local.kuranne.maitils.dockDidSwitch")
-}
-
-/// Shared registry exposing the active `WorkspaceFlowCapability` to `AppIntents`, URL handlers, Dock menus, and hotkeys.
+/// Shared registry exposing the active `WorkspaceFlowCapability` solely for the Dock context menu.
 @MainActor
 final class WorkspaceFlowRegistry {
     static let shared = WorkspaceFlowRegistry()
     weak var active: WorkspaceFlowCapability?
 
     private init() {}
-
-    func handleURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
-        guard let active else { return false }
-        return active.handleURL(url, bypassExternalGate: bypassExternalGate)
-    }
 
     func buildDockMenu() -> NSMenu? {
         active?.buildDockMenu()
@@ -56,16 +45,12 @@ private final class WorkspaceFlowDockMenuTarget: NSObject {
     }
 }
 
-/// Host capability backing the pure-Rust `workspace-flow` plugin.
+/// Host capability backing the pure-Rust `kuranne/workspace-flow` plugin.
 @MainActor
 final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
-    let id = "workspace-flow"
+    let id = "kuranne/workspace-flow"
 
     private let runtime: RustRuntime
-    private let currentKeepAwakeMode: (@MainActor () -> String)?
-    private let applyKeepAwakeMode: (@MainActor (String) -> (appliedMode: String?, warning: String?))?
-    private let applyAgentNotiMuteMode: (@MainActor (String) -> String?)?
-    private let applyClipboardCapturePaused: (@MainActor (Bool) -> String?)?
     let dockManager: DockManager
     let workspaceStore: WorkspaceStore
     private let overlayController = OverlayListController()
@@ -109,8 +94,9 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     private(set) var activeDockProfile: String = ""
     private(set) var previousDockProfile: String = ""
     private var previousMenuBarAutohide: String = ""
-    /// Bounded restore stack (max 3, drop oldest) storing prior Keep Awake modes across workspace switches.
-    private var keepAwakeStack: [String] = []
+    /// Bounded restore stacks (max 3 per override ID, drop oldest) for `snapshot_stack` plugin overrides.
+    private var overrideStacks: [String: [String]] = [:]
+    private var activeWorkspaceOverrides: [String: String] = [:]
     private(set) var activeWorkspaceID: String = ""
     private var activeWorkspaceLaunchedApps: [String] = []
     private var selectedDockProfile: String = ""
@@ -146,18 +132,8 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
         subject.send()
     }
 
-    init(
-        runtime: RustRuntime,
-        currentKeepAwakeMode: (@MainActor () -> String)? = nil,
-        applyKeepAwakeMode: (@MainActor (String) -> (appliedMode: String?, warning: String?))? = nil,
-        applyAgentNotiMuteMode: (@MainActor (String) -> String?)? = nil,
-        applyClipboardCapturePaused: (@MainActor (Bool) -> String?)? = nil
-    ) {
+    init(runtime: RustRuntime) {
         self.runtime = runtime
-        self.currentKeepAwakeMode = currentKeepAwakeMode
-        self.applyKeepAwakeMode = applyKeepAwakeMode
-        self.applyAgentNotiMuteMode = applyAgentNotiMuteMode
-        self.applyClipboardCapturePaused = applyClipboardCapturePaused
         let configDir = runtime.getState()?.configDir ?? ""
         self.dockManager = DockManager(configDir: configDir)
         self.workspaceStore = WorkspaceStore(configDir: configDir)
@@ -395,7 +371,6 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
             "workspace_hide_desktop": selectedWS?.environment.hideDesktopIcons ?? "keep",
             "workspace_dock_autohide": selectedWS?.environment.dockAutohide ?? "keep",
             "workspace_menubar_autohide": selectedWS?.environment.menubarAutohide ?? "keep",
-            "workspace_keep_awake": selectedWS?.environment.keepAwake ?? "keep",
             "locale": AppLocale.effectiveLanguageCode(),
         ]
         guard JSONSerialization.isValidJSONObject(dict),
@@ -446,10 +421,6 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
                 case ("workspace_menubar_autohide", .string(let v)):
                     updateSelectedWorkspace { $0.environment.menubarAutohide = v }
                     liveApplyActiveWorkspaceEnvironment(menubarAutohide: v)
-                case ("workspace_keep_awake", .string(let v)):
-                    let previousMode = workspaceStore.load(id: selectedWorkspaceID)?.environment.keepAwake ?? "keep"
-                    updateSelectedWorkspace { $0.environment.keepAwake = v }
-                    liveApplyActiveWorkspaceKeepAwake(from: previousMode, to: v)
                 default:
                     break
                 }
@@ -492,7 +463,9 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     }
 
     func shutdown() {
-        _ = applyFocusOverrides(agentNoti: "keep", clipboardCapture: "keep")
+        for spec in PluginBus.shared.allWorkspaceOverrides where spec.restoreMode == "temporary" {
+            _ = PluginBus.shared.applyOverride(id: spec.id, value: spec.defaultValue)
+        }
         hotkeyManager.unregisterAll()
         overlayController.hide()
         dockToastController.hideImmediately()
@@ -501,46 +474,43 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
         }
     }
 
-    private func applyFocusOverrides(agentNoti: String, clipboardCapture: String) -> [String] {
-        var warnings: [String] = []
-        if InstalledPluginRegistry.shared.isAnyInstalled(["agent-noti", "agent-meter"]) {
-            let muteMode = (agentNoti == "mute" || agentNoti == "mute_sound") ? agentNoti : "none"
-            if let warn = applyAgentNotiMuteMode?(muteMode) {
-                warnings.append(warn)
-            }
+    // MARK: - PluginBus Protocol Hooks
+
+    func evaluateCondition(id conditionID: String) -> PluginJSONValueDTO? {
+        if conditionID == "kuranne/workspace-flow.active" {
+            return .string(activeWorkspaceID)
         }
-        if InstalledPluginRegistry.shared.isInstalled("clipboard") {
-            let clipPaused = (clipboardCapture == "pause")
-            if let warn = applyClipboardCapturePaused?(clipPaused) {
-                warnings.append(warn)
-            }
-        }
-        return warnings
+        return nil
     }
 
-    /// Handles `maitils://workspace/<id>[/toggle]`, `maitils://dock/<id|restore>`, and `maitils://switcher` when opted in.
-    func handleURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
+    /// Handles canonical `maitils://kuranne/workspace-flow/<action>[/<arg>]` URL actions.
+    func handleUrlAction(
+        action: String,
+        args: [String],
+        query: [String: String],
+        bypassExternalGate: Bool
+    ) -> Bool {
         guard isEnabled else { return false }
-        let scheme = url.scheme?.lowercased() ?? ""
-        guard scheme == "maitils" || scheme == "maitils-dev" else { return false }
         guard bypassExternalGate || allowUrlTriggers else {
             statusIsWarning = true
             lastActionNote = "URL trigger ignored (enable Allow URL Scheme Triggers in Workspace Flow settings)"
             notifyChanged()
             return false
         }
-        let host = url.host?.lowercased() ?? ""
-        let parts = url.pathComponents.filter { $0 != "/" }
 
-        switch host {
-        case "workspace":
-            guard let wsID = parts.first, !wsID.isEmpty else { return false }
-            let isToggle = parts.dropFirst().first?.lowercased() == "toggle"
+        switch action.lowercased() {
+        case "enter":
+            guard let wsID = args.first, !wsID.isEmpty else { return false }
+            let isToggle = args.dropFirst().first?.lowercased() == "toggle"
             // Never execute shell hooks from external URL triggers.
             activateWorkspace(id: wsID, toggleIfActive: isToggle, allowShellHooksOverride: false)
             return true
+        case "toggle":
+            guard let wsID = args.first, !wsID.isEmpty else { return false }
+            activateWorkspace(id: wsID, toggleIfActive: true, allowShellHooksOverride: false)
+            return true
         case "dock":
-            guard let dockID = parts.first, !dockID.isEmpty else { return false }
+            guard let dockID = args.first, !dockID.isEmpty else { return false }
             if dockID.lowercased() == "restore" {
                 restoreOriginalDock()
             } else {
@@ -553,6 +523,66 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
         default:
             return false
         }
+    }
+
+    private func applyPluginOverridesForSwitch(
+        target: WorkspaceProfileDTO,
+        previousOverrides: [String: String],
+        isSameWorkspace: Bool
+    ) -> [String] {
+        var warnings: [String] = []
+        var nextActive: [String: String] = [:]
+
+        for spec in PluginBus.shared.allWorkspaceOverrides {
+            let desired = target.pluginOverrides[spec.id] ?? spec.defaultValue
+            if spec.restoreMode == "snapshot_stack" {
+                if desired != spec.defaultValue {
+                    if !isSameWorkspace, let current = PluginBus.shared.currentOverrideValue(id: spec.id) {
+                        pushOverrideSnapshot(current, for: spec.id)
+                    }
+                    if let warn = PluginBus.shared.applyOverride(id: spec.id, value: desired) {
+                        warnings.append(warn)
+                    }
+                    nextActive[spec.id] = desired
+                } else if let prev = previousOverrides[spec.id], prev != spec.defaultValue {
+                    if let restored = popOverrideSnapshot(for: spec.id),
+                       let warn = PluginBus.shared.applyOverride(id: spec.id, value: restored) {
+                        warnings.append(warn)
+                    }
+                }
+            } else {
+                if let warn = PluginBus.shared.applyOverride(id: spec.id, value: desired) {
+                    warnings.append(warn)
+                }
+                if desired != spec.defaultValue {
+                    nextActive[spec.id] = desired
+                }
+            }
+        }
+
+        activeWorkspaceOverrides = nextActive
+        return warnings
+    }
+
+    private func restorePluginOverridesForClose(ws: WorkspaceProfileDTO) -> [String] {
+        var warnings: [String] = []
+        for spec in PluginBus.shared.allWorkspaceOverrides {
+            if spec.restoreMode == "snapshot_stack" {
+                let wasSet = (activeWorkspaceOverrides[spec.id] != nil)
+                    || ((ws.pluginOverrides[spec.id] ?? spec.defaultValue) != spec.defaultValue)
+                if wasSet,
+                   let restored = popOverrideSnapshot(for: spec.id),
+                   let warn = PluginBus.shared.applyOverride(id: spec.id, value: restored) {
+                    warnings.append(warn)
+                }
+            } else {
+                if let warn = PluginBus.shared.applyOverride(id: spec.id, value: spec.defaultValue) {
+                    warnings.append(warn)
+                }
+            }
+        }
+        activeWorkspaceOverrides.removeAll()
+        return warnings
     }
 
     private func syncHotkeys() {
@@ -662,7 +692,7 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
             statusIsWarning = (outcome.warning != nil)
             lastActionNote = outcome.warning ?? "Applied Dock profile '\(slug)'"
             presentSwitchToast(title: slug, subtitle: "Dock Profile", systemImage: "dock.rectangle", tint: "indigo")
-            NotificationCenter.default.post(name: .maitilsDockDidSwitch, object: nil, userInfo: ["id": slug])
+            PluginBus.shared.emitTrigger(id: "kuranne/workspace-flow.dock.switch", target: slug)
         } catch {
             statusIsWarning = true
             lastActionNote = error.localizedDescription
@@ -686,7 +716,7 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
                 systemImage: "arrow.uturn.backward",
                 tint: "blue"
             )
-            NotificationCenter.default.post(name: .maitilsDockDidSwitch, object: nil, userInfo: ["id": "original"])
+            PluginBus.shared.emitTrigger(id: "kuranne/workspace-flow.dock.switch", target: "original")
         } catch {
             statusIsWarning = true
             lastActionNote = error.localizedDescription
@@ -712,12 +742,14 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
         }
 
         // Run previous workspace exit hooks before switching.
-        var prevKeepAwake = "keep"
-        var exitedWorkspaceInfo: [String: String]?
+        var prevOverrides: [String: String] = activeWorkspaceOverrides
+        var exitedWorkspaceInfo: (id: String, name: String)?
         if !activeWorkspaceID.isEmpty && activeWorkspaceID != target.id,
            let prev = workspaceStore.load(id: activeWorkspaceID) {
-            prevKeepAwake = prev.environment.keepAwake
-            exitedWorkspaceInfo = ["id": prev.id, "name": prev.name]
+            if prevOverrides.isEmpty {
+                prevOverrides = prev.pluginOverrides
+            }
+            exitedWorkspaceInfo = (prev.id, prev.name)
             WorkspaceRunner.openURLs(prev.onExitURLs)
             WorkspaceRunner.runShellHooks(prev.onExitShell, allowed: runHooks) { [weak self] msg in
                 self?.reportHookWarning(msg)
@@ -777,35 +809,20 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
             self?.reportHookWarning(msg)
         }
 
-        let targetKeepAwake = target.environment.keepAwake
-        if InstalledPluginRegistry.shared.isInstalled("keep-awake") {
-            if targetKeepAwake != "keep" {
-                if activeWorkspaceID != target.id {
-                    pushKeepAwakeSnapshot(currentKeepAwakeMode?() ?? "off")
-                }
-                if let outcome = applyKeepAwakeMode?(targetKeepAwake), let warn = outcome.warning {
-                    warnings.append(warn)
-                }
-            } else if prevKeepAwake != "keep" {
-                if let restored = popKeepAwakeSnapshot(),
-                   let outcome = applyKeepAwakeMode?(restored),
-                   let warn = outcome.warning {
-                    warnings.append(warn)
-                }
-            }
-        }
-
-        warnings.append(contentsOf: applyFocusOverrides(
-            agentNoti: target.environment.agentNoti,
-            clipboardCapture: target.environment.clipboardCapture
-        ))
+        warnings.append(
+            contentsOf: applyPluginOverridesForSwitch(
+                target: target,
+                previousOverrides: prevOverrides,
+                isSameWorkspace: activeWorkspaceID == target.id
+            )
+        )
 
         activeWorkspaceID = target.id
         config["active_workspace"] = activeWorkspaceID
         config["active_dock_profile"] = activeDockProfile
         config["previous_dock_profile"] = previousDockProfile
         config["previous_menubar_autohide"] = previousMenuBarAutohide
-        config["keep_awake_stack"] = keepAwakeStack
+        config["override_stacks"] = overrideStacks
         config["active_workspace_launched_apps"] = activeWorkspaceLaunchedApps
         persistConfig()
 
@@ -820,12 +837,16 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
         let subtitle = target.dockProfile.isEmpty ? "Workspace" : "Workspace · Dock: \(target.dockProfile)"
         presentSwitchToast(title: target.name, subtitle: subtitle, systemImage: "rectangle.3.group", tint: "blue")
         if let exitedWorkspaceInfo {
-            NotificationCenter.default.post(name: .maitilsWorkspaceDidExit, object: nil, userInfo: exitedWorkspaceInfo)
+            PluginBus.shared.emitTrigger(
+                id: "kuranne/workspace-flow.exit",
+                target: exitedWorkspaceInfo.id,
+                targetNames: [exitedWorkspaceInfo.name]
+            )
         }
-        NotificationCenter.default.post(
-            name: .maitilsWorkspaceDidEnter,
-            object: nil,
-            userInfo: ["id": target.id, "name": target.name]
+        PluginBus.shared.emitTrigger(
+            id: "kuranne/workspace-flow.enter",
+            target: target.id,
+            targetNames: [target.name]
         )
         notifyChanged()
     }
@@ -868,15 +889,7 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
             }
         }
 
-        if InstalledPluginRegistry.shared.isInstalled("keep-awake"),
-           ws.environment.keepAwake != "keep",
-           let restored = popKeepAwakeSnapshot(),
-           let outcome = applyKeepAwakeMode?(restored),
-           let warn = outcome.warning {
-            warnings.append(warn)
-        }
-
-        _ = applyFocusOverrides(agentNoti: "keep", clipboardCapture: "keep")
+        warnings.append(contentsOf: restorePluginOverridesForClose(ws: ws))
 
         activeWorkspaceID = ""
         previousDockProfile = ""
@@ -886,7 +899,7 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
         config["active_dock_profile"] = activeDockProfile
         config["previous_dock_profile"] = ""
         config["previous_menubar_autohide"] = ""
-        config["keep_awake_stack"] = keepAwakeStack
+        config["override_stacks"] = overrideStacks
         config["active_workspace_launched_apps"] = []
         persistConfig()
 
@@ -905,10 +918,10 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
             systemImage: "xmark.circle",
             tint: "orange"
         )
-        NotificationCenter.default.post(
-            name: .maitilsWorkspaceDidExit,
-            object: nil,
-            userInfo: ["id": ws.id, "name": ws.name]
+        PluginBus.shared.emitTrigger(
+            id: "kuranne/workspace-flow.exit",
+            target: ws.id,
+            targetNames: [ws.name]
         )
         notifyChanged()
     }
@@ -941,49 +954,59 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
         }
     }
 
-    private func liveApplyActiveWorkspaceKeepAwake(from previousMode: String, to newMode: String) {
-        guard InstalledPluginRegistry.shared.isInstalled("keep-awake") else { return }
-        guard !selectedWorkspaceID.isEmpty, selectedWorkspaceID == activeWorkspaceID else { return }
-        if newMode != "keep" {
-            if previousMode == "keep" {
-                pushKeepAwakeSnapshot(currentKeepAwakeMode?() ?? "off")
-                config["keep_awake_stack"] = keepAwakeStack
+    private func liveApplyActiveWorkspaceOverride(
+        spec: WorkspaceOverrideContributionDTO,
+        from previousValue: String,
+        to newValue: String
+    ) -> String? {
+        guard !selectedWorkspaceID.isEmpty, selectedWorkspaceID == activeWorkspaceID else { return nil }
+        if spec.restoreMode == "snapshot_stack" {
+            if newValue != spec.defaultValue {
+                if previousValue == spec.defaultValue,
+                   let current = PluginBus.shared.currentOverrideValue(id: spec.id) {
+                    pushOverrideSnapshot(current, for: spec.id)
+                    config["override_stacks"] = overrideStacks
+                    persistConfig()
+                }
+                activeWorkspaceOverrides[spec.id] = newValue
+                return PluginBus.shared.applyOverride(id: spec.id, value: newValue)
+            } else if previousValue != spec.defaultValue,
+                      let restored = popOverrideSnapshot(for: spec.id) {
+                config["override_stacks"] = overrideStacks
                 persistConfig()
+                activeWorkspaceOverrides.removeValue(forKey: spec.id)
+                return PluginBus.shared.applyOverride(id: spec.id, value: restored)
             }
-            if let outcome = applyKeepAwakeMode?(newMode) {
-                if let warning = outcome.warning {
-                    statusIsWarning = true
-                    lastActionNote = warning
-                } else {
-                    statusIsWarning = false
-                    lastActionNote = "Applied Keep Awake '\(outcome.appliedMode ?? newMode)' to active workspace '\(selectedWorkspaceID)'"
-                }
+            return nil
+        } else {
+            if newValue != spec.defaultValue {
+                activeWorkspaceOverrides[spec.id] = newValue
+            } else {
+                activeWorkspaceOverrides.removeValue(forKey: spec.id)
             }
-        } else if previousMode != "keep", let restored = popKeepAwakeSnapshot() {
-            config["keep_awake_stack"] = keepAwakeStack
-            persistConfig()
-            if let outcome = applyKeepAwakeMode?(restored) {
-                if let warning = outcome.warning {
-                    statusIsWarning = true
-                    lastActionNote = warning
-                } else {
-                    statusIsWarning = false
-                    lastActionNote = "Restored Keep Awake '\(outcome.appliedMode ?? restored)'"
-                }
-            }
+            return PluginBus.shared.applyOverride(id: spec.id, value: newValue)
         }
     }
 
-    private func pushKeepAwakeSnapshot(_ mode: String) {
-        let normalized = (mode == "on" || mode == "on_closed_lid") ? mode : "off"
-        keepAwakeStack.append(normalized)
-        if keepAwakeStack.count > 3 {
-            keepAwakeStack.removeFirst(keepAwakeStack.count - 3)
+    private func pushOverrideSnapshot(_ value: String, for overrideID: String) {
+        var stack = overrideStacks[overrideID] ?? []
+        stack.append(value)
+        if stack.count > 3 {
+            stack.removeFirst(stack.count - 3)
         }
+        overrideStacks[overrideID] = stack
     }
 
-    private func popKeepAwakeSnapshot() -> String? {
-        keepAwakeStack.popLast()
+    private func popOverrideSnapshot(for overrideID: String) -> String? {
+        guard var stack = overrideStacks[overrideID], let last = stack.popLast() else {
+            return nil
+        }
+        if stack.isEmpty {
+            overrideStacks.removeValue(forKey: overrideID)
+        } else {
+            overrideStacks[overrideID] = stack
+        }
+        return last
     }
 
     func makeCustomSettingsView(
@@ -1127,6 +1150,7 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
         guard !id.isEmpty, var ws = workspaceStore.load(id: id) else { return }
         selectedWorkspaceID = id
         let prevEnv = ws.environment
+        let prevOverrides = ws.pluginOverrides
         mutate(&ws)
         do {
             try workspaceStore.save(ws)
@@ -1145,19 +1169,18 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
                 if ws.environment.menubarAutohide != prevEnv.menubarAutohide {
                     liveApplyActiveWorkspaceEnvironment(menubarAutohide: ws.environment.menubarAutohide)
                 }
-                if ws.environment.keepAwake != prevEnv.keepAwake {
-                    liveApplyActiveWorkspaceKeepAwake(from: prevEnv.keepAwake, to: ws.environment.keepAwake)
-                }
-                if ws.environment.agentNoti != prevEnv.agentNoti
-                    || ws.environment.clipboardCapture != prevEnv.clipboardCapture {
-                    let focusWarnings = applyFocusOverrides(
-                        agentNoti: ws.environment.agentNoti,
-                        clipboardCapture: ws.environment.clipboardCapture
-                    )
-                    if !focusWarnings.isEmpty {
-                        statusIsWarning = true
-                        lastActionNote = focusWarnings.joined(separator: " · ")
+                var overrideWarnings: [String] = []
+                for spec in PluginBus.shared.allWorkspaceOverrides {
+                    let prevVal = prevOverrides[spec.id] ?? spec.defaultValue
+                    let nextVal = ws.pluginOverrides[spec.id] ?? spec.defaultValue
+                    if nextVal != prevVal,
+                       let warn = liveApplyActiveWorkspaceOverride(spec: spec, from: prevVal, to: nextVal) {
+                        overrideWarnings.append(warn)
                     }
+                }
+                if !overrideWarnings.isEmpty {
+                    statusIsWarning = true
+                    lastActionNote = overrideWarnings.joined(separator: " · ")
                 }
             }
         } catch {
@@ -1169,13 +1192,12 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
 
     func updateWorkspaceFromCurrent(id: String) {
         guard !id.isEmpty, var ws = workspaceStore.load(id: id) else { return }
-        var captured = WorkspaceRunner.captureCurrentEnvironment()
-        captured.keepAwake = InstalledPluginRegistry.shared.isInstalled("keep-awake")
-            ? (currentKeepAwakeMode?() ?? "keep")
-            : ws.environment.keepAwake
-        captured.agentNoti = ws.environment.agentNoti
-        captured.clipboardCapture = ws.environment.clipboardCapture
-        ws.environment = captured
+        ws.environment = WorkspaceRunner.captureCurrentEnvironment()
+        for spec in PluginBus.shared.allWorkspaceOverrides where spec.restoreMode == "snapshot_stack" {
+            if let current = PluginBus.shared.currentOverrideValue(id: spec.id) {
+                ws.pluginOverrides[spec.id] = current
+            }
+        }
         do {
             try workspaceStore.save(ws)
             statusIsWarning = false
@@ -1361,19 +1383,7 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
         case "apply_workspace":
             activateWorkspace(id: selectedWorkspaceID, toggleIfActive: false)
         case "update_workspace_from_current":
-            guard !selectedWorkspaceID.isEmpty,
-                  var ws = workspaceStore.load(id: selectedWorkspaceID) else { return }
-            var captured = WorkspaceRunner.captureCurrentEnvironment()
-            captured.keepAwake = currentKeepAwakeMode?() ?? "keep"
-            ws.environment = captured
-            do {
-                try workspaceStore.save(ws)
-                statusIsWarning = false
-                lastActionNote = "Updated '\(ws.id)' from current system settings"
-            } catch {
-                statusIsWarning = true
-                lastActionNote = error.localizedDescription
-            }
+            updateWorkspaceFromCurrent(id: selectedWorkspaceID)
         case "close_active_workspace":
             guard !activeWorkspaceID.isEmpty,
                   let ws = workspaceStore.load(id: activeWorkspaceID) else { return }
@@ -1436,9 +1446,12 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
         activeDockProfile = (config["active_dock_profile"] as? String) ?? ""
         previousDockProfile = (config["previous_dock_profile"] as? String) ?? ""
         previousMenuBarAutohide = (config["previous_menubar_autohide"] as? String) ?? ""
-        keepAwakeStack = (config["keep_awake_stack"] as? [String]) ?? []
-        if keepAwakeStack.count > 3 {
-            keepAwakeStack.removeFirst(keepAwakeStack.count - 3)
+        if let rawStacks = config["override_stacks"] as? [String: [String]] {
+            overrideStacks = rawStacks.mapValues { list in
+                list.count > 3 ? Array(list.suffix(3)) : list
+            }
+        } else {
+            overrideStacks = [:]
         }
         activeWorkspaceID = (config["active_workspace"] as? String) ?? ""
         activeWorkspaceLaunchedApps = (config["active_workspace_launched_apps"] as? [String]) ?? []

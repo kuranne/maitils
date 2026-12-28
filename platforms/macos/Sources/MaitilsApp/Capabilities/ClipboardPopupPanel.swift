@@ -59,9 +59,6 @@ final class ClipboardPopupController: ObservableObject {
 
     let clipboard: ClipboardController
 
-    private let onTransformText: (@MainActor (String) -> String?)?
-    private let isLayoutFixerAvailableProvider: (@MainActor () -> Bool)?
-    private let layoutFixerHotkeyProvider: (@MainActor () -> String?)?
     private var panel: KeyableFloatingPanel?
     private var keyMonitor: Any?
     private var globalClickMonitor: Any?
@@ -71,16 +68,8 @@ final class ClipboardPopupController: ObservableObject {
     private nonisolated(unsafe) var workspaceObserver: NSObjectProtocol?
 
     /// Creates a popup controller attached to `clipboard`.
-    init(
-        clipboard: ClipboardController,
-        onTransformText: (@MainActor (String) -> String?)? = nil,
-        isLayoutFixerAvailable: (@MainActor () -> Bool)? = nil,
-        layoutFixerHotkeyProvider: (@MainActor () -> String?)? = nil
-    ) {
+    init(clipboard: ClipboardController) {
         self.clipboard = clipboard
-        self.onTransformText = onTransformText
-        self.isLayoutFixerAvailableProvider = isLayoutFixerAvailable
-        self.layoutFixerHotkeyProvider = layoutFixerHotkeyProvider
         if let front = NSWorkspace.shared.frontmostApplication,
            front.bundleIdentifier != Bundle.main.bundleIdentifier {
             self.lastExternalApp = front
@@ -148,8 +137,8 @@ final class ClipboardPopupController: ObservableObject {
         isCommandHeld = false
         cmdPickedIDs.removeAll()
         draggingItemID = nil
-        isLayoutFixerAvailable = isLayoutFixerAvailableProvider?() ?? false
-        layoutFixerHotkeyDisplay = layoutFixerHotkeyProvider?()
+        isLayoutFixerAvailable = (PluginBus.shared.invokeService(capability: "text.transform", action: "is_available") as? Bool) ?? false
+        layoutFixerHotkeyDisplay = PluginBus.shared.invokeService(capability: "text.transform", action: "hotkey") as? String
         recentlyTransformedID = nil
 
         let panel = ensurePanel()
@@ -226,7 +215,11 @@ final class ClipboardPopupController: ObservableObject {
         guard let item = target,
               item.kindLabel == "text",
               let original = clipboard.textContent(for: item.id),
-              let converted = onTransformText?(original),
+              let converted = PluginBus.shared.invokeService(
+                  capability: "text.transform",
+                  action: "transform",
+                  payload: ["text": original]
+              ) as? String,
               converted != original else {
             return
         }

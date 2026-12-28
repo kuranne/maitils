@@ -191,36 +191,27 @@ impl ConfigStore {
         Ok(())
     }
 
-    /// Returns the validated TOML path for a generic plugin (`<config_dir>/modules/<plugin_id>.toml`).
+    /// Resolves `<config_dir>/modules/<author>/<plugin>.toml` for a scoped `<author>/<plugin>` ID.
     pub fn plugin_config_path(&self, plugin_id: &str) -> Result<PathBuf, String> {
-        validate_plugin_slug(plugin_id)?;
-        Ok(modules_directory(&self.config_dir).join(format!("{plugin_id}.toml")))
+        let (author, name) = maitils_plugin_sdk::parse_scoped_plugin_id(plugin_id)?;
+        Ok(modules_directory(&self.config_dir)
+            .join(author)
+            .join(format!("{name}.toml")))
     }
 
-    /// Reads `<config_dir>/modules/<plugin_id>.toml` as a JSON object (returning `{}` when absent).
-    ///
-    /// For `agent-noti`, falls back non-destructively to legacy `modules/agent-meter.toml` when present.
+    /// Reads `<config_dir>/modules/<author>/<plugin>.toml` as a JSON object (returning `{}` when absent).
     pub fn read_plugin_config_json(
         &self,
         plugin_id: &str,
     ) -> Result<(PathBuf, serde_json::Value), String> {
         let path = self.plugin_config_path(plugin_id)?;
-        let read_path = if path.exists() {
-            path.clone()
-        } else if plugin_id == "agent-noti" {
-            let legacy = modules_directory(&self.config_dir).join("agent-meter.toml");
-            if legacy.exists() {
-                legacy
-            } else {
-                return Ok((path, serde_json::Value::Object(serde_json::Map::new())));
-            }
-        } else {
+        if !path.exists() {
             return Ok((path, serde_json::Value::Object(serde_json::Map::new())));
-        };
-        let raw = fs::read_to_string(&read_path)
-            .map_err(|err| format!("Failed to read {}: {err}", read_path.display()))?;
+        }
+        let raw = fs::read_to_string(&path)
+            .map_err(|err| format!("Failed to read {}: {err}", path.display()))?;
         let toml_val: toml::Value = toml::from_str(&raw)
-            .map_err(|err| format!("Invalid TOML in {}: {err}", read_path.display()))?;
+            .map_err(|err| format!("Invalid TOML in {}: {err}", path.display()))?;
         let json_val = serde_json::to_value(toml_val)
             .map_err(|err| format!("Failed to convert TOML to JSON for {plugin_id}: {err}"))?;
         Ok((path, json_val))
@@ -460,18 +451,6 @@ fn atomic_write(target: &Path, content: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Restricts generic plugin config identifiers to safe lowercase slugs (`[a-z0-9-]+`).
-fn validate_plugin_slug(plugin_id: &str) -> Result<(), String> {
-    if plugin_id.is_empty()
-        || !plugin_id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    {
-        return Err(format!("Invalid plugin config identifier: {plugin_id:?}"));
-    }
-    Ok(())
-}
-
 /// Removes `null` entries from JSON objects/arrays so `toml::Value` serialization succeeds cleanly.
 fn strip_json_nulls(value: &serde_json::Value) -> serde_json::Value {
     match value {
@@ -535,7 +514,7 @@ mod tests {
         );
 
         let (_, empty_cfg) = store
-            .read_plugin_config_json("keep-awake")
+            .read_plugin_config_json("kuranne/keep-awake")
             .expect("missing returns empty object");
         assert_eq!(empty_cfg, serde_json::json!({}));
 
@@ -546,16 +525,18 @@ mod tests {
             "tags": ["work", null]
         });
         let saved_path = store
-            .write_plugin_config_json("keep-awake", &sample)
+            .write_plugin_config_json("kuranne/keep-awake", &sample)
             .expect("write plugin config");
+        assert!(saved_path.ends_with("modules/kuranne/keep-awake.toml"));
         assert!(saved_path.exists());
         let (_, loaded) = store
-            .read_plugin_config_json("keep-awake")
+            .read_plugin_config_json("kuranne/keep-awake")
             .expect("read back");
         assert_eq!(loaded["enabled"], serde_json::json!(true));
         assert_eq!(loaded["duration_minutes"], serde_json::json!(30));
         assert_eq!(loaded["tags"], serde_json::json!(["work"]));
         assert!(store.plugin_config_path("../escape").is_err());
+        assert!(store.plugin_config_path("unscoped").is_err());
         assert!(store.muactln_path().exists());
         assert!(store.superkey_path().exists());
         assert!(store.clipboard_path().exists());
@@ -670,27 +651,18 @@ app_whitelist = ["com.spotify.client"]
     }
 
     #[test]
-    fn reads_legacy_agent_meter_toml_for_agent_noti_without_deleting_legacy() {
-        let dir = temp_dir("migrate-agent-noti");
-        let legacy_path = modules_directory(&dir).join("agent-meter.toml");
-        fs::create_dir_all(legacy_path.parent().expect("parent")).expect("mkdir");
-        let old_toml = "enabled = true\nhud_style = \"notch_box\"\nquota_window = \"7d\"\n";
-        fs::write(&legacy_path, old_toml).expect("write legacy agent-meter.toml");
-
-        let store = ConfigStore::open(dir.clone());
-        let (target_path, loaded) = store
-            .read_plugin_config_json("agent-noti")
-            .expect("fallback read");
-        assert!(target_path.ends_with("modules/agent-noti.toml"));
+    fn resolves_two_level_scoped_plugin_config_paths_cleanly() {
+        let dir = temp_dir("scoped-path");
+        let mut store = ConfigStore::open(dir.clone());
+        let saved = store
+            .write_plugin_config_json("kuranne/agent-noti", &serde_json::json!({ "enabled": true }))
+            .expect("write scoped config");
+        assert!(saved.ends_with("modules/kuranne/agent-noti.toml"));
+        assert!(saved.exists());
+        let (_, loaded) = store
+            .read_plugin_config_json("kuranne/agent-noti")
+            .expect("read scoped config");
         assert_eq!(loaded["enabled"], serde_json::json!(true));
-        assert_eq!(loaded["hud_style"], serde_json::json!("notch_box"));
-        assert_eq!(loaded["quota_window"], serde_json::json!("7d"));
-        assert!(legacy_path.exists());
-        assert_eq!(
-            fs::read_to_string(&legacy_path).expect("read legacy"),
-            old_toml
-        );
-
         let _ = fs::remove_dir_all(dir);
     }
 }

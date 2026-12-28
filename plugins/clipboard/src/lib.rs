@@ -1,9 +1,12 @@
 //! Pure-Rust `Clipboard` plugin declaring its native settings UI and event handlers.
 
+use std::collections::BTreeMap;
+
 use maitils_plugin_sdk::{
-    export_maitils_plugin, platform_library_filename, HostEffect, MaitilsPlugin,
-    PluginActionResponse, PluginManifest, PluginPermission, UiActionButton, UiEvent, UiPage,
-    UiPickerOption, UiRow, UiSection, PLUGIN_API_VERSION,
+    export_maitils_plugin, platform_library_filename, HostEffect, LocalizedOption, MaitilsPlugin,
+    OverrideRestoreMode, PluginActionResponse, PluginManifest, PluginPermission,
+    ServiceContribution, ServiceRole, UiActionButton, UiEvent, UiPage, UiPickerOption, UiRow,
+    UiSection, WorkspaceOverrideContribution, PLUGIN_API_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -40,7 +43,7 @@ fn ctx_str_vec(ctx: &Value, key: &str) -> Vec<String> {
 impl MaitilsPlugin for ClipboardPlugin {
     fn manifest() -> PluginManifest {
         PluginManifest {
-            id: "clipboard".into(),
+            id: "kuranne/clipboard".into(),
             name: "Clipboard".into(),
             category: "Input".into(),
             categories: vec!["Input".into(), "Productivity".into()],
@@ -65,6 +68,27 @@ impl MaitilsPlugin for ClipboardPlugin {
                 },
             ],
             app_extension: None,
+            triggers: Vec::new(),
+            conditions: Vec::new(),
+            url_actions: Vec::new(),
+            workspace_overrides: vec![WorkspaceOverrideContribution {
+                id: "kuranne/clipboard.capture".into(),
+                label: "Clipboard History".into(),
+                labels: BTreeMap::from([("th".into(), "ประวัติ Clipboard".into())]),
+                group: "Focus & Screen-Share".into(),
+                group_labels: BTreeMap::from([("th".into(), "โฟกัสและแชร์หน้าจอ".into())]),
+                restore_mode: OverrideRestoreMode::Temporary,
+                default_value: "keep".into(),
+                options: vec![
+                    LocalizedOption::with_th("keep", "Keep", "คงเดิม"),
+                    LocalizedOption::with_th("pause", "Pause Recording", "พักการบันทึกชั่วคราว"),
+                ],
+            }],
+            services: vec![ServiceContribution {
+                capability: "text.transform".into(),
+                role: ServiceRole::Consumer,
+                actions: vec!["is_available".into(), "hotkey".into(), "transform".into()],
+            }],
         }
     }
 
@@ -327,7 +351,7 @@ mod tests {
     #[test]
     fn renders_clipboard_page_and_handles_fifo_clear() {
         let manifest = ClipboardPlugin::manifest();
-        assert_eq!(manifest.id, "clipboard");
+        assert_eq!(manifest.id, "kuranne/clipboard");
         assert_eq!(manifest.plugin_api_version, PLUGIN_API_VERSION);
         assert_eq!(manifest.permissions.len(), 2);
 

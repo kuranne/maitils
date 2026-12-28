@@ -736,7 +736,7 @@ public struct SettingsCompactDetailRows: View {
     }
 }
 
-/// Bordered editable list box with a bottom `+ | −` action bar matching Apple System Settings.
+/// Bordered editable list box with inline double-click rename and a bottom `+ | −` action bar matching Apple System Settings.
 public struct SettingsEditableListBox: View {
     public let items: [String]
     public let emptyPlaceholder: String
@@ -745,12 +745,17 @@ public struct SettingsEditableListBox: View {
     public var extraButtonTitle: String?
     public let onAdd: (String) -> Void
     public var onExtraAction: (() -> Void)?
+    public var onEdit: ((String, String) -> Void)?
     public let onRemove: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var selection: String?
     @State private var showAddPopover = false
     @State private var draft = ""
+    @State private var editingIndex: Int?
+    @State private var editingOriginal = ""
+    @State private var editingDraft = ""
+    @FocusState private var focusedEditIndex: Int?
 
     public init(
         items: [String],
@@ -760,6 +765,7 @@ public struct SettingsEditableListBox: View {
         extraButtonTitle: String? = nil,
         onAdd: @escaping (String) -> Void,
         onExtraAction: (() -> Void)? = nil,
+        onEdit: ((String, String) -> Void)? = nil,
         onRemove: @escaping (String) -> Void
     ) {
         self.items = items
@@ -769,6 +775,7 @@ public struct SettingsEditableListBox: View {
         self.extraButtonTitle = extraButtonTitle
         self.onAdd = onAdd
         self.onExtraAction = onExtraAction
+        self.onEdit = onEdit
         self.onRemove = onRemove
     }
 
@@ -787,26 +794,76 @@ public struct SettingsEditableListBox: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(items, id: \.self) { item in
+                        ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
+                            let isEditing = (editingIndex == idx)
                             let isSelected = (selection == item)
-                            HStack(spacing: 8) {
-                                Image(systemName: iconName)
-                                    .font(.caption)
-                                    .foregroundStyle(isSelected ? .white : .secondary)
-                                    .frame(width: 14)
-                                Text(item)
-                                    .font(.system(.callout, design: .monospaced))
-                                    .foregroundStyle(isSelected ? .white : .primary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer()
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(isSelected ? Color.accentColor : Color.clear)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                selection = item
+                            if isEditing {
+                                HStack(spacing: 8) {
+                                    Image(systemName: iconName)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 14)
+                                    TextField("", text: $editingDraft)
+                                        .labelsHidden()
+                                        .textFieldStyle(.plain)
+                                        .font(.system(.callout, design: .monospaced))
+                                        .foregroundStyle(.primary)
+                                        .focused($focusedEditIndex, equals: idx)
+                                        .onSubmit(commitEdit)
+                                        .onExitCommand(perform: cancelEdit)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .fill(Color(nsColor: .textBackgroundColor))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .stroke(Color.accentColor, lineWidth: 1.5)
+                                )
+                            } else {
+                                HStack(spacing: 8) {
+                                    Image(systemName: iconName)
+                                        .font(.caption)
+                                        .foregroundStyle(isSelected ? .white : .secondary)
+                                        .frame(width: 14)
+                                    Text(item)
+                                        .font(.system(.callout, design: .monospaced))
+                                        .foregroundStyle(isSelected ? .white : .primary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(isSelected ? Color.accentColor : Color.clear)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    if editingIndex != nil {
+                                        commitEdit()
+                                    }
+                                    selection = item
+                                }
+                                .highPriorityGesture(
+                                    TapGesture(count: 2).onEnded {
+                                        startEditing(index: idx, item: item)
+                                    }
+                                )
+                                .contextMenu {
+                                    let isTH = Locale.preferredLanguages.first?.lowercased().hasPrefix("th") == true
+                                    Button(isTH ? "เปลี่ยนชื่อ" : "Rename") {
+                                        startEditing(index: idx, item: item)
+                                    }
+                                    Divider()
+                                    Button(isTH ? "ลบ" : "Delete", role: .destructive) {
+                                        cancelEdit()
+                                        onRemove(item)
+                                        if selection == item {
+                                            selection = nil
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -855,6 +912,7 @@ public struct SettingsEditableListBox: View {
 
                 Button {
                     if let selected = selection {
+                        cancelEdit()
                         onRemove(selected)
                         selection = nil
                     }
@@ -890,11 +948,62 @@ public struct SettingsEditableListBox: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .stroke(Color.primary.opacity(0.10), lineWidth: 1)
         )
+        .onChange(of: focusedEditIndex) { _, newFocus in
+            if editingIndex != nil && newFocus == nil {
+                commitEdit()
+            }
+        }
         .onChange(of: items) { _, updated in
             if let current = selection, !updated.contains(current) {
                 selection = nil
             }
+            if let idx = editingIndex {
+                if !updated.indices.contains(idx) || updated[idx] != editingOriginal {
+                    cancelEdit()
+                }
+            }
         }
+    }
+
+    /// Begins inline editing for the row at `index`, committing any other active edit first.
+    private func startEditing(index: Int, item: String) {
+        if editingIndex != nil && editingIndex != index {
+            commitEdit()
+        }
+        selection = item
+        editingIndex = index
+        editingOriginal = item
+        editingDraft = item
+        Task { @MainActor in
+            focusedEditIndex = index
+        }
+    }
+
+    /// Cancels the active inline edit without invoking `onEdit`.
+    private func cancelEdit() {
+        editingIndex = nil
+        editingOriginal = ""
+        editingDraft = ""
+        focusedEditIndex = nil
+    }
+
+    /// Commits the trimmed inline edit value via `onEdit` (or `onRemove` + `onAdd` fallback).
+    private func commitEdit() {
+        guard editingIndex != nil else { return }
+        let old = editingOriginal
+        let trimmed = editingDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        editingIndex = nil
+        editingOriginal = ""
+        editingDraft = ""
+        focusedEditIndex = nil
+        guard !trimmed.isEmpty, trimmed != old else { return }
+        if let onEdit {
+            onEdit(old, trimmed)
+        } else {
+            onRemove(old)
+            onAdd(trimmed)
+        }
+        selection = trimmed
     }
 
     private func commitAdd() {

@@ -37,7 +37,7 @@ pub struct QuickLookPlugin;
 impl MaitilsPlugin for QuickLookPlugin {
     fn manifest() -> PluginManifest {
         PluginManifest {
-            id: "quicklook".into(),
+            id: "kuranne/quicklook".into(),
             name: "Quick Look".into(),
             category: "Utilities".into(),
             categories: vec!["Utilities".into()],
@@ -64,6 +64,11 @@ impl MaitilsPlugin for QuickLookPlugin {
                     bundle_id: THUMBNAIL_APPEX_BUNDLE_ID.into(),
                 }],
             }),
+            triggers: Vec::new(),
+            conditions: Vec::new(),
+            url_actions: Vec::new(),
+            workspace_overrides: Vec::new(),
+            services: Vec::new(),
         }
     }
 

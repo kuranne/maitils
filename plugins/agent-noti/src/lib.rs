@@ -4,11 +4,14 @@
 //! with Liquid Glass + optional sound completion/approval/error pings for local AI agents
 //! (Antigravity, Claude Code, Codex, and generic JSON feed/hooks).
 
+use std::collections::BTreeMap;
+
 use maitils_plugin_sdk::{
-    export_maitils_plugin, platform_library_filename, resolve_locale, t, HostEffect,
-    MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission, UiActionButton,
-    UiEvent, UiFloatingRing, UiPage, UiPickerOption, UiRow, UiSection, UiToast,
-    PLUGIN_API_VERSION,
+    export_maitils_plugin, platform_library_filename, resolve_locale, t, ConditionContribution,
+    ConditionValueKind, HostEffect, LocalizedOption, MaitilsPlugin, OverrideRestoreMode,
+    PluginActionResponse, PluginManifest, PluginPermission, ServiceContribution, ServiceRole,
+    TriggerContribution, UiActionButton, UiEvent, UiFloatingRing, UiPage, UiPickerOption, UiRow,
+    UiSection, UiToast, WorkspaceOverrideContribution, PLUGIN_API_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -372,7 +375,7 @@ fn dispatch_signal(
 impl MaitilsPlugin for AgentNotiPlugin {
     fn manifest() -> PluginManifest {
         PluginManifest {
-            id: "agent-noti".into(),
+            id: "kuranne/agent-noti".into(),
             name: "Agent Noti".into(),
             category: "AI".into(),
             categories: vec!["AI".into(), "Developer".into()],
@@ -390,6 +393,79 @@ impl MaitilsPlugin for AgentNotiPlugin {
                 reason: "Incrementally reads local Antigravity / Claude Code / Codex JSONL logs and ~/.cache/maitils/agent-noti.json (no API keys or network calls).".into(),
             }],
             app_extension: None,
+            triggers: vec![
+                TriggerContribution {
+                    id: "kuranne/agent-noti.active".into(),
+                    label: "Agent Active (Working)".into(),
+                    labels: BTreeMap::from([("th".into(), "Agent เริ่มทำงาน".into())]),
+                    group: "AI Agents (Agent Noti)".into(),
+                    group_labels: BTreeMap::new(),
+                    system_image: "bell.badge.waveform".into(),
+                    supports_target: true,
+                    target_placeholder: Some("Optional agent source (antigravity, claude, codex; blank = any)".into()),
+                    target_placeholders: BTreeMap::from([("th".into(), "กรองตามชื่อ Agent (antigravity, claude, codex; ว่าง = ทุกตัว)".into())]),
+                },
+                TriggerContribution {
+                    id: "kuranne/agent-noti.completed".into(),
+                    label: "Agent Completed".into(),
+                    labels: BTreeMap::from([("th".into(), "Agent ทำงานเสร็จ".into())]),
+                    group: "AI Agents (Agent Noti)".into(),
+                    group_labels: BTreeMap::new(),
+                    system_image: "bell.badge.waveform".into(),
+                    supports_target: true,
+                    target_placeholder: Some("Optional agent source (antigravity, claude, codex; blank = any)".into()),
+                    target_placeholders: BTreeMap::from([("th".into(), "กรองตามชื่อ Agent (antigravity, claude, codex; ว่าง = ทุกตัว)".into())]),
+                },
+                TriggerContribution {
+                    id: "kuranne/agent-noti.needs_input".into(),
+                    label: "Agent Needs Input / Approval".into(),
+                    labels: BTreeMap::from([("th".into(), "Agent รอการยืนยัน / ถามคำถาม".into())]),
+                    group: "AI Agents (Agent Noti)".into(),
+                    group_labels: BTreeMap::new(),
+                    system_image: "bell.badge.waveform".into(),
+                    supports_target: true,
+                    target_placeholder: Some("Optional agent source (antigravity, claude, codex; blank = any)".into()),
+                    target_placeholders: BTreeMap::from([("th".into(), "กรองตามชื่อ Agent (antigravity, claude, codex; ว่าง = ทุกตัว)".into())]),
+                },
+                TriggerContribution {
+                    id: "kuranne/agent-noti.error".into(),
+                    label: "Agent Error".into(),
+                    labels: BTreeMap::from([("th".into(), "Agent เกิดข้อผิดพลาด".into())]),
+                    group: "AI Agents (Agent Noti)".into(),
+                    group_labels: BTreeMap::new(),
+                    system_image: "bell.badge.waveform".into(),
+                    supports_target: true,
+                    target_placeholder: Some("Optional agent source (antigravity, claude, codex; blank = any)".into()),
+                    target_placeholders: BTreeMap::from([("th".into(), "กรองตามชื่อ Agent (antigravity, claude, codex; ว่าง = ทุกตัว)".into())]),
+                },
+            ],
+            conditions: vec![ConditionContribution {
+                id: "kuranne/agent-noti.state.active".into(),
+                label: "Agent Active".into(),
+                labels: BTreeMap::from([("th".into(), "Agent กำลังทำงาน".into())]),
+                value_kind: ConditionValueKind::Bool,
+                value_placeholder: None,
+            }],
+            url_actions: Vec::new(),
+            workspace_overrides: vec![WorkspaceOverrideContribution {
+                id: "kuranne/agent-noti.focus".into(),
+                label: "Agent Noti".into(),
+                labels: BTreeMap::new(),
+                group: "Focus & Screen-Share".into(),
+                group_labels: BTreeMap::from([("th".into(), "โฟกัสและแชร์หน้าจอ".into())]),
+                restore_mode: OverrideRestoreMode::Temporary,
+                default_value: "keep".into(),
+                options: vec![
+                    LocalizedOption::with_th("keep", "Keep", "คงเดิม"),
+                    LocalizedOption::with_th("mute_sound", "Mute Sound", "ปิดเสียง"),
+                    LocalizedOption::with_th("mute", "Mute & Hide HUD", "ปิดเสียง + ซ่อน HUD"),
+                ],
+            }],
+            services: vec![ServiceContribution {
+                capability: "power.keep_awake".into(),
+                role: ServiceRole::Consumer,
+                actions: vec!["acquire".into(), "release".into()],
+            }],
         }
     }
 
@@ -421,8 +497,8 @@ impl MaitilsPlugin for AgentNotiPlugin {
         let ping_on_error = ctx_bool(ctx, "ping_on_error", true);
         let ping_cooldown_secs = ctx_i64(ctx, "ping_cooldown_secs", 5).clamp(0, 120);
 
-        // Keep Awake integration (shown only when keep-awake plugin is installed)
-        let has_keep_awake = ctx_bool(ctx, "has_keep_awake", false);
+        // Power hold service integration (shown only when a power.keep_awake service provider is installed)
+        let has_power_service = ctx_bool(ctx, "has_power_service", false);
         let keep_awake_while_active = ctx_bool(ctx, "keep_awake_while_active", false);
         let keep_awake_closed_lid = ctx_bool(ctx, "keep_awake_closed_lid", false);
         let keep_awake_idle_minutes = ctx_i64(ctx, "keep_awake_idle_minutes", 5).clamp(1, 60);
@@ -799,7 +875,7 @@ impl MaitilsPlugin for AgentNotiPlugin {
                         rows: ping_rows,
                     },
                 ];
-                if has_keep_awake {
+                if has_power_service {
                     let mut ka_rows = vec![UiRow::Toggle {
                         id: "keep_awake_while_active".into(),
                         label: t(
@@ -1648,7 +1724,7 @@ mod tests {
     #[test]
     fn keep_awake_integration_controls_and_clamping() {
         let missing_page = AgentNotiPlugin::render_ui(&json!({
-            "has_keep_awake": false,
+            "has_power_service": false,
             "keep_awake_while_active": true
         }));
         assert!(missing_page
@@ -1657,7 +1733,7 @@ mod tests {
             .all(|s| s.title.as_deref() != Some("Keep Awake Integration")));
 
         let off_page = AgentNotiPlugin::render_ui(&json!({
-            "has_keep_awake": true,
+            "has_power_service": true,
             "keep_awake_while_active": false
         }));
         let ka_section_off = off_page
@@ -1668,7 +1744,7 @@ mod tests {
         assert_eq!(ka_section_off.rows.len(), 1);
 
         let on_page = AgentNotiPlugin::render_ui(&json!({
-            "has_keep_awake": true,
+            "has_power_service": true,
             "keep_awake_while_active": true,
             "keep_awake_closed_lid": true,
             "keep_awake_idle_minutes": 10,

@@ -686,7 +686,198 @@ public struct AppExtensionManifestDTO: Codable, Equatable, Sendable {
     }
 }
 
-/// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml` (or root `manifest.toml`).
+/// Helper resolving a localized string from a default EN label and optional translation map.
+public func resolveLocalizedManifestText(default en: String, labels: [String: String], locale: String) -> String {
+    let target = locale.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !target.isEmpty, target != "en", target != "system" else { return en }
+    if let exact = labels[target], !exact.isEmpty { return exact }
+    let primary = target.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? ""
+    if !primary.isEmpty, let match = labels[primary], !match.isEmpty { return match }
+    return en
+}
+
+/// Localized option descriptor inside manifest-declared workspace overrides.
+public struct LocalizedOptionDTO: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { value }
+    public let value: String
+    public let label: String
+    public let labels: [String: String]
+
+    public func localizedLabel(for locale: String) -> String {
+        resolveLocalizedManifestText(default: label, labels: labels, locale: locale)
+    }
+
+    public init(value: String, label: String, labels: [String: String] = [:]) {
+        self.value = value
+        self.label = label
+        self.labels = labels
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.value = try c.decode(String.self, forKey: .value)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.labels = try c.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
+    }
+}
+
+/// Declarative event trigger exported by a plugin manifest.
+public struct TriggerContributionDTO: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let label: String
+    public let labels: [String: String]
+    public let group: String
+    public let groupLabels: [String: String]
+    public let systemImage: String
+    public let supportsTarget: Bool
+    public let targetPlaceholder: String?
+    public let targetPlaceholders: [String: String]
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, labels, group
+        case groupLabels = "group_labels"
+        case systemImage = "system_image"
+        case supportsTarget = "supports_target"
+        case targetPlaceholder = "target_placeholder"
+        case targetPlaceholders = "target_placeholders"
+    }
+
+    public func localizedLabel(for locale: String) -> String {
+        resolveLocalizedManifestText(default: label, labels: labels, locale: locale)
+    }
+
+    public func localizedGroup(for locale: String) -> String {
+        resolveLocalizedManifestText(default: group, labels: groupLabels, locale: locale)
+    }
+
+    public func localizedTargetPlaceholder(for locale: String) -> String {
+        resolveLocalizedManifestText(default: targetPlaceholder ?? "Optional filter", labels: targetPlaceholders, locale: locale)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.labels = try c.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
+        self.group = try c.decode(String.self, forKey: .group)
+        self.groupLabels = try c.decodeIfPresent([String: String].self, forKey: .groupLabels) ?? [:]
+        self.systemImage = try c.decodeIfPresent(String.self, forKey: .systemImage) ?? ""
+        self.supportsTarget = try c.decodeIfPresent(Bool.self, forKey: .supportsTarget) ?? false
+        self.targetPlaceholder = try c.decodeIfPresent(String.self, forKey: .targetPlaceholder)
+        self.targetPlaceholders = try c.decodeIfPresent([String: String].self, forKey: .targetPlaceholders) ?? [:]
+    }
+}
+
+/// Declarative condition predicate exported by a plugin manifest.
+public struct ConditionContributionDTO: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let label: String
+    public let labels: [String: String]
+    public let valueKind: String
+    public let valuePlaceholder: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, labels
+        case valueKind = "value_kind"
+        case valuePlaceholder = "value_placeholder"
+    }
+
+    public func localizedLabel(for locale: String) -> String {
+        resolveLocalizedManifestText(default: label, labels: labels, locale: locale)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.labels = try c.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
+        self.valueKind = try c.decodeIfPresent(String.self, forKey: .valueKind) ?? "bool"
+        self.valuePlaceholder = try c.decodeIfPresent(String.self, forKey: .valuePlaceholder)
+    }
+}
+
+/// Declarative canonical `maitils://<author>/<plugin>/<action>` URL action.
+public struct UrlActionContributionDTO: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { action }
+    public let action: String
+    public let label: String
+    public let labels: [String: String]
+    public let argPlaceholder: String?
+    public let example: String
+
+    enum CodingKeys: String, CodingKey {
+        case action, label, labels, example
+        case argPlaceholder = "arg_placeholder"
+    }
+
+    public func localizedLabel(for locale: String) -> String {
+        resolveLocalizedManifestText(default: label, labels: labels, locale: locale)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.action = try c.decode(String.self, forKey: .action)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.labels = try c.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
+        self.argPlaceholder = try c.decodeIfPresent(String.self, forKey: .argPlaceholder)
+        self.example = try c.decode(String.self, forKey: .example)
+    }
+}
+
+/// Declarative per-workspace plugin setting discovered by `Workspace Flow`.
+public struct WorkspaceOverrideContributionDTO: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let label: String
+    public let labels: [String: String]
+    public let group: String
+    public let groupLabels: [String: String]
+    public let restoreMode: String
+    public let defaultValue: String
+    public let options: [LocalizedOptionDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, labels, group, options
+        case groupLabels = "group_labels"
+        case restoreMode = "restore_mode"
+        case defaultValue = "default_value"
+    }
+
+    public func localizedLabel(for locale: String) -> String {
+        resolveLocalizedManifestText(default: label, labels: labels, locale: locale)
+    }
+
+    public func localizedGroup(for locale: String) -> String {
+        resolveLocalizedManifestText(default: group, labels: groupLabels, locale: locale)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.labels = try c.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
+        self.group = try c.decode(String.self, forKey: .group)
+        self.groupLabels = try c.decodeIfPresent([String: String].self, forKey: .groupLabels) ?? [:]
+        self.restoreMode = try c.decodeIfPresent(String.self, forKey: .restoreMode) ?? "temporary"
+        self.defaultValue = try c.decodeIfPresent(String.self, forKey: .defaultValue) ?? "keep"
+        self.options = try c.decodeIfPresent([LocalizedOptionDTO].self, forKey: .options) ?? []
+    }
+}
+
+/// Declarative generic service provider/consumer binding on `PluginBus`.
+public struct ServiceContributionDTO: Codable, Equatable, Sendable {
+    public let capability: String
+    public let role: String
+    public let actions: [String]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.capability = try c.decode(String.self, forKey: .capability)
+        self.role = try c.decode(String.self, forKey: .role)
+        self.actions = try c.decodeIfPresent([String].self, forKey: .actions) ?? []
+    }
+}
+
+/// Metadata declared inside `<plugin>.maitilsplugin/Contents/Resources/manifest.toml` (or root `manifest.toml`).
 public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let id: String
     public let name: String
@@ -702,6 +893,11 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let nativeUI: [String: String]
     public let permissions: [PluginPermissionDTO]
     public let appExtension: AppExtensionManifestDTO?
+    public let triggers: [TriggerContributionDTO]
+    public let conditions: [ConditionContributionDTO]
+    public let urlActions: [UrlActionContributionDTO]
+    public let workspaceOverrides: [WorkspaceOverrideContributionDTO]
+    public let services: [ServiceContributionDTO]
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -718,6 +914,11 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         case nativeUI = "native_ui"
         case permissions
         case appExtension = "app_extension"
+        case triggers
+        case conditions
+        case urlActions = "url_actions"
+        case workspaceOverrides = "workspace_overrides"
+        case services
     }
 
     /// Returns `true` when this manifest supports macOS (empty `platforms` means all OSes).
@@ -752,6 +953,11 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         self.nativeUI = try container.decodeIfPresent([String: String].self, forKey: .nativeUI) ?? [:]
         self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
         self.appExtension = try container.decodeIfPresent(AppExtensionManifestDTO.self, forKey: .appExtension)
+        self.triggers = try container.decodeIfPresent([TriggerContributionDTO].self, forKey: .triggers) ?? []
+        self.conditions = try container.decodeIfPresent([ConditionContributionDTO].self, forKey: .conditions) ?? []
+        self.urlActions = try container.decodeIfPresent([UrlActionContributionDTO].self, forKey: .urlActions) ?? []
+        self.workspaceOverrides = try container.decodeIfPresent([WorkspaceOverrideContributionDTO].self, forKey: .workspaceOverrides) ?? []
+        self.services = try container.decodeIfPresent([ServiceContributionDTO].self, forKey: .services) ?? []
     }
 
     fileprivate static func resolveCategories(primary: String, list: [String]) -> [String] {
@@ -1102,7 +1308,7 @@ public struct UrlHookConditionDTO: Codable, Equatable, Sendable, Identifiable {
         case kind, value, negate
     }
 
-    public init(id: String = UUID().uuidString, kind: String = "app_running", value: String = "", negate: Bool = false) {
+    public init(id: String = UUID().uuidString, kind: String = "system.app.running", value: String = "", negate: Bool = false) {
         self.id = id
         self.kind = kind
         self.value = value
@@ -1112,7 +1318,7 @@ public struct UrlHookConditionDTO: Codable, Equatable, Sendable, Identifiable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.id = UUID().uuidString
-        self.kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "app_running"
+        self.kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "system.app.running"
         self.value = try c.decodeIfPresent(String.self, forKey: .value) ?? ""
         self.negate = try c.decodeIfPresent(Bool.self, forKey: .negate) ?? false
     }
@@ -1150,7 +1356,7 @@ public struct UrlHookRuleDTO: Codable, Equatable, Sendable, Identifiable {
         id: String = UUID().uuidString.lowercased(),
         name: String = "New Rule",
         enabled: Bool = true,
-        trigger: String = "media_play",
+        trigger: String = "system.media.play",
         triggerTarget: String = "",
         matchMode: String = "all",
         conditions: [UrlHookConditionDTO] = [],
@@ -1175,7 +1381,7 @@ public struct UrlHookRuleDTO: Codable, Equatable, Sendable, Identifiable {
         self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString.lowercased()
         self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? "New Rule"
         self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
-        self.trigger = try c.decodeIfPresent(String.self, forKey: .trigger) ?? "media_play"
+        self.trigger = try c.decodeIfPresent(String.self, forKey: .trigger) ?? "system.media.play"
         self.triggerTarget = try c.decodeIfPresent(String.self, forKey: .triggerTarget) ?? ""
         self.matchMode = try c.decodeIfPresent(String.self, forKey: .matchMode) ?? "all"
         self.conditions = try c.decodeIfPresent([UrlHookConditionDTO].self, forKey: .conditions) ?? []
@@ -1256,9 +1462,8 @@ public struct UrlHookContextDTO: Codable, Equatable, Sendable {
     public var frontmostNames: [String]
     public var mediaPlaying: Bool
     public var browserDomain: String
-    public var activeWorkspace: String
     public var onAcPower: Bool
-    public var agentActive: Bool
+    public var pluginConditions: [String: PluginJSONValueDTO]
 
     enum CodingKeys: String, CodingKey {
         case runningApps = "running_apps"
@@ -1266,9 +1471,8 @@ public struct UrlHookContextDTO: Codable, Equatable, Sendable {
         case frontmostNames = "frontmost_names"
         case mediaPlaying = "media_playing"
         case browserDomain = "browser_domain"
-        case activeWorkspace = "active_workspace"
         case onAcPower = "on_ac_power"
-        case agentActive = "agent_active"
+        case pluginConditions = "plugin_conditions"
     }
 
     public init(
@@ -1277,18 +1481,16 @@ public struct UrlHookContextDTO: Codable, Equatable, Sendable {
         frontmostNames: [String] = [],
         mediaPlaying: Bool = false,
         browserDomain: String = "",
-        activeWorkspace: String = "",
         onAcPower: Bool = true,
-        agentActive: Bool = false
+        pluginConditions: [String: PluginJSONValueDTO] = [:]
     ) {
         self.runningApps = runningApps
         self.frontmostApp = frontmostApp
         self.frontmostNames = frontmostNames
         self.mediaPlaying = mediaPlaying
         self.browserDomain = browserDomain
-        self.activeWorkspace = activeWorkspace
         self.onAcPower = onAcPower
-        self.agentActive = agentActive
+        self.pluginConditions = pluginConditions
     }
 
     public init(from decoder: Decoder) throws {
@@ -1298,9 +1500,8 @@ public struct UrlHookContextDTO: Codable, Equatable, Sendable {
         self.frontmostNames = try c.decodeIfPresent([String].self, forKey: .frontmostNames) ?? []
         self.mediaPlaying = try c.decodeIfPresent(Bool.self, forKey: .mediaPlaying) ?? false
         self.browserDomain = try c.decodeIfPresent(String.self, forKey: .browserDomain) ?? ""
-        self.activeWorkspace = try c.decodeIfPresent(String.self, forKey: .activeWorkspace) ?? ""
         self.onAcPower = try c.decodeIfPresent(Bool.self, forKey: .onAcPower) ?? true
-        self.agentActive = try c.decodeIfPresent(Bool.self, forKey: .agentActive) ?? false
+        self.pluginConditions = try c.decodeIfPresent([String: PluginJSONValueDTO].self, forKey: .pluginConditions) ?? [:]
     }
 }
 
@@ -1318,42 +1519,30 @@ public struct UrlHookActionDTO: Decodable, Equatable, Sendable {
     }
 }
 
-/// Optional per-workspace system environment toggles mirroring `maitils_core::workspace::WorkspaceEnvironment`.
+/// Optional per-workspace OS environment toggles mirroring `maitils_core::workspace::WorkspaceEnvironment`.
 public struct WorkspaceEnvironmentDTO: Codable, Equatable, Sendable {
     public var darkMode: String
     public var hideDesktopIcons: String
     public var dockAutohide: String
     public var menubarAutohide: String
-    public var keepAwake: String
-    public var agentNoti: String
-    public var clipboardCapture: String
 
     enum CodingKeys: String, CodingKey {
         case darkMode = "dark_mode"
         case hideDesktopIcons = "hide_desktop_icons"
         case dockAutohide = "dock_autohide"
         case menubarAutohide = "menubar_autohide"
-        case keepAwake = "keep_awake"
-        case agentNoti = "agent_noti"
-        case clipboardCapture = "clipboard_capture"
     }
 
     public init(
         darkMode: String = "keep",
         hideDesktopIcons: String = "keep",
         dockAutohide: String = "keep",
-        menubarAutohide: String = "keep",
-        keepAwake: String = "keep",
-        agentNoti: String = "keep",
-        clipboardCapture: String = "keep"
+        menubarAutohide: String = "keep"
     ) {
         self.darkMode = darkMode
         self.hideDesktopIcons = hideDesktopIcons
         self.dockAutohide = dockAutohide
         self.menubarAutohide = menubarAutohide
-        self.keepAwake = keepAwake
-        self.agentNoti = agentNoti
-        self.clipboardCapture = clipboardCapture
     }
 
     public init(from decoder: Decoder) throws {
@@ -1362,9 +1551,6 @@ public struct WorkspaceEnvironmentDTO: Codable, Equatable, Sendable {
         self.hideDesktopIcons = try c.decodeIfPresent(String.self, forKey: .hideDesktopIcons) ?? "keep"
         self.dockAutohide = try c.decodeIfPresent(String.self, forKey: .dockAutohide) ?? "keep"
         self.menubarAutohide = try c.decodeIfPresent(String.self, forKey: .menubarAutohide) ?? "keep"
-        self.keepAwake = try c.decodeIfPresent(String.self, forKey: .keepAwake) ?? "keep"
-        self.agentNoti = try c.decodeIfPresent(String.self, forKey: .agentNoti) ?? "keep"
-        self.clipboardCapture = try c.decodeIfPresent(String.self, forKey: .clipboardCapture) ?? "keep"
     }
 }
 
@@ -1379,6 +1565,7 @@ public struct WorkspaceProfileDTO: Codable, Equatable, Sendable {
     public var openURLs: [String]
     public var openPaths: [String]
     public var environment: WorkspaceEnvironmentDTO
+    public var pluginOverrides: [String: String]
     public var onEnterURLs: [String]
     public var onExitURLs: [String]
     public var onEnterShell: [String]
@@ -1393,6 +1580,7 @@ public struct WorkspaceProfileDTO: Codable, Equatable, Sendable {
         case openURLs = "open_urls"
         case openPaths = "open_paths"
         case environment
+        case pluginOverrides = "plugin_overrides"
         case onEnterURLs = "on_enter_urls"
         case onExitURLs = "on_exit_urls"
         case onEnterShell = "on_enter_shell"
@@ -1409,6 +1597,7 @@ public struct WorkspaceProfileDTO: Codable, Equatable, Sendable {
         openURLs: [String] = [],
         openPaths: [String] = [],
         environment: WorkspaceEnvironmentDTO = WorkspaceEnvironmentDTO(),
+        pluginOverrides: [String: String] = [:],
         onEnterURLs: [String] = [],
         onExitURLs: [String] = [],
         onEnterShell: [String] = [],
@@ -1423,10 +1612,29 @@ public struct WorkspaceProfileDTO: Codable, Equatable, Sendable {
         self.openURLs = openURLs
         self.openPaths = openPaths
         self.environment = environment
+        self.pluginOverrides = pluginOverrides
         self.onEnterURLs = onEnterURLs
         self.onExitURLs = onExitURLs
         self.onEnterShell = onEnterShell
         self.onExitShell = onExitShell
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.dockProfile = try c.decodeIfPresent(String.self, forKey: .dockProfile) ?? ""
+        self.toggleMode = try c.decodeIfPresent(Bool.self, forKey: .toggleMode) ?? true
+        self.openApps = try c.decodeIfPresent([String].self, forKey: .openApps) ?? []
+        self.quitApps = try c.decodeIfPresent([String].self, forKey: .quitApps) ?? []
+        self.openURLs = try c.decodeIfPresent([String].self, forKey: .openURLs) ?? []
+        self.openPaths = try c.decodeIfPresent([String].self, forKey: .openPaths) ?? []
+        self.environment = try c.decodeIfPresent(WorkspaceEnvironmentDTO.self, forKey: .environment) ?? WorkspaceEnvironmentDTO()
+        self.pluginOverrides = try c.decodeIfPresent([String: String].self, forKey: .pluginOverrides) ?? [:]
+        self.onEnterURLs = try c.decodeIfPresent([String].self, forKey: .onEnterURLs) ?? []
+        self.onExitURLs = try c.decodeIfPresent([String].self, forKey: .onExitURLs) ?? []
+        self.onEnterShell = try c.decodeIfPresent([String].self, forKey: .onEnterShell) ?? []
+        self.onExitShell = try c.decodeIfPresent([String].self, forKey: .onExitShell) ?? []
     }
 }
 
@@ -1560,8 +1768,8 @@ public enum PluginUiEventDTO: Encodable, Sendable {
     }
 }
 
-/// JSON value wrapper for declarative `HostEffect.setField`.
-public enum PluginJSONValueDTO: Decodable, Equatable, Sendable {
+/// JSON value wrapper for declarative `HostEffect.setField` and generic `PluginBus` condition values.
+public enum PluginJSONValueDTO: Codable, Equatable, Sendable {
     case bool(Bool)
     case int(Int)
     case double(Double)
@@ -1576,6 +1784,17 @@ public enum PluginJSONValueDTO: Decodable, Equatable, Sendable {
         else if let d = try? c.decode(Double.self) { self = .double(d) }
         else if let s = try? c.decode(String.self) { self = .string(s) }
         else { self = .null }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .bool(let b): try c.encode(b)
+        case .int(let i): try c.encode(i)
+        case .double(let d): try c.encode(d)
+        case .string(let s): try c.encode(s)
+        case .null: try c.encodeNil()
+        }
     }
 }
 
