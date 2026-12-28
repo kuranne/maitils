@@ -2,9 +2,9 @@
 
 use serde_json::Value;
 
-use crate::config::MuactlnConfig;
+use crate::config::{HookLink, MuactlnConfig};
 
-use super::model::{MediaEvent, MuactlnDecision, MuactlnStatus};
+use super::model::{MediaEvent, MuactlnDecision, MuactlnStatus, ScheduledHookLink};
 
 /// Supported browser bundle identifiers queried when `website_whitelist` is non-empty.
 const SUPPORTED_BROWSERS: &[&str] = &[
@@ -307,27 +307,34 @@ impl MuactlnEngine {
         self.evaluate_internal(&event, &names, tab_url.as_deref(), true)
     }
 
-    /// Builds an immediate (0ms delay) trigger decision for GUI test buttons.
+    /// Builds an immediate (base delay 0ms, preserving per-link delays) trigger decision for GUI test buttons.
     pub fn prepare_manual_trigger(&mut self, is_play: bool) -> MuactlnDecision {
-        let raw = if is_play {
-            &self.config.play_url
+        let entries = if is_play {
+            self.config.effective_play_links()
         } else {
-            &self.config.pause_url
+            self.config.effective_pause_links()
         };
-        if raw.trim().is_empty() {
+        if entries.is_empty() {
             let note = format!("No {} URL configured", if is_play { "Play" } else { "Pause" });
             self.last_action_note = note.clone();
             return MuactlnDecision::Error { note };
         }
-        let Some((url, _scheme)) = normalize_trigger_url(raw) else {
-            let note = format!("Invalid {} URL", if is_play { "Play" } else { "Pause" });
-            self.last_action_note = note.clone();
-            return MuactlnDecision::Error { note };
+        let (signature, delay_ms, links) = match resolve_links(&entries, 0.0, true) {
+            Ok(resolved) => resolved,
+            Err(invalid) => {
+                let note = format!(
+                    "Invalid {} URL: {invalid}",
+                    if is_play { "Play" } else { "Pause" }
+                );
+                self.last_action_note = note.clone();
+                return MuactlnDecision::Error { note };
+            }
         };
 
         MuactlnDecision::Schedule {
-            url,
-            delay_ms: 0,
+            url: signature,
+            delay_ms,
+            links,
             label: if is_play {
                 "Manual Play".to_string()
             } else {
@@ -455,9 +462,11 @@ impl MuactlnEngine {
             return self.schedule_transition(event.is_playing, &source, immediate);
         }
 
-        let pause_url = normalize_trigger_url(&self.config.pause_url).map(|(url, _)| url);
-        if self.last_applied_url.is_some() && self.last_applied_url != pause_url {
-            // Fall back to the pause link immediately when the active source ceases to match.
+        let pause_sig = resolve_links(&self.config.effective_pause_links(), 0.0, true)
+            .ok()
+            .map(|(sig, _, _)| sig);
+        if self.last_applied_url.is_some() && self.last_applied_url != pause_sig {
+            // Fall back to the pause link(s) immediately when the active source ceases to match.
             return self.schedule_transition(false, "Non-whitelisted app", immediate);
         }
 
@@ -480,41 +489,78 @@ impl MuactlnEngine {
         source: &str,
         immediate: bool,
     ) -> MuactlnDecision {
-        let (raw_url, delay_secs) = if should_play {
-            (&self.config.play_url, self.config.play_delay)
+        let (entries, delay_secs) = if should_play {
+            (self.config.effective_play_links(), self.config.play_delay)
         } else {
-            (&self.config.pause_url, self.config.pause_delay)
+            (self.config.effective_pause_links(), self.config.pause_delay)
         };
 
-        if raw_url.trim().is_empty() {
+        if entries.is_empty() {
             let note = format!("No {} URL configured", if should_play { "Play" } else { "Pause" });
             self.last_action_note = note.clone();
             return MuactlnDecision::NoOp;
         }
 
-        let Some((url, _scheme)) = normalize_trigger_url(raw_url) else {
-            let note = "Invalid URL".to_string();
-            self.last_action_note = note.clone();
-            return MuactlnDecision::Error { note };
+        let (signature, delay_ms, links) = match resolve_links(&entries, delay_secs, immediate) {
+            Ok(resolved) => resolved,
+            Err(invalid) => {
+                let note = format!("Invalid URL: {invalid}");
+                self.last_action_note = note.clone();
+                return MuactlnDecision::Error { note };
+            }
         };
 
-        if self.last_applied_url.as_deref() == Some(url.as_str()) {
+        if self.last_applied_url.as_deref() == Some(signature.as_str()) {
             return MuactlnDecision::NoOp;
         }
 
-        let delay_ms = if immediate {
-            0
-        } else {
-            (delay_secs.max(0.0) * 1000.0).round() as u64
-        };
         let label = format!("{} ({source})", if should_play { "Playing" } else { "Paused" });
         MuactlnDecision::Schedule {
-            url,
+            url: signature,
             delay_ms,
+            links,
             label,
             requires_any_running_apps: self.config.required_running_apps.clone(),
         }
     }
+}
+
+fn resolve_links(
+    entries: &[HookLink],
+    base_delay_secs: f64,
+    immediate: bool,
+) -> Result<(String, u64, Vec<ScheduledHookLink>), String> {
+    let base_ms = if immediate {
+        0
+    } else {
+        (base_delay_secs.max(0.0) * 1000.0).round() as u64
+    };
+    let mut links = Vec::with_capacity(entries.len());
+    let mut sig_parts = Vec::with_capacity(entries.len());
+
+    for entry in entries {
+        let Some((url, _scheme)) = normalize_trigger_url(&entry.url) else {
+            return Err(entry.url.clone());
+        };
+        let offset_ms = (entry.delay.max(0.0) * 1000.0).round() as u64;
+        sig_parts.push((url.clone(), offset_ms));
+        links.push(ScheduledHookLink {
+            url,
+            delay_ms: base_ms.saturating_add(offset_ms),
+        });
+    }
+
+    let signature = if sig_parts.len() == 1 && sig_parts[0].1 == 0 {
+        sig_parts[0].0.clone()
+    } else {
+        sig_parts
+            .iter()
+            .map(|(url, offset)| format!("{url}@{offset}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let first_delay_ms = links.first().map(|l| l.delay_ms).unwrap_or(base_ms);
+    Ok((signature, first_delay_ms, links))
 }
 
 /// Validates an RFC 3986 ASCII URL scheme prefix (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`).
@@ -628,6 +674,10 @@ mod tests {
             MuactlnDecision::Schedule {
                 url: "myapp://play".to_string(),
                 delay_ms: 3000,
+                links: vec![ScheduledHookLink {
+                    url: "myapp://play".to_string(),
+                    delay_ms: 3000,
+                }],
                 label: "Playing (com.spotify.client)".to_string(),
                 requires_any_running_apps: vec!["app.example.watch".to_string()],
             }
@@ -653,8 +703,74 @@ mod tests {
             MuactlnDecision::Schedule {
                 url: "myapp://pause".to_string(),
                 delay_ms: 3000,
+                links: vec![ScheduledHookLink {
+                    url: "myapp://pause".to_string(),
+                    delay_ms: 3000,
+                }],
                 label: "Paused (Non-whitelisted app)".to_string(),
                 requires_any_running_apps: vec!["app.example.watch".to_string()],
+            }
+        );
+    }
+
+    #[test]
+    fn schedules_multiple_links_with_staggered_delays_and_dedups() {
+        let mut config = MuactlnConfig::default();
+        config.play_delay = 3.0;
+        config.play_links = vec![
+            HookLink {
+                url: "myapp://first".to_string(),
+                delay: 0.0,
+            },
+            HookLink {
+                url: "https://example.com/second".to_string(),
+                delay: 2.5,
+            },
+            HookLink {
+                url: "shortcuts://run-shortcut?name=Third".to_string(),
+                delay: 5.0,
+            },
+        ];
+        let mut engine = MuactlnEngine::new(config);
+        let spotify = MediaEvent {
+            is_empty: false,
+            bundle_id: "com.spotify.client".to_string(),
+            parent_bundle_id: String::new(),
+            is_playing: true,
+        };
+
+        let expected_sig = "myapp://first@0\nhttps://example.com/second@2500\nshortcuts://run-shortcut?name=Third@5000";
+        assert_eq!(
+            engine.evaluate_event(&spotify, &[], None),
+            MuactlnDecision::Schedule {
+                url: expected_sig.to_string(),
+                delay_ms: 3000,
+                links: vec![
+                    ScheduledHookLink { url: "myapp://first".to_string(), delay_ms: 3000 },
+                    ScheduledHookLink { url: "https://example.com/second".to_string(), delay_ms: 5500 },
+                    ScheduledHookLink { url: "shortcuts://run-shortcut?name=Third".to_string(), delay_ms: 8000 },
+                ],
+                label: "Playing (com.spotify.client)".to_string(),
+                requires_any_running_apps: Vec::new(),
+            }
+        );
+
+        engine.record_trigger_outcome(expected_sig, "Playing", None, false);
+        assert_eq!(engine.evaluate_event(&spotify, &[], None), MuactlnDecision::NoOp);
+
+        // Manual trigger skips base 3s delay while preserving per-link offsets.
+        assert_eq!(
+            engine.prepare_manual_trigger(true),
+            MuactlnDecision::Schedule {
+                url: expected_sig.to_string(),
+                delay_ms: 0,
+                links: vec![
+                    ScheduledHookLink { url: "myapp://first".to_string(), delay_ms: 0 },
+                    ScheduledHookLink { url: "https://example.com/second".to_string(), delay_ms: 2500 },
+                    ScheduledHookLink { url: "shortcuts://run-shortcut?name=Third".to_string(), delay_ms: 5000 },
+                ],
+                label: "Manual Play".to_string(),
+                requires_any_running_apps: Vec::new(),
             }
         );
     }
@@ -692,6 +808,10 @@ mod tests {
             MuactlnDecision::Schedule {
                 url: "https://example.com/instant".to_string(),
                 delay_ms: 0,
+                links: vec![ScheduledHookLink {
+                    url: "https://example.com/instant".to_string(),
+                    delay_ms: 0,
+                }],
                 label: "Playing (com.spotify.client)".to_string(),
                 requires_any_running_apps: Vec::new(),
             }
@@ -710,6 +830,10 @@ mod tests {
             MuactlnDecision::Schedule {
                 url: "myapp://pause".to_string(),
                 delay_ms: 0,
+                links: vec![ScheduledHookLink {
+                    url: "myapp://pause".to_string(),
+                    delay_ms: 0,
+                }],
                 label: "Paused (Non-whitelisted app)".to_string(),
                 requires_any_running_apps: Vec::new(),
             }
@@ -728,6 +852,10 @@ mod tests {
             MuactlnDecision::Schedule {
                 url: "https://example.com/instant".to_string(),
                 delay_ms: 0,
+                links: vec![ScheduledHookLink {
+                    url: "https://example.com/instant".to_string(),
+                    delay_ms: 0,
+                }],
                 label: "Playing (com.spotify.client)".to_string(),
                 requires_any_running_apps: Vec::new(),
             }
@@ -751,6 +879,10 @@ mod tests {
             MuactlnDecision::Schedule {
                 url: "https://example.com/instant".to_string(),
                 delay_ms: 0,
+                links: vec![ScheduledHookLink {
+                    url: "https://example.com/instant".to_string(),
+                    delay_ms: 0,
+                }],
                 label: "Playing (youtube.com)".to_string(),
                 requires_any_running_apps: Vec::new(),
             }

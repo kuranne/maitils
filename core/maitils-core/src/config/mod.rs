@@ -4,7 +4,7 @@ mod model;
 mod store;
 mod xdg;
 
-pub use model::{GeneralConfig, MuactlnConfig};
+pub use model::{GeneralConfig, HookLink, MuactlnConfig};
 pub use store::ConfigStore;
 pub use xdg::{
     clipboard_blobs_directory, clipboard_data_directory, clipboard_history_path, config_directory,

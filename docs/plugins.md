@@ -33,12 +33,12 @@ Non-OAuth Spotify playback controls and Now Playing snippet directly inside macO
 - **Actions**: `Now Playing` (`ShowsSnippetView` with bordered controls), `Play / Pause`, `Next Track`, `Previous Track`, `Toggle Shuffle`, `Toggle Repeat`, `Set Volume` (inline parameter summary), `Copy Track Link`, `Open Music Player`.
 - **Permissions**: Automation (Apple Events) only — no OAuth, API keys, or background polling.
 
-## Music Hook (`music-hook`, `v0.4.0`)
+## Music Hook (`music-hook`, `v0.5.0`)
 
-Formerly `Music Action` / `Muactln`. Listens to playback state changes via `MediaRemoteAdapter` (event-driven, zero polling) and opens configured URLs on play/pause.
+Formerly `Music Action` / `Muactln`. Listens to playback state changes via `MediaRemoteAdapter` (event-driven, zero polling) and opens one or more configured URLs simultaneously on play/pause, with optional per-link delays in seconds (`url | 2.5s`).
 
 - **Categories**: `Media`, `Automation`
-- **Key features**: Accepts any URL scheme (`shortcuts://`, `https://`, custom app schemes), optional `required_running_apps` watch list, app bundle/name whitelist, and active browser tab domain whitelist (Safari, Chrome, Arc, Brave, Edge, Vivaldi, Opera).
+- **Key features**: Multiple Play/Pause links (`play_links` / `pause_links`, backward compatible with `play_url` / `pause_url`), per-link delay offsets stacked on the base Play/Pause delay, any URL scheme (`shortcuts://`, `https://`, custom app schemes), optional `required_running_apps` watch list, app bundle/name whitelist, and active browser tab domain whitelist (Safari, Chrome, Arc, Brave, Edge, Vivaldi, Opera).
 - **Config**: `~/.config/maitils/modules/music-hook.toml` (auto-migrates legacy `music-action.toml`, `muactln.toml`, and `config.toml` without deleting them).
 
 ## Clipboard (`clipboard`, `v0.3.0`)

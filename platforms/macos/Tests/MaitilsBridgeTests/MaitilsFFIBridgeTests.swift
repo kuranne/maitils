@@ -55,10 +55,29 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             .schedule(
                 url: "https://example.com/instant-reload",
                 delayMs: 0,
+                links: [ScheduledHookLinkDTO(url: "https://example.com/instant-reload", delayMs: 0)],
                 label: "Playing (youtube.com)",
                 requiresAnyRunningApps: ["app.example.target"]
             )
         )
+
+        // Verify multi-link staggered delays round-trip through the C ABI.
+        var multiCfg = reloaded.state.muactlnConfig
+        multiCfg.playDelay = 2.0
+        multiCfg.playLinks = [
+            HookLinkDTO(url: "https://example.com/one", delay: 0.0),
+            HookLinkDTO(url: "https://example.com/two", delay: 1.5),
+        ]
+        XCTAssertEqual(HookLinkDTO.parseEntry("https://example.com/two | 1.5s")?.delay, 1.5)
+        let multiSaved = try XCTUnwrap(runtime.saveMuactlnConfig(multiCfg))
+        if case .schedule(_, let firstDelay, let links, _, _) = multiSaved.decision {
+            XCTAssertEqual(firstDelay, 0)
+            XCTAssertEqual(links.count, 2)
+            XCTAssertEqual(links[0], ScheduledHookLinkDTO(url: "https://example.com/one", delayMs: 0))
+            XCTAssertEqual(links[1], ScheduledHookLinkDTO(url: "https://example.com/two", delayMs: 1500))
+        } else {
+            XCTFail("Expected schedule decision for multi-link config, got \(String(describing: multiSaved.decision))")
+        }
 
         XCTAssertEqual(runtime.searchModules(query: "music").count, 1)
         XCTAssertEqual(runtime.searchModules(query: "hyper").count, 1)

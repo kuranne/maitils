@@ -31,21 +31,88 @@ public struct ModuleDescriptorDTO: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+/// Single trigger link paired with an optional per-link delay offset in seconds.
+public struct HookLinkDTO: Codable, Equatable, Sendable {
+    /// Target URL opened when triggered.
+    public var url: String
+
+    /// Additional delay in seconds stacked after the base Play/Pause delay.
+    public var delay: Double
+
+    /// Creates a `HookLinkDTO`.
+    public init(url: String, delay: Double = 0.0) {
+        self.url = url
+        self.delay = delay
+    }
+
+    /// Formats this link for editable list display (`url` or `url | 2.5s`).
+    public var formattedEntry: String {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard delay.isFinite, delay > 0 else { return trimmed }
+        let rounded = (delay * 100).rounded() / 100
+        let formattedDelay = rounded.rounded() == rounded ? String(Int(rounded)) : String(rounded)
+        return "\(trimmed) | \(formattedDelay)s"
+    }
+
+    /// Parses `"url"`, `"url | 2.5s"`, `"url @ 2.5"`, or `"2.5s url"` into a `HookLinkDTO`.
+    public static func parseEntry(_ raw: String) -> HookLinkDTO? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        for sep: Character in ["|", "@"] {
+            if let idx = trimmed.lastIndex(of: sep) {
+                let left = trimmed[..<idx].trimmingCharacters(in: .whitespacesAndNewlines)
+                let right = trimmed[trimmed.index(after: idx)...].trimmingCharacters(in: .whitespacesAndNewlines)
+                if let parsedDelay = parseDelayToken(right), !left.isEmpty {
+                    return HookLinkDTO(url: left, delay: parsedDelay)
+                }
+            }
+        }
+        if let ws = trimmed.firstIndex(where: { $0.isWhitespace }) {
+            let first = trimmed[..<ws].trimmingCharacters(in: .whitespacesAndNewlines)
+            let rest = trimmed[ws...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if let parsedDelay = parseDelayToken(first), !rest.isEmpty {
+                return HookLinkDTO(url: rest, delay: parsedDelay)
+            }
+        }
+        return HookLinkDTO(url: trimmed, delay: 0.0)
+    }
+
+    private static func parseDelayToken(_ raw: String) -> Double? {
+        var token = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if token.hasSuffix("sec") {
+            token = String(token.dropLast(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if token.hasSuffix("s") {
+            token = String(token.dropLast(1)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !token.isEmpty, let value = Double(token), value.isFinite, value >= 0 else {
+            return nil
+        }
+        return value
+    }
+}
+
 /// Configuration for the `Muactln` (*Music activate link*) module.
 public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
     /// Whether `Muactln` is actively listening for media events.
     public var enabled: Bool
 
-    /// Trigger URL or bare WallpaperMachine numeric ID opened when playback starts.
+    /// Legacy single trigger URL opened when playback starts (used when `playLinks` is empty).
     public var playURL: String
 
-    /// Trigger URL or bare WallpaperMachine numeric ID opened when playback pauses or stops.
+    /// Legacy single trigger URL opened when playback pauses or stops (used when `pauseLinks` is empty).
     public var pauseURL: String
 
-    /// Delay in seconds before firing `playURL`.
+    /// Multiple trigger links opened on Play (with optional per-link delays in seconds).
+    public var playLinks: [HookLinkDTO]
+
+    /// Multiple trigger links opened on Pause (with optional per-link delays in seconds).
+    public var pauseLinks: [HookLinkDTO]
+
+    /// Base delay in seconds before firing Play links.
     public var playDelay: Double
 
-    /// Delay in seconds before firing `pauseURL`.
+    /// Base delay in seconds before firing Pause links.
     public var pauseDelay: Double
 
     /// Application bundle identifiers or localized names allowed to trigger links.
@@ -67,6 +134,8 @@ public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
         case enabled
         case playURL = "play_url"
         case pauseURL = "pause_url"
+        case playLinks = "play_links"
+        case pauseLinks = "pause_links"
         case playDelay = "play_delay"
         case pauseDelay = "pause_delay"
         case appWhitelist = "app_whitelist"
@@ -81,6 +150,8 @@ public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
         enabled: Bool,
         playURL: String,
         pauseURL: String,
+        playLinks: [HookLinkDTO] = [],
+        pauseLinks: [HookLinkDTO] = [],
         playDelay: Double,
         pauseDelay: Double,
         appWhitelist: [String],
@@ -92,6 +163,8 @@ public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
         self.enabled = enabled
         self.playURL = playURL
         self.pauseURL = pauseURL
+        self.playLinks = playLinks
+        self.pauseLinks = pauseLinks
         self.playDelay = playDelay
         self.pauseDelay = pauseDelay
         self.appWhitelist = appWhitelist
@@ -99,6 +172,22 @@ public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
         self.requiredRunningApps = requiredRunningApps
         self.adapterScript = adapterScript
         self.adapterFramework = adapterFramework
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decode(Bool.self, forKey: .enabled)
+        self.playURL = try c.decodeIfPresent(String.self, forKey: .playURL) ?? ""
+        self.pauseURL = try c.decodeIfPresent(String.self, forKey: .pauseURL) ?? ""
+        self.playLinks = try c.decodeIfPresent([HookLinkDTO].self, forKey: .playLinks) ?? []
+        self.pauseLinks = try c.decodeIfPresent([HookLinkDTO].self, forKey: .pauseLinks) ?? []
+        self.playDelay = try c.decodeIfPresent(Double.self, forKey: .playDelay) ?? 3.0
+        self.pauseDelay = try c.decodeIfPresent(Double.self, forKey: .pauseDelay) ?? 3.0
+        self.appWhitelist = try c.decodeIfPresent([String].self, forKey: .appWhitelist) ?? []
+        self.websiteWhitelist = try c.decodeIfPresent([String].self, forKey: .websiteWhitelist) ?? []
+        self.requiredRunningApps = try c.decodeIfPresent([String].self, forKey: .requiredRunningApps) ?? []
+        self.adapterScript = try c.decodeIfPresent(String.self, forKey: .adapterScript) ?? ""
+        self.adapterFramework = try c.decodeIfPresent(String.self, forKey: .adapterFramework) ?? ""
     }
 }
 
@@ -1655,10 +1744,26 @@ public struct BrowserLookupDTO: Codable, Equatable, Sendable {
 }
 
 /// Action decision returned by Rust `MuactlnEngine`.
+/// Single normalized trigger link scheduled at a specific millisecond delay.
+public struct ScheduledHookLinkDTO: Codable, Equatable, Sendable {
+    public let url: String
+    public let delayMs: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case url
+        case delayMs = "delay_ms"
+    }
+
+    public init(url: String, delayMs: UInt64) {
+        self.url = url
+        self.delayMs = delayMs
+    }
+}
+
 public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
     case noOp
     case cancel(note: String)
-    case schedule(url: String, delayMs: UInt64, label: String, requiresAnyRunningApps: [String])
+    case schedule(url: String, delayMs: UInt64, links: [ScheduledHookLinkDTO], label: String, requiresAnyRunningApps: [String])
     case error(note: String)
 
     enum CodingKeys: String, CodingKey {
@@ -1666,6 +1771,7 @@ public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
         case note
         case url
         case delayMs = "delay_ms"
+        case links
         case label
         case requiresAnyRunningApps = "requires_any_running_apps"
     }
@@ -1679,9 +1785,14 @@ public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
         case "cancel":
             self = .cancel(note: try container.decode(String.self, forKey: .note))
         case "schedule":
+            let url = try container.decode(String.self, forKey: .url)
+            let delayMs = try container.decode(UInt64.self, forKey: .delayMs)
+            let decodedLinks = try container.decodeIfPresent([ScheduledHookLinkDTO].self, forKey: .links) ?? []
+            let links = decodedLinks.isEmpty ? [ScheduledHookLinkDTO(url: url, delayMs: delayMs)] : decodedLinks
             self = .schedule(
-                url: try container.decode(String.self, forKey: .url),
-                delayMs: try container.decode(UInt64.self, forKey: .delayMs),
+                url: url,
+                delayMs: delayMs,
+                links: links,
                 label: try container.decode(String.self, forKey: .label),
                 requiresAnyRunningApps: try container.decodeIfPresent([String].self, forKey: .requiresAnyRunningApps) ?? []
             )
@@ -1700,10 +1811,11 @@ public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
         case .cancel(let note):
             try container.encode("cancel", forKey: .kind)
             try container.encode(note, forKey: .note)
-        case .schedule(let url, let delayMs, let label, let requiresAnyRunningApps):
+        case .schedule(let url, let delayMs, let links, let label, let requiresAnyRunningApps):
             try container.encode("schedule", forKey: .kind)
             try container.encode(url, forKey: .url)
             try container.encode(delayMs, forKey: .delayMs)
+            try container.encode(links, forKey: .links)
             try container.encode(label, forKey: .label)
             try container.encode(requiresAnyRunningApps, forKey: .requiresAnyRunningApps)
         case .error(let note):

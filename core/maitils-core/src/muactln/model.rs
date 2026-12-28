@@ -28,6 +28,15 @@ pub struct MuactlnStatus {
     pub last_action_note: String,
 }
 
+/// Single normalized trigger link scheduled at a specific delay offset in milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledHookLink {
+    /// Normalized target URL ready for the OS shell to open.
+    pub url: String,
+    /// Total delay in milliseconds (base Play/Pause delay + per-link delay).
+    pub delay_ms: u64,
+}
+
 /// Action returned by `MuactlnEngine` for the native OS shell to execute.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -39,15 +48,18 @@ pub enum MuactlnDecision {
         /// Status message explaining why pending work was cancelled.
         note: String,
     },
-    /// Schedule opening `url` after `delay_ms` milliseconds.
+    /// Schedule opening one or more links at their respective millisecond delays.
     Schedule {
-        /// Normalized target URL ready for the OS shell to open.
+        /// Canonical signature (single URL or multi-link batch signature) used for deduplication.
         url: String,
-        /// Delay in milliseconds before opening `url`.
+        /// Delay in milliseconds for the first scheduled link.
         delay_ms: u64,
+        /// All scheduled links with their individual millisecond delays.
+        #[serde(default)]
+        links: Vec<ScheduledHookLink>,
         /// Status label recorded when the trigger succeeds.
         label: String,
-        /// Optional watch list: at least one app must be running before opening `url` (empty = always run).
+        /// Optional watch list: at least one app must be running before opening links (empty = always run).
         requires_any_running_apps: Vec<String>,
     },
     /// Report an invalid configuration or trigger error without opening any link.

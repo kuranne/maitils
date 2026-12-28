@@ -90,6 +90,8 @@ final class MusicActionCapability: HostPluginCapability {
             "last_action_note": controller.lastActionNote,
             "play_url": controller.playURL,
             "pause_url": controller.pauseURL,
+            "play_links": controller.effectivePlayLinkEntries,
+            "pause_links": controller.effectivePauseLinkEntries,
             "play_delay": controller.playDelay,
             "pause_delay": controller.pauseDelay,
             "app_whitelist": controller.appWhitelist,
@@ -130,6 +132,8 @@ final class MusicActionCapability: HostPluginCapability {
                 }
             case .listAdd(let key, let value):
                 switch key {
+                case "play_links": controller.addPlayLink(value)
+                case "pause_links": controller.addPauseLink(value)
                 case "required_running_apps": controller.addRequiredRunningApp(value)
                 case "app_whitelist": controller.addApp(value)
                 case "website_whitelist": controller.addWebsite(value)
@@ -137,6 +141,8 @@ final class MusicActionCapability: HostPluginCapability {
                 }
             case .listRemove(let key, let value):
                 switch key {
+                case "play_links": controller.removePlayLink(value)
+                case "pause_links": controller.removePauseLink(value)
                 case "required_running_apps": controller.removeRequiredRunningApp(value)
                 case "app_whitelist": controller.removeApp(value)
                 case "website_whitelist": controller.removeWebsite(value)
