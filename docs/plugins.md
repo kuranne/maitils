@@ -2,18 +2,18 @@
 
 All 9 official plugins ship as pure-Rust `.maitilsplugin` bundles built from `plugins/<id>/` with independent SemVer versions.
 
-## Workspace Flow (`workspace-flow`, `v0.2.0`)
+## Workspace Flow (`workspace-flow`, `v0.3.0`)
 
 Decoupled **DockFlow-style Dock Profiles** and **Bunch-style TOML Workspaces** so multiple workspaces can reuse any Dock layout (or keep the current one).
 
 - **Categories**: `Productivity`, `Automation`, `System`
 - **Dock Profiles**: Captures/applies `persistent-apps`, `persistent-others`, `autohide`, `tilesize`, `orientation`, `magnification`, and `largesize` under `~/.config/maitils/dock-profiles/`. Automatically saves `original.plist` before the first switch and supports adding spacer tiles.
-- **Workspaces**: Readable TOML files under `~/.config/maitils/workspaces/<id>.toml` supporting `dock_profile`, `toggle_mode`, `open_apps`, `quit_apps`, `open_urls`, `open_paths`, `on_enter_*`/`on_exit_*` hooks (async `/bin/zsh -lc`), Appearance (`dark_mode`), Desktop icons (`hide_desktop_icons`), Dock `autohide`, and Menu Bar auto-hide (`menubar_autohide`: `keep`, `never`, `always`, `fullscreen_only`, `desktop_only`). New workspaces capture the current macOS menu bar setting automatically and restore the previous setting on toggle-off.
+- **Workspaces**: Readable TOML files under `~/.config/maitils/workspaces/<id>.toml` supporting `dock_profile`, `toggle_mode`, `open_apps`, `quit_apps`, `open_urls`, `open_paths`, `on_enter_*`/`on_exit_*` hooks (async `/bin/zsh -lc`), Appearance (`dark_mode`), Desktop icons (`hide_desktop_icons`), Dock `autohide`, Menu Bar auto-hide (`menubar_autohide`: `keep`, `never`, `always`, `fullscreen_only`, `desktop_only`), and **Keep Awake** (`keep_awake`: `keep`, `off`, `on`, `on_closed_lid` with a bounded 3-slot restore stack when returning to `keep` or closing). New workspaces capture the current macOS menu bar setting automatically and restore the previous setting on toggle-off; **Update from Current** also captures the active Keep Awake mode.
 - **Triggers**:
   - Searchable floating switcher (`OverlayListController`) with global hotkey.
   - Per-workspace and per-dock hotkeys grouped in a single collapsible dropdown under **Shortcuts**.
   - Spotlight & Shortcuts `AppIntents` (`Switch Workspace`, `Switch Dock`, `Toggle Workspace`, `Restore Original Dock`).
-  - URL schemes: `maitils://workspace/<id>[/toggle]`, `maitils://dock/<id|restore>`, `maitils://switcher` (`maitils-dev://` in Dev channel).
+  - URL schemes: `maitils://workspace/<id>[/toggle]`, `maitils://dock/<id|restore>`, `maitils://switcher`, and `maitils://keep-awake/on|off|toggle|closed-lid` (`maitils-dev://` in Dev channel).
   - Dynamic Dock right-click menu (`Workspace ▸`, `Dock Profile ▸`, `Restore Original Dock`, `Open Switcher…`).
 - **HUD Toast**: Click-through Liquid Glass capsule above the Dock on switch (`show_switch_hud`, default `true`).
 

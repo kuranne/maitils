@@ -1097,24 +1097,28 @@ public struct WorkspaceEnvironmentDTO: Codable, Equatable, Sendable {
     public var hideDesktopIcons: String
     public var dockAutohide: String
     public var menubarAutohide: String
+    public var keepAwake: String
 
     enum CodingKeys: String, CodingKey {
         case darkMode = "dark_mode"
         case hideDesktopIcons = "hide_desktop_icons"
         case dockAutohide = "dock_autohide"
         case menubarAutohide = "menubar_autohide"
+        case keepAwake = "keep_awake"
     }
 
     public init(
         darkMode: String = "keep",
         hideDesktopIcons: String = "keep",
         dockAutohide: String = "keep",
-        menubarAutohide: String = "keep"
+        menubarAutohide: String = "keep",
+        keepAwake: String = "keep"
     ) {
         self.darkMode = darkMode
         self.hideDesktopIcons = hideDesktopIcons
         self.dockAutohide = dockAutohide
         self.menubarAutohide = menubarAutohide
+        self.keepAwake = keepAwake
     }
 
     public init(from decoder: Decoder) throws {
@@ -1123,6 +1127,7 @@ public struct WorkspaceEnvironmentDTO: Codable, Equatable, Sendable {
         self.hideDesktopIcons = try c.decodeIfPresent(String.self, forKey: .hideDesktopIcons) ?? "keep"
         self.dockAutohide = try c.decodeIfPresent(String.self, forKey: .dockAutohide) ?? "keep"
         self.menubarAutohide = try c.decodeIfPresent(String.self, forKey: .menubarAutohide) ?? "keep"
+        self.keepAwake = try c.decodeIfPresent(String.self, forKey: .keepAwake) ?? "keep"
     }
 }
 

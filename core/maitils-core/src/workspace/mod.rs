@@ -36,6 +36,8 @@ pub struct WorkspaceEnvironment {
     pub dock_autohide: String,
     /// `"keep"` | `"never"` | `"always"` | `"fullscreen_only"` | `"desktop_only"`
     pub menubar_autohide: String,
+    /// `"keep"` | `"off"` | `"on"` | `"on_closed_lid"`
+    pub keep_awake: String,
 }
 
 impl Default for WorkspaceEnvironment {
@@ -45,6 +47,7 @@ impl Default for WorkspaceEnvironment {
             hide_desktop_icons: "keep".into(),
             dock_autohide: "keep".into(),
             menubar_autohide: "keep".into(),
+            keep_awake: "keep".into(),
         }
     }
 }
@@ -76,6 +79,12 @@ impl WorkspaceEnvironment {
             "desktop_only" | "hide_in_desktop" | "hide in desktop" | "desktop" => {
                 "desktop_only".into()
             }
+            _ => "keep".into(),
+        };
+        self.keep_awake = match self.keep_awake.trim().to_ascii_lowercase().as_str() {
+            "off" => "off".into(),
+            "on" => "on".into(),
+            "on_closed_lid" | "closed_lid" | "closed-lid" | "lid" => "on_closed_lid".into(),
             _ => "keep".into(),
         };
         self
@@ -167,6 +176,7 @@ mod tests {
                 hide_desktop_icons: "invalid".into(),
                 dock_autohide: "on".into(),
                 menubar_autohide: "hide when full".into(),
+                keep_awake: "closed-lid".into(),
             },
             on_enter_urls: vec![],
             on_exit_urls: vec![],
@@ -181,6 +191,7 @@ mod tests {
         assert_eq!(parsed.environment.hide_desktop_icons, "keep");
         assert_eq!(parsed.environment.dock_autohide, "on");
         assert_eq!(parsed.environment.menubar_autohide, "fullscreen_only");
+        assert_eq!(parsed.environment.keep_awake, "on_closed_lid");
 
         let legacy_toml = r#"
 id = "old"
@@ -190,6 +201,16 @@ dark_mode = "light"
 "#;
         let legacy = WorkspaceProfile::from_toml_str(legacy_toml).unwrap();
         assert_eq!(legacy.environment.menubar_autohide, "keep");
+        assert_eq!(legacy.environment.keep_awake, "keep");
+
+        assert_eq!(
+            WorkspaceEnvironment { keep_awake: "lid".into(), ..Default::default() }.sanitized().keep_awake,
+            "on_closed_lid"
+        );
+        assert_eq!(
+            WorkspaceEnvironment { keep_awake: "bogus".into(), ..Default::default() }.sanitized().keep_awake,
+            "keep"
+        );
 
         assert_eq!(
             WorkspaceEnvironment { menubar_autohide: "no hide".into(), ..Default::default() }.sanitized().menubar_autohide,

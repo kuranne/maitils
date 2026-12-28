@@ -925,6 +925,49 @@ final class GenericPureRustCapability: HostPluginCapability {
         subject.send()
     }
 
+    /// Live Keep Awake mode (`"off"`, `"on"`, or `"on_closed_lid"`) for Workspace Flow snapshots.
+    var currentKeepAwakeMode: String {
+        guard keepAwakeService.isActive else { return "off" }
+        return keepAwakeService.isPreventLidSleepRequested ? "on_closed_lid" : "on"
+    }
+
+    /// Applies an external Keep Awake mode (`"off"`, `"on"`, `"on_closed_lid"`, or `"toggle"`)
+    /// without mutating saved `prevent_lid_sleep` preference in `keep-awake.toml`.
+    @discardableResult
+    func applyExternalKeepAwakeMode(_ rawMode: String) -> String {
+        let normalized: String
+        switch rawMode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "toggle":
+            normalized = keepAwakeService.isActive ? "off" : "on"
+        case "off":
+            normalized = "off"
+        case "on_closed_lid", "closed_lid", "closed-lid", "lid":
+            normalized = "on_closed_lid"
+        default:
+            normalized = "on"
+        }
+
+        let allowDisplay = (values["allow_display_sleep"] as? Bool) ?? true
+        let savedPreventLid = (values["prevent_lid_sleep"] as? Bool) ?? false
+        let onlyAC = (values["only_on_ac_power"] as? Bool) ?? false
+        let cutoff = (values["low_battery_cutoff"] as? Int) ?? 20
+
+        let active = (normalized != "off")
+        let preventLid = (normalized == "on_closed_lid") ? true : savedPreventLid
+        enabled = active
+        keepAwakeService.update(
+            active: active,
+            minutes: nil,
+            allowDisplaySleep: allowDisplay,
+            preventLidSleep: preventLid,
+            onlyOnACPower: onlyAC,
+            lowBatteryCutoff: cutoff
+        )
+        persistConfig()
+        subject.send()
+        return normalized
+    }
+
     func shutdown() {
         actionHotkeyManager.unregisterAll()
         agentNotiWatcher.stop()

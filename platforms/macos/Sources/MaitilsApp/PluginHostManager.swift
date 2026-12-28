@@ -1000,7 +1000,24 @@ public final class PluginHostManager: ObservableObject {
                 }
             )
         case "workspace-flow":
-            capability = WorkspaceFlowCapability(runtime: runtime)
+            capability = WorkspaceFlowCapability(
+                runtime: runtime,
+                currentKeepAwakeMode: { [weak self] in
+                    guard let generic = (self?.loadedPlugins["keep-awake"] as? NativeHostedPlugin)?.capability as? GenericPureRustCapability else {
+                        return "off"
+                    }
+                    return generic.currentKeepAwakeMode
+                },
+                applyKeepAwakeMode: { [weak self] mode in
+                    guard let hosted = self?.loadedPlugins["keep-awake"] as? NativeHostedPlugin,
+                          let generic = hosted.capability as? GenericPureRustCapability else {
+                        return (nil, "Keep Awake plugin is not installed")
+                    }
+                    let applied = generic.applyExternalKeepAwakeMode(mode)
+                    hosted.notifyLocaleChanged()
+                    return (applied, nil)
+                }
+            )
         default:
             let interceptLayoutFix: (@MainActor () -> Bool)?
             if info.id == "layout-fixer" {

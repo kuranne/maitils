@@ -78,6 +78,7 @@ final class KeepAwakeService {
     }
 
     var isActive: Bool { hasAssertion }
+    var isPreventLidSleepRequested: Bool { preventLidSleepRequested }
     var closedLidActive: Bool { hasAssertion && preventLidSleepRequested && lidSleepDisabledByUs }
 
     var statusSummary: String {
