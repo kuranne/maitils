@@ -586,12 +586,12 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         guard isEnabled else { return }
         guard let slug = DockManager.sanitizeID(rawID) else { return }
         do {
-            let warn = try dockManager.applyProfile(id: slug)
+            let outcome = try dockManager.applyProfile(id: slug)
             activeDockProfile = slug
             config["active_dock_profile"] = slug
             persistConfig()
-            statusIsWarning = (warn != nil)
-            lastActionNote = warn ?? "Applied Dock profile '\(slug)'"
+            statusIsWarning = (outcome.warning != nil)
+            lastActionNote = outcome.warning ?? "Applied Dock profile '\(slug)'"
             presentSwitchToast(title: slug, subtitle: "Dock Profile", systemImage: "dock.rectangle", tint: "indigo")
         } catch {
             statusIsWarning = true
@@ -603,12 +603,12 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     func restoreOriginalDock() {
         guard isEnabled else { return }
         do {
-            let warn = try dockManager.restoreOriginal()
+            let outcome = try dockManager.restoreOriginal()
             activeDockProfile = ""
             config["active_dock_profile"] = ""
             persistConfig()
-            statusIsWarning = (warn != nil)
-            lastActionNote = warn ?? "Restored original Dock"
+            statusIsWarning = (outcome.warning != nil)
+            lastActionNote = outcome.warning ?? "Restored original Dock"
             let isTH = AppLocale.effectiveLanguageCode() == "th"
             presentSwitchToast(
                 title: isTH ? "Dock เดิมของระบบ" : "Original Dock",
@@ -658,11 +658,12 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 if activeWorkspaceID != target.id {
                     previousDockProfile = activeDockProfile
                 }
-                if let dockWarn = try dockManager.applyProfile(id: target.dockProfile, restartDock: true) {
+                let outcome = try dockManager.applyProfile(id: target.dockProfile, restartDock: true)
+                if let dockWarn = outcome.warning {
                     warnings.append(dockWarn)
                 }
                 activeDockProfile = target.dockProfile
-                dockRestarted = true
+                dockRestarted = outcome.changed
             } catch {
                 warnings.append(error.localizedDescription)
             }
@@ -737,12 +738,14 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 if !previousDockProfile.isEmpty
                     && previousDockProfile != ws.dockProfile
                     && dockManager.listProfiles().contains(previousDockProfile) {
-                    if let dockWarn = try dockManager.applyProfile(id: previousDockProfile, restartDock: true) {
+                    let outcome = try dockManager.applyProfile(id: previousDockProfile, restartDock: true)
+                    if let dockWarn = outcome.warning {
                         warnings.append(dockWarn)
                     }
                     activeDockProfile = previousDockProfile
                 } else if dockManager.hasOriginalBackup {
-                    if let dockWarn = try dockManager.restoreOriginal(restartDock: true) {
+                    let outcome = try dockManager.restoreOriginal(restartDock: true)
+                    if let dockWarn = outcome.warning {
                         warnings.append(dockWarn)
                     }
                     activeDockProfile = ""

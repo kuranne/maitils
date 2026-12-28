@@ -256,11 +256,23 @@ enum WorkspaceRunner {
             let wantAutohide = (dockAutohide == "on")
             let dockDomain = DockManager.dockDomain as CFString
             let current = (CFPreferencesCopyAppValue("autohide" as CFString, dockDomain) as? Bool) ?? false
-            CFPreferencesSetAppValue("autohide" as CFString, wantAutohide as CFBoolean, dockDomain)
-            CFPreferencesAppSynchronize(dockDomain)
-            if !dockAlreadyRestarted && current != wantAutohide {
-                if let warn = DockManager.restartProcess(named: "Dock") {
-                    warnings.append(warn)
+            if current != wantAutohide {
+                // Prefer System Events so toggling Dock autohide slides smoothly without `killall Dock`.
+                let script = NSAppleScript(
+                    source: "tell application \"System Events\" to set autohide of dock preferences to \(wantAutohide ? "true" : "false")"
+                )
+                var err: NSDictionary?
+                script?.executeAndReturnError(&err)
+                if let err {
+                    let message = (err[NSAppleScript.errorMessage] as? String) ?? "Unknown AppleScript error"
+                    warnings.append("Dock autohide AppleScript failed (fell back to reload): \(message)")
+                    CFPreferencesSetAppValue("autohide" as CFString, wantAutohide as CFBoolean, dockDomain)
+                    CFPreferencesAppSynchronize(dockDomain)
+                    if !dockAlreadyRestarted {
+                        if let warn = DockManager.restartProcess(named: "Dock") {
+                            warnings.append(warn)
+                        }
+                    }
                 }
             }
         }

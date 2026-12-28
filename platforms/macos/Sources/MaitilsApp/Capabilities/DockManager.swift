@@ -1,5 +1,13 @@
+import AppKit
+import ApplicationServices
 import Foundation
 import MaitilsBridge
+
+/// Outcome returned when applying or restoring a macOS Dock profile.
+struct DockApplyResult {
+    let changed: Bool
+    let warning: String?
+}
 
 /// Manages native macOS Dock profiles without touching Hot Corners or Mission Control.
 final class DockManager: @unchecked Sendable {
@@ -14,6 +22,8 @@ final class DockManager: @unchecked Sendable {
         "magnification",
         "largesize",
     ]
+
+    @MainActor private static var dockRestoreTask: Task<Void, Never>?
 
     let profilesDir: URL
 
@@ -83,9 +93,10 @@ final class DockManager: @unchecked Sendable {
         }
     }
 
-    /// Applies the saved Dock profile and clears any managed key absent from the snapshot.
+    /// Applies the saved Dock profile, skipping `killall Dock` when all managed keys already match.
+    @MainActor
     @discardableResult
-    func applyProfile(id: String, restartDock: Bool = true) throws -> String? {
+    func applyProfile(id: String, restartDock: Bool = true) throws -> DockApplyResult {
         let url = profileURL(for: id)
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw NSError(
@@ -110,6 +121,17 @@ final class DockManager: @unchecked Sendable {
             )
         }
 
+        let current = currentDockSnapshot()
+        let hasChanges = Self.managedKeys.contains {
+            !Self.plistValuesEqual(
+                Self.normalizedForComparison(dict[$0], key: $0),
+                Self.normalizedForComparison(current[$0], key: $0)
+            )
+        }
+        guard hasChanges else {
+            return DockApplyResult(changed: false, warning: nil)
+        }
+
         for key in Self.managedKeys {
             if let value = dict[key] {
                 CFPreferencesSetAppValue(key as CFString, value as CFPropertyList, Self.dockDomain as CFString)
@@ -119,17 +141,17 @@ final class DockManager: @unchecked Sendable {
             }
         }
         CFPreferencesAppSynchronize(Self.dockDomain as CFString)
-        if restartDock {
-            return Self.restartProcess(named: "Dock")
-        }
-        return nil
+        let warn = restartDock ? Self.restartProcess(named: "Dock") : nil
+        return DockApplyResult(changed: true, warning: warn)
     }
 
+    @MainActor
     @discardableResult
-    func restoreOriginal(restartDock: Bool = true) throws -> String? {
+    func restoreOriginal(restartDock: Bool = true) throws -> DockApplyResult {
         try applyProfile(id: Self.originalProfileID, restartDock: restartDock)
     }
 
+    @MainActor
     @discardableResult
     func addSpacer() throws -> String? {
         var apps = (CFPreferencesCopyAppValue("persistent-apps" as CFString, Self.dockDomain as CFString) as? [[String: Any]]) ?? []
@@ -143,15 +165,152 @@ final class DockManager: @unchecked Sendable {
         return Self.restartProcess(named: "Dock")
     }
 
-    /// Restarts a macOS process via `ProcessRunner`, returning a warning on launch failure.
+    /// Restarts a macOS process via `ProcessRunner`, preserving minimized windows and hidden apps across `Dock` restarts.
+    @MainActor
     @discardableResult
     static func restartProcess(named name: String) -> String? {
+        let shouldPreserveVisibility = (name == "Dock")
+        let hiddenAppPIDs = shouldPreserveVisibility ? captureHiddenAppPIDs() : []
+        let minimizedWindows = shouldPreserveVisibility ? captureMinimizedWindows() : []
+
         let result = ProcessRunner.run("/usr/bin/killall", arguments: [name])
         if result.exitCode < 0 {
             let detail = result.stderr.isEmpty ? "failed to launch killall" : result.stderr
             return "Could not restart \(name): \(detail)"
         }
+
+        if shouldPreserveVisibility && (!hiddenAppPIDs.isEmpty || !minimizedWindows.isEmpty) {
+            scheduleVisibilityRestore(hiddenAppPIDs: hiddenAppPIDs, minimizedWindows: minimizedWindows)
+        }
         return nil
+    }
+
+    @MainActor
+    private static func captureHiddenAppPIDs() -> [pid_t] {
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        return NSWorkspace.shared.runningApplications.compactMap { app in
+            guard app.activationPolicy == .regular,
+                  !app.isTerminated,
+                  app.processIdentifier != selfPID,
+                  app.isHidden else {
+                return nil
+            }
+            return app.processIdentifier
+        }
+    }
+
+    @MainActor
+    private static func captureMinimizedWindows() -> [AXUIElement] {
+        guard AXIsProcessTrusted() else { return [] }
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        var minimized: [AXUIElement] = []
+
+        for app in NSWorkspace.shared.runningApplications {
+            guard app.activationPolicy == .regular,
+                  !app.isTerminated,
+                  app.processIdentifier != selfPID else {
+                continue
+            }
+            let axApp = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(axApp, 0.15)
+            var windowsRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+                  let windows = windowsRef as? [AXUIElement] else {
+                continue
+            }
+            for win in windows {
+                var minRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(win, kAXMinimizedAttribute as CFString, &minRef) == .success,
+                   let isMinimized = minRef as? Bool,
+                   isMinimized {
+                    minimized.append(win)
+                }
+            }
+        }
+        return minimized
+    }
+
+    @MainActor
+    private static func scheduleVisibilityRestore(
+        hiddenAppPIDs: [pid_t],
+        minimizedWindows: [AXUIElement]
+    ) {
+        dockRestoreTask?.cancel()
+        dockRestoreTask = Task { @MainActor in
+            for delayNs in [UInt64(450_000_000), UInt64(400_000_000)] {
+                try? await Task.sleep(nanoseconds: delayNs)
+                guard !Task.isCancelled else { return }
+                restoreVisibility(hiddenAppPIDs: hiddenAppPIDs, minimizedWindows: minimizedWindows)
+            }
+            dockRestoreTask = nil
+        }
+    }
+
+    @MainActor
+    private static func restoreVisibility(
+        hiddenAppPIDs: [pid_t],
+        minimizedWindows: [AXUIElement]
+    ) {
+        if AXIsProcessTrusted() {
+            for win in minimizedWindows {
+                var minRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(win, kAXMinimizedAttribute as CFString, &minRef) == .success,
+                   let isMinimized = minRef as? Bool,
+                   !isMinimized {
+                    AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+                }
+            }
+        }
+
+        if !hiddenAppPIDs.isEmpty {
+            let pidSet = Set(hiddenAppPIDs)
+            for app in NSWorkspace.shared.runningApplications {
+                if pidSet.contains(app.processIdentifier), !app.isTerminated, !app.isHidden {
+                    _ = app.hide()
+                }
+            }
+        }
+    }
+
+    private static let volatileTileDataKeys: Set<String> = [
+        "book",
+        "file-mod-date",
+        "parent-mod-date",
+        "dock-extra",
+        "is-beta",
+    ]
+
+    /// Strips volatile macOS Dock metadata (GUIDs, bookmark blobs, timestamps) so identical layouts compare equal.
+    private static func normalizedForComparison(_ value: Any?, key: String) -> Any? {
+        guard (key == "persistent-apps" || key == "persistent-others"),
+              let tiles = value as? [[String: Any]] else {
+            return value
+        }
+        return tiles.map { tile in
+            var cleaned = tile
+            cleaned.removeValue(forKey: "GUID")
+            if var tileData = cleaned["tile-data"] as? [String: Any] {
+                for volatileKey in volatileTileDataKeys {
+                    tileData.removeValue(forKey: volatileKey)
+                }
+                cleaned["tile-data"] = tileData
+            }
+            return cleaned
+        }
+    }
+
+    private static func plistValuesEqual(_ lhs: Any?, _ rhs: Any?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil):
+            return true
+        case (nil, _), (_, nil):
+            return false
+        case (let l?, let r?):
+            if let lObj = l as? NSObject, let rObj = r as? NSObject {
+                return lObj.isEqual(rObj)
+            }
+            return false
+        }
     }
 
     private func saveSnapshot(_ snapshot: [String: Any], id: String) throws {
