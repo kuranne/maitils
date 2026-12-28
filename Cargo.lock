@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-layout-fixer"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",

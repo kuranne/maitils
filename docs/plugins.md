@@ -61,9 +61,9 @@ Zero-allocation Rust state machine behind a `CGEventTap` turning one physical ke
 - **Defaults**: **Right Option (`⌥`)** trigger, **`⌃⌥⌘` Super** chord (`include_shift = false`), **Escape** on quick tap (`250ms`). Optional **Caps Lock** trigger remaps Caps Lock → F18 via `hidutil` while active and restores on disable/exit.
 - **Permissions**: Accessibility.
 
-## Layout Typo Fixer (`layout-fixer`, `v0.3.0`)
+## Layout Typo Fixer (`layout-fixer`, `v0.3.1`)
 
-Fixes text typed in the wrong keyboard layout (e.g. `l;ylfu ↔ สวัสดี`) supporting EN QWERTY ↔ TH Kedmanee/Pattachote, with optional input-source switching.
+Fixes text typed in the wrong keyboard layout (e.g. `l;ylfu ↔ สวัสดี`) supporting EN QWERTY ↔ TH Kedmanee/Pattachote, with mixed EN+TH per-segment conversion in `Auto` mode and optional input-source switching.
 
 - **Categories**: `Input`, `Productivity`
 - **Permissions**: Accessibility (copy/replace selected text via `⌘C` / `⌘V`).
