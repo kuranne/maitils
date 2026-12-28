@@ -2,13 +2,13 @@
 
 All 9 official plugins ship as pure-Rust `.maitilsplugin` bundles built from `plugins/<id>/` with independent SemVer versions.
 
-## Workspace Flow (`workspace-flow`, `v0.1.1`)
+## Workspace Flow (`workspace-flow`, `v0.2.0`)
 
 Decoupled **DockFlow-style Dock Profiles** and **Bunch-style TOML Workspaces** so multiple workspaces can reuse any Dock layout (or keep the current one).
 
 - **Categories**: `Productivity`, `Automation`, `System`
 - **Dock Profiles**: Captures/applies `persistent-apps`, `persistent-others`, `autohide`, `tilesize`, `orientation`, `magnification`, and `largesize` under `~/.config/maitils/dock-profiles/`. Automatically saves `original.plist` before the first switch and supports adding spacer tiles.
-- **Workspaces**: Readable TOML files under `~/.config/maitils/workspaces/<id>.toml` supporting `dock_profile`, `toggle_mode`, `open_apps`, `quit_apps`, `open_urls`, `open_paths`, `on_enter_*`/`on_exit_*` hooks (async `/bin/zsh -lc`), Appearance (`dark_mode`), Desktop icons (`hide_desktop_icons`), and Dock `autohide`.
+- **Workspaces**: Readable TOML files under `~/.config/maitils/workspaces/<id>.toml` supporting `dock_profile`, `toggle_mode`, `open_apps`, `quit_apps`, `open_urls`, `open_paths`, `on_enter_*`/`on_exit_*` hooks (async `/bin/zsh -lc`), Appearance (`dark_mode`), Desktop icons (`hide_desktop_icons`), Dock `autohide`, and Menu Bar auto-hide (`menubar_autohide`: `keep`, `never`, `always`, `fullscreen_only`, `desktop_only`). New workspaces capture the current macOS menu bar setting automatically and restore the previous setting on toggle-off.
 - **Triggers**:
   - Searchable floating switcher (`OverlayListController`) with global hotkey.
   - Per-workspace and per-dock hotkeys grouped in a single collapsible dropdown under **Shortcuts**.

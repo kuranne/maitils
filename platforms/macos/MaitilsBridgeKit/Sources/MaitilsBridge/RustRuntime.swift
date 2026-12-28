@@ -1007,17 +1007,33 @@ public struct WorkspaceEnvironmentDTO: Codable, Equatable, Sendable {
     public var darkMode: String
     public var hideDesktopIcons: String
     public var dockAutohide: String
+    public var menubarAutohide: String
 
     enum CodingKeys: String, CodingKey {
         case darkMode = "dark_mode"
         case hideDesktopIcons = "hide_desktop_icons"
         case dockAutohide = "dock_autohide"
+        case menubarAutohide = "menubar_autohide"
     }
 
-    public init(darkMode: String = "keep", hideDesktopIcons: String = "keep", dockAutohide: String = "keep") {
+    public init(
+        darkMode: String = "keep",
+        hideDesktopIcons: String = "keep",
+        dockAutohide: String = "keep",
+        menubarAutohide: String = "keep"
+    ) {
         self.darkMode = darkMode
         self.hideDesktopIcons = hideDesktopIcons
         self.dockAutohide = dockAutohide
+        self.menubarAutohide = menubarAutohide
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.darkMode = try c.decodeIfPresent(String.self, forKey: .darkMode) ?? "keep"
+        self.hideDesktopIcons = try c.decodeIfPresent(String.self, forKey: .hideDesktopIcons) ?? "keep"
+        self.dockAutohide = try c.decodeIfPresent(String.self, forKey: .dockAutohide) ?? "keep"
+        self.menubarAutohide = try c.decodeIfPresent(String.self, forKey: .menubarAutohide) ?? "keep"
     }
 }
 

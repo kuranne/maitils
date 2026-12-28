@@ -371,13 +371,19 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             quitApps: ["com.spotify.client"],
             openURLs: ["https://github.com"],
             openPaths: ["~/Projects"],
-            environment: WorkspaceEnvironmentDTO(darkMode: "dark", hideDesktopIcons: "invalid", dockAutohide: "on"),
+            environment: WorkspaceEnvironmentDTO(
+                darkMode: "dark",
+                hideDesktopIcons: "invalid",
+                dockAutohide: "on",
+                menubarAutohide: "desktop_only"
+            ),
             onEnterShell: ["echo hi"]
         )
 
         let toml = try RustRuntime.serializeWorkspaceTOML(profile).get()
         XCTAssertTrue(toml.contains("dock_profile = \"dev\""))
         XCTAssertTrue(toml.contains("hide_desktop_icons = \"keep\""))
+        XCTAssertTrue(toml.contains("menubar_autohide = \"desktop_only\""))
 
         let decoded = try RustRuntime.parseWorkspaceTOML(toml, fallbackID: "fallback").get()
         XCTAssertEqual(decoded.id, "coding")
@@ -385,6 +391,7 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertEqual(decoded.environment.darkMode, "dark")
         XCTAssertEqual(decoded.environment.hideDesktopIcons, "keep")
         XCTAssertEqual(decoded.environment.dockAutohide, "on")
+        XCTAssertEqual(decoded.environment.menubarAutohide, "desktop_only")
         XCTAssertEqual(decoded.openApps, ["com.microsoft.VSCode"])
         XCTAssertEqual(decoded.onEnterShell, ["echo hi"])
 
