@@ -30,9 +30,31 @@ struct WorkspaceFlowSettingsView: View {
     }
 
     @ObservedObject var capability: WorkspaceFlowCapability
+    @ObservedObject private var installedPlugins = InstalledPluginRegistry.shared
     let openShortcuts: @MainActor () -> Void
     let toggleSummary: @MainActor () -> String?
     let onUninstall: @MainActor () -> Void
+
+    private var hasKeepAwake: Bool { installedPlugins.isInstalled("keep-awake") }
+    private var hasAgentNoti: Bool { installedPlugins.isAnyInstalled(["agent-noti", "agent-meter"]) }
+    private var hasClipboard: Bool { installedPlugins.isInstalled("clipboard") }
+    private var hasMusicSpotlight: Bool { installedPlugins.isInstalled("music-spotlight") }
+
+    private var onEnterURLPrompt: String {
+        var examples: [String] = []
+        if hasMusicSpotlight { examples.append("maitils://music/pause") }
+        if hasKeepAwake { examples.append("maitils://keep-awake/on") }
+        examples.append("https://…")
+        return examples.joined(separator: ", ")
+    }
+
+    private var onExitURLPrompt: String {
+        var examples: [String] = []
+        if hasMusicSpotlight { examples.append("maitils://music/play") }
+        if hasKeepAwake { examples.append("maitils://keep-awake/off") }
+        examples.append("https://…")
+        return examples.joined(separator: ", ")
+    }
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var selection: SidebarSelection?
@@ -630,57 +652,65 @@ struct WorkspaceFlowSettingsView: View {
                     Text(isTH ? "ซ่อนบนเดสก์ท็อป" : "Hide on Desktop").tag("desktop_only")
                 }
 
-                Picker(
-                    isTH ? "กันเครื่องหลับ (Keep Awake)" : "Keep Awake",
-                    selection: Binding(
-                        get: { ws.environment.keepAwake },
-                        set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.keepAwake = next } }
-                    )
-                ) {
-                    Text(isTH ? "คงเดิม" : "Keep").tag("keep")
-                    Text(isTH ? "ปิด" : "Off").tag("off")
-                    Text(isTH ? "เปิด" : "On").tag("on")
-                    Text(isTH ? "เปิด + โหมดปิดฝา" : "On + Closed-Lid").tag("on_closed_lid")
+                if hasKeepAwake {
+                    Picker(
+                        isTH ? "กันเครื่องหลับ (Keep Awake)" : "Keep Awake",
+                        selection: Binding(
+                            get: { ws.environment.keepAwake },
+                            set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.keepAwake = next } }
+                        )
+                    ) {
+                        Text(isTH ? "คงเดิม" : "Keep").tag("keep")
+                        Text(isTH ? "ปิด" : "Off").tag("off")
+                        Text(isTH ? "เปิด" : "On").tag("on")
+                        Text(isTH ? "เปิด + โหมดปิดฝา" : "On + Closed-Lid").tag("on_closed_lid")
+                    }
                 }
             } header: {
-                Text(isTH ? "ระบบและพลังงาน" : "Menu Bar & Power")
+                Text(hasKeepAwake ? (isTH ? "ระบบและพลังงาน" : "Menu Bar & Power") : (isTH ? "แถบเมนู" : "Menu Bar"))
             }
 
-            Section {
-                Picker(
-                    "Agent Noti",
-                    selection: Binding(
-                        get: { ws.environment.agentNoti },
-                        set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.agentNoti = next } }
-                    )
-                ) {
-                    Text(isTH ? "คงเดิม" : "Keep").tag("keep")
-                    Text(isTH ? "ปิดเสียง" : "Mute Sound").tag("mute_sound")
-                    Text(isTH ? "ปิดเสียง + ซ่อน HUD" : "Mute & Hide HUD").tag("mute")
-                }
-                .pickerStyle(.segmented)
+            if hasAgentNoti || hasClipboard {
+                Section {
+                    if hasAgentNoti {
+                        Picker(
+                            "Agent Noti",
+                            selection: Binding(
+                                get: { ws.environment.agentNoti },
+                                set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.agentNoti = next } }
+                            )
+                        ) {
+                            Text(isTH ? "คงเดิม" : "Keep").tag("keep")
+                            Text(isTH ? "ปิดเสียง" : "Mute Sound").tag("mute_sound")
+                            Text(isTH ? "ปิดเสียง + ซ่อน HUD" : "Mute & Hide HUD").tag("mute")
+                        }
+                        .pickerStyle(.segmented)
+                    }
 
-                Picker(
-                    isTH ? "ประวัติ Clipboard" : "Clipboard History",
-                    selection: Binding(
-                        get: { ws.environment.clipboardCapture },
-                        set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.clipboardCapture = next } }
-                    )
-                ) {
-                    Text(isTH ? "คงเดิม" : "Keep").tag("keep")
-                    Text(isTH ? "พักการบันทึกชั่วคราว" : "Pause Recording").tag("pause")
-                }
-                .pickerStyle(.segmented)
+                    if hasClipboard {
+                        Picker(
+                            isTH ? "ประวัติ Clipboard" : "Clipboard History",
+                            selection: Binding(
+                                get: { ws.environment.clipboardCapture },
+                                set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.clipboardCapture = next } }
+                            )
+                        ) {
+                            Text(isTH ? "คงเดิม" : "Keep").tag("keep")
+                            Text(isTH ? "พักการบันทึกชั่วคราว" : "Pause Recording").tag("pause")
+                        }
+                        .pickerStyle(.segmented)
+                    }
 
-                Text(
-                    isTH
-                        ? "เป็นการพัก/ปิดเสียงชั่วคราวในหน่วยความจำเท่านั้น และจะคืนค่าเดิมอัตโนมัติเมื่อออกจาก Workspace"
-                        : "Temporary in-memory override only; restores automatically when you exit or switch away from this workspace."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            } header: {
-                Text(isTH ? "โฟกัสและแชร์หน้าจอ" : "Focus & Screen-Share")
+                    Text(
+                        isTH
+                            ? "เป็นการพัก/ปิดเสียงชั่วคราวในหน่วยความจำเท่านั้น และจะคืนค่าเดิมอัตโนมัติเมื่อออกจาก Workspace"
+                            : "Temporary in-memory override only; restores automatically when you exit or switch away from this workspace."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                } header: {
+                    Text(isTH ? "โฟกัสและแชร์หน้าจอ" : "Focus & Screen-Share")
+                }
             }
         }
         .formStyle(.grouped)
@@ -775,7 +805,7 @@ struct WorkspaceFlowSettingsView: View {
                     items: ws.onEnterURLs,
                     empty: isTH ? "ไม่มี URL hook" : "No enter URL hooks",
                     icon: "arrow.right.circle",
-                    prompt: "maitils://music/volume/40, maitils://music/pause, maitils://keep-awake/on, or https://…",
+                    prompt: onEnterURLPrompt,
                     onAdd: { item in
                         capability.updateWorkspace(id: ws.id) {
                             if !$0.onEnterURLs.contains(item) { $0.onEnterURLs.append(item) }
@@ -791,7 +821,7 @@ struct WorkspaceFlowSettingsView: View {
                     items: ws.onExitURLs,
                     empty: isTH ? "ไม่มี URL hook" : "No exit URL hooks",
                     icon: "arrow.left.circle",
-                    prompt: "maitils://music/play, maitils://keep-awake/off, or https://…",
+                    prompt: onExitURLPrompt,
                     onAdd: { item in
                         capability.updateWorkspace(id: ws.id) {
                             if !$0.onExitURLs.contains(item) { $0.onExitURLs.append(item) }

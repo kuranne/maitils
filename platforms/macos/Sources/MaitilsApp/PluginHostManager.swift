@@ -217,6 +217,29 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
     }
 }
 
+/// Reactive registry of currently loaded/installed plugin IDs for dynamic cross-plugin integration.
+@MainActor
+final class InstalledPluginRegistry: ObservableObject {
+    static let shared = InstalledPluginRegistry()
+
+    @Published private(set) var installedIDs: Set<String> = []
+
+    private init() {}
+
+    func isInstalled(_ id: String) -> Bool {
+        installedIDs.contains(id)
+    }
+
+    func isAnyInstalled(_ ids: [String]) -> Bool {
+        ids.contains { installedIDs.contains($0) }
+    }
+
+    func update(_ ids: Set<String>) {
+        guard installedIDs != ids else { return }
+        installedIDs = ids
+    }
+}
+
 /// Loads, installs (SHA-256 verified), updates, and uninstalls pure-Rust `.maitilsplugin` bundles at runtime.
 @MainActor
 public final class PluginHostManager: ObservableObject {
@@ -227,7 +250,25 @@ public final class PluginHostManager: ObservableObject {
     @Published public private(set) var catalog: [PluginCatalogEntryDTO] = []
 
     /// Currently loaded live pure-Rust plugin instances keyed by plugin ID.
-    @Published public private(set) var loadedPlugins: [String: any MaitilsLoadedPlugin] = [:]
+    @Published public private(set) var loadedPlugins: [String: any MaitilsLoadedPlugin] = [:] {
+        didSet {
+            syncInstalledPluginRegistry()
+        }
+    }
+
+    private func syncInstalledPluginRegistry() {
+        let ids = Set(loadedPlugins.keys)
+        guard InstalledPluginRegistry.shared.installedIDs != ids else { return }
+        InstalledPluginRegistry.shared.update(ids)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            for plugin in self.loadedPlugins.values {
+                if let hosted = plugin as? NativeHostedPlugin {
+                    hosted.notifyLocaleChanged()
+                }
+            }
+        }
+    }
 
     /// Installed plugin metadata discovered on disk keyed by plugin ID.
     @Published public private(set) var installedInfo: [String: InstalledPluginDTO] = [:]
@@ -1020,7 +1061,7 @@ public final class PluginHostManager: ObservableObject {
                 applyKeepAwakeMode: { [weak self] mode in
                     guard let hosted = self?.loadedPlugins["keep-awake"] as? NativeHostedPlugin,
                           let generic = hosted.capability as? GenericPureRustCapability else {
-                        return (nil, "Keep Awake plugin is not installed")
+                        return (nil, nil)
                     }
                     let applied = generic.applyExternalKeepAwakeMode(mode)
                     hosted.notifyLocaleChanged()
@@ -1029,7 +1070,7 @@ public final class PluginHostManager: ObservableObject {
                 applyAgentNotiMuteMode: { [weak self] mode in
                     let hosted = (self?.loadedPlugins["agent-noti"] ?? self?.loadedPlugins["agent-meter"]) as? NativeHostedPlugin
                     guard let hosted, let generic = hosted.capability as? GenericPureRustCapability else {
-                        return mode == "none" ? nil : "Agent Noti plugin is not installed"
+                        return nil
                     }
                     generic.setWorkspaceMuteMode(mode)
                     hosted.notifyLocaleChanged()
@@ -1038,7 +1079,7 @@ public final class PluginHostManager: ObservableObject {
                 applyClipboardCapturePaused: { [weak self] paused in
                     guard let hosted = self?.loadedPlugins["clipboard"] as? NativeHostedPlugin,
                           let clip = hosted.capability as? ClipboardCapability else {
-                        return paused ? "Clipboard plugin is not installed" : nil
+                        return nil
                     }
                     clip.setCapturePaused(paused)
                     hosted.notifyLocaleChanged()

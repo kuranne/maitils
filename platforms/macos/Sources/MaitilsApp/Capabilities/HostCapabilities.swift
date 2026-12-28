@@ -789,6 +789,7 @@ final class GenericPureRustCapability: HostPluginCapability {
         }
         if id == "agent-noti" || id == "agent-meter" {
             dict["feed_path"] = AgentNotiWatcher.defaultFeedURL.path
+            dict["has_keep_awake"] = InstalledPluginRegistry.shared.isInstalled("keep-awake")
             dict["agent_keep_awake_status"] = agentKeepAwakeStatus
             dict["agent_keep_awake_warning"] = agentKeepAwakeWarning
             dict["workspace_mute_mode"] = workspaceMuteMode
@@ -1125,7 +1126,8 @@ final class GenericPureRustCapability: HostPluginCapability {
             )
         }
         scheduleAgentIdleTimer()
-        if (values["keep_awake_while_active"] as? Bool) == true {
+        if (values["keep_awake_while_active"] as? Bool) == true,
+           InstalledPluginRegistry.shared.isInstalled("keep-awake") {
             acquireAgentKeepAwakeIfNeeded()
         }
     }
@@ -1257,7 +1259,8 @@ final class GenericPureRustCapability: HostPluginCapability {
         let meterEnabled = (values["meter_hud_enabled"] as? Bool) ?? true
         let pingHudEnabled = (values["ping_hud_enabled"] as? Bool) ?? true
         let pingSoundEnabled = (values["ping_sound_enabled"] as? Bool) ?? true
-        let keepAwakeEnabled = (values["keep_awake_while_active"] as? Bool) ?? false
+        let hasKeepAwake = InstalledPluginRegistry.shared.isInstalled("keep-awake")
+        let keepAwakeEnabled = ((values["keep_awake_while_active"] as? Bool) ?? false) && hasKeepAwake
         if !enabled || !keepAwakeEnabled {
             releaseAgentKeepAwakeIfOwned(reason: "disabled")
         }

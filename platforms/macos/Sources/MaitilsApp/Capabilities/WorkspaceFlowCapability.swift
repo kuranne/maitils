@@ -503,13 +503,17 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
 
     private func applyFocusOverrides(agentNoti: String, clipboardCapture: String) -> [String] {
         var warnings: [String] = []
-        let muteMode = (agentNoti == "mute" || agentNoti == "mute_sound") ? agentNoti : "none"
-        let clipPaused = (clipboardCapture == "pause")
-        if let warn = applyAgentNotiMuteMode?(muteMode) {
-            warnings.append(warn)
+        if InstalledPluginRegistry.shared.isAnyInstalled(["agent-noti", "agent-meter"]) {
+            let muteMode = (agentNoti == "mute" || agentNoti == "mute_sound") ? agentNoti : "none"
+            if let warn = applyAgentNotiMuteMode?(muteMode) {
+                warnings.append(warn)
+            }
         }
-        if let warn = applyClipboardCapturePaused?(clipPaused) {
-            warnings.append(warn)
+        if InstalledPluginRegistry.shared.isInstalled("clipboard") {
+            let clipPaused = (clipboardCapture == "pause")
+            if let warn = applyClipboardCapturePaused?(clipPaused) {
+                warnings.append(warn)
+            }
         }
         return warnings
     }
@@ -774,18 +778,20 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
         }
 
         let targetKeepAwake = target.environment.keepAwake
-        if targetKeepAwake != "keep" {
-            if activeWorkspaceID != target.id {
-                pushKeepAwakeSnapshot(currentKeepAwakeMode?() ?? "off")
-            }
-            if let outcome = applyKeepAwakeMode?(targetKeepAwake), let warn = outcome.warning {
-                warnings.append(warn)
-            }
-        } else if prevKeepAwake != "keep" {
-            if let restored = popKeepAwakeSnapshot(),
-               let outcome = applyKeepAwakeMode?(restored),
-               let warn = outcome.warning {
-                warnings.append(warn)
+        if InstalledPluginRegistry.shared.isInstalled("keep-awake") {
+            if targetKeepAwake != "keep" {
+                if activeWorkspaceID != target.id {
+                    pushKeepAwakeSnapshot(currentKeepAwakeMode?() ?? "off")
+                }
+                if let outcome = applyKeepAwakeMode?(targetKeepAwake), let warn = outcome.warning {
+                    warnings.append(warn)
+                }
+            } else if prevKeepAwake != "keep" {
+                if let restored = popKeepAwakeSnapshot(),
+                   let outcome = applyKeepAwakeMode?(restored),
+                   let warn = outcome.warning {
+                    warnings.append(warn)
+                }
             }
         }
 
@@ -862,7 +868,8 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
             }
         }
 
-        if ws.environment.keepAwake != "keep",
+        if InstalledPluginRegistry.shared.isInstalled("keep-awake"),
+           ws.environment.keepAwake != "keep",
            let restored = popKeepAwakeSnapshot(),
            let outcome = applyKeepAwakeMode?(restored),
            let warn = outcome.warning {
@@ -935,6 +942,7 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     }
 
     private func liveApplyActiveWorkspaceKeepAwake(from previousMode: String, to newMode: String) {
+        guard InstalledPluginRegistry.shared.isInstalled("keep-awake") else { return }
         guard !selectedWorkspaceID.isEmpty, selectedWorkspaceID == activeWorkspaceID else { return }
         if newMode != "keep" {
             if previousMode == "keep" {
@@ -1162,7 +1170,9 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     func updateWorkspaceFromCurrent(id: String) {
         guard !id.isEmpty, var ws = workspaceStore.load(id: id) else { return }
         var captured = WorkspaceRunner.captureCurrentEnvironment()
-        captured.keepAwake = currentKeepAwakeMode?() ?? "keep"
+        captured.keepAwake = InstalledPluginRegistry.shared.isInstalled("keep-awake")
+            ? (currentKeepAwakeMode?() ?? "keep")
+            : ws.environment.keepAwake
         captured.agentNoti = ws.environment.agentNoti
         captured.clipboardCapture = ws.environment.clipboardCapture
         ws.environment = captured

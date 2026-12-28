@@ -45,6 +45,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     private var pendingRuleTasks: [String: [Task<Void, Never>]] = [:]
     private var lastRuleFireMs: [String: UInt64] = [:]
     private var activeDispatchDepth: Int = 0
+    private var installedPluginsCancellable: AnyCancellable?
 
     var isEnabled: Bool {
         get { config.enabled }
@@ -87,13 +88,15 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     }
 
     var needsWorkspaceListener: Bool {
-        config.enabled && config.rules.contains { rule in
-            rule.enabled && (
-                rule.trigger == "workspace_enter"
-                    || rule.trigger == "workspace_exit"
-                    || rule.trigger == "dock_switch"
-            )
-        }
+        config.enabled
+            && InstalledPluginRegistry.shared.isInstalled("workspace-flow")
+            && config.rules.contains { rule in
+                rule.enabled && (
+                    rule.trigger == "workspace_enter"
+                        || rule.trigger == "workspace_exit"
+                        || rule.trigger == "dock_switch"
+                )
+            }
     }
 
     var needsPowerListener: Bool {
@@ -113,15 +116,17 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     }
 
     var needsAgentListener: Bool {
-        config.enabled && config.rules.contains { rule in
-            rule.enabled && (
-                rule.trigger == "agent_active"
-                    || rule.trigger == "agent_completed"
-                    || rule.trigger == "agent_needs_input"
-                    || rule.trigger == "agent_error"
-                    || rule.conditions.contains { $0.kind == "agent_active" }
-            )
-        }
+        config.enabled
+            && InstalledPluginRegistry.shared.isAnyInstalled(["agent-noti", "agent-meter"])
+            && config.rules.contains { rule in
+                rule.enabled && (
+                    rule.trigger == "agent_active"
+                        || rule.trigger == "agent_completed"
+                        || rule.trigger == "agent_needs_input"
+                        || rule.trigger == "agent_error"
+                        || rule.conditions.contains { $0.kind == "agent_active" }
+                )
+            }
     }
 
     var stateChangedPublisher: AnyPublisher<Void, Never> {
@@ -135,6 +140,12 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         self.lastPowerOnAC = Self.readOnACPower()
         loadInitialConfig()
         reconfigureListeners()
+        installedPluginsCancellable = InstalledPluginRegistry.shared.$installedIDs
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.reconfigureListeners()
+                self?.notifyChanged()
+            }
     }
 
     deinit {
@@ -215,6 +226,8 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
 
     func shutdown() {
         isShuttingDown = true
+        installedPluginsCancellable?.cancel()
+        installedPluginsCancellable = nil
         cancelAllPendingTasks()
         stopMediaStream()
         removeAppObservers()
