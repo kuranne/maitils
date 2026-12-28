@@ -151,6 +151,13 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
     }
 
     func makeSettingsSheetView(onUninstall: @escaping @MainActor () -> Void) -> AnyView {
+        if let customView = capability.makeCustomSettingsView(
+            openShortcuts: openShortcuts,
+            toggleSummary: toggleBindingSummary,
+            onUninstall: onUninstall
+        ) {
+            return customView
+        }
         if let nativeUILib = manifest.nativeUILibraryForCurrentOS {
             if !nativeUIAttempted {
                 nativeUIAttempted = true

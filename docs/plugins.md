@@ -8,12 +8,12 @@ Decoupled **DockFlow-style Dock Profiles** and **Bunch-style TOML Workspaces** s
 
 - **Categories**: `Productivity`, `Automation`, `System`
 - **Dock Profiles**: Captures/applies `persistent-apps`, `persistent-others`, `autohide`, `tilesize`, `orientation`, `magnification`, and `largesize` under `~/.config/maitils/dock-profiles/`. Automatically saves `original.plist` before the first switch and supports adding spacer tiles.
-- **Workspaces**: Readable TOML files under `~/.config/maitils/workspaces/<id>.toml` supporting `dock_profile`, `toggle_mode`, `open_apps`, `quit_apps`, `open_urls`, `open_paths`, `on_enter_*`/`on_exit_*` hooks (async `/bin/zsh -lc`), Appearance (`dark_mode`), Desktop icons (`hide_desktop_icons`), Dock `autohide`, Menu Bar auto-hide (`menubar_autohide`: `keep`, `never`, `always`, `fullscreen_only`, `desktop_only`), and **Keep Awake** (`keep_awake`: `keep`, `off`, `on`, `on_closed_lid` with a bounded 3-slot restore stack when returning to `keep` or closing). New workspaces capture the current macOS menu bar setting automatically and restore the previous setting on toggle-off; **Update from Current** also captures the active Keep Awake mode.
+- **Workspaces**: Readable TOML files under `~/.config/maitils/workspaces/<id>.toml` supporting `dock_profile`, `toggle_mode`, `open_apps`, `quit_apps`, `open_urls`, `open_paths`, `on_enter_*`/`on_exit_*` hooks (async `/bin/zsh -lc`), Appearance (`dark_mode`), Desktop icons (`hide_desktop_icons`), Dock `autohide`, Menu Bar auto-hide (`menubar_autohide`: `keep`, `never`, `always`, `fullscreen_only`, `desktop_only`), and **Keep Awake** (`keep_awake`: `keep`, `off`, `on`, `on_closed_lid` with a bounded 3-slot restore stack when returning to `keep` or closing). Managed through an Apple Terminal Profiles-style master-detail UI with **General | Environment | Apps & Hooks** tabs. New workspaces capture the current macOS menu bar setting automatically and restore the previous setting on toggle-off; **Update from Current** also captures the active Keep Awake mode.
 - **Triggers**:
   - Searchable floating switcher (`OverlayListController`) with global hotkey.
   - Per-workspace and per-dock hotkeys grouped in a single collapsible dropdown under **Shortcuts**.
   - Spotlight & Shortcuts `AppIntents` (`Switch Workspace`, `Switch Dock`, `Toggle Workspace`, `Restore Original Dock`).
-  - URL schemes: `maitils://workspace/<id>[/toggle]`, `maitils://dock/<id|restore>`, `maitils://switcher`, and `maitils://keep-awake/on|off|toggle|closed-lid` (`maitils-dev://` in Dev channel).
+  - URL schemes: `maitils://workspace/<id>[/toggle]`, `maitils://dock/<id|restore>`, and `maitils://switcher` (`maitils-dev://` in Dev channel).
   - Dynamic Dock right-click menu (`Workspace ▸`, `Dock Profile ▸`, `Restore Original Dock`, `Open Switcher…`).
 - **HUD Toast**: Click-through Liquid Glass capsule above the Dock on switch (`show_switch_hud`, default `true`).
 
@@ -76,6 +76,7 @@ Prevents macOS from sleeping indefinitely or for a configured duration using nat
 - **Categories**: `System`, `Power`
 - **Closed-Lid Safety**: Event-driven `IOKit.ps` monitoring with configurable low-battery auto-stop (default `20%`, turns Keep Awake off completely), optional **AC Power Only** pause/resume, and crash recovery marker restoration on startup.
 - **Authorization**: Uses macOS Admin Prompt immediately, with an optional one-click `visudo`-validated `/etc/sudoers.d/maitils-pmset` rule scoped solely to `/usr/bin/pmset -a disablesleep 0/1` (removable in one click) so timers, low-battery cutoff, and quit restore sleep silently.
+- **URL Scheme**: Opt-in **Allow URL Scheme Triggers** enables `maitils://keep-awake/on|off|toggle|closed-lid` (`maitils-dev://` on Dev) independently of Workspace Flow.
 
 ## Agent Noti (`agent-noti`, `v0.5.0`)
 

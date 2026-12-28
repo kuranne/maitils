@@ -3,6 +3,18 @@ import ApplicationServices
 import Foundation
 import MaitilsBridge
 
+/// Lightweight summary parsed from a saved Dock profile `.plist` for UI inspection.
+struct DockProfileSummary: Equatable, Sendable {
+    let id: String
+    let appNames: [String]
+    let spacerCount: Int
+    let otherNames: [String]
+    let autohide: Bool?
+    let tileSize: Int?
+    let orientation: String?
+    let magnification: Bool?
+}
+
 /// Outcome returned when applying or restoring a macOS Dock profile.
 struct DockApplyResult {
     let changed: Bool
@@ -91,6 +103,56 @@ final class DockManager: @unchecked Sendable {
         if FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
         }
+    }
+
+    /// Reads a saved Dock profile `.plist` into a lightweight display summary.
+    func summarizeProfile(id: String) -> DockProfileSummary? {
+        let url = profileURL(for: id)
+        guard let data = try? Data(contentsOf: url),
+              let dict = (try? PropertyListSerialization.propertyList(
+                  from: data,
+                  options: [],
+                  format: nil
+              )) as? [String: Any] else {
+            return nil
+        }
+
+        let persistentApps = (dict["persistent-apps"] as? [[String: Any]]) ?? []
+        var appNames: [String] = []
+        var spacerCount = 0
+        for item in persistentApps {
+            let tileType = (item["tile-type"] as? String) ?? ""
+            if tileType.lowercased().contains("spacer") {
+                spacerCount += 1
+                continue
+            }
+            if let tileData = item["tile-data"] as? [String: Any],
+               let label = tileData["file-label"] as? String,
+               !label.isEmpty {
+                appNames.append(label)
+            }
+        }
+
+        let persistentOthers = (dict["persistent-others"] as? [[String: Any]]) ?? []
+        let otherNames: [String] = persistentOthers.compactMap { item in
+            guard let tileData = item["tile-data"] as? [String: Any],
+                  let label = tileData["file-label"] as? String,
+                  !label.isEmpty else {
+                return nil
+            }
+            return label
+        }
+
+        return DockProfileSummary(
+            id: id,
+            appNames: appNames,
+            spacerCount: spacerCount,
+            otherNames: otherNames,
+            autohide: dict["autohide"] as? Bool,
+            tileSize: dict["tilesize"] as? Int,
+            orientation: dict["orientation"] as? String,
+            magnification: dict["magnification"] as? Bool
+        )
     }
 
     /// Applies the saved Dock profile, skipping `killall Dock` when all managed keys already match.

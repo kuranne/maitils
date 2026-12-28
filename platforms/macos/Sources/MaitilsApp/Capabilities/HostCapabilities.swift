@@ -29,6 +29,13 @@ protocol HostPluginCapability: AnyObject {
     /// Optional quick action button contributed to the host's unified toolbar.
     func makeToolbarActionView() -> AnyView?
 
+    /// Optional custom native SwiftUI settings view overriding the generic declarative renderer.
+    func makeCustomSettingsView(
+        openShortcuts: @escaping @MainActor () -> Void,
+        toggleSummary: @escaping @MainActor () -> String?,
+        onUninstall: @escaping @MainActor () -> Void
+    ) -> AnyView?
+
     /// Dispatches an external TOML reload from the host's shared `ConfigFileWatcher`.
     func applyExternalReload(_ result: OperationResultDTO)
 
@@ -37,6 +44,16 @@ protocol HostPluginCapability: AnyObject {
 
     /// Stops all listeners, timers, event taps, and subprocesses before unload or quit.
     func shutdown()
+}
+
+extension HostPluginCapability {
+    func makeCustomSettingsView(
+        openShortcuts: @escaping @MainActor () -> Void,
+        toggleSummary: @escaping @MainActor () -> String?,
+        onUninstall: @escaping @MainActor () -> Void
+    ) -> AnyView? {
+        nil
+    }
 }
 
 private func encodeContextDict(_ dict: [String: Any]) -> String {
@@ -711,6 +728,9 @@ final class GenericPureRustCapability: HostPluginCapability {
         }
         syncActionHotkeys()
         syncAgentNotiWatcher()
+        if id == "keep-awake" {
+            KeepAwakeRegistry.shared.active = self
+        }
     }
 
     private static func queryExtraStatus(for manifest: AppExtensionManifestDTO) -> AppExtensionStatus? {
@@ -968,7 +988,55 @@ final class GenericPureRustCapability: HostPluginCapability {
         return normalized
     }
 
+    /// Handles `maitils://keep-awake/on|off|toggle|closed-lid` URL triggers when opted in.
+    func handleKeepAwakeURL(_ url: URL) -> Bool {
+        guard id == "keep-awake" else { return false }
+        let scheme = url.scheme?.lowercased() ?? ""
+        guard scheme == "maitils" || scheme == "maitils-dev" else { return false }
+        let host = url.host?.lowercased() ?? ""
+        guard host == "keep-awake" || host == "keepawake" else { return false }
+        guard (values["allow_url_triggers"] as? Bool) ?? false else { return false }
+
+        let raw = url.pathComponents.first(where: { $0 != "/" })?.lowercased() ?? "toggle"
+        let mapped: String
+        switch raw {
+        case "on":
+            mapped = "on"
+        case "off":
+            mapped = "off"
+        case "closed-lid", "closed_lid", "on_closed_lid", "lid":
+            mapped = "on_closed_lid"
+        default:
+            mapped = "toggle"
+        }
+
+        let applied = applyExternalKeepAwakeMode(mapped)
+        let isTH = AppLocale.effectiveLanguageCode() == "th"
+        let subtitle: String
+        switch applied {
+        case "off": subtitle = isTH ? "ปิด" : "Off"
+        case "on_closed_lid": subtitle = isTH ? "เปิด + โหมดปิดฝา" : "On + Closed-Lid"
+        default: subtitle = isTH ? "เปิด" : "On"
+        }
+        toastController.show(
+            DockToastMessage(
+                title: "Keep Awake",
+                subtitle: subtitle,
+                systemImage: applied == "off" ? "moon.zzz" : "cup.and.saucer.fill",
+                tint: applied == "off" ? "orange" : "green",
+                position: .dock,
+                sound: nil,
+                focusApp: nil
+            ),
+            duration: 2.0
+        )
+        return true
+    }
+
     func shutdown() {
+        if id == "keep-awake", KeepAwakeRegistry.shared.active === self {
+            KeepAwakeRegistry.shared.active = nil
+        }
         actionHotkeyManager.unregisterAll()
         agentNotiWatcher.stop()
         toastController.hideImmediately()

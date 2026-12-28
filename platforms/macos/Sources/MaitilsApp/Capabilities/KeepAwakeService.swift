@@ -3,6 +3,19 @@ import Foundation
 import IOKit.ps
 import IOKit.pwr_mgt
 
+/// Shared registry exposing the active `keep-awake` capability to `maitils://keep-awake/...` URL triggers.
+@MainActor
+final class KeepAwakeRegistry {
+    static let shared = KeepAwakeRegistry()
+    weak var active: GenericPureRustCapability?
+
+    private init() {}
+
+    func handleURL(_ url: URL) -> Bool {
+        active?.handleKeepAwakeURL(url) ?? false
+    }
+}
+
 /// Snapshot of macOS power source state read from `IOKit.ps`.
 struct PowerSourceSnapshot: Sendable {
     let onAC: Bool

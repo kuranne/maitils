@@ -195,6 +195,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
             },
         );
         let allow_display_sleep = ctx_bool(ctx, "allow_display_sleep", true);
+        let allow_url_triggers = ctx_bool(ctx, "allow_url_triggers", false);
         let prevent_lid_sleep = ctx_bool(ctx, "prevent_lid_sleep", false);
         let only_on_ac_power = ctx_bool(ctx, "only_on_ac_power", false);
         let low_battery_cutoff =
@@ -333,6 +334,28 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             label: t(loc, "Allow Display Sleep", &[("th", "อนุญาตให้จอหลับ")]).into(),
                             value: allow_display_sleep,
                             info_text: None,
+                            path_preview: None,
+                        },
+                        UiRow::Toggle {
+                            id: "allow_url_triggers".into(),
+                            label: t(
+                                loc,
+                                "Allow URL Scheme Triggers",
+                                &[("th", "อนุญาตการสั่งงานผ่านลิงก์ URL")],
+                            )
+                            .into(),
+                            value: allow_url_triggers,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Allows external apps and links to trigger maitils://keep-awake/on|off|toggle|closed-lid (maitils-dev:// on Dev). Disabled by default.",
+                                    &[(
+                                        "th",
+                                        "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้ maitils://keep-awake/on|off|toggle|closed-lid (maitils-dev:// ใน Dev) ปิดไว้เป็นค่าเริ่มต้น",
+                                    )],
+                                )
+                                .into(),
+                            ),
                             path_preview: None,
                         },
                         UiRow::Picker {
@@ -495,6 +518,10 @@ impl MaitilsPlugin for KeepAwakePlugin {
                 ],
             },
             UiEvent::SetBool { id, value } => match id.as_str() {
+                "allow_url_triggers" => PluginActionResponse::single(HostEffect::SetField {
+                    key: id,
+                    value: json!(value),
+                }),
                 "allow_display_sleep" => PluginActionResponse {
                     effects: vec![
                         HostEffect::SetField {
@@ -799,5 +826,20 @@ mod tests {
                 }]
             );
         }
+
+        let url_resp = KeepAwakePlugin::handle_event(
+            &json!({}),
+            UiEvent::SetBool {
+                id: "allow_url_triggers".into(),
+                value: true,
+            },
+        );
+        assert_eq!(
+            url_resp.effects,
+            vec![HostEffect::SetField {
+                key: "allow_url_triggers".into(),
+                value: json!(true),
+            }]
+        );
     }
 }
