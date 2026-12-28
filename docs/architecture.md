@@ -44,7 +44,7 @@ Each plugin compiles to a standalone pure-Rust `cdylib` packaged as `<id>.maitil
 - **Crash-guard quarantine**: Persistent tracking at `<plugins_dir>/.crash-guard.json` isolates crashing plugins so Maitils can recover safely.
 - **Companion app extensions**: Plugins declaring `[app_extension]` (e.g. `quicklook`) bundle a sandboxed companion host (`Maitils Extension.app` / `Maitils Dev Extension.app`) signed inside-out **without `--deep`** so entitlements remain intact. Multiple extensions (Preview + Thumbnail) are grouped under one System Settings entry via `[[app_extension.extra_extensions]]`.
 - **Store & verification**: Supports multiple `plugin_registry_urls` in `general.toml`. Downloads are verified against SHA-256 checksums in Rust before installation. Uninstalling removes `.maitilsplugin` while preserving the plugin's TOML config.
-- **Independent plugin SemVer**: Core crates and the host app share the app release version (`0.4.0`), while each `plugins/<id>/Cargo.toml` tracks its own independent version.
+- **Independent plugin SemVer**: Core crates and the host app share the app release version (`0.4.1`), while each `plugins/<id>/Cargo.toml` tracks its own independent version.
 
 ## Host App Lifecycle (macOS)
 

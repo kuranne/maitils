@@ -2,7 +2,7 @@
 
 All 9 official plugins ship as pure-Rust `.maitilsplugin` bundles built from `plugins/<id>/` with independent SemVer versions.
 
-## Workspace Flow (`workspace-flow`, `v0.1.0`)
+## Workspace Flow (`workspace-flow`, `v0.1.1`)
 
 Decoupled **DockFlow-style Dock Profiles** and **Bunch-style TOML Workspaces** so multiple workspaces can reuse any Dock layout (or keep the current one).
 
@@ -17,7 +17,7 @@ Decoupled **DockFlow-style Dock Profiles** and **Bunch-style TOML Workspaces** s
   - Dynamic Dock right-click menu (`Workspace ▸`, `Dock Profile ▸`, `Restore Original Dock`, `Open Switcher…`).
 - **HUD Toast**: Click-through Liquid Glass capsule above the Dock on switch (`show_switch_hud`, default `true`).
 
-## Quick Look (`quicklook`, `v0.2.0`)
+## Quick Look (`quicklook`, `v0.2.1`)
 
 Sandboxed read-only Finder preview and document-card thumbnail extensions bundled inside `Maitils Extension.app` (`Maitils Dev Extension.app` on Dev).
 
