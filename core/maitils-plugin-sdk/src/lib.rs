@@ -11,7 +11,81 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Host plugin ABI version matched against `maitils_plugin_abi_version()` and `manifest.toml`.
-pub const PLUGIN_API_VERSION: u32 = 2;
+pub const PLUGIN_API_VERSION: u32 = 3;
+
+fn is_valid_id_segment(seg: &str) -> bool {
+    let bytes = seg.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 {
+        return false;
+    }
+    let first_ok = bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit();
+    let last_ok = bytes[bytes.len() - 1].is_ascii_lowercase() || bytes[bytes.len() - 1].is_ascii_digit();
+    first_ok
+        && last_ok
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+/// Validates a scoped `<author>/<plugin>` identifier and returns `(author, plugin)`.
+pub fn parse_scoped_plugin_id(raw: &str) -> Result<(&str, &str), String> {
+    let mut parts = raw.split('/');
+    let author = parts.next().unwrap_or("");
+    let name = parts.next().unwrap_or("");
+    if parts.next().is_some() || !is_valid_id_segment(author) || !is_valid_id_segment(name) {
+        return Err(format!(
+            "Invalid scoped plugin identifier {raw:?} (expected <author>/<plugin>)"
+        ));
+    }
+    Ok((author, name))
+}
+
+/// Validates a dotted sub-identifier segment (`[a-z0-9][a-z0-9_-]*`).
+fn is_valid_sub_segment(seg: &str) -> bool {
+    let bytes = seg.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 {
+        return false;
+    }
+    (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-' || *b == b'_')
+}
+
+/// Validates `<author>/<plugin>.<dotted.key>` and confirms it belongs to `plugin_id`.
+pub fn validate_contribution_id(plugin_id: &str, full_id: &str) -> Result<(), String> {
+    parse_scoped_plugin_id(plugin_id)?;
+    let prefix = format!("{plugin_id}.");
+    let Some(suffix) = full_id.strip_prefix(&prefix) else {
+        return Err(format!(
+            "Contribution ID {full_id:?} must be prefixed with {prefix:?}"
+        ));
+    };
+    if suffix.is_empty() || !suffix.split('.').all(is_valid_sub_segment) {
+        return Err(format!(
+            "Invalid contribution suffix in {full_id:?} (expected dotted [a-z0-9_-] segments)"
+        ));
+    }
+    Ok(())
+}
+
+/// Validates any `<author>/<plugin>.<dotted.key>` contribution ID without knowing the owner in advance.
+pub fn validate_any_contribution_id(full_id: &str) -> Result<(), String> {
+    let Some((plugin_id, suffix)) = full_id.split_once('.') else {
+        return Err(format!("Invalid contribution ID {full_id:?} (missing '.' suffix)"));
+    };
+    parse_scoped_plugin_id(plugin_id)?;
+    if suffix.is_empty() || !suffix.split('.').all(is_valid_sub_segment) {
+        return Err(format!("Invalid contribution suffix in {full_id:?}"));
+    }
+    Ok(())
+}
+
+/// Returns the flat release archive stem `<author>--<plugin>` safe for filesystem/URL filenames.
+pub fn plugin_archive_stem(plugin_id: &str) -> Option<String> {
+    let (author, name) = parse_scoped_plugin_id(plugin_id).ok()?;
+    Some(format!("{author}--{name}"))
+}
 
 /// Host operating system identifier matching Rust `std::env::consts::OS` (`"macos"`, `"windows"`, `"linux"`).
 pub const CURRENT_OS: &str = std::env::consts::OS;
@@ -97,9 +171,9 @@ pub struct AdditionalAppExtension {
 /// Metadata describing a headless companion macOS `.app` wrapping one or more `.appex` extensions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppExtensionManifest {
-    /// Relative path inside `<id>.maitilsplugin` to the companion `.app` bundle.
+    /// Relative path inside `<plugin>.maitilsplugin` to the companion `.app` bundle.
     pub companion_app: String,
-    /// Relative path inside `<id>.maitilsplugin` to the primary `.appex` bundle.
+    /// Relative path inside `<plugin>.maitilsplugin` to the primary `.appex` bundle.
     pub appex_path: String,
     /// `CFBundleIdentifier` of the primary `.appex` (used for `pluginkit` and sandbox config mirroring).
     pub bundle_id: String,
@@ -111,10 +185,135 @@ pub struct AppExtensionManifest {
     pub extra_extensions: Vec<AdditionalAppExtension>,
 }
 
-/// Metadata declared inside `<id>.maitilsplugin/Contents/Resources/manifest.toml` and exported via FFI.
+/// Localized option descriptor used in manifest-declared workspace override pickers.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LocalizedOption {
+    pub value: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
+}
+
+impl LocalizedOption {
+    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+            labels: BTreeMap::new(),
+        }
+    }
+
+    pub fn with_th(
+        value: impl Into<String>,
+        en: impl Into<String>,
+        th: impl Into<String>,
+    ) -> Self {
+        let mut labels = BTreeMap::new();
+        labels.insert("th".to_string(), th.into());
+        Self {
+            value: value.into(),
+            label: en.into(),
+            labels,
+        }
+    }
+}
+
+/// Declarative event trigger exported by a plugin for generic subscribers (e.g. `URL Hook`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriggerContribution {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
+    pub group: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub group_labels: BTreeMap<String, String>,
+    #[serde(default)]
+    pub system_image: String,
+    #[serde(default)]
+    pub supports_target: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_placeholder: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub target_placeholders: BTreeMap<String, String>,
+}
+
+/// Value type returned lazily by a plugin condition predicate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConditionValueKind {
+    Bool,
+    String,
+}
+
+/// Declarative condition predicate exported by a plugin for rule engines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConditionContribution {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
+    pub value_kind: ConditionValueKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_placeholder: Option<String>,
+}
+
+/// Declarative `maitils://<author>/<plugin>/<action>[/<arg>]` URL action descriptor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UrlActionContribution {
+    pub action: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arg_placeholder: Option<String>,
+    pub example: String,
+}
+
+/// Restore semantics used by Workspace Flow when leaving or switching workspaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverrideRestoreMode {
+    Temporary,
+    SnapshotStack,
+}
+
+/// Declarative per-workspace plugin setting rendered automatically by `Workspace Flow`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceOverrideContribution {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
+    pub group: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub group_labels: BTreeMap<String, String>,
+    pub restore_mode: OverrideRestoreMode,
+    pub default_value: String,
+    pub options: Vec<LocalizedOption>,
+}
+
+/// Whether a plugin provides or consumes a generic Host `PluginBus` service capability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceRole {
+    Provider,
+    Consumer,
+}
+
+/// Declarative cross-plugin service binding routed generically by the Host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceContribution {
+    pub capability: String,
+    pub role: ServiceRole,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<String>,
+}
+
+/// Metadata declared inside `<plugin>.maitilsplugin/Contents/Resources/manifest.toml` and exported via FFI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginManifest {
-    /// Stable lowercase plugin identifier (`[a-z0-9-]+`).
+    /// Stable scoped lowercase plugin identifier (`<author>/<plugin>`).
     pub id: String,
     /// Human-readable display name.
     pub name: String,
@@ -148,6 +347,21 @@ pub struct PluginManifest {
     /// Optional companion macOS app extension metadata registered via `pluginkit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_extension: Option<AppExtensionManifest>,
+    /// Event triggers emitted by this plugin onto the Host `PluginBus`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<TriggerContribution>,
+    /// Lazy condition predicates exposed by this plugin to rule engines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<ConditionContribution>,
+    /// Canonical `maitils://<author>/<plugin>/<action>` URL actions exposed by this plugin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub url_actions: Vec<UrlActionContribution>,
+    /// Per-workspace overrides discovered and rendered automatically by `Workspace Flow`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_overrides: Vec<WorkspaceOverrideContribution>,
+    /// Generic capability service provider/consumer declarations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<ServiceContribution>,
 }
 
 impl PluginManifest {
@@ -788,7 +1002,7 @@ mod tests {
         native_ui.insert("linux".into(), "   ".into());
 
         let manifest = PluginManifest {
-            id: "demo".into(),
+            id: "demo/plugin".into(),
             name: "Demo".into(),
             category: "Utilities".into(),
             categories: Vec::new(),
@@ -802,7 +1016,57 @@ mod tests {
             native_ui,
             permissions: vec![],
             app_extension: None,
+            triggers: vec![TriggerContribution {
+                id: "demo/plugin.done".into(),
+                label: "Done".into(),
+                labels: BTreeMap::from([("th".into(), "เสร็จ".into())]),
+                group: "Demo".into(),
+                group_labels: BTreeMap::new(),
+                system_image: "checkmark".into(),
+                supports_target: true,
+                target_placeholder: Some("target".into()),
+                target_placeholders: BTreeMap::new(),
+            }],
+            conditions: vec![ConditionContribution {
+                id: "demo/plugin.state.busy".into(),
+                label: "Busy".into(),
+                labels: BTreeMap::new(),
+                value_kind: ConditionValueKind::Bool,
+                value_placeholder: None,
+            }],
+            url_actions: vec![UrlActionContribution {
+                action: "run".into(),
+                label: "Run".into(),
+                labels: BTreeMap::new(),
+                arg_placeholder: None,
+                example: "maitils://demo/plugin/run".into(),
+            }],
+            workspace_overrides: vec![WorkspaceOverrideContribution {
+                id: "demo/plugin.mode".into(),
+                label: "Mode".into(),
+                labels: BTreeMap::new(),
+                group: "Demo".into(),
+                group_labels: BTreeMap::new(),
+                restore_mode: OverrideRestoreMode::SnapshotStack,
+                default_value: "keep".into(),
+                options: vec![LocalizedOption::with_th("keep", "Keep", "คงเดิม")],
+            }],
+            services: vec![ServiceContribution {
+                capability: "demo.service".into(),
+                role: ServiceRole::Provider,
+                actions: vec!["ping".into()],
+            }],
         };
+
+        let back: PluginManifest =
+            serde_json::from_str(&serde_json::to_string(&manifest).unwrap()).unwrap();
+        assert_eq!(back, manifest);
+        assert_eq!(parse_scoped_plugin_id("kuranne/agent-noti"), Ok(("kuranne", "agent-noti")));
+        assert!(parse_scoped_plugin_id("agent-noti").is_err());
+        assert!(parse_scoped_plugin_id("../evil/plugin").is_err());
+        assert!(validate_contribution_id("kuranne/agent-noti", "kuranne/agent-noti.state.active").is_ok());
+        assert!(validate_contribution_id("kuranne/agent-noti", "alice/other.active").is_err());
+        assert_eq!(plugin_archive_stem("kuranne/agent-noti"), Some("kuranne--agent-noti".into()));
 
         assert!(manifest.supports_os("macos"));
         assert!(!manifest.supports_os("windows"));

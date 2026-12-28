@@ -10,15 +10,35 @@ use libloading::Library;
 use super::model::{PluginManifest, PLUGIN_API_VERSION};
 
 type AbiVersionFn = unsafe extern "C" fn() -> u32;
+type ManifestJsonFn = unsafe extern "C" fn() -> *mut c_char;
 type RenderUiFn = unsafe extern "C" fn(*const c_char) -> *mut c_char;
 type HandleEventFn = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_char;
 type FreeStringFn = unsafe extern "C" fn(*mut c_char);
 
 struct LoadedNativePlugin {
     library: Library,
+    manifest_json: String,
 }
 
 impl LoadedNativePlugin {
+    fn invoke_manifest_json(library: &Library) -> Result<String, String> {
+        unsafe {
+            let manifest_fn = library
+                .get::<ManifestJsonFn>(b"maitils_plugin_manifest_json\0")
+                .map_err(|err| format!("Missing maitils_plugin_manifest_json: {err}"))?;
+            let free_fn = library
+                .get::<FreeStringFn>(b"maitils_plugin_free_string\0")
+                .map_err(|err| format!("Missing maitils_plugin_free_string: {err}"))?;
+            let raw = manifest_fn();
+            if raw.is_null() {
+                return Err("Plugin returned null manifest JSON".into());
+            }
+            let text = CStr::from_ptr(raw).to_string_lossy().into_owned();
+            free_fn(raw);
+            Ok(text)
+        }
+    }
+
     fn invoke_render_ui(&self, context_json: &str) -> Result<String, String> {
         let c_ctx = CString::new(context_json.replace('\0', ""))
             .map_err(|err| format!("Invalid context JSON: {err}"))?;
@@ -85,10 +105,18 @@ impl NativePluginLoader {
         self.loaded.contains_key(plugin_id)
     }
 
-    /// Resolves and loads the plugin's pure-Rust `cdylib`, verifying ABI compatibility.
-    pub fn load(&mut self, bundle_dir: &Path, manifest: &PluginManifest) -> Result<(), String> {
-        if self.loaded.contains_key(&manifest.id) {
-            return Ok(());
+    /// Returns the live manifest JSON extracted from `plugin_id`'s dylib on load.
+    pub fn manifest_json(&self, plugin_id: &str) -> Option<&str> {
+        self.loaded
+            .get(plugin_id)
+            .map(|p| p.manifest_json.as_str())
+    }
+
+    /// Resolves and loads the plugin's pure-Rust `cdylib`, verifying ABI v3 & live manifest ownership,
+    /// and returns the live manifest JSON exported directly by the dynamic library.
+    pub fn load(&mut self, bundle_dir: &Path, manifest: &PluginManifest) -> Result<String, String> {
+        if let Some(existing) = self.loaded.get(&manifest.id) {
+            return Ok(existing.manifest_json.clone());
         }
         if manifest.library.trim().is_empty() {
             return Err(format!("Plugin {} manifest is missing library field", manifest.id));
@@ -120,9 +148,31 @@ impl NativePluginLoader {
             ));
         }
 
-        self.loaded
-            .insert(manifest.id.clone(), LoadedNativePlugin { library });
-        Ok(())
+        let live_json = LoadedNativePlugin::invoke_manifest_json(&library)?;
+        let live_manifest: PluginManifest = serde_json::from_str(&live_json)
+            .map_err(|err| format!("Invalid manifest JSON exported by {}: {err}", manifest.id))?;
+        if live_manifest.id != manifest.id {
+            return Err(format!(
+                "Manifest ID mismatch in {}: bundle expects {}, dylib exports {}",
+                manifest.id, manifest.id, live_manifest.id
+            ));
+        }
+        if live_manifest.plugin_api_version != PLUGIN_API_VERSION {
+            return Err(format!(
+                "Incompatible live manifest ABI in {}: got v{}, host supports v{PLUGIN_API_VERSION}",
+                manifest.id, live_manifest.plugin_api_version
+            ));
+        }
+        super::manager::validate_manifest_contributions(&live_manifest)?;
+
+        self.loaded.insert(
+            manifest.id.clone(),
+            LoadedNativePlugin {
+                library,
+                manifest_json: live_json.clone(),
+            },
+        );
+        Ok(live_json)
     }
 
     /// Unloads `plugin_id` by dropping its `Library` handle.

@@ -1127,10 +1127,10 @@ pub extern "C" fn maitils_plugin_load_json(
             .load(&PathBuf::from(&info.bundle_path), &info.manifest);
         let _ = inner.crash_guard.end_operation(&id);
         match load_res {
-            Ok(()) => to_json(&NativePluginCallResult {
+            Ok(manifest_json) => to_json(&NativePluginCallResult {
                 ok: true,
                 error: None,
-                payload: None,
+                payload: Some(manifest_json),
             }),
             Err(err) => to_json(&NativePluginCallResult {
                 ok: false,

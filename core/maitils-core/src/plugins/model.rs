@@ -35,11 +35,11 @@ mod tests {
     #[test]
     fn manifest_defaults_permissions_to_empty() {
         let toml_str = r#"
-id = "demo"
+id = "demo/single"
 name = "Demo"
 category = "Utilities"
 version = "0.1.0"
-plugin_api_version = 2
+plugin_api_version = 3
 summary = "Demo plugin"
 system_image = "star"
 tint = "blue"
@@ -53,11 +53,11 @@ library = "libdemo.dylib"
     #[test]
     fn manifest_parses_declared_permissions() {
         let toml_str = r#"
-id = "superkey"
+id = "kuranne/superkey"
 name = "Super Key"
 category = "Input & Productivity"
 version = "0.1.0"
-plugin_api_version = 2
+plugin_api_version = 3
 summary = "Super modifier chord"
 system_image = "command"
 tint = "indigo"
@@ -76,11 +76,11 @@ reason = "Intercepts the configured trigger key via CGEventTap."
     #[test]
     fn manifest_parses_platforms_and_native_ui() {
         let toml_str = r#"
-id = "custom"
+id = "demo/custom"
 name = "Custom"
 category = "Utilities"
 version = "0.2.0"
-plugin_api_version = 2
+plugin_api_version = 3
 summary = "Hybrid native UI plugin"
 system_image = "sparkles"
 tint = "blue"
@@ -105,11 +105,11 @@ linux = "libcustom_ui.so"
     #[test]
     fn manifest_parses_app_extension_metadata() {
         let toml_str = r#"
-id = "quicklook"
+id = "kuranne/quicklook"
 name = "Quick Look"
 category = "Utilities"
 version = "0.1.0"
-plugin_api_version = 2
+plugin_api_version = 3
 summary = "Quick Look preview extension"
 system_image = "eye"
 tint = "blue"
@@ -135,11 +135,11 @@ config_mirror_subdir = "MaitilsQuickLook"
     #[test]
     fn manifest_resolves_multi_categories_with_single_category_fallback() {
         let single_toml = r#"
-id = "single"
+id = "demo/single"
 name = "Single"
 category = "Utilities"
 version = "0.1.0"
-plugin_api_version = 2
+plugin_api_version = 3
 summary = "Single"
 system_image = "star"
 tint = "blue"
@@ -149,12 +149,12 @@ tint = "blue"
         assert_eq!(single.categories, vec!["Utilities"]);
 
         let multi_toml = r#"
-id = "multi"
+id = "demo/multi"
 name = "Multi"
 category = "Media"
 categories = ["Media", "Spotlight", "Media", "  "]
 version = "0.1.0"
-plugin_api_version = 2
+plugin_api_version = 3
 summary = "Multi"
 system_image = "star"
 tint = "green"
@@ -167,11 +167,11 @@ tint = "green"
     #[test]
     fn manifest_parses_extra_app_extensions() {
         let toml_str = r#"
-id = "quicklook"
+id = "kuranne/quicklook"
 name = "Quick Look"
 category = "Utilities"
 version = "0.3.0"
-plugin_api_version = 2
+plugin_api_version = 3
 summary = "Quick Look extensions"
 system_image = "eye"
 tint = "blue"
