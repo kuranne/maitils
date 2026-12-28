@@ -335,6 +335,38 @@ public final class ClipboardController: ObservableObject {
         return result.changed
     }
 
+    /// Returns the full stored text for `id` when it is a text entry.
+    public func textContent(for id: UInt64) -> String? {
+        guard case .paste(let entry, _, _) = runtime.getClipboardEntry(id: id),
+              case .text(let content, _) = entry.payload else {
+            return nil
+        }
+        return content
+    }
+
+    /// Updates a stored text entry in place, syncing the live pasteboard if it still holds `previousText`.
+    @discardableResult
+    public func updateEntryText(id: UInt64, newText: String, previousText: String? = nil) -> Bool {
+        guard let result = runtime.updateClipboardEntryText(id: id, text: newText) else {
+            return false
+        }
+        if result.changed {
+            if enableSystemHooks, let previousText {
+                let pasteboard = NSPasteboard.general
+                if pasteboard.string(forType: .string) == previousText {
+                    pasteboard.clearContents()
+                    if pasteboard.setString(newText, forType: .string) {
+                        lastSelfWriteChangeCount = pasteboard.changeCount
+                        lastObservedChangeCount = pasteboard.changeCount
+                    }
+                }
+            }
+            applyStatus(result.status)
+            scheduleDebouncedFlush()
+        }
+        return result.changed
+    }
+
     /// Toggles pin state for `id`.
     public func togglePin(id: UInt64) {
         if let status = runtime.toggleClipboardPin(id: id) {

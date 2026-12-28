@@ -162,6 +162,13 @@ char *maitils_clipboard_set_custom_order_json(
 /** Returns a JSON `ClipboardAction` for pasting a specific history entry by ID. */
 char *maitils_clipboard_get_entry_json(MaitilsRuntime *runtime, uint64_t entry_id);
 
+/** Updates a clipboard text entry in place while preserving pin state and queue order. */
+char *maitils_clipboard_update_text(
+    MaitilsRuntime *runtime,
+    uint64_t entry_id,
+    const char *text
+);
+
 /** Toggles pin state for a clipboard history entry. */
 char *maitils_clipboard_toggle_pin(MaitilsRuntime *runtime, uint64_t entry_id);
 

@@ -214,9 +214,14 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         let custom = try XCTUnwrap(runtime.setClipboardCustomOrder(ids: [idOne, idThree]))
         XCTAssertTrue(custom.changed)
         XCTAssertEqual(runtime.searchClipboard(query: "").map(\.preview), ["one", "three", "two"])
+
+        // Verify in-place text update preserves queue order and updates stored content.
+        let updatedEntry = try XCTUnwrap(runtime.updateClipboardEntryText(id: idOne, text: "ONE"))
+        XCTAssertTrue(updatedEntry.changed)
+        XCTAssertEqual(runtime.searchClipboard(query: "").map(\.preview), ["ONE", "three", "two"])
         if case .paste(let entry, _, _) = runtime.fifoPasteNext() {
-            XCTAssertEqual(entry.preview, "one")
-        } else { XCTFail("Expected one") }
+            XCTAssertEqual(entry.preview, "ONE")
+        } else { XCTFail("Expected ONE") }
         _ = idTwo
     }
 
