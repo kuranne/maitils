@@ -968,6 +968,8 @@ public final class PluginHostManager: ObservableObject {
 
         let capability: any HostPluginCapability
         switch info.id {
+        case "url-hook":
+            capability = UrlHookCapability(runtime: runtime)
         case "music-hook", "music-action":
             capability = MusicActionCapability(id: info.id, runtime: runtime)
         case "music-spotlight":

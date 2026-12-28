@@ -33,13 +33,19 @@ Non-OAuth Spotify playback controls and Now Playing snippet directly inside macO
 - **Actions**: `Now Playing` (`ShowsSnippetView` with bordered controls), `Play / Pause`, `Next Track`, `Previous Track`, `Toggle Shuffle`, `Toggle Repeat`, `Set Volume` (inline parameter summary), `Copy Track Link`, `Open Music Player`.
 - **Permissions**: Automation (Apple Events) only — no OAuth, API keys, or background polling.
 
-## Music Hook (`music-hook`, `v0.5.0`)
+## URL Hook (`url-hook`, `v0.1.0`)
 
-Formerly `Music Action` / `Muactln`. Listens to playback state changes via `MediaRemoteAdapter` (event-driven, zero polling) and opens one or more configured URLs simultaneously on play/pause, with optional per-link delays in seconds (`url | 2.5s`).
+Replaces `Music Hook` (`music-hook`) with a general-purpose, event-driven **`WHEN / IF / THEN-ELSE`** URL automation engine (`url-hook.toml`) managed through an Apple Terminal Profiles-style master-detail UI.
 
-- **Categories**: `Media`, `Automation`
-- **Key features**: Multiple Play/Pause links (`play_links` / `pause_links`, backward compatible with `play_url` / `pause_url`), per-link delay offsets stacked on the base Play/Pause delay, any URL scheme (`shortcuts://`, `https://`, custom app schemes), optional `required_running_apps` watch list, app bundle/name whitelist, and active browser tab domain whitelist (Safari, Chrome, Arc, Brave, Edge, Vivaldi, Opera).
-- **Config**: `~/.config/maitils/modules/music-hook.toml` (auto-migrates legacy `music-action.toml`, `muactln.toml`, and `config.toml` without deleting them).
+- **Categories**: `Automation`, `Media`, `Productivity`
+- **Triggers (zero idle overhead)**:
+  - **Media**: `media_play`, `media_pause` (starts `MediaRemoteAdapter` **only** when an enabled rule uses Media triggers/conditions).
+  - **App Lifecycle**: `app_launch`, `app_quit`, `app_focus` (`NSWorkspace` notifications).
+  - **Workspace Flow**: `workspace_enter`, `workspace_exit`, `dock_switch` (internal notifications).
+  - **Power**: `power_ac`, `power_battery`, `system_wake` (`IOKit.ps` run-loop source started lazily).
+- **Conditions (`match_mode`: `all` | `any`, supports `is` / `is not`)**: `app_running`, `frontmost_app`, `media_playing`, `browser_domain` (queried lazily via AppleScript), `active_workspace`, `on_ac_power`.
+- **Actions & Safety**: Separate `then_links` and `else_links` with staggered per-link delays (`url | 1.5s`), in-process `maitils://` dispatch (`workspace`, `dock`, `keep-awake`) guarded by `max_loop_depth` (default `2`) and per-rule `cooldown_ms` (default `400`).
+- **Migration**: Auto-migrates legacy `music-hook.toml`, `music-action.toml`, or `muactln.toml` into `Music Play` / `Music Pause` rules without deleting legacy files.
 
 ## Clipboard (`clipboard`, `v0.3.0`)
 

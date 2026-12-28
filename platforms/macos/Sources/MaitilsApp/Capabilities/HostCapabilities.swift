@@ -989,13 +989,13 @@ final class GenericPureRustCapability: HostPluginCapability {
     }
 
     /// Handles `maitils://keep-awake/on|off|toggle|closed-lid` URL triggers when opted in.
-    func handleKeepAwakeURL(_ url: URL) -> Bool {
+    func handleKeepAwakeURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
         guard id == "keep-awake" else { return false }
         let scheme = url.scheme?.lowercased() ?? ""
         guard scheme == "maitils" || scheme == "maitils-dev" else { return false }
         let host = url.host?.lowercased() ?? ""
         guard host == "keep-awake" || host == "keepawake" else { return false }
-        guard (values["allow_url_triggers"] as? Bool) ?? false else { return false }
+        guard bypassExternalGate || ((values["allow_url_triggers"] as? Bool) ?? false) else { return false }
 
         let raw = url.pathComponents.first(where: { $0 != "/" })?.lowercased() ?? "toggle"
         let mapped: String

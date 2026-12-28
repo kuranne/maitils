@@ -17,10 +17,10 @@ utils/
 │   ├── clipboard/
 │   ├── keep-awake/
 │   ├── layout-fixer/
-│   ├── music-hook/
 │   ├── music-spotlight/
 │   ├── quicklook/
 │   ├── superkey/
+│   ├── url-hook/
 │   └── workspace-flow/
 ├── platforms/
 │   └── macos/                  # Native SwiftUI/AppKit shell, MaitilsBridgeKit, Maitils.xcodeproj

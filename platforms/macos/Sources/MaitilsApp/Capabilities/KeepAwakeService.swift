@@ -11,8 +11,8 @@ final class KeepAwakeRegistry {
 
     private init() {}
 
-    func handleURL(_ url: URL) -> Bool {
-        active?.handleKeepAwakeURL(url) ?? false
+    func handleURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
+        active?.handleKeepAwakeURL(url, bypassExternalGate: bypassExternalGate) ?? false
     }
 }
 
