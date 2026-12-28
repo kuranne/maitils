@@ -1325,6 +1325,8 @@ public struct WorkspaceEnvironmentDTO: Codable, Equatable, Sendable {
     public var dockAutohide: String
     public var menubarAutohide: String
     public var keepAwake: String
+    public var agentNoti: String
+    public var clipboardCapture: String
 
     enum CodingKeys: String, CodingKey {
         case darkMode = "dark_mode"
@@ -1332,6 +1334,8 @@ public struct WorkspaceEnvironmentDTO: Codable, Equatable, Sendable {
         case dockAutohide = "dock_autohide"
         case menubarAutohide = "menubar_autohide"
         case keepAwake = "keep_awake"
+        case agentNoti = "agent_noti"
+        case clipboardCapture = "clipboard_capture"
     }
 
     public init(
@@ -1339,13 +1343,17 @@ public struct WorkspaceEnvironmentDTO: Codable, Equatable, Sendable {
         hideDesktopIcons: String = "keep",
         dockAutohide: String = "keep",
         menubarAutohide: String = "keep",
-        keepAwake: String = "keep"
+        keepAwake: String = "keep",
+        agentNoti: String = "keep",
+        clipboardCapture: String = "keep"
     ) {
         self.darkMode = darkMode
         self.hideDesktopIcons = hideDesktopIcons
         self.dockAutohide = dockAutohide
         self.menubarAutohide = menubarAutohide
         self.keepAwake = keepAwake
+        self.agentNoti = agentNoti
+        self.clipboardCapture = clipboardCapture
     }
 
     public init(from decoder: Decoder) throws {
@@ -1355,6 +1363,8 @@ public struct WorkspaceEnvironmentDTO: Codable, Equatable, Sendable {
         self.dockAutohide = try c.decodeIfPresent(String.self, forKey: .dockAutohide) ?? "keep"
         self.menubarAutohide = try c.decodeIfPresent(String.self, forKey: .menubarAutohide) ?? "keep"
         self.keepAwake = try c.decodeIfPresent(String.self, forKey: .keepAwake) ?? "keep"
+        self.agentNoti = try c.decodeIfPresent(String.self, forKey: .agentNoti) ?? "keep"
+        self.clipboardCapture = try c.decodeIfPresent(String.self, forKey: .clipboardCapture) ?? "keep"
     }
 }
 

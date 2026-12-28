@@ -645,6 +645,43 @@ struct WorkspaceFlowSettingsView: View {
             } header: {
                 Text(isTH ? "ระบบและพลังงาน" : "Menu Bar & Power")
             }
+
+            Section {
+                Picker(
+                    "Agent Noti",
+                    selection: Binding(
+                        get: { ws.environment.agentNoti },
+                        set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.agentNoti = next } }
+                    )
+                ) {
+                    Text(isTH ? "คงเดิม" : "Keep").tag("keep")
+                    Text(isTH ? "ปิดเสียง" : "Mute Sound").tag("mute_sound")
+                    Text(isTH ? "ปิดเสียง + ซ่อน HUD" : "Mute & Hide HUD").tag("mute")
+                }
+                .pickerStyle(.segmented)
+
+                Picker(
+                    isTH ? "ประวัติ Clipboard" : "Clipboard History",
+                    selection: Binding(
+                        get: { ws.environment.clipboardCapture },
+                        set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.clipboardCapture = next } }
+                    )
+                ) {
+                    Text(isTH ? "คงเดิม" : "Keep").tag("keep")
+                    Text(isTH ? "พักการบันทึกชั่วคราว" : "Pause Recording").tag("pause")
+                }
+                .pickerStyle(.segmented)
+
+                Text(
+                    isTH
+                        ? "เป็นการพัก/ปิดเสียงชั่วคราวในหน่วยความจำเท่านั้น และจะคืนค่าเดิมอัตโนมัติเมื่อออกจาก Workspace"
+                        : "Temporary in-memory override only; restores automatically when you exit or switch away from this workspace."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            } header: {
+                Text(isTH ? "โฟกัสและแชร์หน้าจอ" : "Focus & Screen-Share")
+            }
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
@@ -738,7 +775,7 @@ struct WorkspaceFlowSettingsView: View {
                     items: ws.onEnterURLs,
                     empty: isTH ? "ไม่มี URL hook" : "No enter URL hooks",
                     icon: "arrow.right.circle",
-                    prompt: "maitils://… or https://…",
+                    prompt: "maitils://music/volume/40, maitils://music/pause, maitils://keep-awake/on, or https://…",
                     onAdd: { item in
                         capability.updateWorkspace(id: ws.id) {
                             if !$0.onEnterURLs.contains(item) { $0.onEnterURLs.append(item) }
@@ -754,7 +791,7 @@ struct WorkspaceFlowSettingsView: View {
                     items: ws.onExitURLs,
                     empty: isTH ? "ไม่มี URL hook" : "No exit URL hooks",
                     icon: "arrow.left.circle",
-                    prompt: "maitils://… or https://…",
+                    prompt: "maitils://music/play, maitils://keep-awake/off, or https://…",
                     onAdd: { item in
                         capability.updateWorkspace(id: ws.id) {
                             if !$0.onExitURLs.contains(item) { $0.onExitURLs.append(item) }

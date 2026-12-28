@@ -1025,6 +1025,24 @@ public final class PluginHostManager: ObservableObject {
                     let applied = generic.applyExternalKeepAwakeMode(mode)
                     hosted.notifyLocaleChanged()
                     return (applied, nil)
+                },
+                applyAgentNotiMuteMode: { [weak self] mode in
+                    let hosted = (self?.loadedPlugins["agent-noti"] ?? self?.loadedPlugins["agent-meter"]) as? NativeHostedPlugin
+                    guard let hosted, let generic = hosted.capability as? GenericPureRustCapability else {
+                        return mode == "none" ? nil : "Agent Noti plugin is not installed"
+                    }
+                    generic.setWorkspaceMuteMode(mode)
+                    hosted.notifyLocaleChanged()
+                    return nil
+                },
+                applyClipboardCapturePaused: { [weak self] paused in
+                    guard let hosted = self?.loadedPlugins["clipboard"] as? NativeHostedPlugin,
+                          let clip = hosted.capability as? ClipboardCapability else {
+                        return paused ? "Clipboard plugin is not installed" : nil
+                    }
+                    clip.setCapturePaused(paused)
+                    hosted.notifyLocaleChanged()
+                    return nil
                 }
             )
         default:

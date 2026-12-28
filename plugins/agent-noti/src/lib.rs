@@ -436,6 +436,7 @@ impl MaitilsPlugin for AgentNotiPlugin {
 
         let last_activity = ctx_str(ctx, "last_activity", "");
         let last_ping = ctx_str(ctx, "last_ping", "");
+        let workspace_mute_mode = ctx_str(ctx, "workspace_mute_mode", "none");
         let feed_path = ctx_str(ctx, "feed_path", "~/.cache/maitils/agent-noti.json");
         let config_path = ctx_str(ctx, "config_path", "");
 
@@ -739,26 +740,51 @@ impl MaitilsPlugin for AgentNotiPlugin {
                 UiSection {
                     title: Some(t(loc, "Status", &[("th", "สถานะ")]).into()),
                     info_text: None,
-                    rows: vec![
-                        UiRow::Status {
-                            label: t(loc, "Last Activity", &[("th", "การใช้งานล่าสุด")]).into(),
-                            value: activity_label,
-                            is_warning: false,
-                            monospace: false,
-                        },
-                        UiRow::Status {
-                            label: t(loc, "Last Ping", &[("th", "การแจ้งเตือนล่าสุด")]).into(),
-                            value: ping_label,
-                            is_warning: false,
-                            monospace: false,
-                        },
-                        UiRow::Status {
-                            label: t(loc, "JSON Feed", &[("th", "ไฟล์ JSON รับข้อมูล")]).into(),
-                            value: feed_path.into(),
-                            is_warning: false,
-                            monospace: true,
-                        },
-                    ],
+                    rows: {
+                        let mut status_rows = vec![
+                            UiRow::Status {
+                                label: t(loc, "Last Activity", &[("th", "การใช้งานล่าสุด")]).into(),
+                                value: activity_label,
+                                is_warning: false,
+                                monospace: false,
+                            },
+                            UiRow::Status {
+                                label: t(loc, "Last Ping", &[("th", "การแจ้งเตือนล่าสุด")]).into(),
+                                value: ping_label,
+                                is_warning: false,
+                                monospace: false,
+                            },
+                            UiRow::Status {
+                                label: t(loc, "JSON Feed", &[("th", "ไฟล์ JSON รับข้อมูล")]).into(),
+                                value: feed_path.into(),
+                                is_warning: false,
+                                monospace: true,
+                            },
+                        ];
+                        if workspace_mute_mode == "mute" || workspace_mute_mode == "mute_sound" {
+                            let label = if workspace_mute_mode == "mute" {
+                                t(
+                                    loc,
+                                    "HUD & Sound Muted by Workspace",
+                                    &[("th", "ปิดเสียงและซ่อน HUD ชั่วคราวโดย Workspace")],
+                                )
+                            } else {
+                                t(
+                                    loc,
+                                    "Sound Muted by Workspace",
+                                    &[("th", "ปิดเสียงชั่วคราวโดย Workspace")],
+                                )
+                            };
+                            status_rows.push(UiRow::Status {
+                                label: t(loc, "Focus Override", &[("th", "โหมดโฟกัส (Workspace)")])
+                                    .into(),
+                                value: label.into(),
+                                is_warning: true,
+                                monospace: false,
+                            });
+                        }
+                        status_rows
+                    },
                 },
                 UiSection {
                     title: Some(t(loc, "Token Usage HUD", &[("th", "HUD โทเคน")]).into()),

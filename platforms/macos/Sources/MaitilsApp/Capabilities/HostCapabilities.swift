@@ -346,6 +346,16 @@ final class ClipboardCapability: HostPluginCapability {
 
     var isPopupVisible: Bool { popup.isVisible }
 
+    var isCapturePaused: Bool { controller.isCapturePaused }
+
+    func setCapturePaused(_ paused: Bool) {
+        if paused {
+            popup.hide(restoreFocus: false)
+        }
+        controller.setCapturePaused(paused)
+        subject.send()
+    }
+
     func fixLayoutForSelectedPopupItem() {
         popup.fixLayout()
     }
@@ -353,6 +363,7 @@ final class ClipboardCapability: HostPluginCapability {
     func contextJSON() -> String {
         var dict: [String: Any] = [
             "enabled": controller.isEnabled,
+            "capture_paused": controller.isCapturePaused,
             "has_accessibility": controller.hasAccessibilityPermission,
             "sequential_mode": controller.sequentialMode,
             "fifo_count": controller.fifoCount,
@@ -589,6 +600,7 @@ final class GenericPureRustCapability: HostPluginCapability {
     private var agentIdleTimer: DispatchSourceTimer?
     private var agentKeepAwakeStatus: String = ""
     private var agentKeepAwakeWarning: Bool = false
+    private(set) var workspaceMuteMode: String = "none"
     private var actionHotkeyError: String?
     private let subject = PassthroughSubject<Void, Never>()
 
@@ -779,6 +791,7 @@ final class GenericPureRustCapability: HostPluginCapability {
             dict["feed_path"] = AgentNotiWatcher.defaultFeedURL.path
             dict["agent_keep_awake_status"] = agentKeepAwakeStatus
             dict["agent_keep_awake_warning"] = agentKeepAwakeWarning
+            dict["workspace_mute_mode"] = workspaceMuteMode
         }
         return encodeContextDict(dict)
     }
@@ -833,12 +846,20 @@ final class GenericPureRustCapability: HostPluginCapability {
             case .replaceSelectedText(let text, let switchInputSource):
                 textTransformService.replaceSelectedText(text, switchInputSource: switchInputSource)
             case .showFloatingRing(let ring):
+                if (id == "agent-noti" || id == "agent-meter") && workspaceMuteMode == "mute" {
+                    break
+                }
                 floatingRingController.show(ring: ring) { [weak self] x, y in
                     self?.onDispatchEvent(.savePosition(x: x, y: y))
                 }
             case .hideFloatingRing:
                 floatingRingController.hide()
             case .showToast(let toast):
+                let isAgentNoti = (id == "agent-noti" || id == "agent-meter")
+                if isAgentNoti && workspaceMuteMode == "mute" {
+                    break
+                }
+                let soundOverride = (isAgentNoti && workspaceMuteMode == "mute_sound") ? nil : toast.sound
                 let pos: DockToastPosition = (toast.position == "dock") ? .dock : .notch
                 toastController.show(
                     DockToastMessage(
@@ -847,12 +868,16 @@ final class GenericPureRustCapability: HostPluginCapability {
                         systemImage: toast.systemImage,
                         tint: toast.tint,
                         position: pos,
-                        sound: toast.sound,
+                        sound: soundOverride,
                         focusApp: toast.focusApp
                     ),
                     duration: toast.durationSecs
                 )
             case .playSound(let name):
+                if (id == "agent-noti" || id == "agent-meter")
+                    && (workspaceMuteMode == "mute" || workspaceMuteMode == "mute_sound") {
+                    break
+                }
                 let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
                     NSSound(named: NSSound.Name(trimmed))?.play()
@@ -959,6 +984,23 @@ final class GenericPureRustCapability: HostPluginCapability {
         if let appExtension {
             appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
             extraAppexStatus = Self.queryExtraStatus(for: appExtension)
+        }
+        subject.send()
+    }
+
+    /// Temporary Focus & Screen-Share mute override controlled by Workspace Flow (never persisted).
+    func setWorkspaceMuteMode(_ rawMode: String) {
+        let normalized: String
+        switch rawMode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "mute": normalized = "mute"
+        case "mute_sound": normalized = "mute_sound"
+        default: normalized = "none"
+        }
+        guard workspaceMuteMode != normalized else { return }
+        workspaceMuteMode = normalized
+        if normalized == "mute" {
+            floatingRingController.hide()
+            toastController.hideImmediately()
         }
         subject.send()
     }

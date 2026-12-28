@@ -64,6 +64,8 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     private let runtime: RustRuntime
     private let currentKeepAwakeMode: (@MainActor () -> String)?
     private let applyKeepAwakeMode: (@MainActor (String) -> (appliedMode: String?, warning: String?))?
+    private let applyAgentNotiMuteMode: (@MainActor (String) -> String?)?
+    private let applyClipboardCapturePaused: (@MainActor (Bool) -> String?)?
     let dockManager: DockManager
     let workspaceStore: WorkspaceStore
     private let overlayController = OverlayListController()
@@ -147,11 +149,15 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     init(
         runtime: RustRuntime,
         currentKeepAwakeMode: (@MainActor () -> String)? = nil,
-        applyKeepAwakeMode: (@MainActor (String) -> (appliedMode: String?, warning: String?))? = nil
+        applyKeepAwakeMode: (@MainActor (String) -> (appliedMode: String?, warning: String?))? = nil,
+        applyAgentNotiMuteMode: (@MainActor (String) -> String?)? = nil,
+        applyClipboardCapturePaused: (@MainActor (Bool) -> String?)? = nil
     ) {
         self.runtime = runtime
         self.currentKeepAwakeMode = currentKeepAwakeMode
         self.applyKeepAwakeMode = applyKeepAwakeMode
+        self.applyAgentNotiMuteMode = applyAgentNotiMuteMode
+        self.applyClipboardCapturePaused = applyClipboardCapturePaused
         let configDir = runtime.getState()?.configDir ?? ""
         self.dockManager = DockManager(configDir: configDir)
         self.workspaceStore = WorkspaceStore(configDir: configDir)
@@ -486,12 +492,26 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     }
 
     func shutdown() {
+        _ = applyFocusOverrides(agentNoti: "keep", clipboardCapture: "keep")
         hotkeyManager.unregisterAll()
         overlayController.hide()
         dockToastController.hideImmediately()
         if WorkspaceFlowRegistry.shared.active === self {
             WorkspaceFlowRegistry.shared.active = nil
         }
+    }
+
+    private func applyFocusOverrides(agentNoti: String, clipboardCapture: String) -> [String] {
+        var warnings: [String] = []
+        let muteMode = (agentNoti == "mute" || agentNoti == "mute_sound") ? agentNoti : "none"
+        let clipPaused = (clipboardCapture == "pause")
+        if let warn = applyAgentNotiMuteMode?(muteMode) {
+            warnings.append(warn)
+        }
+        if let warn = applyClipboardCapturePaused?(clipPaused) {
+            warnings.append(warn)
+        }
+        return warnings
     }
 
     /// Handles `maitils://workspace/<id>[/toggle]`, `maitils://dock/<id|restore>`, and `maitils://switcher` when opted in.
@@ -769,6 +789,11 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
             }
         }
 
+        warnings.append(contentsOf: applyFocusOverrides(
+            agentNoti: target.environment.agentNoti,
+            clipboardCapture: target.environment.clipboardCapture
+        ))
+
         activeWorkspaceID = target.id
         config["active_workspace"] = activeWorkspaceID
         config["active_dock_profile"] = activeDockProfile
@@ -843,6 +868,8 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
            let warn = outcome.warning {
             warnings.append(warn)
         }
+
+        _ = applyFocusOverrides(agentNoti: "keep", clipboardCapture: "keep")
 
         activeWorkspaceID = ""
         previousDockProfile = ""
@@ -1113,6 +1140,17 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
                 if ws.environment.keepAwake != prevEnv.keepAwake {
                     liveApplyActiveWorkspaceKeepAwake(from: prevEnv.keepAwake, to: ws.environment.keepAwake)
                 }
+                if ws.environment.agentNoti != prevEnv.agentNoti
+                    || ws.environment.clipboardCapture != prevEnv.clipboardCapture {
+                    let focusWarnings = applyFocusOverrides(
+                        agentNoti: ws.environment.agentNoti,
+                        clipboardCapture: ws.environment.clipboardCapture
+                    )
+                    if !focusWarnings.isEmpty {
+                        statusIsWarning = true
+                        lastActionNote = focusWarnings.joined(separator: " · ")
+                    }
+                }
             }
         } catch {
             statusIsWarning = true
@@ -1125,6 +1163,8 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
         guard !id.isEmpty, var ws = workspaceStore.load(id: id) else { return }
         var captured = WorkspaceRunner.captureCurrentEnvironment()
         captured.keepAwake = currentKeepAwakeMode?() ?? "keep"
+        captured.agentNoti = ws.environment.agentNoti
+        captured.clipboardCapture = ws.environment.clipboardCapture
         ws.environment = captured
         do {
             try workspaceStore.save(ws)

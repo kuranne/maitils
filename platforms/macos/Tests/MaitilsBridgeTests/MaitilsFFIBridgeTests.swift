@@ -400,7 +400,9 @@ final class MaitilsFFIBridgeTests: XCTestCase {
                 hideDesktopIcons: "invalid",
                 dockAutohide: "on",
                 menubarAutohide: "desktop_only",
-                keepAwake: "on_closed_lid"
+                keepAwake: "on_closed_lid",
+                agentNoti: "mute",
+                clipboardCapture: "pause"
             ),
             onEnterShell: ["echo hi"]
         )
@@ -410,6 +412,8 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertTrue(toml.contains("hide_desktop_icons = \"keep\""))
         XCTAssertTrue(toml.contains("menubar_autohide = \"desktop_only\""))
         XCTAssertTrue(toml.contains("keep_awake = \"on_closed_lid\""))
+        XCTAssertTrue(toml.contains("agent_noti = \"mute\""))
+        XCTAssertTrue(toml.contains("clipboard_capture = \"pause\""))
 
         let decoded = try RustRuntime.parseWorkspaceTOML(toml, fallbackID: "fallback").get()
         XCTAssertEqual(decoded.id, "coding")
@@ -419,6 +423,8 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertEqual(decoded.environment.dockAutohide, "on")
         XCTAssertEqual(decoded.environment.menubarAutohide, "desktop_only")
         XCTAssertEqual(decoded.environment.keepAwake, "on_closed_lid")
+        XCTAssertEqual(decoded.environment.agentNoti, "mute")
+        XCTAssertEqual(decoded.environment.clipboardCapture, "pause")
         XCTAssertEqual(decoded.openApps, ["com.microsoft.VSCode"])
         XCTAssertEqual(decoded.onEnterShell, ["echo hi"])
 
