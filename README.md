@@ -20,8 +20,8 @@ A lightweight modular macOS utility host powered by a **Rust core**, **dynamic p
 
 | Plugin | Version | TL;DR |
 | --- | :---: | --- |
-| **Workspace Flow** | `0.1.0` | Decoupled macOS Dock profiles + Bunch-style TOML workspaces, floating switcher, Spotlight/URL triggers, Dock HUD & right-click menu |
-| **Quick Look** | `0.2.0` | Finder previews & thumbnails for Markdown, code, JSON, TOML/YAML, binary plist, archives (`zip`/`rar`/`tar.*`/`zst`), folders & executables |
+| **Workspace Flow** | `0.1.1` | Decoupled macOS Dock profiles + Bunch-style TOML workspaces, floating switcher, Spotlight/URL triggers, Dock HUD & right-click menu |
+| **Quick Look** | `0.2.1` | Finder previews & thumbnails for Markdown, code, JSON, TOML/YAML, binary plist, archives (`zip`/`rar`/`tar.*`/`zst`), folders & executables |
 | **Music Spotlight** | `0.1.0` | Non-OAuth Spotify Now Playing snippet & playback controls directly in macOS Spotlight |
 | **Music Hook** | `0.4.0` | Event-driven URL triggers on media play/pause with app & browser tab whitelists |
 | **Clipboard** | `0.3.0` | Searchable history popup (`⌥V`) + always-on FIFO/LIFO sequential paste (`⌥⇧V`) & `⌘`-hold reorder |
