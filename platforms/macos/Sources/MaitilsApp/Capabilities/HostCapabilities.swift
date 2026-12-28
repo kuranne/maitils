@@ -44,6 +44,29 @@ protocol HostPluginCapability: AnyObject {
 
     /// Stops all listeners, timers, event taps, and subprocesses before unload or quit.
     func shutdown()
+
+    /// Notifies the capability of external plugin trigger IDs currently subscribed on `PluginBus`.
+    func onTriggerInterestChanged(activeTriggers: Set<String>)
+
+    /// Lazily evaluates a manifest-declared condition predicate for `PluginBus`.
+    func evaluateCondition(id: String) -> PluginJSONValueDTO?
+
+    /// Handles a canonical `maitils://<author>/<plugin>/<action>[/<arg>]` URL action.
+    func handleUrlAction(
+        action: String,
+        args: [String],
+        query: [String: String],
+        bypassExternalGate: Bool
+    ) -> Bool
+
+    /// Returns the live value of a `snapshot_stack` workspace override.
+    func currentOverrideValue(id: String) -> String?
+
+    /// Applies a workspace override value; returns an optional warning string.
+    func applyOverride(id: String, value: String) -> String?
+
+    /// Handles a generic `PluginBus` service invocation for a declared capability.
+    func handleServiceCall(capability: String, action: String, payload: [String: Any]) -> Any?
 }
 
 extension HostPluginCapability {
