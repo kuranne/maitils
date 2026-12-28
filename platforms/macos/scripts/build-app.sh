@@ -35,7 +35,7 @@ BUNDLE_RESOURCES_DIR="$CONTENTS_DIR/Resources"
 PLUGINS_DIST_DIR="$ROOT_DIR/dist/plugins"
 ICON_BUNDLE="$MACOS_DIR/Resources/AppIcon.icon"
 APP_VERSION="$(plutil -extract CFBundleShortVersionString raw "$MACOS_DIR/Resources/Info.plist")"
-PLUGIN_API_VERSION="2"
+PLUGIN_API_VERSION="3"
 RELEASE_BASE_URL="${RELEASE_BASE_URL:-}"
 ARCH="$(uname -m)"
 
@@ -185,22 +185,15 @@ trap - EXIT
 codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
 
 package_rust_plugin() {
-    local id="$1"
+    local crate_dir="$1"
     local lib_stem="$2"
-    local name="$3"
-    local category="$4"
-    local categories_json="$5"
-    local summary="$6"
-    local symbol="$7"
-    local tint="$8"
-    local permissions_json="${9:-[]}"
-    local companion_script="${10:-}"
-    local companion_app_name="${11:-}"
-    local appex_name="${12:-}"
-    local appex_bundle_id="${13:-}"
-    local appex_config_subdir="${14:-}"
-    local extra_appex_name="${15:-}"
-    local extra_appex_bundle_id="${16:-}"
+    local companion_script="${3:-}"
+    local companion_app_name="${4:-}"
+    local appex_name="${5:-}"
+    local appex_bundle_id="${6:-}"
+    local appex_config_subdir="${7:-}"
+    local extra_appex_name="${8:-}"
+    local extra_appex_bundle_id="${9:-}"
 
     local lib_file="lib${lib_stem}.dylib"
     local built_dylib="$ROOT_DIR/target/release/$lib_file"
@@ -209,22 +202,59 @@ package_rust_plugin() {
         exit 1
     fi
 
-    local bundle_dir="$PLUGINS_DIST_DIR/${id}.maitilsplugin"
+    if otool -L "$built_dylib" | grep -q "libswiftCore"; then
+        echo "Error: Pure-Rust plugin $lib_file unexpectedly links libswiftCore" >&2
+        otool -L "$built_dylib" >&2
+        exit 1
+    fi
+
+    local manifest_json
+    manifest_json="$(python3 -c '
+import ctypes, json, sys
+lib = ctypes.CDLL(sys.argv[1])
+lib.maitils_plugin_manifest_json.argtypes = []
+lib.maitils_plugin_manifest_json.restype = ctypes.c_void_p
+lib.maitils_plugin_free_string.argtypes = [ctypes.c_void_p]
+lib.maitils_plugin_free_string.restype = None
+ptr = lib.maitils_plugin_manifest_json()
+if not ptr:
+    raise RuntimeError("maitils_plugin_manifest_json returned NULL")
+try:
+    raw = ctypes.string_at(ptr).decode("utf-8")
+finally:
+    lib.maitils_plugin_free_string(ptr)
+data = json.loads(raw)
+api_ver = data.get("plugin_api_version")
+if api_ver != int(sys.argv[2]):
+    raise RuntimeError(f"Expected plugin_api_version {sys.argv[2]}, got {api_ver}")
+print(json.dumps(data))
+' "$built_dylib" "$PLUGIN_API_VERSION")"
+
+    local id author plugin_name name plugin_version
+    id="$(printf '%s' "$manifest_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+    author="${id%%/*}"
+    plugin_name="${id#*/}"
+    if [[ -z "$author" || -z "$plugin_name" || "$author" == "$id" ]]; then
+        echo "Error: Plugin id '$id' from $lib_file must be scoped as <author>/<plugin>" >&2
+        exit 1
+    fi
+    name="$(printf '%s' "$manifest_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')"
+    plugin_version="$(printf '%s' "$manifest_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+
+    local cargo_version
+    cargo_version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["version"])' "$ROOT_DIR/plugins/${crate_dir}/Cargo.toml")"
+    if [[ "$plugin_version" != "$cargo_version" ]]; then
+        echo "Error: Plugin '$id' manifest version ($plugin_version) != Cargo.toml ($cargo_version)" >&2
+        exit 1
+    fi
+
+    local bundle_dir="$PLUGINS_DIST_DIR/${plugin_name}.maitilsplugin"
     local contents="$bundle_dir/Contents"
     mkdir -p "$contents/MacOS" "$contents/Resources"
 
     cp "$built_dylib" "$contents/MacOS/$lib_file"
     chmod +x "$contents/MacOS/$lib_file"
     install_name_tool -id "@loader_path/$lib_file" "$contents/MacOS/$lib_file"
-
-    if otool -L "$contents/MacOS/$lib_file" | grep -q "libswiftCore"; then
-        echo "Error: Pure-Rust plugin $lib_file unexpectedly links libswiftCore" >&2
-        otool -L "$contents/MacOS/$lib_file" >&2
-        exit 1
-    fi
-
-    local plugin_version
-    plugin_version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["version"])' "$ROOT_DIR/plugins/${id}/Cargo.toml")"
 
     cat > "$contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -236,7 +266,7 @@ package_rust_plugin() {
     <key>CFBundleExecutable</key>
     <string>${lib_file}</string>
     <key>CFBundleIdentifier</key>
-    <string>local.kuranne.maitils.plugin.${id}</string>
+    <string>local.kuranne.maitils.plugin.${author}.${plugin_name}</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
@@ -253,28 +283,80 @@ package_rust_plugin() {
 </plist>
 EOF
 
-    cat > "$contents/Resources/manifest.toml" <<EOF
-id = "${id}"
-name = "${name}"
-category = "${category}"
-categories = ${categories_json}
-version = "${plugin_version}"
-plugin_api_version = ${PLUGIN_API_VERSION}
-summary = "${summary}"
-system_image = "${symbol}"
-tint = "${tint}"
-library = "${lib_file}"
-platforms = ["macos"]
-EOF
-
-    python3 -c '
+    printf '%s' "$manifest_json" | python3 -c '
 import json, sys
-for p in json.loads(sys.argv[1]):
-    print("\n[[permissions]]")
-    print("id = " + json.dumps(p["id"]))
-    print("title = " + json.dumps(p["title"]))
-    print("reason = " + json.dumps(p["reason"]))
-' "$permissions_json" >> "$contents/Resources/manifest.toml"
+
+data = json.load(sys.stdin)
+data["library"] = sys.argv[1]
+if not data.get("platforms"):
+    data["platforms"] = ["macos"]
+data.pop("app_extension", None)
+
+def toml_key(k):
+    if k and all(c.isalnum() or c in "_-" for c in k):
+        return k
+    return json.dumps(k, ensure_ascii=False)
+
+def toml_val(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        return json.dumps(v, ensure_ascii=False)
+    if isinstance(v, list):
+        return "[" + ", ".join(toml_val(x) for x in v) + "]"
+    if isinstance(v, dict):
+        items = ", ".join(f"{toml_key(k)} = {toml_val(val)}" for k, val in v.items() if val is not None)
+        return "{ " + items + " }"
+    raise TypeError(f"Unsupported TOML value: {type(v)}")
+
+lines = []
+tables = []
+array_tables = []
+
+for k, v in data.items():
+    if v is None:
+        continue
+    if isinstance(v, dict):
+        if v:
+            tables.append((k, v))
+    elif isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
+        array_tables.append((k, v))
+    else:
+        lines.append(f"{toml_key(k)} = {toml_val(v)}")
+
+for k, tbl in tables:
+    lines.append("")
+    lines.append(f"[{toml_key(k)}]")
+    for tk, tv in tbl.items():
+        if tv is not None:
+            lines.append(f"{toml_key(tk)} = {toml_val(tv)}")
+
+for k, items in array_tables:
+    for item in items:
+        lines.append("")
+        lines.append(f"[[{toml_key(k)}]]")
+        subtables = []
+        for ik, iv in item.items():
+            if iv is None:
+                continue
+            if isinstance(iv, list) and iv and all(isinstance(x, dict) for x in iv):
+                subtables.append((ik, iv))
+            elif isinstance(iv, dict) and not iv:
+                continue
+            else:
+                lines.append(f"{toml_key(ik)} = {toml_val(iv)}")
+        for sk, sitems in subtables:
+            for si in sitems:
+                lines.append("")
+                lines.append(f"[[{toml_key(k)}.{toml_key(sk)}]]")
+                for sik, siv in si.items():
+                    if siv is not None:
+                        lines.append(f"{toml_key(sik)} = {toml_val(siv)}")
+
+print("\n".join(lines))
+' "$lib_file" > "$contents/Resources/manifest.toml"
 
     if [[ -n "$companion_script" ]]; then
         PLUGIN_VERSION="$plugin_version" MAITILS_SIGN_IDENTITY="$SIGN_IDENTITY" "$companion_script" "$contents/Resources" "$CHANNEL"
@@ -301,9 +383,9 @@ EOF
         codesign --force --deep --sign "$SIGN_IDENTITY" "$bundle_dir"
     fi
 
-    local archive_name="${id}-${plugin_version}-macos-${ARCH}.tar.gz"
+    local archive_name="${author}--${plugin_name}-${plugin_version}-macos-${ARCH}.tar.gz"
     local archive_path="$PLUGINS_DIST_DIR/$archive_name"
-    tar -czf "$archive_path" -C "$PLUGINS_DIST_DIR" "${id}.maitilsplugin"
+    tar -czf "$archive_path" -C "$PLUGINS_DIST_DIR" "${plugin_name}.maitilsplugin"
     rm -rf "$bundle_dir"
 
     local sha256
@@ -313,98 +395,35 @@ EOF
         download_url="${RELEASE_BASE_URL%/}/${archive_name}"
     fi
 
-    PLUGIN_RECORDS+=("$(python3 -c 'import json,sys; target=f"macos-{sys.argv[13]}"; artifact={"download_url":sys.argv[10],"sha256":sys.argv[11]}; print(json.dumps({"id":sys.argv[1],"name":sys.argv[2],"category":sys.argv[3],"categories":json.loads(sys.argv[4]),"version":sys.argv[5],"plugin_api_version":int(sys.argv[6]),"summary":sys.argv[7],"system_image":sys.argv[8],"tint":sys.argv[9],"download_url":sys.argv[10],"sha256":sys.argv[11],"platforms":["macos"],"targets":{target:artifact},"permissions":json.loads(sys.argv[12])}))' \
-        "$id" "$name" "$category" "$categories_json" "$plugin_version" "$PLUGIN_API_VERSION" "$summary" "$symbol" "$tint" "$download_url" "$sha256" "$permissions_json" "$ARCH")")
+    PLUGIN_RECORDS+=("$(printf '%s' "$manifest_json" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+arch = sys.argv[1]
+download_url = sys.argv[2]
+sha256 = sys.argv[3]
+target = f"macos-{arch}"
+record = dict(data)
+record.pop("library", None)
+record.pop("native_ui", None)
+record.pop("app_extension", None)
+if not record.get("platforms"):
+    record["platforms"] = ["macos"]
+record["download_url"] = download_url
+record["sha256"] = sha256
+record["targets"] = {target: {"download_url": download_url, "sha256": sha256}}
+print(json.dumps(record))
+' "$ARCH" "$download_url" "$sha256")")
 }
 
 PLUGIN_RECORDS=()
-package_rust_plugin \
-    "url-hook" \
-    "maitils_plugin_url_hook" \
-    "URL Hook" \
-    "Automation" \
-    '["Automation", "Media", "Productivity"]' \
-    "Rule-based WHEN/IF/THEN-ELSE URL automation triggered by media, app lifecycle, Workspace Flow, and power events." \
-    "link.badge.plus" \
-    "orange" \
-    '[{"id":"media_remote","title":"Media Playback Events (Lazy)","reason":"Starts MediaRemoteAdapter only when an enabled rule uses Media triggers or conditions."},{"id":"automation","title":"Browser Tab URLs (Optional)","reason":"Reads the active browser tab domain lazily only when a triggered rule uses a Browser Domain condition."}]'
-
-package_rust_plugin \
-    "music-spotlight" \
-    "maitils_plugin_music_spotlight" \
-    "Music Spotlight" \
-    "Media" \
-    '["Media", "Spotlight"]' \
-    "Shows live Spotify Now Playing, recent tracks, and interactive playback controls directly in macOS Spotlight (no OAuth)." \
-    "magnifyingglass.circle" \
-    "green" \
-    '[{"id":"automation","title":"Music Player Automation","reason":"Reads current track metadata and runs playback commands via Apple Events when the target player is running (no OAuth or API keys)."}]'
-
-package_rust_plugin \
-    "superkey" \
-    "maitils_plugin_superkey" \
-    "Super Key" \
-    "Input" \
-    '["Input", "Productivity"]' \
-    "Turns a single key (Right Option by default) into a Super modifier chord when held, or Escape when tapped." \
-    "command" \
-    "indigo" \
-    '[{"id":"accessibility","title":"Accessibility (Input Monitoring)","reason":"Intercepts the configured trigger key via CGEventTap to emit Super modifier chords or tap actions."}]'
-
-package_rust_plugin \
-    "clipboard" \
-    "maitils_plugin_clipboard" \
-    "Clipboard" \
-    "Input" \
-    '["Input", "Productivity"]' \
-    "Maccy-style searchable history with FIFO/LIFO sequential paste and Command-hold reordering." \
-    "doc.on.clipboard" \
-    "cyan" \
-    '[{"id":"accessibility","title":"Accessibility (Auto-Paste)","reason":"Synthesizes ⌘V into the previously active app when pasting from clipboard history or sequential queue."},{"id":"clipboard","title":"Clipboard History","reason":"Monitors system pasteboard changes to record text, images, and file references locally."}]'
-
-package_rust_plugin \
-    "keep-awake" \
-    "maitils_plugin_keep_awake" \
-    "Keep Awake" \
-    "System" \
-    '["System", "Power"]' \
-    "Prevents your Mac from sleeping indefinitely or for a timed duration using native power assertions." \
-    "cup.and.saucer" \
-    "green" \
-    '[{"id":"power_assertion","title":"Prevent System Sleep","reason":"Creates a macOS IOPMAssertion to keep your Mac awake until turned off or the timer expires."}]'
-
-package_rust_plugin \
-    "layout-fixer" \
-    "maitils_plugin_layout_fixer" \
-    "Layout Typo Fixer" \
-    "Input" \
-    '["Input", "Productivity"]' \
-    "Converts text typed in the wrong keyboard layout (e.g. l;ylfu ↔ สวัสดี) and optionally switches the input source." \
-    "character.cursor.ibeam" \
-    "teal" \
-    '[{"id":"accessibility","title":"Accessibility (Copy & Paste)","reason":"Captures selected text with ⌘C and replaces it with converted text via ⌘V when you press the shortcut."}]'
-
-package_rust_plugin \
-    "agent-noti" \
-    "maitils_plugin_agent_noti" \
-    "Agent Noti" \
-    "AI" \
-    '["AI", "Developer"]' \
-    "Floating token usage HUD (Ring or Notch Box) and Liquid Glass + sound completion pings for local AI agents." \
-    "bell.badge.waveform" \
-    "purple" \
-    '[{"id":"local_files","title":"Local Session Logs & Feed","reason":"Incrementally reads local Antigravity / Claude Code / Codex JSONL logs and ~/.cache/maitils/agent-noti.json (no API keys or network calls)."}]'
-
-package_rust_plugin \
-    "quicklook" \
-    "maitils_plugin_quicklook" \
-    "Quick Look" \
-    "Utilities" \
-    '["Utilities"]' \
-    "Preview Markdown, source code, JSON, config files, archives (ZIP/RAR/TAR/ZST), and folders in Finder." \
-    "eye" \
-    "blue" \
-    '[{"id":"quicklook_extension","title":"macOS Quick Look Extension","reason":"Registers the sandboxed read-only Maitils Extension with macOS Finder via pluginkit. Enable once in System Settings → Login Items & Extensions → Quick Look."}]' \
+package_rust_plugin "url-hook"        "maitils_plugin_url_hook"
+package_rust_plugin "music-spotlight" "maitils_plugin_music_spotlight"
+package_rust_plugin "superkey"        "maitils_plugin_superkey"
+package_rust_plugin "clipboard"       "maitils_plugin_clipboard"
+package_rust_plugin "keep-awake"      "maitils_plugin_keep_awake"
+package_rust_plugin "layout-fixer"    "maitils_plugin_layout_fixer"
+package_rust_plugin "agent-noti"      "maitils_plugin_agent_noti"
+package_rust_plugin "quicklook"       "maitils_plugin_quicklook" \
     "$SCRIPT_DIR/build-quicklook-appex.sh" \
     "$EXT_APP_NAME" \
     "MaitilsQuickLook.appex" \
@@ -412,17 +431,7 @@ package_rust_plugin \
     "MaitilsQuickLook" \
     "MaitilsQuickLookThumbnail.appex" \
     "$QL_THUMB_BUNDLE_ID"
-
-package_rust_plugin \
-    "workspace-flow" \
-    "maitils_plugin_workspace_flow" \
-    "Workspace Flow" \
-    "Productivity" \
-    '["Productivity", "Automation", "System"]' \
-    "Switch native macOS Dock profiles and Bunch-style TOML workspaces via hotkeys, floating switcher, Spotlight, or URL schemes." \
-    "rectangle.3.group" \
-    "blue" \
-    '[{"id":"automation","title":"Dock & Workspace Automation","reason":"Reads and updates native macOS Dock layout preferences, toggles appearance/desktop settings, launches or gently quits apps, and runs your configured workspace hooks."}]'
+package_rust_plugin "workspace-flow"  "maitils_plugin_workspace_flow"
 
 python3 -c 'import json,sys; print(json.dumps({"plugin_api_version":int(sys.argv[1]),"plugins":[json.loads(x) for x in sys.argv[2:]]}, indent=2))' \
     "$PLUGIN_API_VERSION" "${PLUGIN_RECORDS[@]}" > "$PLUGINS_DIST_DIR/catalog.json"

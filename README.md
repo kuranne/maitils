@@ -12,7 +12,7 @@ A lightweight modular macOS utility host powered by a **Rust core**, **dynamic p
 ## TL;DR
 
 - **Native macOS 27 Liquid Glass UI**: Single-window host with optional Dock right-click menu; closing the window tears down the UI tree for minimal idle memory.
-- **Dynamic pure-Rust plugins (`.maitilsplugin`, ABI v2)**: Install/update from SHA-256-verified catalogs with crash-guard quarantine and independent per-plugin SemVer.
+- **Dynamic pure-Rust plugins (`.maitilsplugin`, ABI v3)**: Scoped `<author>/<plugin>` IDs (`kuranne/*`) communicating over a generic `PluginBus` using declarative manifest contributions (`triggers`, `conditions`, `url_actions`, `workspace_overrides`, `services`). Install/update from SHA-256-verified catalogs with crash-guard quarantine and independent per-plugin SemVer.
 - **Live XDG TOML configs**: Every module stores plain TOML under `~/.config/maitils/` and reloads immediately via `DispatchSource` (no polling).
 - **Localized & isolated**: Follows macOS Language & Region (`en`, `th`) with a separate `Maitils Dev` build channel.
 
@@ -20,15 +20,15 @@ A lightweight modular macOS utility host powered by a **Rust core**, **dynamic p
 
 | Plugin | Version | TL;DR |
 | --- | :---: | --- |
-| **Workspace Flow** | `0.4.0` | Decoupled macOS Dock profiles + Bunch-style TOML workspaces (Menu Bar auto-hide, Keep Awake, Focus & Screen-Share overrides for Agent Noti/Clipboard, in-process `maitils://` hooks), switcher & Dock menu |
-| **Quick Look** | `0.2.1` | Finder previews & thumbnails for Markdown, code, JSON, TOML/YAML, binary plist, archives (`zip`/`rar`/`tar.*`/`zst`), folders & executables |
-| **Music Spotlight** | `0.2.0` | Non-OAuth Spotify Now Playing snippet, Spotlight playback controls, and `maitils://music/...` URL controls |
-| **URL Hook** | `0.2.0` | Rule-based `WHEN / IF / THEN-ELSE` URL automation triggered by media, app lifecycle, Workspace Flow, power, and AI agent events |
-| **Clipboard** | `0.4.0` | Searchable history popup (`⌥V`), always-on FIFO/LIFO sequential paste (`⌥⇧V`), `⌘`-hold reorder & temporary Workspace pause |
-| **Super Key** | `0.3.0` | Hold Right Option (or Caps Lock) for `⌃⌥⌘` Super chord; quick-tap for Escape |
-| **Layout Typo Fixer** | `0.3.1` | Instant EN QWERTY ↔ TH Kedmanee/Pattachote selected-text conversion (supports mixed EN+TH in Auto mode) |
-| **Keep Awake** | `0.4.0` | Native `IOPMAssertion` sleep prevention (indefinite/timed) + optional closed-lid mode with battery/AC guards |
-| **Agent Noti** | `0.6.0` | Floating token HUD (oval Pill / Ring with `75%`/`50%`/`25%` + `<10%` Left alerts), Keep Awake while active, and clickable Liquid Glass + sound pings for AI agents |
+| **Workspace Flow** (`kuranne/workspace-flow`) | `0.5.0` | Decoupled macOS Dock profiles + Bunch-style TOML workspaces with dynamic manifest-driven plugin overrides, `maitils://kuranne/workspace-flow/...` URLs, switcher & Dock menu |
+| **Quick Look** (`kuranne/quicklook`) | `0.3.0` | Finder previews & thumbnails for Markdown, code, JSON, TOML/YAML, binary plist, archives (`zip`/`rar`/`tar.*`/`zst`), folders & executables |
+| **Music Spotlight** (`kuranne/music-spotlight`) | `0.3.0` | Non-OAuth Spotify Now Playing snippet, Spotlight playback controls, and `maitils://kuranne/music-spotlight/...` URL actions |
+| **URL Hook** (`kuranne/url-hook`) | `0.3.0` | Rule-based `WHEN / IF / THEN-ELSE` URL automation discovering triggers, conditions & URL actions dynamically from installed plugins via `PluginBus` |
+| **Clipboard** (`kuranne/clipboard`) | `0.5.0` | Searchable history popup (`⌥V`), always-on FIFO/LIFO sequential paste (`⌥⇧V`), `⌘`-hold reorder, temporary pause override & `text.transform` consumer |
+| **Super Key** (`kuranne/superkey`) | `0.4.0` | Hold Right Option (or Caps Lock) for `⌃⌥⌘` Super chord; quick-tap for Escape |
+| **Layout Typo Fixer** (`kuranne/layout-fixer`) | `0.4.0` | Instant EN QWERTY ↔ TH Kedmanee/Pattachote selected-text conversion (`text.transform` service provider, supports mixed EN+TH in Auto mode) |
+| **Keep Awake** (`kuranne/keep-awake`) | `0.5.0` | Native `IOPMAssertion` sleep prevention + closed-lid mode, multi-owner `power.keep_awake` lease provider & `snapshot_stack` workspace override |
+| **Agent Noti** (`kuranne/agent-noti`) | `0.7.0` | Floating token HUD + Liquid Glass/sound pings, `power.keep_awake` consumer, triggers/condition publisher & temporary Focus mute override |
 
 ## Quick Start
 
@@ -43,7 +43,7 @@ run test --json     # Run Rust & Swift test suites
 
 ## Documentation
 
-- [Architecture & Config](docs/architecture.md) — Workspace layout, plugin ABI v2, XDG TOML, live reload, migrations
+- [Architecture & Config](docs/architecture.md) — Workspace layout, plugin ABI v3 & `PluginBus`, 2-level XDG TOML, live reload
 - [Plugin Guide](docs/plugins.md) — Details, defaults, hotkeys, permissions & storage paths for all 9 plugins
 - [App Icon & Assets](docs/app-icon.md) — SVGs, Liquid Glass layers, Icon Composer bundle & `actool` build
 - [Development & Build](docs/development.md) — [`run`](https://github.com/kuranne/run.git) tasks, Xcode project, signing & TCC notes

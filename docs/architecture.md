@@ -35,16 +35,24 @@ utils/
 - **Windows (planned)**: C# .NET shell linking `maitils_ffi.dll`.
 - **Linux (planned)**: Native Rust shell using `maitils-core` directly.
 
-## Plugin Architecture (ABI v2)
+## Plugin Architecture (ABI v3)
 
-Each plugin compiles to a standalone pure-Rust `cdylib` packaged as `<id>.maitilsplugin` with `Contents/Resources/manifest.toml`.
+Each plugin compiles to a standalone pure-Rust `cdylib` identified by a scoped ID (`<author>/<plugin>`, e.g. `kuranne/url-hook`) and packaged as `<author>--<plugin>-<version>-macos-<arch>.tar.gz` containing `<plugin>.maitilsplugin`.
 
+- **Single Source of Truth**: Every plugin exports `maitils_plugin_manifest_json()` returning its full `PluginManifest` JSON (validated against ABI v3 and contribution ID ownership on load). `build-app.sh` extracts `manifest.toml` and `catalog.json` directly from the compiled `.dylib`s.
+- **True Plugin-to-Plugin Bus (`PluginBus`)**: Plugins never import or hardcode each other's IDs. Instead, manifests declare 5 generic contribution types consumed dynamically by the host router and peer plugins (`URL Hook`, `Workspace Flow`, `Clipboard`, `Agent Noti`):
+  1. `triggers` — Event IDs (`<author>/<plugin>.<key>`) pushed lazily via `PluginBus.emitTrigger` only when subscribed.
+  2. `conditions` — Read-only predicate IDs (`bool` or `string`) evaluated lazily when a triggered rule inspects them.
+  3. `url_actions` — Canonical `maitils://<author>/<plugin>/<action>[/<arg>]` routes (`maitils-dev://` on Dev) powering generic **"Insert Plugin Action…"** menus.
+  4. `workspace_overrides` — Per-workspace settings (`temporary` in-memory or `snapshot_stack` bounded 3-slot restore) discovered automatically by `Workspace Flow`.
+  5. `services` — Generic capability `provider`/`consumer` bindings (e.g. `power.keep_awake`, `text.transform`).
 - **Declarative Native UI**: Plugins implement `maitils_plugin_sdk::MaitilsPlugin` and emit JSON UI trees (`UiPage`, `UiSection`, `UiRow`, `UiOverlayList`, `UiFloatingRing`). User actions return `UiEvent` values and receive `HostEffect` commands executed by the native shell.
+- **Stateless manifest localization**: Contribution descriptors carry an EN `label` default plus optional `labels` map (e.g. `{"th": "..."}`) resolved at render time without re-querying plugins.
 - **Optional native OS UI + fallback**: Plugins may expose a per-OS C-ABI native view controller (`NSViewController` on macOS) with automatic fallback to `DeclarativePluginView`.
 - **Crash-guard quarantine**: Persistent tracking at `<plugins_dir>/.crash-guard.json` isolates crashing plugins so Maitils can recover safely.
-- **Companion app extensions**: Plugins declaring `[app_extension]` (e.g. `quicklook`) bundle a sandboxed companion host (`Maitils Extension.app` / `Maitils Dev Extension.app`) signed inside-out **without `--deep`** so entitlements remain intact. Multiple extensions (Preview + Thumbnail) are grouped under one System Settings entry via `[[app_extension.extra_extensions]]`.
-- **Store & verification**: Supports multiple `plugin_registry_urls` in `general.toml`. Downloads are verified against SHA-256 checksums in Rust before installation. Uninstalling removes `.maitilsplugin` while preserving the plugin's TOML config.
-- **Independent plugin SemVer**: Core crates and the host app share the app release version (`0.4.1`), while each `plugins/<id>/Cargo.toml` tracks its own independent version.
+- **Companion app extensions**: Plugins declaring `[app_extension]` (e.g. `kuranne/quicklook`) bundle a sandboxed companion host (`Maitils Extension.app` / `Maitils Dev Extension.app`) signed inside-out **without `--deep`** so entitlements remain intact. Multiple extensions (Preview + Thumbnail) are grouped under one System Settings entry via `[[app_extension.extra_extensions]]`.
+- **Store & verification**: Supports multiple `plugin_registry_urls` in `general.toml`. Downloads are verified against SHA-256 checksums in Rust before installation. Uninstalling removes `<plugins_dir>/<author>/<plugin>.maitilsplugin` while preserving the plugin's TOML config.
+- **Independent plugin SemVer**: Core crates and the host app track the app release version, while each `plugins/<id>/Cargo.toml` tracks its own independent version.
 
 ## Host App Lifecycle (macOS)
 
@@ -61,24 +69,21 @@ Per-module configs live under `$XDG_CONFIG_HOME/maitils` (default `~/.config/mai
 ~/.config/maitils/
 ├── general.toml                # Registries, plugin toggle hotkeys, keep_dock_icon_when_closed
 ├── modules/
-│   ├── music-hook.toml
-│   ├── superkey.toml
-│   ├── clipboard.toml
-│   └── <plugin-id>.toml
+│   └── <author>/
+│       └── <plugin>.toml       # e.g. modules/kuranne/url-hook.toml
 ├── dock-profiles/
 │   ├── original.plist          # Automatic backup before first switch
 │   └── <profile-id>.plist
 └── workspaces/
-    └── <workspace-id>.toml     # Bunch-style workspace definitions
+    └── <workspace-id>.toml     # Bunch-style workspace definitions (with plugin_overrides)
 ```
 
 Persistent data lives under `$XDG_DATA_HOME/maitils/`:
 
-- `plugins/` — Installed `.maitilsplugin` bundles and `.crash-guard.json`
+- `plugins/<author>/<plugin>.maitilsplugin` — Installed bundles (plus `.crash-guard.json` at `plugins/`)
 - `clipboard/` — `history.json` and capped image `blobs/`
 
 ### Live Reload & Migrations
 
-- Config files are watched with `DispatchSource` (zero polling, atomic-rename safe); edits from either the UI or disk take effect immediately.
-- Legacy `modules/music-action.toml`, `modules/muactln.toml`, and single-file `config.toml` are automatically migrated to `modules/music-hook.toml` **without deleting** legacy files.
-- When `wallpapermachine://` URLs are found during legacy migration, `required_running_apps` is populated automatically.
+- `ConfigFileWatcher` monitors `modules/<author>/` directories with `DispatchSource` (zero polling, atomic-rename safe); edits from either the UI or disk take effect immediately.
+- Legacy single-level configs remain untouched on disk during the ABI v3 scoped layout transition.

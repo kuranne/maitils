@@ -1,11 +1,14 @@
 //! Pure-Rust `Keep Awake` plugin running entirely on generic host capabilities
 //! (`GenericPureRustCapability`, `UiOverlayList`, `KeepAwake`, and generic TOML storage).
 
+use std::collections::BTreeMap;
+
 use maitils_plugin_sdk::{
     export_maitils_plugin, platform_library_filename, resolve_locale, t, HostEffect,
-    MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission, UiActionButton,
-    UiEvent, UiOverlayItem, UiOverlayList, UiPage, UiPickerOption, UiRow, UiSection,
-    PLUGIN_API_VERSION,
+    LocalizedOption, MaitilsPlugin, OverrideRestoreMode, PluginActionResponse, PluginManifest,
+    PluginPermission, ServiceContribution, ServiceRole, UiActionButton, UiEvent, UiOverlayItem,
+    UiOverlayList, UiPage, UiPickerOption, UiRow, UiSection, UrlActionContribution,
+    WorkspaceOverrideContribution, PLUGIN_API_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -161,7 +164,7 @@ fn build_quick_picker(loc: &str) -> UiOverlayList {
 impl MaitilsPlugin for KeepAwakePlugin {
     fn manifest() -> PluginManifest {
         PluginManifest {
-            id: "keep-awake".into(),
+            id: "kuranne/keep-awake".into(),
             name: "Keep Awake".into(),
             category: "System".into(),
             categories: vec!["System".into(), "Power".into()],
@@ -179,6 +182,58 @@ impl MaitilsPlugin for KeepAwakePlugin {
                 reason: "Creates a macOS IOPMAssertion to keep your Mac awake, and optionally requests admin privileges for closed-lid pmset disablesleep.".into(),
             }],
             app_extension: None,
+            triggers: Vec::new(),
+            conditions: Vec::new(),
+            url_actions: vec![
+                UrlActionContribution {
+                    action: "on".into(),
+                    label: "Keep Awake On".into(),
+                    labels: BTreeMap::from([("th".into(), "เปิด Keep Awake".into())]),
+                    arg_placeholder: None,
+                    example: "maitils://kuranne/keep-awake/on".into(),
+                },
+                UrlActionContribution {
+                    action: "off".into(),
+                    label: "Keep Awake Off".into(),
+                    labels: BTreeMap::from([("th".into(), "ปิด Keep Awake".into())]),
+                    arg_placeholder: None,
+                    example: "maitils://kuranne/keep-awake/off".into(),
+                },
+                UrlActionContribution {
+                    action: "toggle".into(),
+                    label: "Toggle Keep Awake".into(),
+                    labels: BTreeMap::from([("th".into(), "สลับ Keep Awake".into())]),
+                    arg_placeholder: None,
+                    example: "maitils://kuranne/keep-awake/toggle".into(),
+                },
+                UrlActionContribution {
+                    action: "closed-lid".into(),
+                    label: "Keep Awake + Closed-Lid".into(),
+                    labels: BTreeMap::from([("th".into(), "เปิด Keep Awake + โหมดปิดฝา".into())]),
+                    arg_placeholder: None,
+                    example: "maitils://kuranne/keep-awake/closed-lid".into(),
+                },
+            ],
+            workspace_overrides: vec![WorkspaceOverrideContribution {
+                id: "kuranne/keep-awake.mode".into(),
+                label: "Keep Awake".into(),
+                labels: BTreeMap::from([("th".into(), "กันเครื่องหลับ (Keep Awake)".into())]),
+                group: "Power".into(),
+                group_labels: BTreeMap::from([("th".into(), "พลังงาน".into())]),
+                restore_mode: OverrideRestoreMode::SnapshotStack,
+                default_value: "keep".into(),
+                options: vec![
+                    LocalizedOption::with_th("keep", "Keep", "คงเดิม"),
+                    LocalizedOption::with_th("off", "Off", "ปิด"),
+                    LocalizedOption::with_th("on", "On", "เปิด"),
+                    LocalizedOption::with_th("on_closed_lid", "On + Closed-Lid", "เปิด + โหมดปิดฝา"),
+                ],
+            }],
+            services: vec![ServiceContribution {
+                capability: "power.keep_awake".into(),
+                role: ServiceRole::Provider,
+                actions: vec!["acquire".into(), "release".into(), "current".into()],
+            }],
         }
     }
 
@@ -348,10 +403,10 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             info_text: Some(
                                 t(
                                     loc,
-                                    "Allows external apps and links to trigger maitils://keep-awake/on|off|toggle|closed-lid (maitils-dev:// on Dev). Disabled by default.",
+                                    "Allows external apps and links to trigger maitils://kuranne/keep-awake/on|off|toggle|closed-lid (maitils-dev:// on Dev). Disabled by default.",
                                     &[(
                                         "th",
-                                        "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้ maitils://keep-awake/on|off|toggle|closed-lid (maitils-dev:// ใน Dev) ปิดไว้เป็นค่าเริ่มต้น",
+                                        "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้ maitils://kuranne/keep-awake/on|off|toggle|closed-lid (maitils-dev:// ใน Dev) ปิดไว้เป็นค่าเริ่มต้น",
                                     )],
                                 )
                                 .into(),
@@ -739,7 +794,7 @@ mod tests {
     #[test]
     fn renders_keep_awake_ui_and_emits_overlay_and_assertion_effects() {
         let manifest = KeepAwakePlugin::manifest();
-        assert_eq!(manifest.id, "keep-awake");
+        assert_eq!(manifest.id, "kuranne/keep-awake");
         assert_eq!(manifest.category, "System");
         assert_eq!(manifest.resolved_categories(), vec!["System", "Power"]);
         assert_eq!(manifest.plugin_api_version, PLUGIN_API_VERSION);

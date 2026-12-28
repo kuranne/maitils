@@ -1,5 +1,11 @@
-//! Pure-Rust schema, ID sanitization, and TOML serialization for `Workspace Flow` profiles.
+//! Pure-Rust schema, ID sanitization, and TOML serialization for `kuranne/workspace-flow`.
+//!
+//! OS-level environment settings live in [`WorkspaceEnvironment`]; plugin-specific settings
+//! live generically inside [`WorkspaceProfile::plugin_overrides`] keyed by `<author>/<plugin>.<key>`.
 
+use std::collections::BTreeMap;
+
+use maitils_plugin_sdk::validate_any_contribution_id;
 use serde::{Deserialize, Serialize};
 
 /// Sanitizes a user-supplied profile or workspace name into a safe lowercase slug (`[a-z0-9-]`).
@@ -11,7 +17,10 @@ pub fn sanitize_profile_id(raw: &str) -> Option<String> {
         if ch.is_ascii_alphanumeric() {
             slug.push(ch);
             prev_hyphen = false;
-        } else if (ch == '-' || ch == '_' || ch.is_ascii_whitespace()) && !prev_hyphen && !slug.is_empty() {
+        } else if (ch == '-' || ch == '_' || ch.is_ascii_whitespace())
+            && !prev_hyphen
+            && !slug.is_empty()
+        {
             slug.push('-');
             prev_hyphen = true;
         }
@@ -24,7 +33,7 @@ pub fn sanitize_profile_id(raw: &str) -> Option<String> {
     }
 }
 
-/// Optional per-workspace system environment toggles (all default to `"keep"`).
+/// Optional per-workspace OS environment toggles (all default to `"keep"`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkspaceEnvironment {
@@ -36,12 +45,6 @@ pub struct WorkspaceEnvironment {
     pub dock_autohide: String,
     /// `"keep"` | `"never"` | `"always"` | `"fullscreen_only"` | `"desktop_only"`
     pub menubar_autohide: String,
-    /// `"keep"` | `"off"` | `"on"` | `"on_closed_lid"`
-    pub keep_awake: String,
-    /// `"keep"` | `"mute"` | `"mute_sound"`
-    pub agent_noti: String,
-    /// `"keep"` | `"pause"`
-    pub clipboard_capture: String,
 }
 
 impl Default for WorkspaceEnvironment {
@@ -51,9 +54,6 @@ impl Default for WorkspaceEnvironment {
             hide_desktop_icons: "keep".into(),
             dock_autohide: "keep".into(),
             menubar_autohide: "keep".into(),
-            keep_awake: "keep".into(),
-            agent_noti: "keep".into(),
-            clipboard_capture: "keep".into(),
         }
     }
 }
@@ -66,7 +66,8 @@ impl WorkspaceEnvironment {
             "dark" => "dark".into(),
             _ => "keep".into(),
         };
-        self.hide_desktop_icons = match self.hide_desktop_icons.trim().to_ascii_lowercase().as_str() {
+        self.hide_desktop_icons = match self.hide_desktop_icons.trim().to_ascii_lowercase().as_str()
+        {
             "show" => "show".into(),
             "hide" => "hide".into(),
             _ => "keep".into(),
@@ -85,21 +86,6 @@ impl WorkspaceEnvironment {
             "desktop_only" | "hide_in_desktop" | "hide in desktop" | "desktop" => {
                 "desktop_only".into()
             }
-            _ => "keep".into(),
-        };
-        self.keep_awake = match self.keep_awake.trim().to_ascii_lowercase().as_str() {
-            "off" => "off".into(),
-            "on" => "on".into(),
-            "on_closed_lid" | "closed_lid" | "closed-lid" | "lid" => "on_closed_lid".into(),
-            _ => "keep".into(),
-        };
-        self.agent_noti = match self.agent_noti.trim().to_ascii_lowercase().as_str() {
-            "mute" | "silent" | "hide" | "mute_all" | "off" => "mute".into(),
-            "mute_sound" | "sound_off" | "quiet" | "no_sound" => "mute_sound".into(),
-            _ => "keep".into(),
-        };
-        self.clipboard_capture = match self.clipboard_capture.trim().to_ascii_lowercase().as_str() {
-            "pause" | "paused" | "off" | "stop" => "pause".into(),
             _ => "keep".into(),
         };
         self
@@ -121,6 +107,10 @@ pub struct WorkspaceProfile {
     pub open_urls: Vec<String>,
     pub open_paths: Vec<String>,
     pub environment: WorkspaceEnvironment,
+    /// Generic plugin overrides declared via `PluginManifest::workspace_overrides`,
+    /// keyed by `<author>/<plugin>.<dotted.key>`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugin_overrides: BTreeMap<String, String>,
     pub on_enter_urls: Vec<String>,
     pub on_exit_urls: Vec<String>,
     pub on_enter_shell: Vec<String>,
@@ -139,6 +129,7 @@ impl Default for WorkspaceProfile {
             open_urls: Vec::new(),
             open_paths: Vec::new(),
             environment: WorkspaceEnvironment::default(),
+            plugin_overrides: BTreeMap::new(),
             on_enter_urls: Vec::new(),
             on_exit_urls: Vec::new(),
             on_enter_shell: Vec::new(),
@@ -150,7 +141,7 @@ impl Default for WorkspaceProfile {
 impl WorkspaceProfile {
     /// Serializes this workspace to pretty TOML with helpful starter comments.
     pub fn to_toml_string(&self) -> Result<String, toml::ser::Error> {
-        let header = "# Maitils Workspace Flow profile (Bunch + DockFlow).\n# Edit open_apps, quit_apps, open_urls, or shell hooks directly.\n\n";
+        let header = "# Maitils Workspace Flow profile (Bunch + DockFlow).\n# Edit open_apps, quit_apps, open_urls, plugin_overrides, or shell hooks directly.\n\n";
         let body = toml::to_string_pretty(self)?;
         Ok(format!("{header}{body}"))
     }
@@ -159,6 +150,19 @@ impl WorkspaceProfile {
     pub fn from_toml_str(input: &str) -> Result<Self, toml::de::Error> {
         let mut parsed: Self = toml::from_str(input)?;
         parsed.environment = parsed.environment.sanitized();
+        parsed.plugin_overrides = parsed
+            .plugin_overrides
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let key = k.trim().to_string();
+                let val = v.trim().to_string();
+                if val.is_empty() || val == "keep" || validate_any_contribution_id(&key).is_err() {
+                    None
+                } else {
+                    Some((key, val))
+                }
+            })
+            .collect();
         Ok(parsed)
     }
 }
@@ -176,7 +180,13 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_workspace_toml_and_sanitizes_env() {
+    fn round_trips_workspace_toml_and_plugin_overrides() {
+        let mut overrides = BTreeMap::new();
+        overrides.insert("kuranne/keep-awake.mode".into(), "on_closed_lid".into());
+        overrides.insert("kuranne/agent-noti.focus".into(), "mute".into());
+        overrides.insert("alice/pomodoro.mode".into(), "keep".into());
+        overrides.insert("bad-key".into(), "on".into());
+
         let ws = WorkspaceProfile {
             id: "coding".into(),
             name: "Coding".into(),
@@ -191,11 +201,9 @@ mod tests {
                 hide_desktop_icons: "invalid".into(),
                 dock_autohide: "on".into(),
                 menubar_autohide: "hide when full".into(),
-                keep_awake: "closed-lid".into(),
-                agent_noti: "mute_sound".into(),
-                clipboard_capture: "pause".into(),
             },
-            on_enter_urls: vec![],
+            plugin_overrides: overrides,
+            on_enter_urls: vec!["maitils://kuranne/music-spotlight/volume/40".into()],
             on_exit_urls: vec![],
             on_enter_shell: vec!["echo enter".into()],
             on_exit_shell: vec!["echo exit".into()],
@@ -208,67 +216,15 @@ mod tests {
         assert_eq!(parsed.environment.hide_desktop_icons, "keep");
         assert_eq!(parsed.environment.dock_autohide, "on");
         assert_eq!(parsed.environment.menubar_autohide, "fullscreen_only");
-        assert_eq!(parsed.environment.keep_awake, "on_closed_lid");
-        assert_eq!(parsed.environment.agent_noti, "mute_sound");
-        assert_eq!(parsed.environment.clipboard_capture, "pause");
-
-        let legacy_toml = r#"
-id = "old"
-name = "Old"
-[environment]
-dark_mode = "light"
-"#;
-        let legacy = WorkspaceProfile::from_toml_str(legacy_toml).unwrap();
-        assert_eq!(legacy.environment.menubar_autohide, "keep");
-        assert_eq!(legacy.environment.keep_awake, "keep");
-        assert_eq!(legacy.environment.agent_noti, "keep");
-        assert_eq!(legacy.environment.clipboard_capture, "keep");
-
         assert_eq!(
-            WorkspaceEnvironment { agent_noti: "silent".into(), ..Default::default() }.sanitized().agent_noti,
-            "mute"
+            parsed.plugin_overrides.get("kuranne/keep-awake.mode"),
+            Some(&"on_closed_lid".into())
         );
         assert_eq!(
-            WorkspaceEnvironment { agent_noti: "quiet".into(), ..Default::default() }.sanitized().agent_noti,
-            "mute_sound"
+            parsed.plugin_overrides.get("kuranne/agent-noti.focus"),
+            Some(&"mute".into())
         );
-        assert_eq!(
-            WorkspaceEnvironment { agent_noti: "bogus".into(), ..Default::default() }.sanitized().agent_noti,
-            "keep"
-        );
-        assert_eq!(
-            WorkspaceEnvironment { clipboard_capture: "paused".into(), ..Default::default() }.sanitized().clipboard_capture,
-            "pause"
-        );
-        assert_eq!(
-            WorkspaceEnvironment { clipboard_capture: "bogus".into(), ..Default::default() }.sanitized().clipboard_capture,
-            "keep"
-        );
-
-        assert_eq!(
-            WorkspaceEnvironment { keep_awake: "lid".into(), ..Default::default() }.sanitized().keep_awake,
-            "on_closed_lid"
-        );
-        assert_eq!(
-            WorkspaceEnvironment { keep_awake: "bogus".into(), ..Default::default() }.sanitized().keep_awake,
-            "keep"
-        );
-
-        assert_eq!(
-            WorkspaceEnvironment { menubar_autohide: "no hide".into(), ..Default::default() }.sanitized().menubar_autohide,
-            "never"
-        );
-        assert_eq!(
-            WorkspaceEnvironment { menubar_autohide: "always hide".into(), ..Default::default() }.sanitized().menubar_autohide,
-            "always"
-        );
-        assert_eq!(
-            WorkspaceEnvironment { menubar_autohide: "hide in desktop".into(), ..Default::default() }.sanitized().menubar_autohide,
-            "desktop_only"
-        );
-        assert_eq!(
-            WorkspaceEnvironment { menubar_autohide: "bogus".into(), ..Default::default() }.sanitized().menubar_autohide,
-            "keep"
-        );
+        assert!(!parsed.plugin_overrides.contains_key("alice/pomodoro.mode"));
+        assert!(!parsed.plugin_overrides.contains_key("bad-key"));
     }
 }

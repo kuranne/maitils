@@ -68,11 +68,6 @@ final class MusicSpotlightRegistry {
         guard let active else { return false }
         return active.handleSpotlightActivity(identifier: identifier)
     }
-
-    func handleURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
-        guard let active else { return false }
-        return active.handleMusicURL(url, bypassExternalGate: bypassExternalGate)
-    }
 }
 
 /// Lightweight Apple Events adapter for Spotify desktop playback (zero polling, never force-launches on reads).
@@ -285,7 +280,7 @@ actor SpotifyBridge {
 /// Host capability backing the pure-Rust `music-spotlight` plugin (CoreSpotlight + AppIntents).
 @MainActor
 final class MusicSpotlightCapability: HostPluginCapability {
-    let id = "music-spotlight"
+    let id = "kuranne/music-spotlight"
     static let spotlightDomainID = "local.kuranne.maitils.music-spotlight"
     static let nowPlayingItemID = "maitils.music-spotlight.now-playing"
     static let recentItemPrefix = "maitils.music-spotlight.recent."
@@ -613,17 +608,14 @@ final class MusicSpotlightCapability: HostPluginCapability {
         await SpotifyBridge.shared.openApp(bundleID: targetBundleID, appName: targetAppName)
     }
 
-    /// Handles `maitils://music/play|pause|toggle|next|previous|volume/<0-100>` (`maitils-dev://` on Dev).
-    /// In-process callers (Workspace Flow, URL Hook) pass `bypassExternalGate: true`.
-    func handleMusicURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
-        guard isEnabled else { return false }
-        let scheme = url.scheme?.lowercased() ?? ""
-        guard scheme == "maitils" || scheme == "maitils-dev" else { return false }
-        guard url.host?.lowercased() == "music" else { return false }
-        guard bypassExternalGate || allowUrlTriggers else { return false }
-
-        let parts = url.pathComponents.filter { $0 != "/" }
-        let action = parts.first?.lowercased() ?? ""
+    /// Handles `maitils://kuranne/music-spotlight/<action>[/<arg>]` via `PluginBus`.
+    func handleUrlAction(
+        action: String,
+        args: [String],
+        query: [String: String],
+        bypassExternalGate: Bool
+    ) -> Bool {
+        guard isEnabled, bypassExternalGate || allowUrlTriggers else { return false }
         let bundleID = targetBundleID
         let appName = targetAppName
 
@@ -640,12 +632,8 @@ final class MusicSpotlightCapability: HostPluginCapability {
         case "previous", "prev":
             operation = { await SpotifyBridge.shared.previousTrack(bundleID: bundleID, appName: appName) }
         case "volume":
-            let queryLevel = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?
-                .first(where: { $0.name == "level" || $0.name == "value" })?
-                .value
-                .flatMap(Int.init)
-            guard let rawLevel = parts.dropFirst().first.flatMap(Int.init) ?? queryLevel else {
+            guard let rawLevel = args.first.flatMap(Int.init)
+                ?? (query["level"] ?? query["value"]).flatMap(Int.init) else {
                 return false
             }
             let clamped = max(0, min(100, rawLevel))

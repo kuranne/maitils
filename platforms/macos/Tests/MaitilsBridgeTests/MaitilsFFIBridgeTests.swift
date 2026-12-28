@@ -334,11 +334,11 @@ final class MaitilsFFIBridgeTests: XCTestCase {
     func testManifestNativeUIAndCrashGuardQuarantineFFI() throws {
         let manifestJSON = """
         {
-          "id": "hybrid",
+          "id": "demo/hybrid",
           "name": "Hybrid",
           "category": "Utilities",
           "version": "0.2.0",
-          "plugin_api_version": 2,
+          "plugin_api_version": 3,
           "summary": "Hybrid plugin",
           "system_image": "sparkles",
           "tint": "purple",
@@ -399,11 +399,12 @@ final class MaitilsFFIBridgeTests: XCTestCase {
                 darkMode: "dark",
                 hideDesktopIcons: "invalid",
                 dockAutohide: "on",
-                menubarAutohide: "desktop_only",
-                keepAwake: "on_closed_lid",
-                agentNoti: "mute",
-                clipboardCapture: "pause"
+                menubarAutohide: "desktop_only"
             ),
+            pluginOverrides: [
+                "kuranne/keep-awake.mode": "on_closed_lid",
+                "kuranne/agent-noti.focus": "mute",
+            ],
             onEnterShell: ["echo hi"]
         )
 
@@ -411,9 +412,8 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertTrue(toml.contains("dock_profile = \"dev\""))
         XCTAssertTrue(toml.contains("hide_desktop_icons = \"keep\""))
         XCTAssertTrue(toml.contains("menubar_autohide = \"desktop_only\""))
-        XCTAssertTrue(toml.contains("keep_awake = \"on_closed_lid\""))
-        XCTAssertTrue(toml.contains("agent_noti = \"mute\""))
-        XCTAssertTrue(toml.contains("clipboard_capture = \"pause\""))
+        XCTAssertTrue(toml.contains("kuranne/keep-awake.mode"))
+        XCTAssertTrue(toml.contains("kuranne/agent-noti.focus"))
 
         let decoded = try RustRuntime.parseWorkspaceTOML(toml, fallbackID: "fallback").get()
         XCTAssertEqual(decoded.id, "coding")
@@ -422,9 +422,8 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertEqual(decoded.environment.hideDesktopIcons, "keep")
         XCTAssertEqual(decoded.environment.dockAutohide, "on")
         XCTAssertEqual(decoded.environment.menubarAutohide, "desktop_only")
-        XCTAssertEqual(decoded.environment.keepAwake, "on_closed_lid")
-        XCTAssertEqual(decoded.environment.agentNoti, "mute")
-        XCTAssertEqual(decoded.environment.clipboardCapture, "pause")
+        XCTAssertEqual(decoded.pluginOverrides["kuranne/keep-awake.mode"], "on_closed_lid")
+        XCTAssertEqual(decoded.pluginOverrides["kuranne/agent-noti.focus"], "mute")
         XCTAssertEqual(decoded.openApps, ["com.microsoft.VSCode"])
         XCTAssertEqual(decoded.onEnterShell, ["echo hi"])
 
@@ -439,18 +438,18 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             id: "music-focus",
             name: "Music Focus",
             enabled: true,
-            trigger: "media_play",
+            trigger: "system.media.play",
             matchMode: "all",
-            conditions: [UrlHookConditionDTO(kind: "app_running", value: "com.microsoft.VSCode", negate: false)],
+            conditions: [UrlHookConditionDTO(kind: "system.app.running", value: "com.microsoft.VSCode", negate: false)],
             delay: 0.5,
             thenLinks: [
                 HookLinkDTO(url: "https://example.com/1", delay: 0.0),
-                HookLinkDTO(url: "maitils://workspace/coding", delay: 1.0),
+                HookLinkDTO(url: "maitils://kuranne/workspace-flow/enter/coding", delay: 1.0),
             ],
             elseLinks: [HookLinkDTO(url: "https://example.com/4", delay: 0.25)]
         )
         let cfg = UrlHookConfigDTO(enabled: true, rules: [rule])
-        let ev = UrlHookEventDTO(trigger: "media_play", target: "com.spotify.client")
+        let ev = UrlHookEventDTO(trigger: "system.media.play", target: "com.spotify.client")
 
         let thenActions = RustRuntime.evaluateUrlHook(
             config: cfg,
@@ -481,39 +480,82 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         let migrated = try XCTUnwrap(RustRuntime.migrateLegacyMusicHookRules(configDir: tempDir.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: legacyURL.path))
         XCTAssertEqual(migrated.rules.count, 1)
-        XCTAssertEqual(migrated.rules[0].trigger, "media_play")
+        XCTAssertEqual(migrated.rules[0].trigger, "system.media.play")
 
-        // Verify Agent Noti trigger + agent_active condition round-trip through C ABI.
-        let agentRule = UrlHookRuleDTO(
-            id: "agent-done-notify",
-            name: "Agent Done",
+        // Verify arbitrary third-party trigger + generic plugin_conditions round-trip through C ABI.
+        let pluginRule = UrlHookRuleDTO(
+            id: "pomodoro-done",
+            name: "Pomodoro Done",
             enabled: true,
-            trigger: "agent_completed",
-            triggerTarget: "claude",
+            trigger: "alice/pomodoro.finished",
+            triggerTarget: "deep-work",
             matchMode: "all",
-            conditions: [UrlHookConditionDTO(kind: "agent_active", value: "", negate: true)],
-            thenLinks: [HookLinkDTO(url: "https://example.com/done", delay: 0.0)],
+            conditions: [
+                UrlHookConditionDTO(kind: "alice/pomodoro.state.running", value: "", negate: true),
+                UrlHookConditionDTO(kind: "kuranne/workspace-flow.active", value: "coding", negate: false),
+            ],
+            thenLinks: [HookLinkDTO(url: "maitils://kuranne/music-spotlight/pause", delay: 0.0)],
             elseLinks: [HookLinkDTO(url: "https://example.com/still-busy", delay: 0.0)]
         )
-        let agentCfg = UrlHookConfigDTO(enabled: true, rules: [agentRule])
-        let agentEv = UrlHookEventDTO(trigger: "agent_completed", target: "Claude Code", targetNames: ["claude", "Claude Code"])
+        let pluginCfg = UrlHookConfigDTO(enabled: true, rules: [pluginRule])
+        let pluginEv = UrlHookEventDTO(trigger: "alice/pomodoro.finished", target: "deep-work")
 
-        let idleActions = RustRuntime.evaluateUrlHook(
-            config: agentCfg,
-            event: agentEv,
-            context: UrlHookContextDTO(agentActive: false)
+        let matchedActions = RustRuntime.evaluateUrlHook(
+            config: pluginCfg,
+            event: pluginEv,
+            context: UrlHookContextDTO(pluginConditions: [
+                "alice/pomodoro.state.running": .bool(false),
+                "kuranne/workspace-flow.active": .string("coding"),
+            ])
         )
-        XCTAssertEqual(idleActions.count, 1)
-        XCTAssertEqual(idleActions[0].branch, "then")
-        XCTAssertEqual(idleActions[0].links.first?.url, "https://example.com/done")
+        XCTAssertEqual(matchedActions.count, 1)
+        XCTAssertEqual(matchedActions[0].branch, "then")
+        XCTAssertEqual(matchedActions[0].links.first?.url, "maitils://kuranne/music-spotlight/pause")
 
         let busyActions = RustRuntime.evaluateUrlHook(
-            config: agentCfg,
-            event: agentEv,
-            context: UrlHookContextDTO(agentActive: true)
+            config: pluginCfg,
+            event: pluginEv,
+            context: UrlHookContextDTO(pluginConditions: [
+                "alice/pomodoro.state.running": .bool(true),
+                "kuranne/workspace-flow.active": .string("coding"),
+            ])
         )
         XCTAssertEqual(busyActions.count, 1)
         XCTAssertEqual(busyActions[0].branch, "else")
         XCTAssertEqual(busyActions[0].links.first?.url, "https://example.com/still-busy")
+    }
+
+    /// Verifies canonical `maitils://<author>/<plugin>/<action>[/<arg>]` URL parsing and `system.power.on_ac` evaluation.
+    func testCanonicalPluginURLParsingAndOnACCondition() throws {
+        let valid = try XCTUnwrap(MaitilsPluginURL.parse(URL(string: "maitils://kuranne/workspace-flow/enter/coding?source=bar")!))
+        XCTAssertEqual(valid.pluginID, "kuranne/workspace-flow")
+        XCTAssertEqual(valid.action, "enter")
+        XCTAssertEqual(valid.args, ["coding"])
+        XCTAssertEqual(valid.query, ["source": "bar"])
+
+        let dev = try XCTUnwrap(MaitilsPluginURL.parse(URL(string: "maitils-dev://alice/pomodoro/start/25")!))
+        XCTAssertEqual(dev.pluginID, "alice/pomodoro")
+        XCTAssertEqual(dev.action, "start")
+        XCTAssertEqual(dev.args, ["25"])
+
+        XCTAssertNil(MaitilsPluginURL.parse(URL(string: "https://kuranne/workspace-flow/enter/coding")!))
+        XCTAssertNil(MaitilsPluginURL.parse(URL(string: "maitils://workspace/coding")!))
+        XCTAssertNil(MaitilsPluginURL.parse(URL(string: "maitils://kuranne/workspace-flow")!))
+
+        let acRule = UrlHookRuleDTO(
+            id: "ac-check",
+            name: "AC Check",
+            enabled: true,
+            trigger: "system.app.launch",
+            conditions: [UrlHookConditionDTO(kind: "system.power.on_ac", value: "", negate: false)],
+            thenLinks: [HookLinkDTO(url: "https://example.com/ac", delay: 0.0)],
+            elseLinks: [HookLinkDTO(url: "https://example.com/battery", delay: 0.0)]
+        )
+        let cfg = UrlHookConfigDTO(enabled: true, rules: [acRule])
+        let ev = UrlHookEventDTO(trigger: "system.app.launch")
+        let onAC = RustRuntime.evaluateUrlHook(config: cfg, event: ev, context: UrlHookContextDTO(onAcPower: true))
+        XCTAssertEqual(onAC.first?.branch, "then")
+        let onBattery = RustRuntime.evaluateUrlHook(config: cfg, event: ev, context: UrlHookContextDTO(onAcPower: false))
+        XCTAssertEqual(onBattery.first?.branch, "else")
     }
 }

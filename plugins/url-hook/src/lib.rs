@@ -16,7 +16,7 @@ pub struct UrlHookPlugin;
 impl MaitilsPlugin for UrlHookPlugin {
     fn manifest() -> PluginManifest {
         PluginManifest {
-            id: "url-hook".into(),
+            id: "kuranne/url-hook".into(),
             name: "URL Hook".into(),
             category: "Automation".into(),
             categories: vec!["Automation".into(), "Media".into(), "Productivity".into()],
@@ -41,6 +41,11 @@ impl MaitilsPlugin for UrlHookPlugin {
                 },
             ],
             app_extension: None,
+            triggers: Vec::new(),
+            conditions: Vec::new(),
+            url_actions: Vec::new(),
+            workspace_overrides: Vec::new(),
+            services: Vec::new(),
         }
     }
 
@@ -99,9 +104,9 @@ mod tests {
     #[test]
     fn manifest_declares_url_hook_identity_and_categories() {
         let m = UrlHookPlugin::manifest();
-        assert_eq!(m.id, "url-hook");
+        assert_eq!(m.id, "kuranne/url-hook");
         assert_eq!(m.name, "URL Hook");
-        assert_eq!(m.version, "0.2.0");
+        assert_eq!(m.version, "0.3.0");
         assert_eq!(
             m.resolved_categories(),
             vec!["Automation", "Media", "Productivity"]

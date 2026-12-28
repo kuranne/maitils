@@ -44,6 +44,32 @@ protocol HostPluginCapability: AnyObject {
 
     /// Stops all listeners, timers, event taps, and subprocesses before unload or quit.
     func shutdown()
+
+    /// Notifies the capability of external plugin trigger IDs currently subscribed on `PluginBus`.
+    func onTriggerInterestChanged(activeTriggers: Set<String>)
+
+    /// Lazily evaluates a manifest-declared condition predicate for `PluginBus`.
+    func evaluateCondition(id: String) -> PluginJSONValueDTO?
+
+    /// Handles a canonical `maitils://<author>/<plugin>/<action>[/<arg>]` URL action.
+    func handleUrlAction(
+        action: String,
+        args: [String],
+        query: [String: String],
+        bypassExternalGate: Bool
+    ) -> Bool
+
+    /// Returns the live value of a `snapshot_stack` workspace override.
+    func currentOverrideValue(id: String) -> String?
+
+    /// Applies a workspace override value; returns an optional warning string.
+    func applyOverride(id: String, value: String) -> String?
+
+    /// Handles a generic `PluginBus` service invocation for a declared capability.
+    func handleServiceCall(capability: String, action: String, payload: [String: Any]) -> Any?
+
+    /// Notifies the capability when plugins register or unregister on `PluginBus`.
+    func onBusTopologyChanged()
 }
 
 extension HostPluginCapability {
@@ -200,10 +226,10 @@ final class MusicActionCapability: HostPluginCapability {
     }
 }
 
-/// Host capability backing the pure-Rust `superkey` plugin.
+/// Host capability backing the pure-Rust `kuranne/superkey` plugin.
 @MainActor
 final class SuperKeyCapability: HostPluginCapability {
-    let id = "superkey"
+    let id = "kuranne/superkey"
     private let controller: SuperKeyController
     private let openPluginPage: @MainActor (String) -> Void
     private let subject = PassthroughSubject<Void, Never>()
@@ -283,7 +309,7 @@ final class SuperKeyCapability: HostPluginCapability {
         AnyView(
             SuperKeyShortcutsSection(
                 controller: controller,
-                onEdit: { [weak self] in self?.openPluginPage("superkey") }
+                onEdit: { [weak self] in self?.openPluginPage("kuranne/superkey") }
             )
         )
     }
@@ -303,10 +329,10 @@ final class SuperKeyCapability: HostPluginCapability {
     }
 }
 
-/// Host capability backing the pure-Rust `clipboard` plugin.
+/// Host capability backing the pure-Rust `kuranne/clipboard` plugin.
 @MainActor
 final class ClipboardCapability: HostPluginCapability {
-    let id = "clipboard"
+    let id = "kuranne/clipboard"
     private let controller: ClipboardController
     private let popup: ClipboardPopupController
     private let subject = PassthroughSubject<Void, Never>()
@@ -325,20 +351,10 @@ final class ClipboardCapability: HostPluginCapability {
         subject.eraseToAnyPublisher()
     }
 
-    init(
-        runtime: RustRuntime,
-        layoutFixerTransform: (@MainActor (String) -> String?)? = nil,
-        isLayoutFixerAvailable: (@MainActor () -> Bool)? = nil,
-        layoutFixerHotkeyProvider: (@MainActor () -> String?)? = nil
-    ) {
+    init(runtime: RustRuntime) {
         let clip = ClipboardController(runtime: runtime)
         self.controller = clip
-        self.popup = ClipboardPopupController(
-            clipboard: clip,
-            onTransformText: layoutFixerTransform,
-            isLayoutFixerAvailable: isLayoutFixerAvailable,
-            layoutFixerHotkeyProvider: layoutFixerHotkeyProvider
-        )
+        self.popup = ClipboardPopupController(clipboard: clip)
         cancellable = clip.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.subject.send() }
@@ -356,8 +372,19 @@ final class ClipboardCapability: HostPluginCapability {
         subject.send()
     }
 
-    func fixLayoutForSelectedPopupItem() {
-        popup.fixLayout()
+    func applyOverride(id overrideID: String, value: String) -> String? {
+        guard overrideID == "kuranne/clipboard.capture" else { return nil }
+        setCapturePaused(value == "pause")
+        return nil
+    }
+
+    func handleServiceCall(capability: String, action: String, payload: [String: Any]) -> Any? {
+        if capability == "text.transform.target" && action == "intercept" {
+            guard popup.isVisible else { return false }
+            popup.fixLayout()
+            return true
+        }
+        return nil
     }
 
     func contextJSON() -> String {
@@ -582,7 +609,6 @@ final class GenericPureRustCapability: HostPluginCapability {
     private let appExtension: AppExtensionManifestDTO?
     private let runtime: RustRuntime
     private let onDispatchEvent: @MainActor (PluginUiEventDTO) -> Void
-    private let onInterceptLayoutFixHotkey: (@MainActor () -> Bool)?
     private var configPath: String = ""
     private var enabled: Bool = false
     private var values: [String: Any] = [:]
@@ -595,8 +621,12 @@ final class GenericPureRustCapability: HostPluginCapability {
     private let actionHotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C41) // 'MTLA'
     private var keepAwakeService: KeepAwakeService!
     private var agentNotiWatcher: AgentNotiWatcher!
-    private var agentOwnedKeepAwake = false
-    private var agentRestoredKeepAwakeMode: String?
+    private var powerLeases: [String: Bool] = [:]
+    private var preLeaseKeepAwakeMode: String?
+    private var isAgentActive = false
+    private var externalTriggerInterest = false
+    private var agentHoldingPowerLease = false
+    private var agentHoldingClosedLid = false
     private var agentIdleTimer: DispatchSourceTimer?
     private var agentKeepAwakeStatus: String = ""
     private var agentKeepAwakeWarning: Bool = false
@@ -604,11 +634,15 @@ final class GenericPureRustCapability: HostPluginCapability {
     private var actionHotkeyError: String?
     private let subject = PassthroughSubject<Void, Never>()
 
+    private var isKeepAwakePlugin: Bool { id == "kuranne/keep-awake" }
+    private var isAgentNotiPlugin: Bool { id == "kuranne/agent-noti" }
+    private var isLayoutFixerPlugin: Bool { id == "kuranne/layout-fixer" }
+
     var isEnabled: Bool {
-        get { id == "keep-awake" ? keepAwakeService.isActive : enabled }
+        get { isKeepAwakePlugin ? keepAwakeService.isActive : enabled }
         set {
             enabled = newValue
-            if id == "keep-awake" {
+            if isKeepAwakePlugin {
                 let mins = (values["duration_minutes"] as? Int) ?? 0
                 let allowDisplay = (values["allow_display_sleep"] as? Bool) ?? true
                 let preventLid = (values["prevent_lid_sleep"] as? Bool) ?? false
@@ -636,10 +670,10 @@ final class GenericPureRustCapability: HostPluginCapability {
     }
 
     var needsAttention: Bool {
-        if id == "keep-awake" && keepAwakeService.needsSleepRestore {
+        if isKeepAwakePlugin && keepAwakeService.needsSleepRestore {
             return true
         }
-        if id == "layout-fixer" && enabled && !AXIsProcessTrusted() {
+        if isLayoutFixerPlugin && enabled && !AXIsProcessTrusted() {
             return true
         }
         if appExtension != nil && enabled && appexStatus != .active {
@@ -688,15 +722,13 @@ final class GenericPureRustCapability: HostPluginCapability {
         bundlePath: String = "",
         appExtension: AppExtensionManifestDTO? = nil,
         runtime: RustRuntime,
-        onDispatchEvent: @escaping @MainActor (PluginUiEventDTO) -> Void,
-        onInterceptLayoutFixHotkey: (@MainActor () -> Bool)? = nil
+        onDispatchEvent: @escaping @MainActor (PluginUiEventDTO) -> Void
     ) {
         self.id = id
         self.bundlePath = bundlePath
         self.appExtension = appExtension
         self.runtime = runtime
         self.onDispatchEvent = onDispatchEvent
-        self.onInterceptLayoutFixHotkey = onInterceptLayoutFixHotkey
         if let loaded = runtime.readPluginConfig(id: id) {
             self.configPath = loaded.path
             self.values = loaded.config
@@ -706,7 +738,7 @@ final class GenericPureRustCapability: HostPluginCapability {
         }
         self.keepAwakeService = KeepAwakeService { [weak self] in
             guard let self else { return }
-            if self.id == "keep-awake" && !self.keepAwakeService.isActive && self.enabled {
+            if self.isKeepAwakePlugin && !self.keepAwakeService.isActive && self.enabled {
                 self.enabled = false
                 self.persistConfig()
             }
@@ -742,11 +774,6 @@ final class GenericPureRustCapability: HostPluginCapability {
                 self.handleAgentSignalAutomation(signal: signal)
             }
         )
-        if id == "agent-noti" || id == "agent-meter" {
-            AgentNotiStateRegistry.shared.onUrlHookInterestChanged = { [weak self] in
-                self?.syncAgentNotiWatcher()
-            }
-        }
         if let appExtension {
             self.appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
             self.extraAppexStatus = Self.queryExtraStatus(for: appExtension)
@@ -756,9 +783,6 @@ final class GenericPureRustCapability: HostPluginCapability {
         }
         syncActionHotkeys()
         syncAgentNotiWatcher()
-        if id == "keep-awake" {
-            KeepAwakeRegistry.shared.active = self
-        }
     }
 
     private static func queryExtraStatus(for manifest: AppExtensionManifestDTO) -> AppExtensionStatus? {
@@ -777,7 +801,7 @@ final class GenericPureRustCapability: HostPluginCapability {
                 dict["thumbnail_appex_status"] = extraAppexStatus.statusToken
             }
         }
-        if id == "keep-awake" {
+        if isKeepAwakePlugin {
             dict["keep_awake_active"] = keepAwakeService.isActive
             dict["keep_awake_status"] = keepAwakeService.statusSummary
             dict["closed_lid_active"] = keepAwakeService.closedLidActive
@@ -787,9 +811,9 @@ final class GenericPureRustCapability: HostPluginCapability {
             dict["sudoers_rule_installed"] = keepAwakeService.sudoersRuleInstalled
             dict["needs_sleep_restore"] = keepAwakeService.needsSleepRestore
         }
-        if id == "agent-noti" || id == "agent-meter" {
+        if isAgentNotiPlugin {
             dict["feed_path"] = AgentNotiWatcher.defaultFeedURL.path
-            dict["has_keep_awake"] = InstalledPluginRegistry.shared.isInstalled("keep-awake")
+            dict["has_power_service"] = PluginBus.shared.hasServiceProvider("power.keep_awake")
             dict["agent_keep_awake_status"] = agentKeepAwakeStatus
             dict["agent_keep_awake_warning"] = agentKeepAwakeWarning
             dict["workspace_mute_mode"] = workspaceMuteMode
@@ -847,7 +871,7 @@ final class GenericPureRustCapability: HostPluginCapability {
             case .replaceSelectedText(let text, let switchInputSource):
                 textTransformService.replaceSelectedText(text, switchInputSource: switchInputSource)
             case .showFloatingRing(let ring):
-                if (id == "agent-noti" || id == "agent-meter") && workspaceMuteMode == "mute" {
+                if isAgentNotiPlugin && workspaceMuteMode == "mute" {
                     break
                 }
                 floatingRingController.show(ring: ring) { [weak self] x, y in
@@ -856,11 +880,10 @@ final class GenericPureRustCapability: HostPluginCapability {
             case .hideFloatingRing:
                 floatingRingController.hide()
             case .showToast(let toast):
-                let isAgentNoti = (id == "agent-noti" || id == "agent-meter")
-                if isAgentNoti && workspaceMuteMode == "mute" {
+                if isAgentNotiPlugin && workspaceMuteMode == "mute" {
                     break
                 }
-                let soundOverride = (isAgentNoti && workspaceMuteMode == "mute_sound") ? nil : toast.sound
+                let soundOverride = (isAgentNotiPlugin && workspaceMuteMode == "mute_sound") ? nil : toast.sound
                 let pos: DockToastPosition = (toast.position == "dock") ? .dock : .notch
                 toastController.show(
                     DockToastMessage(
@@ -875,7 +898,7 @@ final class GenericPureRustCapability: HostPluginCapability {
                     duration: toast.durationSecs
                 )
             case .playSound(let name):
-                if (id == "agent-noti" || id == "agent-meter")
+                if isAgentNotiPlugin
                     && (workspaceMuteMode == "mute" || workspaceMuteMode == "mute_sound") {
                     break
                 }
@@ -945,12 +968,12 @@ final class GenericPureRustCapability: HostPluginCapability {
     }
 
     func makeShortcutsSectionView() -> AnyView? {
-        guard id == "layout-fixer" else { return nil }
+        guard isLayoutFixerPlugin else { return nil }
         return AnyView(LayoutFixerShortcutsSection(capability: self))
     }
 
     func makeToolbarActionView() -> AnyView? {
-        guard id == "keep-awake" else { return nil }
+        guard isKeepAwakePlugin else { return nil }
         return AnyView(
             Button { [weak self] in
                 guard let self else { return }
@@ -987,6 +1010,172 @@ final class GenericPureRustCapability: HostPluginCapability {
             extraAppexStatus = Self.queryExtraStatus(for: appExtension)
         }
         subject.send()
+    }
+
+    // MARK: - PluginBus Protocol Hooks
+
+    func onBusTopologyChanged() {
+        if isAgentNotiPlugin {
+            syncAgentNotiWatcher()
+        }
+    }
+
+    func onTriggerInterestChanged(activeTriggers: Set<String>) {
+        guard isAgentNotiPlugin else { return }
+        let interested = !activeTriggers.isEmpty
+        guard externalTriggerInterest != interested else { return }
+        externalTriggerInterest = interested
+        syncAgentNotiWatcher()
+    }
+
+    func evaluateCondition(id conditionID: String) -> PluginJSONValueDTO? {
+        if isAgentNotiPlugin && conditionID == "kuranne/agent-noti.state.active" {
+            return .bool(isAgentActive)
+        }
+        return nil
+    }
+
+    func currentOverrideValue(id overrideID: String) -> String? {
+        if isKeepAwakePlugin && overrideID == "kuranne/keep-awake.mode" {
+            return currentKeepAwakeMode
+        }
+        if isAgentNotiPlugin && overrideID == "kuranne/agent-noti.focus" {
+            return workspaceMuteMode
+        }
+        return nil
+    }
+
+    func applyOverride(id overrideID: String, value: String) -> String? {
+        if isKeepAwakePlugin && overrideID == "kuranne/keep-awake.mode" {
+            _ = applyExternalKeepAwakeMode(value)
+            return nil
+        }
+        if isAgentNotiPlugin && overrideID == "kuranne/agent-noti.focus" {
+            setWorkspaceMuteMode(value)
+            return nil
+        }
+        return nil
+    }
+
+    func handleUrlAction(
+        action: String,
+        args: [String],
+        query: [String: String],
+        bypassExternalGate: Bool
+    ) -> Bool {
+        guard isKeepAwakePlugin else { return false }
+        guard bypassExternalGate || ((values["allow_url_triggers"] as? Bool) ?? false) else { return false }
+
+        let mapped: String
+        switch action.lowercased() {
+        case "on":
+            mapped = "on"
+        case "off":
+            mapped = "off"
+        case "closed-lid", "closed_lid", "on_closed_lid", "lid":
+            mapped = "on_closed_lid"
+        case "toggle":
+            mapped = "toggle"
+        default:
+            return false
+        }
+
+        let applied = applyExternalKeepAwakeMode(mapped)
+        let isTH = AppLocale.effectiveLanguageCode() == "th"
+        let subtitle: String
+        switch applied {
+        case "off": subtitle = isTH ? "ปิด" : "Off"
+        case "on_closed_lid": subtitle = isTH ? "เปิด + โหมดปิดฝา" : "On + Closed-Lid"
+        default: subtitle = isTH ? "เปิด" : "On"
+        }
+        toastController.show(
+            DockToastMessage(
+                title: "Keep Awake",
+                subtitle: subtitle,
+                systemImage: applied == "off" ? "moon.zzz" : "cup.and.saucer.fill",
+                tint: applied == "off" ? "orange" : "green",
+                position: .dock,
+                sound: nil,
+                focusApp: nil
+            ),
+            duration: 2.0
+        )
+        return true
+    }
+
+    func handleServiceCall(capability: String, action: String, payload: [String: Any]) -> Any? {
+        if isKeepAwakePlugin && capability == "power.keep_awake" {
+            switch action {
+            case "current":
+                return currentKeepAwakeMode
+            case "acquire":
+                let owner = (payload["owner"] as? String) ?? "unknown"
+                let wantClosedLid = (payload["closed_lid"] as? Bool) ?? false
+                if powerLeases.isEmpty {
+                    preLeaseKeepAwakeMode = currentKeepAwakeMode
+                }
+                let previousPre = preLeaseKeepAwakeMode ?? "off"
+                powerLeases[owner] = wantClosedLid
+                let desired = recomputeEffectivePowerMode()
+                applyExternalKeepAwakeMode(desired, explicitPreventLid: desired == "on_closed_lid")
+                return ["mode": desired, "pre_mode": previousPre]
+            case "release":
+                let owner = (payload["owner"] as? String) ?? "unknown"
+                powerLeases.removeValue(forKey: owner)
+                if powerLeases.isEmpty {
+                    let restore = preLeaseKeepAwakeMode ?? "off"
+                    preLeaseKeepAwakeMode = nil
+                    applyExternalKeepAwakeMode(restore, explicitPreventLid: restore == "on_closed_lid")
+                } else {
+                    let desired = recomputeEffectivePowerMode()
+                    applyExternalKeepAwakeMode(desired, explicitPreventLid: desired == "on_closed_lid")
+                }
+                return currentKeepAwakeMode
+            default:
+                return nil
+            }
+        }
+
+        if isLayoutFixerPlugin && capability == "text.transform" {
+            switch action {
+            case "is_available":
+                return enabled
+            case "hotkey":
+                let b = layoutFixerHotkey
+                guard b.enabled, b.modifiers != 0, !b.display.isEmpty else { return nil }
+                return b.display
+            case "transform":
+                guard enabled, let text = payload["text"] as? String else { return nil }
+                guard case .success(let effects) = runtime.handlePluginEvent(
+                    id: id,
+                    contextJSON: contextJSON(),
+                    event: .transformText(id: "fix_layout", text: text)
+                ) else {
+                    return nil
+                }
+                for effect in effects {
+                    if case .replaceSelectedText(let converted, _) = effect {
+                        return converted
+                    }
+                }
+                return nil
+            default:
+                return nil
+            }
+        }
+
+        return nil
+    }
+
+    private func recomputeEffectivePowerMode() -> String {
+        let base = preLeaseKeepAwakeMode ?? "off"
+        if powerLeases.values.contains(true) || base == "on_closed_lid" {
+            return "on_closed_lid"
+        }
+        if !powerLeases.isEmpty || base == "on" {
+            return "on"
+        }
+        return "off"
     }
 
     /// Temporary Focus & Screen-Share mute override controlled by Workspace Flow (never persisted).
@@ -1049,59 +1238,15 @@ final class GenericPureRustCapability: HostPluginCapability {
         return normalized
     }
 
-    /// Handles `maitils://keep-awake/on|off|toggle|closed-lid` URL triggers when opted in.
-    func handleKeepAwakeURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
-        guard id == "keep-awake" else { return false }
-        let scheme = url.scheme?.lowercased() ?? ""
-        guard scheme == "maitils" || scheme == "maitils-dev" else { return false }
-        let host = url.host?.lowercased() ?? ""
-        guard host == "keep-awake" || host == "keepawake" else { return false }
-        guard bypassExternalGate || ((values["allow_url_triggers"] as? Bool) ?? false) else { return false }
-
-        let raw = url.pathComponents.first(where: { $0 != "/" })?.lowercased() ?? "toggle"
-        let mapped: String
-        switch raw {
-        case "on":
-            mapped = "on"
-        case "off":
-            mapped = "off"
-        case "closed-lid", "closed_lid", "on_closed_lid", "lid":
-            mapped = "on_closed_lid"
-        default:
-            mapped = "toggle"
-        }
-
-        let applied = applyExternalKeepAwakeMode(mapped)
-        let isTH = AppLocale.effectiveLanguageCode() == "th"
-        let subtitle: String
-        switch applied {
-        case "off": subtitle = isTH ? "ปิด" : "Off"
-        case "on_closed_lid": subtitle = isTH ? "เปิด + โหมดปิดฝา" : "On + Closed-Lid"
-        default: subtitle = isTH ? "เปิด" : "On"
-        }
-        toastController.show(
-            DockToastMessage(
-                title: "Keep Awake",
-                subtitle: subtitle,
-                systemImage: applied == "off" ? "moon.zzz" : "cup.and.saucer.fill",
-                tint: applied == "off" ? "orange" : "green",
-                position: .dock,
-                sound: nil,
-                focusApp: nil
-            ),
-            duration: 2.0
-        )
-        return true
-    }
-
     func shutdown() {
-        if id == "keep-awake", KeepAwakeRegistry.shared.active === self {
-            KeepAwakeRegistry.shared.active = nil
+        if isKeepAwakePlugin {
+            powerLeases.removeAll()
+            preLeaseKeepAwakeMode = nil
         }
-        if id == "agent-noti" || id == "agent-meter" {
+        if isAgentNotiPlugin {
             cancelAgentIdleTimer()
-            AgentNotiStateRegistry.shared.isAgentActive = false
-            AgentNotiStateRegistry.shared.onUrlHookInterestChanged = nil
+            isAgentActive = false
+            externalTriggerInterest = false
             releaseAgentKeepAwakeIfOwned(reason: "shutdown")
         }
         actionHotkeyManager.unregisterAll()
@@ -1113,46 +1258,37 @@ final class GenericPureRustCapability: HostPluginCapability {
     }
 
     private func handleAgentActivity(source: String) {
-        if !AgentNotiStateRegistry.shared.isAgentActive {
-            AgentNotiStateRegistry.shared.isAgentActive = true
-            NotificationCenter.default.post(
-                name: .maitilsAgentNotiEvent,
-                object: nil,
-                userInfo: [
-                    "trigger": "agent_active",
-                    "source": source,
-                    "names": AgentNotiWatcher.sourceAliases(for: source),
-                ]
+        if !isAgentActive {
+            isAgentActive = true
+            PluginBus.shared.emitTrigger(
+                id: "kuranne/agent-noti.active",
+                target: source,
+                targetNames: AgentNotiWatcher.sourceAliases(for: source)
             )
         }
         scheduleAgentIdleTimer()
         if (values["keep_awake_while_active"] as? Bool) == true,
-           InstalledPluginRegistry.shared.isInstalled("keep-awake") {
+           PluginBus.shared.hasServiceProvider("power.keep_awake") {
             acquireAgentKeepAwakeIfNeeded()
         }
     }
 
     private func handleAgentSignalAutomation(signal: AgentNotiWatcher.Signal) {
         cancelAgentIdleTimer()
-        AgentNotiStateRegistry.shared.isAgentActive = false
+        isAgentActive = false
         releaseAgentKeepAwakeIfOwned(reason: signal.state)
 
         let trigger: String
         switch signal.state.lowercased() {
-        case "done": trigger = "agent_completed"
-        case "approval": trigger = "agent_needs_input"
-        case "error": trigger = "agent_error"
+        case "done": trigger = "kuranne/agent-noti.completed"
+        case "approval": trigger = "kuranne/agent-noti.needs_input"
+        case "error": trigger = "kuranne/agent-noti.error"
         default: return
         }
-        NotificationCenter.default.post(
-            name: .maitilsAgentNotiEvent,
-            object: nil,
-            userInfo: [
-                "trigger": trigger,
-                "source": signal.source,
-                "names": AgentNotiWatcher.sourceAliases(for: signal.source),
-                "title": signal.title ?? "",
-            ]
+        PluginBus.shared.emitTrigger(
+            id: trigger,
+            target: signal.source,
+            targetNames: AgentNotiWatcher.sourceAliases(for: signal.source)
         )
     }
 
@@ -1165,7 +1301,7 @@ final class GenericPureRustCapability: HostPluginCapability {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.cancelAgentIdleTimer()
-                AgentNotiStateRegistry.shared.isAgentActive = false
+                self.isAgentActive = false
                 self.releaseAgentKeepAwakeIfOwned(reason: "Idle")
                 self.subject.send()
             }
@@ -1182,48 +1318,36 @@ final class GenericPureRustCapability: HostPluginCapability {
     private func acquireAgentKeepAwakeIfNeeded() {
         let isTH = AppLocale.effectiveLanguageCode() == "th"
         let wantClosedLid = (values["keep_awake_closed_lid"] as? Bool) ?? false
-        guard let keepAwake = KeepAwakeRegistry.shared.active else {
+        guard PluginBus.shared.hasServiceProvider("power.keep_awake") else {
             agentKeepAwakeWarning = true
             agentKeepAwakeStatus = isTH ? "ไม่ได้ติดตั้งปลั๊กอิน Keep Awake" : "Keep Awake plugin not installed"
             subject.send()
             return
         }
 
-        let current = keepAwake.currentKeepAwakeMode
-        if agentOwnedKeepAwake {
-            if wantClosedLid && current != "on_closed_lid" {
-                keepAwake.applyExternalKeepAwakeMode("on_closed_lid", explicitPreventLid: true)
-            }
-            agentKeepAwakeWarning = false
-            agentKeepAwakeStatus = wantClosedLid
-                ? (isTH ? "กำลังถือ Keep Awake (ปิดฝาได้)" : "Holding Keep Awake (Closed-Lid)")
-                : (isTH ? "กำลังถือ Keep Awake" : "Holding Keep Awake")
-            subject.send()
+        if agentHoldingPowerLease && agentHoldingClosedLid == wantClosedLid {
             return
         }
 
-        if current == "off" {
-            agentOwnedKeepAwake = true
-            agentRestoredKeepAwakeMode = "off"
-            keepAwake.applyExternalKeepAwakeMode(
-                wantClosedLid ? "on_closed_lid" : "on",
-                explicitPreventLid: wantClosedLid
-            )
-            agentKeepAwakeWarning = false
+        let response = PluginBus.shared.invokeService(
+            capability: "power.keep_awake",
+            action: "acquire",
+            payload: ["owner": id, "closed_lid": wantClosedLid]
+        ) as? [String: String]
+        let preMode = response?["pre_mode"] ?? "off"
+        agentHoldingPowerLease = true
+        agentHoldingClosedLid = wantClosedLid
+        agentKeepAwakeWarning = false
+
+        if preMode == "off" {
             agentKeepAwakeStatus = wantClosedLid
                 ? (isTH ? "กำลังถือ Keep Awake (ปิดฝาได้)" : "Holding Keep Awake (Closed-Lid)")
                 : (isTH ? "กำลังถือ Keep Awake" : "Holding Keep Awake")
-        } else if current == "on" && wantClosedLid {
-            agentOwnedKeepAwake = true
-            agentRestoredKeepAwakeMode = "on"
-            keepAwake.applyExternalKeepAwakeMode("on_closed_lid", explicitPreventLid: true)
-            agentKeepAwakeWarning = false
+        } else if preMode == "on" && wantClosedLid {
             agentKeepAwakeStatus = isTH
                 ? "ยกระดับเป็นปิดฝาได้ (จะคืนค่าเป็นเปิด)"
                 : "Upgraded to Closed-Lid (will restore On)"
         } else {
-            agentOwnedKeepAwake = false
-            agentKeepAwakeWarning = false
             agentKeepAwakeStatus = isTH ? "เปิดใช้งานอยู่แล้วโดยผู้ใช้" : "Already active manually"
         }
         subject.send()
@@ -1231,7 +1355,7 @@ final class GenericPureRustCapability: HostPluginCapability {
 
     private func releaseAgentKeepAwakeIfOwned(reason: String) {
         _ = reason
-        guard agentOwnedKeepAwake else {
+        guard agentHoldingPowerLease else {
             if !agentKeepAwakeStatus.isEmpty || agentKeepAwakeWarning {
                 agentKeepAwakeStatus = ""
                 agentKeepAwakeWarning = false
@@ -1239,36 +1363,33 @@ final class GenericPureRustCapability: HostPluginCapability {
             }
             return
         }
-        let restore = agentRestoredKeepAwakeMode ?? "off"
-        agentOwnedKeepAwake = false
-        agentRestoredKeepAwakeMode = nil
+        agentHoldingPowerLease = false
+        agentHoldingClosedLid = false
         agentKeepAwakeStatus = ""
         agentKeepAwakeWarning = false
-        if let keepAwake = KeepAwakeRegistry.shared.active {
-            if restore == "off" {
-                keepAwake.applyExternalKeepAwakeMode("off", explicitPreventLid: false)
-            } else if restore == "on" {
-                keepAwake.applyExternalKeepAwakeMode("on", explicitPreventLid: false)
-            }
-        }
+        _ = PluginBus.shared.invokeService(
+            capability: "power.keep_awake",
+            action: "release",
+            payload: ["owner": id]
+        )
         subject.send()
     }
 
     private func syncAgentNotiWatcher() {
-        guard id == "agent-noti" || id == "agent-meter" else { return }
+        guard isAgentNotiPlugin else { return }
         let meterEnabled = (values["meter_hud_enabled"] as? Bool) ?? true
         let pingHudEnabled = (values["ping_hud_enabled"] as? Bool) ?? true
         let pingSoundEnabled = (values["ping_sound_enabled"] as? Bool) ?? true
-        let hasKeepAwake = InstalledPluginRegistry.shared.isInstalled("keep-awake")
-        let keepAwakeEnabled = ((values["keep_awake_while_active"] as? Bool) ?? false) && hasKeepAwake
+        let hasPowerService = PluginBus.shared.hasServiceProvider("power.keep_awake")
+        let keepAwakeEnabled = ((values["keep_awake_while_active"] as? Bool) ?? false) && hasPowerService
         if !enabled || !keepAwakeEnabled {
             releaseAgentKeepAwakeIfOwned(reason: "disabled")
         }
         if !enabled {
             cancelAgentIdleTimer()
-            AgentNotiStateRegistry.shared.isAgentActive = false
+            isAgentActive = false
         }
-        let automationNeedsWatcher = keepAwakeEnabled || AgentNotiStateRegistry.shared.urlHookNeedsAgentEvents
+        let automationNeedsWatcher = keepAwakeEnabled || externalTriggerInterest
         let watchFeed = (values["watch_generic_feed"] as? Bool) ?? true
         let watchAntigravity = (values["watch_antigravity_logs"] as? Bool) ?? true
         let watchClaude = (values["watch_claude_logs"] as? Bool) ?? true
@@ -1294,7 +1415,7 @@ final class GenericPureRustCapability: HostPluginCapability {
     }
 
     private func syncActionHotkeys() {
-        guard id == "layout-fixer", enabled else {
+        guard isLayoutFixerPlugin, enabled else {
             actionHotkeyManager.unregisterAll()
             actionHotkeyError = nil
             return
@@ -1311,7 +1432,10 @@ final class GenericPureRustCapability: HostPluginCapability {
                 binding: binding,
                 handler: { [weak self] in
                     guard let self else { return }
-                    if self.onInterceptLayoutFixHotkey?() == true {
+                    if PluginBus.shared.tryIntercept(
+                        capability: "text.transform.target",
+                        action: "intercept"
+                    ) {
                         return
                     }
                     self.textTransformService.captureSelectedText { [weak self] text in

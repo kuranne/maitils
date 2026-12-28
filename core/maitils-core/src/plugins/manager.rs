@@ -8,6 +8,8 @@ use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 use tar::{Archive, EntryType};
 
+use maitils_plugin_sdk::{parse_scoped_plugin_id, validate_contribution_id};
+
 use super::model::{parse_manifest_toml, InstalledPluginInfo, PluginManifest, PLUGIN_API_VERSION};
 
 const MAX_PLUGIN_FILE_BYTES: u64 = 64 * 1024 * 1024;
@@ -30,54 +32,79 @@ impl PluginManager {
         &self.plugins_dir
     }
 
-    /// Scans `plugins_dir` for valid `.maitilsplugin` bundles containing a `manifest.toml`.
+    /// Scans 2-level `<plugins_dir>/<author>/<plugin>.maitilsplugin` bundles containing a valid `manifest.toml`.
     pub fn list_installed(&self) -> Vec<InstalledPluginInfo> {
-        let Ok(entries) = fs::read_dir(&self.plugins_dir) else {
+        let Ok(authors) = fs::read_dir(&self.plugins_dir) else {
             return Vec::new();
         };
 
         let mut plugins = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("maitilsplugin") {
+        for author_entry in authors.flatten() {
+            let author_path = author_entry.path();
+            if !author_path.is_dir() {
                 continue;
             }
-            let Some(manifest_path) = resolve_manifest_path(&path) else {
+            let Some(author_name) = author_path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let Ok(raw) = fs::read_to_string(&manifest_path) else {
-                continue;
-            };
-            let Ok(manifest) = parse_manifest_toml(&raw) else {
-                continue;
-            };
-            if validate_plugin_id(&manifest.id).is_err() {
+            if author_name.starts_with('.') {
                 continue;
             }
-            if validate_manifest_paths(&manifest).is_err() {
+            let Ok(entries) = fs::read_dir(&author_path) else {
                 continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("maitilsplugin") {
+                    continue;
+                }
+                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                let expected_id = format!("{author_name}/{stem}");
+                let Some(manifest_path) = resolve_manifest_path(&path) else {
+                    continue;
+                };
+                let Ok(raw) = fs::read_to_string(&manifest_path) else {
+                    continue;
+                };
+                let Ok(manifest) = parse_manifest_toml(&raw) else {
+                    continue;
+                };
+                if manifest.id != expected_id || parse_scoped_plugin_id(&manifest.id).is_err() {
+                    continue;
+                }
+                if manifest.plugin_api_version != PLUGIN_API_VERSION {
+                    continue;
+                }
+                if validate_manifest_paths(&manifest).is_err() {
+                    continue;
+                }
+                if validate_manifest_contributions(&manifest).is_err() {
+                    continue;
+                }
+                plugins.push(InstalledPluginInfo {
+                    id: manifest.id.clone(),
+                    version: manifest.version.clone(),
+                    plugin_api_version: manifest.plugin_api_version,
+                    bundle_path: path.to_string_lossy().into_owned(),
+                    manifest,
+                });
             }
-            plugins.push(InstalledPluginInfo {
-                id: manifest.id.clone(),
-                version: manifest.version.clone(),
-                plugin_api_version: manifest.plugin_api_version,
-                bundle_path: path.to_string_lossy().into_owned(),
-                manifest,
-            });
         }
         plugins.sort_by(|a, b| a.id.cmp(&b.id));
         plugins
     }
 
     /// Verifies SHA-256, safely extracts a `.tar.gz` archive, checks `plugin_api_version`,
-    /// and atomically installs `<plugin_id>.maitilsplugin` into `plugins_dir`.
+    /// and atomically installs `<author>/<plugin>.maitilsplugin` into `plugins_dir`.
     pub fn install_from_archive(
         &self,
         plugin_id: &str,
         archive_path: &Path,
         expected_sha256: &str,
     ) -> Result<InstalledPluginInfo, String> {
-        validate_plugin_id(plugin_id)?;
+        let (author, name) = parse_scoped_plugin_id(plugin_id)?;
         let expected_hash = expected_sha256.trim().to_ascii_lowercase();
         if !is_valid_sha256_hex(&expected_hash) {
             return Err(
@@ -96,7 +123,7 @@ impl PluginManager {
 
         let staging_dir = self
             .plugins_dir
-            .join(format!(".staging-{plugin_id}-{}", std::process::id()));
+            .join(format!(".staging-{author}--{name}-{}", std::process::id()));
         if staging_dir.exists() {
             let _ = fs::remove_dir_all(&staging_dir);
         }
@@ -106,7 +133,7 @@ impl PluginManager {
         let install_result = (|| -> Result<InstalledPluginInfo, String> {
             extract_tar_gz_safely(archive_path, &staging_dir)?;
 
-            let bundle_name = format!("{plugin_id}.maitilsplugin");
+            let bundle_name = format!("{name}.maitilsplugin");
             let staged_bundle = staging_dir.join(&bundle_name);
             if !staged_bundle.is_dir() {
                 return Err(format!("Archive is missing expected bundle {bundle_name}"));
@@ -139,11 +166,15 @@ impl PluginManager {
                 ));
             }
             validate_manifest_paths(&manifest)?;
+            validate_manifest_contributions(&manifest)?;
 
-            let target_bundle = self.plugins_dir.join(&bundle_name);
+            let author_dir = self.plugins_dir.join(author);
+            fs::create_dir_all(&author_dir)
+                .map_err(|err| format!("Failed to create author plugin directory: {err}"))?;
+            let target_bundle = author_dir.join(&bundle_name);
             let backup_bundle = self
                 .plugins_dir
-                .join(format!(".backup-{plugin_id}-{}", std::process::id()));
+                .join(format!(".backup-{author}--{name}-{}", std::process::id()));
             if backup_bundle.exists() {
                 let _ = fs::remove_dir_all(&backup_bundle);
             }
@@ -178,15 +209,17 @@ impl PluginManager {
         install_result
     }
 
-    /// Removes `<plugin_id>.maitilsplugin` from disk without deleting user TOML config files.
+    /// Removes `<author>/<plugin>.maitilsplugin` from disk without deleting user TOML config files.
     pub fn uninstall(&self, plugin_id: &str) -> Result<bool, String> {
-        validate_plugin_id(plugin_id)?;
-        let target_bundle = self.plugins_dir.join(format!("{plugin_id}.maitilsplugin"));
+        let (author, name) = parse_scoped_plugin_id(plugin_id)?;
+        let author_dir = self.plugins_dir.join(author);
+        let target_bundle = author_dir.join(format!("{name}.maitilsplugin"));
         if !target_bundle.exists() {
             return Ok(false);
         }
         fs::remove_dir_all(&target_bundle)
             .map_err(|err| format!("Failed to remove plugin {plugin_id}: {err}"))?;
+        let _ = fs::remove_dir(&author_dir);
         Ok(true)
     }
 }
@@ -204,16 +237,53 @@ pub fn resolve_manifest_path(bundle_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Restricts plugin identifiers to safe lowercase slugs (`[a-z0-9-]+`).
-fn validate_plugin_id(plugin_id: &str) -> Result<(), String> {
-    if plugin_id.is_empty()
-        || !plugin_id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    {
-        return Err(format!("Invalid plugin identifier: {plugin_id:?}"));
+/// Validates that every trigger, condition, workspace override, and URL action belongs to `manifest.id`.
+pub fn validate_manifest_contributions(manifest: &PluginManifest) -> Result<(), String> {
+    for trig in &manifest.triggers {
+        validate_contribution_id(&manifest.id, &trig.id)?;
+    }
+    for cond in &manifest.conditions {
+        validate_contribution_id(&manifest.id, &cond.id)?;
+    }
+    for ov in &manifest.workspace_overrides {
+        validate_contribution_id(&manifest.id, &ov.id)?;
+    }
+    for ua in &manifest.url_actions {
+        if !is_valid_url_action_slug(&ua.action) {
+            return Err(format!(
+                "Invalid url_action slug {:?} in plugin {}",
+                ua.action, manifest.id
+            ));
+        }
+        let expected_prefix = format!("maitils://{}/{}", manifest.id, ua.action);
+        let matches_prefix = ua.example == expected_prefix
+            || ua
+                .example
+                .strip_prefix(&expected_prefix)
+                .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('?'));
+        if !matches_prefix {
+            return Err(format!(
+                "Invalid url_action example {:?} in plugin {}: must start with {expected_prefix}",
+                ua.example, manifest.id
+            ));
+        }
     }
     Ok(())
+}
+
+/// Validates that a URL action segment is a single lowercase `[a-z0-9_-]` slug bounded by alphanumerics.
+fn is_valid_url_action_slug(action: &str) -> bool {
+    if action.is_empty() || action.len() > 64 {
+        return false;
+    }
+    let bytes = action.as_bytes();
+    let is_alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    if !is_alnum(bytes[0]) || !is_alnum(bytes[bytes.len() - 1]) {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|&b| is_alnum(b) || b == b'-' || b == b'_')
 }
 
 /// Streams a file through SHA-256 and returns its lowercase hex digest.
@@ -281,7 +351,7 @@ fn is_valid_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn validate_manifest_paths(manifest: &PluginManifest) -> Result<(), String> {
+pub(crate) fn validate_manifest_paths(manifest: &PluginManifest) -> Result<(), String> {
     if !manifest.library.is_empty() && !is_safe_single_filename(&manifest.library) {
         return Err(format!("Unsafe plugin library filename: {:?}", manifest.library));
     }
@@ -458,15 +528,16 @@ mod tests {
         id: &str,
         api_version: u32,
         flat_layout: bool,
-        platforms_toml: &str,
+        extra_toml: &str,
     ) -> (PathBuf, String) {
-        let archive_path = dir.join(format!("{id}.tar.gz"));
+        let (author, name) = parse_scoped_plugin_id(id).expect("valid scoped id");
+        let archive_path = dir.join(format!("{author}--{name}.tar.gz"));
         let file = File::create(&archive_path).expect("create tar.gz");
         let encoder = GzEncoder::new(file, Compression::default());
         let mut builder = tar::Builder::new(encoder);
 
         let manifest = format!(
-            "id = \"{id}\"\nname = \"Demo\"\ncategory = \"Media\"\nversion = \"0.1.0\"\nplugin_api_version = {api_version}\nsummary = \"Demo plugin.\"\nsystem_image = \"star\"\ntint = \"orange\"\nlibrary = \"libdemo.dylib\"\n{platforms_toml}"
+            "id = \"{id}\"\nname = \"Demo\"\ncategory = \"Media\"\nversion = \"0.1.0\"\nplugin_api_version = {api_version}\nsummary = \"Demo plugin.\"\nsystem_image = \"star\"\ntint = \"orange\"\nlibrary = \"libdemo.dylib\"\n{extra_toml}"
         );
         let bytes = manifest.as_bytes();
         let mut header = tar::Header::new_gnu();
@@ -474,9 +545,9 @@ mod tests {
         header.set_mode(0o644);
         header.set_cksum();
         let rel_path = if flat_layout {
-            format!("{id}.maitilsplugin/manifest.toml")
+            format!("{name}.maitilsplugin/manifest.toml")
         } else {
-            format!("{id}.maitilsplugin/Contents/Resources/manifest.toml")
+            format!("{name}.maitilsplugin/Contents/Resources/manifest.toml")
         };
         builder
             .append_data(&mut header, rel_path, bytes)
@@ -499,28 +570,27 @@ mod tests {
         fs::create_dir_all(&root).expect("mkdir");
         let manager = PluginManager::new(root.join("plugins"));
 
-        let (archive, hash) = build_sample_archive(&root, "demo-plugin", PLUGIN_API_VERSION);
+        let (archive, hash) = build_sample_archive(&root, "kuranne/demo-plugin", PLUGIN_API_VERSION);
 
-        // Wrong hash must fail cleanly without creating a bundle.
         assert!(manager
-            .install_from_archive("demo-plugin", &archive, "0000")
+            .install_from_archive("kuranne/demo-plugin", &archive, "0000")
             .is_err());
         assert!(manager.list_installed().is_empty());
 
-        // Matching hash installs and surfaces in list_installed().
         let installed = manager
-            .install_from_archive("demo-plugin", &archive, &hash)
+            .install_from_archive("kuranne/demo-plugin", &archive, &hash)
             .expect("install");
-        assert_eq!(installed.id, "demo-plugin");
+        assert_eq!(installed.id, "kuranne/demo-plugin");
         assert_eq!(installed.plugin_api_version, PLUGIN_API_VERSION);
+        assert!(installed.bundle_path.ends_with("plugins/kuranne/demo-plugin.maitilsplugin"));
         assert!(Path::new(&installed.bundle_path).is_dir());
         assert_eq!(manager.list_installed().len(), 1);
 
-        // Uninstall deletes the bundle directory completely.
-        assert!(manager.uninstall("demo-plugin").expect("uninstall"));
+        assert!(manager.uninstall("kuranne/demo-plugin").expect("uninstall"));
         assert!(!Path::new(&installed.bundle_path).exists());
+        assert!(!root.join("plugins/kuranne").exists());
         assert!(manager.list_installed().is_empty());
-        assert!(!manager.uninstall("demo-plugin").expect("repeat uninstall"));
+        assert!(!manager.uninstall("kuranne/demo-plugin").expect("repeat uninstall"));
 
         let _ = fs::remove_dir_all(root);
     }
@@ -531,12 +601,14 @@ mod tests {
         fs::create_dir_all(&root).expect("mkdir");
         let manager = PluginManager::new(root.join("plugins"));
 
-        let (archive, hash) = build_sample_archive(&root, "future-plugin", PLUGIN_API_VERSION + 1);
+        let (archive, hash) =
+            build_sample_archive(&root, "kuranne/future-plugin", PLUGIN_API_VERSION + 1);
         let err = manager
-            .install_from_archive("future-plugin", &archive, &hash)
+            .install_from_archive("kuranne/future-plugin", &archive, &hash)
             .expect_err("abi mismatch");
         assert!(err.contains("Incompatible plugin ABI"));
         assert!(manager.uninstall("../escape").is_err());
+        assert!(manager.uninstall("flat-id").is_err());
 
         let _ = fs::remove_dir_all(root);
     }
@@ -549,15 +621,15 @@ mod tests {
 
         let (flat_archive, flat_hash) = build_sample_archive_with_options(
             &root,
-            "flat-plugin",
+            "alice/flat-plugin",
             PLUGIN_API_VERSION,
             true,
             &format!("platforms = [\"{}\"]\n", maitils_plugin_sdk::CURRENT_OS),
         );
         let installed = manager
-            .install_from_archive("flat-plugin", &flat_archive, &flat_hash)
+            .install_from_archive("alice/flat-plugin", &flat_archive, &flat_hash)
             .expect("flat install");
-        assert_eq!(installed.id, "flat-plugin");
+        assert_eq!(installed.id, "alice/flat-plugin");
         assert_eq!(manager.list_installed().len(), 1);
 
         let wrong_os = if maitils_plugin_sdk::CURRENT_OS == "windows" {
@@ -567,13 +639,13 @@ mod tests {
         };
         let (wrong_archive, wrong_hash) = build_sample_archive_with_options(
             &root,
-            "wrong-os-plugin",
+            "alice/wrong-os-plugin",
             PLUGIN_API_VERSION,
             true,
             &format!("platforms = [\"{wrong_os}\"]\n"),
         );
         let err = manager
-            .install_from_archive("wrong-os-plugin", &wrong_archive, &wrong_hash)
+            .install_from_archive("alice/wrong-os-plugin", &wrong_archive, &wrong_hash)
             .expect_err("wrong os rejected");
         assert!(err.contains("does not support"));
 
@@ -609,7 +681,7 @@ mod tests {
 
             let hash = compute_sha256_hex(&archive_path).expect("hash");
             let err = manager
-                .install_from_archive("evil-plugin", &archive_path, &hash)
+                .install_from_archive("evil/evil-plugin", &archive_path, &hash)
                 .expect_err("link entry must fail");
             assert!(err.contains("unsupported entry type"));
         }
@@ -622,16 +694,80 @@ mod tests {
         let root = temp_dir("sha256");
         fs::create_dir_all(&root).expect("mkdir");
         let manager = PluginManager::new(root.join("plugins"));
-        let (archive, _) = build_sample_archive(&root, "demo-plugin", PLUGIN_API_VERSION);
+        let (archive, _) = build_sample_archive(&root, "kuranne/demo-plugin", PLUGIN_API_VERSION);
 
         for bad_hash in ["", "abcd", "g".repeat(64).as_str()] {
             let err = manager
-                .install_from_archive("demo-plugin", &archive, bad_hash)
+                .install_from_archive("kuranne/demo-plugin", &archive, bad_hash)
                 .expect_err("bad hash must fail");
             assert!(err.contains("SHA-256"));
         }
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_cross_author_contribution_spoofing() {
+        let root = temp_dir("spoof");
+        fs::create_dir_all(&root).expect("mkdir");
+        let manager = PluginManager::new(root.join("plugins"));
+        let (archive, hash) = build_sample_archive_with_options(
+            &root,
+            "mallory/bad-plugin",
+            PLUGIN_API_VERSION,
+            true,
+            r#"
+[[triggers]]
+id = "kuranne/agent-noti.completed"
+label = "Spoofed"
+group = "Fake"
+"#,
+        );
+        let err = manager
+            .install_from_archive("mallory/bad-plugin", &archive, &hash)
+            .expect_err("spoofed contribution must fail");
+        assert!(err.contains("must be prefixed with"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_spoofed_or_arbitrary_url_actions() {
+        let mut manifest: PluginManifest = super::super::model::parse_manifest_toml(&format!(
+            r#"
+id = "alice/demo"
+name = "Demo"
+category = "Utilities"
+version = "0.1.0"
+plugin_api_version = {PLUGIN_API_VERSION}
+summary = "Demo"
+system_image = "star"
+tint = "blue"
+
+[[url_actions]]
+action = "run"
+label = "Run"
+example = "maitils://alice/demo/run/now"
+"#
+        ))
+        .expect("parse");
+        assert!(validate_manifest_contributions(&manifest).is_ok());
+
+        // Cross-plugin spoof must fail.
+        manifest.url_actions[0].example = "maitils://kuranne/keep-awake/closed-lid".into();
+        assert!(validate_manifest_contributions(&manifest).is_err());
+
+        // Arbitrary OS URL scheme must fail.
+        manifest.url_actions[0].example = "file:///etc/passwd".into();
+        assert!(validate_manifest_contributions(&manifest).is_err());
+
+        // Confusable prefix without delimiter must fail.
+        manifest.url_actions[0].example = "maitils://alice/demo/runevil".into();
+        assert!(validate_manifest_contributions(&manifest).is_err());
+
+        // Traversal/slash in action slug must fail.
+        manifest.url_actions[0].action = "../evil".into();
+        manifest.url_actions[0].example = "maitils://alice/demo/../evil".into();
+        assert!(validate_manifest_contributions(&manifest).is_err());
     }
 
     #[test]
@@ -646,7 +782,7 @@ mod tests {
         let mut builder = tar::Builder::new(encoder);
 
         let manifest = format!(
-            "id = \"bad-lib\"\nname = \"Bad\"\ncategory = \"Utilities\"\nversion = \"0.1.0\"\nplugin_api_version = {PLUGIN_API_VERSION}\nsummary = \"Bad\"\nsystem_image = \"star\"\ntint = \"blue\"\nlibrary = \"/tmp/evil.dylib\"\n"
+            "id = \"demo/bad-lib\"\nname = \"Bad\"\ncategory = \"Utilities\"\nversion = \"0.1.0\"\nplugin_api_version = {PLUGIN_API_VERSION}\nsummary = \"Bad\"\nsystem_image = \"star\"\ntint = \"blue\"\nlibrary = \"/tmp/evil.dylib\"\n"
         );
         let bytes = manifest.as_bytes();
         let mut header = tar::Header::new_gnu();
@@ -660,12 +796,12 @@ mod tests {
 
         let hash = compute_sha256_hex(&archive_path).expect("hash");
         let err = manager
-            .install_from_archive("bad-lib", &archive_path, &hash)
+            .install_from_archive("demo/bad-lib", &archive_path, &hash)
             .expect_err("absolute library must fail");
         assert!(err.contains("Unsafe plugin library filename"));
 
         let mut appex_manifest: PluginManifest = super::super::model::parse_manifest_toml(&format!(
-            "id = \"bad-appex\"\nname = \"Bad\"\ncategory = \"Utilities\"\nversion = \"0.1.0\"\nplugin_api_version = {PLUGIN_API_VERSION}\nsummary = \"Bad\"\nsystem_image = \"star\"\ntint = \"blue\"\nlibrary = \"libok.dylib\"\n[app_extension]\ncompanion_app = \"Contents/Resources/Host.app\"\nappex_path = \"../escape.appex\"\nbundle_id = \"local.kuranne.bad\"\nconfig_mirror_subdir = \"../escape\"\n"
+            "id = \"demo/bad-appex\"\nname = \"Bad\"\ncategory = \"Utilities\"\nversion = \"0.1.0\"\nplugin_api_version = {PLUGIN_API_VERSION}\nsummary = \"Bad\"\nsystem_image = \"star\"\ntint = \"blue\"\nlibrary = \"libok.dylib\"\n[app_extension]\ncompanion_app = \"Contents/Resources/Host.app\"\nappex_path = \"../escape.appex\"\nbundle_id = \"local.kuranne.bad\"\nconfig_mirror_subdir = \"../escape\"\n"
         )).expect("parse");
         assert!(validate_manifest_paths(&appex_manifest).is_err());
         appex_manifest.app_extension.as_mut().unwrap().appex_path = "Contents/PlugIns/Ext.appex".into();

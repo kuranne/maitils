@@ -8,8 +8,9 @@ mod layouts;
 use layouts::{convert_text, Direction};
 use maitils_plugin_sdk::{
     export_maitils_plugin, platform_library_filename, resolve_locale, t, HostEffect,
-    MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission, UiActionButton,
-    UiEvent, UiPage, UiPickerOption, UiRow, UiSection, PLUGIN_API_VERSION,
+    MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission, ServiceContribution,
+    ServiceRole, UiActionButton, UiEvent, UiPage, UiPickerOption, UiRow, UiSection,
+    PLUGIN_API_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -38,7 +39,7 @@ fn preview_snippet(text: &str) -> String {
 impl MaitilsPlugin for LayoutFixerPlugin {
     fn manifest() -> PluginManifest {
         PluginManifest {
-            id: "layout-fixer".into(),
+            id: "kuranne/layout-fixer".into(),
             name: "Layout Typo Fixer".into(),
             category: "Input".into(),
             categories: vec!["Input".into(), "Productivity".into()],
@@ -56,6 +57,15 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                 reason: "Captures selected text with ⌘C and replaces it with converted text via ⌘V when you press the shortcut.".into(),
             }],
             app_extension: None,
+            triggers: Vec::new(),
+            conditions: Vec::new(),
+            url_actions: Vec::new(),
+            workspace_overrides: Vec::new(),
+            services: vec![ServiceContribution {
+                capability: "text.transform".into(),
+                role: ServiceRole::Provider,
+                actions: vec!["is_available".into(), "hotkey".into(), "transform".into()],
+            }],
         }
     }
 
