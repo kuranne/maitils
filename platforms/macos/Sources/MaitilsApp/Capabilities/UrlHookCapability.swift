@@ -5,13 +5,13 @@ import IOKit.ps
 import MaitilsBridge
 import SwiftUI
 
-/// Native macOS host capability powering the rule-based `URL Hook` plugin (`url-hook`, `v0.2.0`).
+/// Native macOS host capability powering the rule-based `URL Hook` plugin (`kuranne/url-hook`).
 ///
-/// Zero idle overhead: `MediaRemoteAdapter`, `IOKit.ps`, and notification listeners are started
-/// strictly when at least one enabled rule references that event family or condition kind.
+/// Zero idle overhead: `MediaRemoteAdapter`, `IOKit.ps`, OS observers, and plugin trigger
+/// subscriptions are started strictly when at least one enabled rule references that event family.
 @MainActor
 final class UrlHookCapability: HostPluginCapability, ObservableObject {
-    let id = "url-hook"
+    let id = "kuranne/url-hook"
 
     private final class PowerCallbackBox: @unchecked Sendable {
         var handler: (@Sendable () -> Void)?
@@ -36,16 +36,14 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     private var isShuttingDown = false
 
     private var appObservers: [NSObjectProtocol] = []
-    private var workspaceObservers: [NSObjectProtocol] = []
     private var wakeObserver: NSObjectProtocol?
-    private var agentObserver: NSObjectProtocol?
     private let powerCallbackBox = PowerCallbackBox()
     private nonisolated(unsafe) var powerRunLoopSource: CFRunLoopSource?
 
     private var pendingRuleTasks: [String: [Task<Void, Never>]] = [:]
     private var lastRuleFireMs: [String: UInt64] = [:]
     private var activeDispatchDepth: Int = 0
-    private var installedPluginsCancellable: AnyCancellable?
+    private var triggerCancellable: AnyCancellable?
 
     var isEnabled: Bool {
         get { config.enabled }
@@ -70,9 +68,9 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     var needsMediaListener: Bool {
         config.enabled && config.rules.contains { rule in
             rule.enabled && (
-                rule.trigger == "media_play"
-                    || rule.trigger == "media_pause"
-                    || rule.conditions.contains { $0.kind == "media_playing" }
+                rule.trigger == "system.media.play"
+                    || rule.trigger == "system.media.pause"
+                    || rule.conditions.contains { $0.kind == "system.media.playing" }
             )
         }
     }
@@ -80,53 +78,41 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     var needsAppListener: Bool {
         config.enabled && config.rules.contains { rule in
             rule.enabled && (
-                rule.trigger == "app_launch"
-                    || rule.trigger == "app_quit"
-                    || rule.trigger == "app_focus"
+                rule.trigger == "system.app.launch"
+                    || rule.trigger == "system.app.quit"
+                    || rule.trigger == "system.app.focus"
             )
         }
-    }
-
-    var needsWorkspaceListener: Bool {
-        config.enabled
-            && InstalledPluginRegistry.shared.isInstalled("workspace-flow")
-            && config.rules.contains { rule in
-                rule.enabled && (
-                    rule.trigger == "workspace_enter"
-                        || rule.trigger == "workspace_exit"
-                        || rule.trigger == "dock_switch"
-                )
-            }
     }
 
     var needsPowerListener: Bool {
         config.enabled && config.rules.contains { rule in
             rule.enabled && (
-                rule.trigger == "power_ac"
-                    || rule.trigger == "power_battery"
-                    || rule.conditions.contains { $0.kind == "on_ac_power" }
+                rule.trigger == "system.power.ac"
+                    || rule.trigger == "system.power.battery"
+                    || rule.conditions.contains { $0.kind == "system.power.ac" }
             )
         }
     }
 
     var needsWakeListener: Bool {
         config.enabled && config.rules.contains { rule in
-            rule.enabled && rule.trigger == "system_wake"
+            rule.enabled && rule.trigger == "system.power.wake"
         }
     }
 
-    var needsAgentListener: Bool {
-        config.enabled
-            && InstalledPluginRegistry.shared.isAnyInstalled(["agent-noti", "agent-meter"])
-            && config.rules.contains { rule in
-                rule.enabled && (
-                    rule.trigger == "agent_active"
-                        || rule.trigger == "agent_completed"
-                        || rule.trigger == "agent_needs_input"
-                        || rule.trigger == "agent_error"
-                        || rule.conditions.contains { $0.kind == "agent_active" }
-                )
+    private var referencedPluginContributions: Set<String> {
+        guard config.enabled else { return [] }
+        var set: Set<String> = []
+        for rule in config.rules where rule.enabled {
+            if !rule.trigger.hasPrefix("system.") && !rule.trigger.isEmpty {
+                set.insert(rule.trigger)
             }
+            for cond in rule.conditions where !cond.kind.hasPrefix("system.") && !cond.kind.isEmpty {
+                set.insert(cond.kind)
+            }
+        }
+        return set
     }
 
     var stateChangedPublisher: AnyPublisher<Void, Never> {
@@ -139,13 +125,17 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         self.runtime = runtime
         self.lastPowerOnAC = Self.readOnACPower()
         loadInitialConfig()
-        reconfigureListeners()
-        installedPluginsCancellable = InstalledPluginRegistry.shared.$installedIDs
-            .dropFirst()
-            .sink { [weak self] _ in
-                self?.reconfigureListeners()
-                self?.notifyChanged()
+        triggerCancellable = PluginBus.shared.triggerPublisher
+            .sink { [weak self] event in
+                self?.dispatchEvent(
+                    UrlHookEventDTO(
+                        trigger: event.id,
+                        target: event.target,
+                        targetNames: event.targetNames
+                    )
+                )
             }
+        reconfigureListeners()
     }
 
     deinit {
@@ -226,22 +216,20 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
 
     func shutdown() {
         isShuttingDown = true
-        installedPluginsCancellable?.cancel()
-        installedPluginsCancellable = nil
+        triggerCancellable?.cancel()
+        triggerCancellable = nil
         cancelAllPendingTasks()
         stopMediaStream()
         removeAppObservers()
-        removeWorkspaceObservers()
         removeWakeObserver()
-        removeAgentObserver()
-        AgentNotiStateRegistry.shared.setUrlHookNeedsAgentEvents(false)
+        PluginBus.shared.setTriggerInterest(subscriberID: id, triggerIDs: [])
         stopPowerMonitoring()
     }
 
     // MARK: - Rule & Settings Mutation API
 
     @discardableResult
-    func addRule(named rawName: String, trigger: String = "media_play") -> String {
+    func addRule(named rawName: String, trigger: String = "system.media.play") -> String {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = name.isEmpty ? "New Rule" : name
         let slugBase = RustRuntime.sanitizeWorkspaceID(finalName) ?? "rule"
@@ -454,31 +442,16 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             removeAppObservers()
         }
 
-        if needsWorkspaceListener {
-            installWorkspaceObserversIfNeeded()
-        } else {
-            removeWorkspaceObservers()
-        }
-
-        if needsPowerListener {
-            startPowerMonitoringIfNeeded()
-        } else {
-            stopPowerMonitoring()
-        }
-
         if needsWakeListener {
             installWakeObserverIfNeeded()
         } else {
             removeWakeObserver()
         }
 
-        let agentNeeded = needsAgentListener
-        AgentNotiStateRegistry.shared.setUrlHookNeedsAgentEvents(agentNeeded)
-        if agentNeeded {
-            installAgentObserverIfNeeded()
-        } else {
-            removeAgentObserver()
-        }
+        PluginBus.shared.setTriggerInterest(
+            subscriberID: id,
+            triggerIDs: referencedPluginContributions
+        )
     }
 
     private func startMediaStream() {
@@ -573,7 +546,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             isPlayingNow = false
             if lastMediaPlayingState == true {
                 lastMediaPlayingState = false
-                dispatchEvent(UrlHookEventDTO(trigger: "media_pause"))
+                dispatchEvent(UrlHookEventDTO(trigger: "system.media.pause"))
             }
             return
         }
@@ -600,7 +573,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         lastMediaPlayingState = playing
         guard prev != nil || playing else { return }
 
-        let trigger = playing ? "media_play" : "media_pause"
+        let trigger = playing ? "system.media.play" : "system.media.pause"
         var names: [String] = []
         if !bundleID.isEmpty,
            let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID }),
@@ -618,7 +591,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             let bundle = app?.bundleIdentifier ?? ""
             let name = app?.localizedName
             Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: "app_launch", target: bundle, targetNames: name.map { [$0] } ?? []))
+                self?.dispatchEvent(UrlHookEventDTO(trigger: "system.app.launch", target: bundle, targetNames: name.map { [$0] } ?? []))
             }
         }
         let quit = center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
@@ -626,7 +599,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             let bundle = app?.bundleIdentifier ?? ""
             let name = app?.localizedName
             Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: "app_quit", target: bundle, targetNames: name.map { [$0] } ?? []))
+                self?.dispatchEvent(UrlHookEventDTO(trigger: "system.app.quit", target: bundle, targetNames: name.map { [$0] } ?? []))
             }
         }
         let focus = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
@@ -634,7 +607,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             let bundle = app?.bundleIdentifier ?? ""
             let name = app?.localizedName
             Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: "app_focus", target: bundle, targetNames: name.map { [$0] } ?? []))
+                self?.dispatchEvent(UrlHookEventDTO(trigger: "system.app.focus", target: bundle, targetNames: name.map { [$0] } ?? []))
             }
         }
         appObservers = [launch, quit, focus]
@@ -648,40 +621,6 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         appObservers.removeAll()
     }
 
-    private func installWorkspaceObserversIfNeeded() {
-        guard workspaceObservers.isEmpty else { return }
-        let center = NotificationCenter.default
-        let enter = center.addObserver(forName: .maitilsWorkspaceDidEnter, object: nil, queue: .main) { [weak self] note in
-            let id = (note.userInfo?["id"] as? String) ?? ""
-            let name = note.userInfo?["name"] as? String
-            Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: "workspace_enter", target: id, targetNames: name.map { [$0] } ?? []))
-            }
-        }
-        let exit = center.addObserver(forName: .maitilsWorkspaceDidExit, object: nil, queue: .main) { [weak self] note in
-            let id = (note.userInfo?["id"] as? String) ?? ""
-            let name = note.userInfo?["name"] as? String
-            Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: "workspace_exit", target: id, targetNames: name.map { [$0] } ?? []))
-            }
-        }
-        let dock = center.addObserver(forName: .maitilsDockDidSwitch, object: nil, queue: .main) { [weak self] note in
-            let id = (note.userInfo?["id"] as? String) ?? ""
-            Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: "dock_switch", target: id))
-            }
-        }
-        workspaceObservers = [enter, exit, dock]
-    }
-
-    private func removeWorkspaceObservers() {
-        let center = NotificationCenter.default
-        for obs in workspaceObservers {
-            center.removeObserver(obs)
-        }
-        workspaceObservers.removeAll()
-    }
-
     private func installWakeObserverIfNeeded() {
         guard wakeObserver == nil else { return }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -690,7 +629,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: "system_wake"))
+                self?.dispatchEvent(UrlHookEventDTO(trigger: "system.power.wake"))
             }
         }
     }
@@ -699,29 +638,6 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
-        }
-    }
-
-    private func installAgentObserverIfNeeded() {
-        guard agentObserver == nil else { return }
-        agentObserver = NotificationCenter.default.addObserver(
-            forName: .maitilsAgentNotiEvent,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            guard let trigger = note.userInfo?["trigger"] as? String else { return }
-            let source = (note.userInfo?["source"] as? String) ?? ""
-            let names = (note.userInfo?["names"] as? [String]) ?? []
-            Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: trigger, target: source, targetNames: names))
-            }
-        }
-    }
-
-    private func removeAgentObserver() {
-        if let agentObserver {
-            NotificationCenter.default.removeObserver(agentObserver)
-            self.agentObserver = nil
         }
     }
 
@@ -734,7 +650,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
                 let nowAC = Self.readOnACPower()
                 guard nowAC != self.lastPowerOnAC else { return }
                 self.lastPowerOnAC = nowAC
-                self.dispatchEvent(UrlHookEventDTO(trigger: nowAC ? "power_ac" : "power_battery"))
+                self.dispatchEvent(UrlHookEventDTO(trigger: nowAC ? "system.power.ac" : "system.power.battery"))
             }
         }
         let refcon = Unmanaged.passUnretained(powerCallbackBox).toOpaque()
@@ -796,10 +712,10 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         let frontBundle = front?.bundleIdentifier ?? ""
         let frontNames = front?.localizedName.map { [$0] } ?? []
 
-        // Lazily query browser active tab domain ONLY when a candidate rule inspects browser_domain.
+        // Lazily query browser active tab domain ONLY when a candidate rule inspects system.browser.domain.
         var browserDomain = ""
         let needsBrowser = candidateRules.contains { rule in
-            rule.conditions.contains { $0.kind == "browser_domain" }
+            rule.conditions.contains { $0.kind == "system.browser.domain" }
         }
         if needsBrowser {
             let candidates: [String]
@@ -821,15 +737,25 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             }
         }
 
+        // Lazily evaluate non-system plugin conditions via PluginBus.
+        var pluginConditions: [String: PluginJSONValueDTO] = [:]
+        for rule in candidateRules {
+            for cond in rule.conditions where !cond.kind.hasPrefix("system.") && !cond.kind.isEmpty {
+                if pluginConditions[cond.kind] == nil,
+                   let value = PluginBus.shared.evaluateCondition(id: cond.kind) {
+                    pluginConditions[cond.kind] = value
+                }
+            }
+        }
+
         return UrlHookContextDTO(
             runningApps: runningApps,
             frontmostApp: frontBundle,
             frontmostNames: frontNames,
             mediaPlaying: isPlayingNow,
             browserDomain: browserDomain,
-            activeWorkspace: WorkspaceFlowRegistry.shared.active?.activeWorkspaceID ?? "",
             onAcPower: Self.readOnACPower(),
-            agentActive: AgentNotiStateRegistry.shared.isAgentActive
+            pluginConditions: pluginConditions
         )
     }
 
@@ -876,13 +802,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             }
             activeDispatchDepth += 1
             defer { activeDispatchDepth -= 1 }
-            if MusicSpotlightRegistry.shared.handleURL(url, bypassExternalGate: true) {
-                return
-            }
-            if KeepAwakeRegistry.shared.handleURL(url, bypassExternalGate: true) {
-                return
-            }
-            if WorkspaceFlowRegistry.shared.handleURL(url, bypassExternalGate: true) {
+            if PluginBus.shared.dispatchURL(url, bypassExternalGate: true) {
                 return
             }
         }

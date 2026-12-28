@@ -217,29 +217,6 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
     }
 }
 
-/// Reactive registry of currently loaded/installed plugin IDs for dynamic cross-plugin integration.
-@MainActor
-final class InstalledPluginRegistry: ObservableObject {
-    static let shared = InstalledPluginRegistry()
-
-    @Published private(set) var installedIDs: Set<String> = []
-
-    private init() {}
-
-    func isInstalled(_ id: String) -> Bool {
-        installedIDs.contains(id)
-    }
-
-    func isAnyInstalled(_ ids: [String]) -> Bool {
-        ids.contains { installedIDs.contains($0) }
-    }
-
-    func update(_ ids: Set<String>) {
-        guard installedIDs != ids else { return }
-        installedIDs = ids
-    }
-}
-
 /// Loads, installs (SHA-256 verified), updates, and uninstalls pure-Rust `.maitilsplugin` bundles at runtime.
 @MainActor
 public final class PluginHostManager: ObservableObject {
@@ -250,25 +227,7 @@ public final class PluginHostManager: ObservableObject {
     @Published public private(set) var catalog: [PluginCatalogEntryDTO] = []
 
     /// Currently loaded live pure-Rust plugin instances keyed by plugin ID.
-    @Published public private(set) var loadedPlugins: [String: any MaitilsLoadedPlugin] = [:] {
-        didSet {
-            syncInstalledPluginRegistry()
-        }
-    }
-
-    private func syncInstalledPluginRegistry() {
-        let ids = Set(loadedPlugins.keys)
-        guard InstalledPluginRegistry.shared.installedIDs != ids else { return }
-        InstalledPluginRegistry.shared.update(ids)
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            for plugin in self.loadedPlugins.values {
-                if let hosted = plugin as? NativeHostedPlugin {
-                    hosted.notifyLocaleChanged()
-                }
-            }
-        }
-    }
+    @Published public private(set) var loadedPlugins: [String: any MaitilsLoadedPlugin] = [:]
 
     /// Installed plugin metadata discovered on disk keyed by plugin ID.
     @Published public private(set) var installedInfo: [String: InstalledPluginDTO] = [:]
@@ -386,14 +345,14 @@ public final class PluginHostManager: ObservableObject {
                     _ = runtime.saveMuactlnConfig(cfg)
                 }
                 return
-            case "superkey":
+            case "kuranne/superkey":
                 if state.superKeyConfig.enabled {
                     var cfg = state.superKeyConfig
                     cfg.enabled = false
                     _ = runtime.saveSuperKeyConfig(cfg)
                 }
                 return
-            case "clipboard":
+            case "kuranne/clipboard":
                 if state.clipboardConfig.enabled {
                     var cfg = state.clipboardConfig
                     cfg.enabled = false
@@ -859,6 +818,7 @@ public final class PluginHostManager: ObservableObject {
             AppExtensionManager.unregister(bundlePath: info.bundlePath, manifest: appex)
         }
         if let plugin = loadedPlugins.removeValue(forKey: pluginID) {
+            PluginBus.shared.unregister(id: pluginID)
             plugin.shutdown()
         }
         pluginCancellables.removeValue(forKey: pluginID)
@@ -912,6 +872,7 @@ public final class PluginHostManager: ObservableObject {
     public func shutdownAll() {
         toggleHotkeyManager.unregisterAll()
         for (id, plugin) in loadedPlugins {
+            PluginBus.shared.unregister(id: id)
             plugin.shutdown()
             _ = runtime.unloadNativePlugin(id: id)
         }
@@ -1007,13 +968,20 @@ public final class PluginHostManager: ObservableObject {
             )
         }
 
+        let liveManifest: PluginManifestDTO
+        if let payload = loadResult.payload,
+           let data = payload.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode(PluginManifestDTO.self, from: data) {
+            liveManifest = decoded
+        } else {
+            liveManifest = info.manifest
+        }
+
         let capability: any HostPluginCapability
         switch info.id {
-        case "url-hook":
+        case "kuranne/url-hook":
             capability = UrlHookCapability(runtime: runtime)
-        case "music-hook", "music-action":
-            capability = MusicActionCapability(id: info.id, runtime: runtime)
-        case "music-spotlight":
+        case "kuranne/music-spotlight":
             capability = MusicSpotlightCapability(
                 runtime: runtime,
                 onDispatchEvent: { [weak self] event in
@@ -1021,102 +989,29 @@ public final class PluginHostManager: ObservableObject {
                     hosted.dispatch(event)
                 }
             )
-        case "superkey":
+        case "kuranne/superkey":
             capability = SuperKeyCapability(runtime: runtime, openPluginPage: openFeatureSheet)
-        case "clipboard":
-            capability = ClipboardCapability(
-                runtime: runtime,
-                layoutFixerTransform: { [weak self] text in
-                    guard let hosted = self?.loadedPlugins["layout-fixer"] as? NativeHostedPlugin,
-                          hosted.isEnabled else {
-                        return nil
-                    }
-                    return hosted.transformTextInline(actionID: "fix_layout", text: text)
-                },
-                isLayoutFixerAvailable: { [weak self] in
-                    (self?.loadedPlugins["layout-fixer"] as? NativeHostedPlugin)?.isEnabled ?? false
-                },
-                layoutFixerHotkeyProvider: { [weak self] in
-                    guard let hosted = self?.loadedPlugins["layout-fixer"] as? NativeHostedPlugin,
-                          hosted.isEnabled,
-                          let generic = hosted.capability as? GenericPureRustCapability else {
-                        return nil
-                    }
-                    let binding = generic.layoutFixerHotkey
-                    guard binding.enabled, binding.modifiers != 0, !binding.display.isEmpty else {
-                        return nil
-                    }
-                    return binding.display
-                }
-            )
-        case "workspace-flow":
-            capability = WorkspaceFlowCapability(
-                runtime: runtime,
-                currentKeepAwakeMode: { [weak self] in
-                    guard let generic = (self?.loadedPlugins["keep-awake"] as? NativeHostedPlugin)?.capability as? GenericPureRustCapability else {
-                        return "off"
-                    }
-                    return generic.currentKeepAwakeMode
-                },
-                applyKeepAwakeMode: { [weak self] mode in
-                    guard let hosted = self?.loadedPlugins["keep-awake"] as? NativeHostedPlugin,
-                          let generic = hosted.capability as? GenericPureRustCapability else {
-                        return (nil, nil)
-                    }
-                    let applied = generic.applyExternalKeepAwakeMode(mode)
-                    hosted.notifyLocaleChanged()
-                    return (applied, nil)
-                },
-                applyAgentNotiMuteMode: { [weak self] mode in
-                    let hosted = (self?.loadedPlugins["agent-noti"] ?? self?.loadedPlugins["agent-meter"]) as? NativeHostedPlugin
-                    guard let hosted, let generic = hosted.capability as? GenericPureRustCapability else {
-                        return nil
-                    }
-                    generic.setWorkspaceMuteMode(mode)
-                    hosted.notifyLocaleChanged()
-                    return nil
-                },
-                applyClipboardCapturePaused: { [weak self] paused in
-                    guard let hosted = self?.loadedPlugins["clipboard"] as? NativeHostedPlugin,
-                          let clip = hosted.capability as? ClipboardCapability else {
-                        return nil
-                    }
-                    clip.setCapturePaused(paused)
-                    hosted.notifyLocaleChanged()
-                    return nil
-                }
-            )
+        case "kuranne/clipboard":
+            capability = ClipboardCapability(runtime: runtime)
+        case "kuranne/workspace-flow":
+            capability = WorkspaceFlowCapability(runtime: runtime)
         default:
-            let interceptLayoutFix: (@MainActor () -> Bool)?
-            if info.id == "layout-fixer" {
-                interceptLayoutFix = { [weak self] in
-                    guard let clip = (self?.loadedPlugins["clipboard"] as? NativeHostedPlugin)?.capability as? ClipboardCapability,
-                          clip.isPopupVisible else {
-                        return false
-                    }
-                    clip.fixLayoutForSelectedPopupItem()
-                    return true
-                }
-            } else {
-                interceptLayoutFix = nil
-            }
             capability = GenericPureRustCapability(
                 id: info.id,
                 bundlePath: info.bundlePath,
-                appExtension: info.manifest.appExtension,
+                appExtension: liveManifest.appExtension,
                 runtime: runtime,
                 onDispatchEvent: { [weak self] event in
                     guard let hosted = self?.loadedPlugins[info.id] as? NativeHostedPlugin else { return }
                     hosted.dispatch(event)
-                },
-                onInterceptLayoutFixHotkey: interceptLayoutFix
+                }
             )
         }
 
         let instance = NativeHostedPlugin(
             id: info.id,
             bundlePath: info.bundlePath,
-            manifest: info.manifest,
+            manifest: liveManifest,
             runtime: runtime,
             capability: capability,
             openShortcutsAction: { [weak self] in
@@ -1134,5 +1029,13 @@ public final class PluginHostManager: ObservableObject {
             .sink { [weak self] in
                 self?.stateRevision &+= 1
             }
+        PluginBus.shared.register(
+            id: info.id,
+            manifest: liveManifest,
+            capability: capability,
+            onRefresh: { [weak instance] in
+                instance?.notifyLocaleChanged()
+            }
+        )
     }
 }

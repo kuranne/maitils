@@ -351,15 +351,13 @@ enum WorkspaceRunner {
             guard !trimmed.isEmpty, let url = URL(string: trimmed) else { continue }
             let scheme = url.scheme?.lowercased() ?? ""
             if scheme == "maitils" || scheme == "maitils-dev" {
-                if MusicSpotlightRegistry.shared.handleURL(url, bypassExternalGate: true) {
-                    continue
-                }
-                if KeepAwakeRegistry.shared.handleURL(url, bypassExternalGate: true) {
-                    continue
-                }
+                // Skip self-recursive workspace enter/toggle loops while allowing all plugin URL actions.
                 let host = url.host?.lowercased() ?? ""
-                if (host == "dock" || host == "switcher")
-                    && WorkspaceFlowRegistry.shared.handleURL(url, bypassExternalGate: true) {
+                let parts = url.pathComponents.filter { $0 != "/" }
+                let targetPlugin = parts.first?.lowercased() ?? ""
+                let action = parts.dropFirst().first?.lowercased() ?? ""
+                let isSelfLoop = (host == "kuranne" && targetPlugin == "workspace-flow" && (action == "enter" || action == "toggle"))
+                if !isSelfLoop, PluginBus.shared.dispatchURL(url, bypassExternalGate: true) {
                     continue
                 }
             }

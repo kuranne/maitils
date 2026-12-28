@@ -50,7 +50,17 @@ public final class ConfigFileWatcher {
         guard !isStopped else { return }
 
         let modulesDir = (configDir as NSString).appendingPathComponent("modules")
-        let targets = uniquePaths([configDir, modulesDir] + filePaths)
+        var authorDirs: [String] = []
+        if let children = try? FileManager.default.contentsOfDirectory(atPath: modulesDir) {
+            for child in children where !child.hasPrefix(".") {
+                let full = (modulesDir as NSString).appendingPathComponent(child)
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: full, isDirectory: &isDir), isDir.boolValue {
+                    authorDirs.append(full)
+                }
+            }
+        }
+        let targets = uniquePaths([configDir, modulesDir] + authorDirs + filePaths)
 
         for path in targets {
             let fd = open(path, O_EVTONLY)

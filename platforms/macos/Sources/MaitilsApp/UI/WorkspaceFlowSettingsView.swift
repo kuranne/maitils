@@ -30,30 +30,21 @@ struct WorkspaceFlowSettingsView: View {
     }
 
     @ObservedObject var capability: WorkspaceFlowCapability
-    @ObservedObject private var installedPlugins = InstalledPluginRegistry.shared
+    @ObservedObject private var pluginBus = PluginBus.shared
     let openShortcuts: @MainActor () -> Void
     let toggleSummary: @MainActor () -> String?
     let onUninstall: @MainActor () -> Void
 
-    private var hasKeepAwake: Bool { installedPlugins.isInstalled("keep-awake") }
-    private var hasAgentNoti: Bool { installedPlugins.isAnyInstalled(["agent-noti", "agent-meter"]) }
-    private var hasClipboard: Bool { installedPlugins.isInstalled("clipboard") }
-    private var hasMusicSpotlight: Bool { installedPlugins.isInstalled("music-spotlight") }
+    private var urlActionExamples: [String] {
+        Array(pluginBus.allUrlActions.prefix(2).map(\.spec.example))
+    }
 
     private var onEnterURLPrompt: String {
-        var examples: [String] = []
-        if hasMusicSpotlight { examples.append("maitils://music/pause") }
-        if hasKeepAwake { examples.append("maitils://keep-awake/on") }
-        examples.append("https://…")
-        return examples.joined(separator: ", ")
+        (urlActionExamples + ["https://…"]).joined(separator: ", ")
     }
 
     private var onExitURLPrompt: String {
-        var examples: [String] = []
-        if hasMusicSpotlight { examples.append("maitils://music/play") }
-        if hasKeepAwake { examples.append("maitils://keep-awake/off") }
-        examples.append("https://…")
-        return examples.joined(separator: ", ")
+        (urlActionExamples + ["https://…"]).joined(separator: ", ")
     }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -419,8 +410,8 @@ struct WorkspaceFlowSettingsView: View {
                     Text(isTH ? "อนุญาตการสั่งงานผ่านลิงก์ URL" : "Allow URL Scheme Triggers")
                     HoverInfoButton(
                         text: isTH
-                            ? "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้ maitils://workspace/..., maitils://dock/... และ maitils://switcher ได้ (ปิดไว้เป็นค่าเริ่มต้น และไม่รัน shell hooks จาก URL)"
-                            : "Allows external apps and links to trigger maitils://workspace/..., maitils://dock/..., and maitils://switcher. Disabled by default; shell hooks never run from URL triggers."
+                            ? "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้ maitils://kuranne/workspace-flow/enter|toggle|dock|switcher ได้ (ปิดไว้เป็นค่าเริ่มต้น และไม่รัน shell hooks จาก URL)"
+                            : "Allows external apps and links to trigger maitils://kuranne/workspace-flow/enter|toggle|dock|switcher. Disabled by default; shell hooks never run from URL triggers."
                     )
                     Spacer()
                     Toggle("Allow URL Triggers", isOn: $capability.allowUrlTriggers)
@@ -651,65 +642,56 @@ struct WorkspaceFlowSettingsView: View {
                     Text(isTH ? "ซ่อนตอนเต็มจอ" : "Hide in Full Screen").tag("fullscreen_only")
                     Text(isTH ? "ซ่อนบนเดสก์ท็อป" : "Hide on Desktop").tag("desktop_only")
                 }
-
-                if hasKeepAwake {
-                    Picker(
-                        isTH ? "กันเครื่องหลับ (Keep Awake)" : "Keep Awake",
-                        selection: Binding(
-                            get: { ws.environment.keepAwake },
-                            set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.keepAwake = next } }
-                        )
-                    ) {
-                        Text(isTH ? "คงเดิม" : "Keep").tag("keep")
-                        Text(isTH ? "ปิด" : "Off").tag("off")
-                        Text(isTH ? "เปิด" : "On").tag("on")
-                        Text(isTH ? "เปิด + โหมดปิดฝา" : "On + Closed-Lid").tag("on_closed_lid")
-                    }
-                }
             } header: {
-                Text(hasKeepAwake ? (isTH ? "ระบบและพลังงาน" : "Menu Bar & Power") : (isTH ? "แถบเมนู" : "Menu Bar"))
+                Text(isTH ? "แถบเมนู" : "Menu Bar")
             }
 
-            if hasAgentNoti || hasClipboard {
+            let locale = AppLocale.effectiveLanguageCode()
+            let groupedOverrides = Dictionary(grouping: pluginBus.allWorkspaceOverrides) { $0.localizedGroup(for: locale) }
+            ForEach(groupedOverrides.keys.sorted(), id: \.self) { groupName in
+                let specs = groupedOverrides[groupName] ?? []
+                let hasTemporary = specs.contains { $0.restoreMode == "temporary" }
                 Section {
-                    if hasAgentNoti {
-                        Picker(
-                            "Agent Noti",
-                            selection: Binding(
-                                get: { ws.environment.agentNoti },
-                                set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.agentNoti = next } }
-                            )
-                        ) {
-                            Text(isTH ? "คงเดิม" : "Keep").tag("keep")
-                            Text(isTH ? "ปิดเสียง" : "Mute Sound").tag("mute_sound")
-                            Text(isTH ? "ปิดเสียง + ซ่อน HUD" : "Mute & Hide HUD").tag("mute")
+                    ForEach(specs) { spec in
+                        let binding = Binding<String>(
+                            get: { ws.pluginOverrides[spec.id] ?? spec.defaultValue },
+                            set: { next in
+                                capability.updateWorkspace(id: ws.id) {
+                                    if next == spec.defaultValue {
+                                        $0.pluginOverrides.removeValue(forKey: spec.id)
+                                    } else {
+                                        $0.pluginOverrides[spec.id] = next
+                                    }
+                                }
+                            }
+                        )
+                        if spec.options.count <= 3 {
+                            Picker(spec.localizedLabel(for: locale), selection: binding) {
+                                ForEach(spec.options) { opt in
+                                    Text(opt.localizedLabel(for: locale)).tag(opt.value)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                        } else {
+                            Picker(spec.localizedLabel(for: locale), selection: binding) {
+                                ForEach(spec.options) { opt in
+                                    Text(opt.localizedLabel(for: locale)).tag(opt.value)
+                                }
+                            }
                         }
-                        .pickerStyle(.segmented)
                     }
 
-                    if hasClipboard {
-                        Picker(
-                            isTH ? "ประวัติ Clipboard" : "Clipboard History",
-                            selection: Binding(
-                                get: { ws.environment.clipboardCapture },
-                                set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.clipboardCapture = next } }
-                            )
-                        ) {
-                            Text(isTH ? "คงเดิม" : "Keep").tag("keep")
-                            Text(isTH ? "พักการบันทึกชั่วคราว" : "Pause Recording").tag("pause")
-                        }
-                        .pickerStyle(.segmented)
+                    if hasTemporary {
+                        Text(
+                            isTH
+                                ? "เป็นการพัก/ปิดเสียงชั่วคราวในหน่วยความจำเท่านั้น และจะคืนค่าเดิมอัตโนมัติเมื่อออกจาก Workspace"
+                                : "Temporary in-memory override only; restores automatically when you exit or switch away from this workspace."
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     }
-
-                    Text(
-                        isTH
-                            ? "เป็นการพัก/ปิดเสียงชั่วคราวในหน่วยความจำเท่านั้น และจะคืนค่าเดิมอัตโนมัติเมื่อออกจาก Workspace"
-                            : "Temporary in-memory override only; restores automatically when you exit or switch away from this workspace."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 } header: {
-                    Text(isTH ? "โฟกัสและแชร์หน้าจอ" : "Focus & Screen-Share")
+                    Text(groupName)
                 }
             }
         }
@@ -806,6 +788,7 @@ struct WorkspaceFlowSettingsView: View {
                     empty: isTH ? "ไม่มี URL hook" : "No enter URL hooks",
                     icon: "arrow.right.circle",
                     prompt: onEnterURLPrompt,
+                    showPluginActionPicker: true,
                     onAdd: { item in
                         capability.updateWorkspace(id: ws.id) {
                             if !$0.onEnterURLs.contains(item) { $0.onEnterURLs.append(item) }
@@ -822,6 +805,7 @@ struct WorkspaceFlowSettingsView: View {
                     empty: isTH ? "ไม่มี URL hook" : "No exit URL hooks",
                     icon: "arrow.left.circle",
                     prompt: onExitURLPrompt,
+                    showPluginActionPicker: true,
                     onAdd: { item in
                         capability.updateWorkspace(id: ws.id) {
                             if !$0.onExitURLs.contains(item) { $0.onExitURLs.append(item) }
@@ -887,14 +871,38 @@ struct WorkspaceFlowSettingsView: View {
         icon: String,
         prompt: String,
         extraButtonTitle: String? = nil,
+        showPluginActionPicker: Bool = false,
         onAdd: @escaping (String) -> Void,
         onExtraAction: (() -> Void)? = nil,
         onRemove: @escaping (String) -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+        let locale = AppLocale.effectiveLanguageCode()
+        let groupedActions = Dictionary(grouping: pluginBus.allUrlActions, by: \.pluginName)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if showPluginActionPicker && !pluginBus.allUrlActions.isEmpty {
+                    Menu {
+                        ForEach(groupedActions.keys.sorted(), id: \.self) { pluginName in
+                            Section(pluginName) {
+                                ForEach(groupedActions[pluginName] ?? []) { entry in
+                                    Button(entry.spec.localizedLabel(for: locale)) {
+                                        onAdd(entry.spec.example)
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(isTH ? "แทรกคำสั่งปลั๊กอิน…" : "Insert Plugin Action…", systemImage: "plus.square.on.square")
+                            .font(.caption)
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+            }
             SettingsEditableListBox(
                 items: items,
                 emptyPlaceholder: empty,

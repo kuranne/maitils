@@ -1,7 +1,7 @@
 import MaitilsBridge
 import SwiftUI
 
-/// Apple Terminal Profiles-inspired master-detail settings UI for `URL Hook` (`url-hook`, `v0.2.0`).
+/// Apple Terminal Profiles-inspired master-detail settings UI for `URL Hook` (`kuranne/url-hook`).
 struct UrlHookSettingsView: View {
     private enum RuleSubTab: String, CaseIterable, Identifiable {
         case triggerAndConditions
@@ -12,32 +12,19 @@ struct UrlHookSettingsView: View {
     }
 
     @ObservedObject var capability: UrlHookCapability
-    @ObservedObject private var installedPlugins = InstalledPluginRegistry.shared
+    @ObservedObject private var pluginBus = PluginBus.shared
     let openShortcuts: @MainActor () -> Void
     let toggleSummary: @MainActor () -> String?
     let onUninstall: @MainActor () -> Void
 
-    private var hasWorkspaceFlow: Bool { installedPlugins.isInstalled("workspace-flow") }
-    private var hasAgentNoti: Bool { installedPlugins.isAnyInstalled(["agent-noti", "agent-meter"]) }
-    private var hasKeepAwake: Bool { installedPlugins.isInstalled("keep-awake") }
-    private var hasMusicSpotlight: Bool { installedPlugins.isInstalled("music-spotlight") }
-
     private var maitilsLinkExamples: [String] {
-        var links: [String] = []
-        if hasWorkspaceFlow { links.append("maitils://workspace/coding") }
-        if hasKeepAwake { links.append("maitils://keep-awake/on") }
-        if hasMusicSpotlight { links.append("maitils://music/pause") }
-        return links
+        Array(pluginBus.allUrlActions.prefix(3).map(\.spec.example))
     }
 
-    private func isWorkspaceTrigger(_ trigger: String) -> Bool {
-        trigger == "workspace_enter" || trigger == "workspace_exit" || trigger == "dock_switch"
-    }
-
-    private func missingTriggerPluginName(_ trigger: String) -> String? {
-        if isWorkspaceTrigger(trigger) && !hasWorkspaceFlow { return "Workspace Flow" }
-        if trigger.hasPrefix("agent_") && !hasAgentNoti { return "Agent Noti" }
-        return nil
+    private func missingTriggerPluginID(_ trigger: String) -> String? {
+        guard !trigger.hasPrefix("system.") else { return nil }
+        guard !pluginBus.allTriggers.contains(where: { $0.id == trigger }) else { return nil }
+        return pluginBus.ownerPluginID(for: trigger) ?? trigger
     }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -46,7 +33,7 @@ struct UrlHookSettingsView: View {
     @State private var ruleTab: RuleSubTab = .triggerAndConditions
     @State private var showCreateSheet: Bool = false
     @State private var draftRuleName: String = ""
-    @State private var draftRuleTrigger: String = "media_play"
+    @State private var draftRuleTrigger: String = "system.media.play"
 
     private var isTH: Bool { AppLocale.effectiveLanguageCode() == "th" }
 
@@ -186,7 +173,7 @@ struct UrlHookSettingsView: View {
             HStack(spacing: 2) {
                 Button {
                     draftRuleName = ""
-                    draftRuleTrigger = "media_play"
+                    draftRuleTrigger = "system.media.play"
                     showCreateSheet = true
                 } label: {
                     Image(systemName: "plus")
@@ -419,6 +406,8 @@ struct UrlHookSettingsView: View {
                         .foregroundStyle(.secondary)
 
                     HStack(spacing: 8) {
+                        let locale = AppLocale.effectiveLanguageCode()
+                        let groupedTriggers = Dictionary(grouping: pluginBus.allTriggers) { $0.localizedGroup(for: locale) }
                         Picker(
                             "Trigger",
                             selection: Binding(
@@ -427,41 +416,29 @@ struct UrlHookSettingsView: View {
                             )
                         ) {
                             Section(isTH ? "สื่อ (Media)" : "Media") {
-                                Text(triggerLabel("media_play")).tag("media_play")
-                                Text(triggerLabel("media_pause")).tag("media_pause")
+                                Text(triggerLabel("system.media.play")).tag("system.media.play")
+                                Text(triggerLabel("system.media.pause")).tag("system.media.pause")
                             }
                             Section(isTH ? "แอพ (App Lifecycle)" : "App Lifecycle") {
-                                Text(triggerLabel("app_launch")).tag("app_launch")
-                                Text(triggerLabel("app_quit")).tag("app_quit")
-                                Text(triggerLabel("app_focus")).tag("app_focus")
-                            }
-                            if hasWorkspaceFlow {
-                                Section("Workspace Flow") {
-                                    Text(triggerLabel("workspace_enter")).tag("workspace_enter")
-                                    Text(triggerLabel("workspace_exit")).tag("workspace_exit")
-                                    Text(triggerLabel("dock_switch")).tag("dock_switch")
-                                }
-                            } else if isWorkspaceTrigger(rule.trigger) {
-                                Section("Workspace Flow") {
-                                    Text("\(triggerLabel(rule.trigger)) (\(isTH ? "ไม่ได้ติดตั้ง" : "Not Installed"))")
-                                        .tag(rule.trigger)
-                                }
+                                Text(triggerLabel("system.app.launch")).tag("system.app.launch")
+                                Text(triggerLabel("system.app.quit")).tag("system.app.quit")
+                                Text(triggerLabel("system.app.focus")).tag("system.app.focus")
                             }
                             Section(isTH ? "พลังงาน (Power)" : "Power") {
-                                Text(triggerLabel("power_ac")).tag("power_ac")
-                                Text(triggerLabel("power_battery")).tag("power_battery")
-                                Text(triggerLabel("system_wake")).tag("system_wake")
+                                Text(triggerLabel("system.power.ac")).tag("system.power.ac")
+                                Text(triggerLabel("system.power.battery")).tag("system.power.battery")
+                                Text(triggerLabel("system.power.wake")).tag("system.power.wake")
                             }
-                            if hasAgentNoti {
-                                Section("AI Agents (Agent Noti)") {
-                                    Text(triggerLabel("agent_active")).tag("agent_active")
-                                    Text(triggerLabel("agent_completed")).tag("agent_completed")
-                                    Text(triggerLabel("agent_needs_input")).tag("agent_needs_input")
-                                    Text(triggerLabel("agent_error")).tag("agent_error")
+                            ForEach(groupedTriggers.keys.sorted(), id: \.self) { groupName in
+                                Section(groupName) {
+                                    ForEach(groupedTriggers[groupName] ?? []) { spec in
+                                        Text(spec.localizedLabel(for: locale)).tag(spec.id)
+                                    }
                                 }
-                            } else if rule.trigger.hasPrefix("agent_") {
-                                Section("AI Agents (Agent Noti)") {
-                                    Text("\(triggerLabel(rule.trigger)) (\(isTH ? "ไม่ได้ติดตั้ง" : "Not Installed"))")
+                            }
+                            if let missingID = missingTriggerPluginID(rule.trigger) {
+                                Section(missingID) {
+                                    Text("\(rule.trigger) (\(isTH ? "ไม่ได้ติดตั้ง" : "Not Installed"))")
                                         .tag(rule.trigger)
                                 }
                             }
@@ -469,11 +446,11 @@ struct UrlHookSettingsView: View {
                         .labelsHidden()
                     }
 
-                    if let missingName = missingTriggerPluginName(rule.trigger) {
+                    if let missingID = missingTriggerPluginID(rule.trigger) {
                         Text(
                             isTH
-                                ? "ต้องติดตั้งปลั๊กอิน \(missingName) เพื่อให้กฎนี้ทำงาน"
-                                : "Requires \(missingName) plugin to trigger."
+                                ? "ต้องติดตั้งปลั๊กอิน \(missingID) เพื่อให้กฎนี้ทำงาน"
+                                : "Requires plugin '\(missingID)' to trigger."
                         )
                         .font(.caption)
                         .foregroundStyle(.orange)
@@ -490,7 +467,7 @@ struct UrlHookSettingsView: View {
                             )
                             .textFieldStyle(.roundedBorder)
 
-                            if rule.trigger.hasPrefix("app_") {
+                            if rule.trigger.hasPrefix("system.app.") {
                                 Button(isTH ? "เลือกแอพ…" : "Pick App…") {
                                     if let picked = capability.pickAppBundleID() {
                                         capability.updateRule(id: rule.id) { $0.triggerTarget = picked }
@@ -531,7 +508,7 @@ struct UrlHookSettingsView: View {
 
                     Button {
                         capability.updateRule(id: rule.id) {
-                            $0.conditions.append(UrlHookConditionDTO(kind: "app_running", value: "", negate: false))
+                            $0.conditions.append(UrlHookConditionDTO(kind: "system.app.running", value: "", negate: false))
                         }
                     } label: {
                         Label(isTH ? "เพิ่มเงื่อนไข" : "Add Condition", systemImage: "plus.circle")
@@ -544,7 +521,10 @@ struct UrlHookSettingsView: View {
     }
 
     private func conditionRow(rule: UrlHookRuleDTO, index: Int, cond: UrlHookConditionDTO) -> some View {
-        HStack(spacing: 6) {
+        let locale = AppLocale.effectiveLanguageCode()
+        let isKnownSystem = cond.kind.hasPrefix("system.")
+        let isPluginInstalled = pluginBus.allConditions.contains { $0.id == cond.kind }
+        return HStack(spacing: 6) {
             Picker(
                 "Kind",
                 selection: Binding(
@@ -557,24 +537,20 @@ struct UrlHookSettingsView: View {
                     }
                 )
             ) {
-                Text(isTH ? "แอพเปิดอยู่" : "App Running").tag("app_running")
-                Text(isTH ? "แอพด้านหน้า" : "Frontmost App").tag("frontmost_app")
-                Text(isTH ? "เพลงกำลังเล่น" : "Media Playing").tag("media_playing")
-                Text(isTH ? "โดเมนเบราว์เซอร์" : "Browser Domain").tag("browser_domain")
-                if hasWorkspaceFlow {
-                    Text("Active Workspace").tag("active_workspace")
-                } else if cond.kind == "active_workspace" {
-                    Text("Active Workspace (\(isTH ? "ไม่ได้ติดตั้ง" : "Not Installed"))").tag("active_workspace")
+                Text(isTH ? "แอพเปิดอยู่" : "App Running").tag("system.app.running")
+                Text(isTH ? "แอพด้านหน้า" : "Frontmost App").tag("system.app.frontmost")
+                Text(isTH ? "เพลงกำลังเล่น" : "Media Playing").tag("system.media.playing")
+                Text(isTH ? "โดเมนเบราว์เซอร์" : "Browser Domain").tag("system.browser.domain")
+                Text(isTH ? "เสียบชาร์จ (AC)" : "On AC Power").tag("system.power.ac")
+                ForEach(pluginBus.allConditions) { spec in
+                    Text(spec.localizedLabel(for: locale)).tag(spec.id)
                 }
-                Text(isTH ? "เสียบชาร์จ (AC)" : "On AC Power").tag("on_ac_power")
-                if hasAgentNoti {
-                    Text(isTH ? "Agent กำลังทำงาน" : "Agent Active").tag("agent_active")
-                } else if cond.kind == "agent_active" {
-                    Text(isTH ? "Agent กำลังทำงาน (ไม่ได้ติดตั้ง)" : "Agent Active (Not Installed)").tag("agent_active")
+                if !isKnownSystem && !isPluginInstalled {
+                    Text("\(cond.kind) (\(isTH ? "ไม่ได้ติดตั้ง" : "Not Installed"))").tag(cond.kind)
                 }
             }
             .labelsHidden()
-            .frame(width: 140)
+            .frame(width: 160)
 
             Picker(
                 "Negate",
@@ -609,7 +585,7 @@ struct UrlHookSettingsView: View {
                 )
                 .textFieldStyle(.roundedBorder)
 
-                if cond.kind == "app_running" || cond.kind == "frontmost_app" {
+                if cond.kind == "system.app.running" || cond.kind == "system.app.frontmost" {
                     Button {
                         if let picked = capability.pickAppBundleID() {
                             capability.updateRule(id: rule.id) {
@@ -641,8 +617,10 @@ struct UrlHookSettingsView: View {
     }
 
     private func linksTab(rule: UrlHookRuleDTO, isElse: Bool) -> some View {
+        let locale = AppLocale.effectiveLanguageCode()
         let links = isElse ? rule.elseLinks : rule.thenLinks
         let formatted = links.map(\.formattedEntry)
+        let groupedActions = Dictionary(grouping: pluginBus.allUrlActions, by: \.pluginName)
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if !isElse {
@@ -666,6 +644,35 @@ struct UrlHookSettingsView: View {
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                }
+
+                if !pluginBus.allUrlActions.isEmpty {
+                    HStack {
+                        Spacer()
+                        Menu {
+                            ForEach(groupedActions.keys.sorted(), id: \.self) { pluginName in
+                                Section(pluginName) {
+                                    ForEach(groupedActions[pluginName] ?? []) { entry in
+                                        Button(entry.spec.localizedLabel(for: locale)) {
+                                            let link = HookLinkDTO(url: entry.spec.example, delay: 0.0)
+                                            capability.updateRule(id: rule.id) {
+                                                if isElse {
+                                                    $0.elseLinks.append(link)
+                                                } else {
+                                                    $0.thenLinks.append(link)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label(isTH ? "แทรกคำสั่งปลั๊กอิน…" : "Insert Plugin Action…", systemImage: "plus.square.on.square")
+                                .font(.caption)
+                        }
+                        .controlSize(.small)
+                        .fixedSize()
+                    }
                 }
 
                 SettingsEditableListBox(
@@ -754,25 +761,29 @@ struct UrlHookSettingsView: View {
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { commitCreateRule() }
 
+            let locale = AppLocale.effectiveLanguageCode()
+            let groupedTriggers = Dictionary(grouping: pluginBus.allTriggers) { $0.localizedGroup(for: locale) }
             Picker(isTH ? "เหตุการณ์เริ่มต้น" : "Trigger", selection: $draftRuleTrigger) {
-                Text(triggerLabel("media_play")).tag("media_play")
-                Text(triggerLabel("media_pause")).tag("media_pause")
-                Text(triggerLabel("app_launch")).tag("app_launch")
-                Text(triggerLabel("app_quit")).tag("app_quit")
-                Text(triggerLabel("app_focus")).tag("app_focus")
-                if hasWorkspaceFlow {
-                    Text(triggerLabel("workspace_enter")).tag("workspace_enter")
-                    Text(triggerLabel("workspace_exit")).tag("workspace_exit")
-                    Text(triggerLabel("dock_switch")).tag("dock_switch")
+                Section(isTH ? "สื่อ (Media)" : "Media") {
+                    Text(triggerLabel("system.media.play")).tag("system.media.play")
+                    Text(triggerLabel("system.media.pause")).tag("system.media.pause")
                 }
-                Text(triggerLabel("power_ac")).tag("power_ac")
-                Text(triggerLabel("power_battery")).tag("power_battery")
-                Text(triggerLabel("system_wake")).tag("system_wake")
-                if hasAgentNoti {
-                    Text(triggerLabel("agent_active")).tag("agent_active")
-                    Text(triggerLabel("agent_completed")).tag("agent_completed")
-                    Text(triggerLabel("agent_needs_input")).tag("agent_needs_input")
-                    Text(triggerLabel("agent_error")).tag("agent_error")
+                Section(isTH ? "แอพ (App Lifecycle)" : "App Lifecycle") {
+                    Text(triggerLabel("system.app.launch")).tag("system.app.launch")
+                    Text(triggerLabel("system.app.quit")).tag("system.app.quit")
+                    Text(triggerLabel("system.app.focus")).tag("system.app.focus")
+                }
+                Section(isTH ? "พลังงาน (Power)" : "Power") {
+                    Text(triggerLabel("system.power.ac")).tag("system.power.ac")
+                    Text(triggerLabel("system.power.battery")).tag("system.power.battery")
+                    Text(triggerLabel("system.power.wake")).tag("system.power.wake")
+                }
+                ForEach(groupedTriggers.keys.sorted(), id: \.self) { groupName in
+                    Section(groupName) {
+                        ForEach(groupedTriggers[groupName] ?? []) { spec in
+                            Text(spec.localizedLabel(for: locale)).tag(spec.id)
+                        }
+                    }
                 }
             }
 
@@ -812,64 +823,80 @@ struct UrlHookSettingsView: View {
 
     private func triggerSymbol(_ trigger: String) -> String {
         switch trigger {
-        case "media_play", "media_pause": return "music.note"
-        case "app_launch", "app_quit", "app_focus": return "app.badge"
-        case "workspace_enter", "workspace_exit", "dock_switch": return "rectangle.3.group"
-        case "power_ac", "power_battery", "system_wake": return "bolt.fill"
-        case "agent_active", "agent_completed", "agent_needs_input", "agent_error": return "bell.badge.waveform"
-        default: return "link"
+        case "system.media.play", "system.media.pause": return "music.note"
+        case "system.app.launch", "system.app.quit", "system.app.focus": return "app.badge"
+        case "system.power.ac", "system.power.battery", "system.power.wake": return "bolt.fill"
+        default:
+            if let spec = pluginBus.allTriggers.first(where: { $0.id == trigger }), !spec.systemImage.isEmpty {
+                return spec.systemImage
+            }
+            return "link"
         }
     }
 
     private func triggerLabel(_ trigger: String) -> String {
         switch trigger {
-        case "media_play": return isTH ? "เพลงเริ่มเล่น (Play)" : "Media Play"
-        case "media_pause": return isTH ? "เพลงหยุด (Pause)" : "Media Pause"
-        case "app_launch": return isTH ? "เปิดแอพ" : "App Launched"
-        case "app_quit": return isTH ? "ปิดแอพ" : "App Quit"
-        case "app_focus": return isTH ? "สลับโฟกัสแอพ" : "App Focused"
-        case "workspace_enter": return isTH ? "เข้า Workspace" : "Workspace Entered"
-        case "workspace_exit": return isTH ? "ออก Workspace" : "Workspace Exited"
-        case "dock_switch": return isTH ? "เปลี่ยน Dock Profile" : "Dock Profile Switched"
-        case "power_ac": return isTH ? "เสียบสายชาร์จ (AC)" : "AC Power Connected"
-        case "power_battery": return isTH ? "ถอดสายชาร์จ (แบต)" : "Switched to Battery"
-        case "system_wake": return isTH ? "เครื่องตื่นจาก Sleep" : "System Wake"
-        case "agent_active": return isTH ? "Agent เริ่มทำงาน" : "Agent Active (Working)"
-        case "agent_completed": return isTH ? "Agent ทำงานเสร็จ" : "Agent Completed"
-        case "agent_needs_input": return isTH ? "Agent รอการยืนยัน / ถามคำถาม" : "Agent Needs Input / Approval"
-        case "agent_error": return isTH ? "Agent เกิดข้อผิดพลาด" : "Agent Error"
-        default: return trigger
+        case "system.media.play": return isTH ? "เพลงเริ่มเล่น (Play)" : "Media Play"
+        case "system.media.pause": return isTH ? "เพลงหยุด (Pause)" : "Media Pause"
+        case "system.app.launch": return isTH ? "เปิดแอพ" : "App Launched"
+        case "system.app.quit": return isTH ? "ปิดแอพ" : "App Quit"
+        case "system.app.focus": return isTH ? "สลับโฟกัสแอพ" : "App Focused"
+        case "system.power.ac": return isTH ? "เสียบสายชาร์จ (AC)" : "AC Power Connected"
+        case "system.power.battery": return isTH ? "ถอดสายชาร์จ (แบต)" : "Switched to Battery"
+        case "system.power.wake": return isTH ? "เครื่องตื่นจาก Sleep" : "System Wake"
+        default:
+            if let spec = pluginBus.allTriggers.first(where: { $0.id == trigger }) {
+                return spec.localizedLabel(for: AppLocale.effectiveLanguageCode())
+            }
+            return trigger
         }
     }
 
     private func triggerSupportsTarget(_ trigger: String) -> Bool {
-        trigger.hasPrefix("app_") || trigger.hasPrefix("workspace_") || trigger == "dock_switch" || trigger.hasPrefix("agent_")
+        if trigger.hasPrefix("system.app.") {
+            return true
+        }
+        if let spec = pluginBus.allTriggers.first(where: { $0.id == trigger }) {
+            return spec.supportsTarget
+        }
+        return !trigger.hasPrefix("system.")
     }
 
     private func triggerTargetPlaceholder(_ trigger: String) -> String {
-        if trigger.hasPrefix("agent_") {
-            return isTH
-                ? "กรองตามชื่อ Agent (antigravity, claude, codex; ว่าง = ทุกตัว)"
-                : "Optional agent source (antigravity, claude, codex; blank = any)"
-        }
-        if trigger.hasPrefix("app_") {
+        if trigger.hasPrefix("system.app.") {
             return isTH ? "กรองตาม Bundle ID / ชื่อแอพ (ว่าง = ทุกแอพ)" : "Optional app bundle ID or name (blank = any)"
         }
-        if trigger == "dock_switch" {
-            return isTH ? "กรองตาม Dock Profile ID (ว่าง = ทุกอัน)" : "Optional Dock profile ID (blank = any)"
+        if let spec = pluginBus.allTriggers.first(where: { $0.id == trigger }) {
+            return spec.localizedTargetPlaceholder(for: AppLocale.effectiveLanguageCode())
         }
-        return isTH ? "กรองตาม Workspace ID (ว่าง = ทุกอัน)" : "Optional Workspace ID (blank = any)"
+        return isTH ? "ตัวกรองเพิ่มเติม (ว่าง = ทั้งหมด)" : "Optional filter (blank = any)"
     }
 
     private func conditionNeedsValue(_ kind: String) -> Bool {
-        kind != "media_playing" && kind != "on_ac_power" && kind != "agent_active"
+        switch kind {
+        case "system.app.running", "system.app.frontmost", "system.browser.domain":
+            return true
+        case "system.media.playing", "system.power.ac":
+            return false
+        default:
+            if let spec = pluginBus.allConditions.first(where: { $0.id == kind }) {
+                return spec.valueKind == "string"
+            }
+            return true
+        }
     }
 
     private func conditionPlaceholder(_ kind: String) -> String {
         switch kind {
-        case "browser_domain": return "youtube.com"
-        case "active_workspace": return "coding"
-        default: return "com.microsoft.VSCode"
+        case "system.browser.domain": return "youtube.com"
+        case "system.app.running", "system.app.frontmost": return "com.microsoft.VSCode"
+        default:
+            if let spec = pluginBus.allConditions.first(where: { $0.id == kind }),
+               let placeholder = spec.valuePlaceholder,
+               !placeholder.isEmpty {
+                return placeholder
+            }
+            return "value"
         }
     }
 
