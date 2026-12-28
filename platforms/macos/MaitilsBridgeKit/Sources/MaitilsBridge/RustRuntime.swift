@@ -719,13 +719,19 @@ public struct PluginUiPickerOptionDTO: Identifiable, Codable, Equatable, Sendabl
     public var id: String { value }
     public let value: String
     public let label: String
+    public let systemImage: String?
+
+    enum CodingKeys: String, CodingKey {
+        case value, label
+        case systemImage = "system_image"
+    }
 }
 
 /// Declarative row emitted by a pure-Rust plugin's `render_ui`.
 public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
     case status(label: String, value: String, isWarning: Bool, monospace: Bool)
     case statusWithActions(label: String, value: String, isWarning: Bool, actions: [PluginUiActionButtonDTO])
-    case toggle(id: String, label: String, value: Bool, infoText: String?)
+    case toggle(id: String, label: String, value: Bool, infoText: String?, pathPreview: String?)
     case textField(id: String, label: String, value: String, placeholder: String, actionID: String?, actionLabel: String?)
     case intField(id: String, label: String, value: Int, defaultValue: Int, min: Int, max: Int)
     case doubleField(id: String, label: String, value: Double, defaultValue: Double, min: Double)
@@ -739,6 +745,7 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
         case type, id, label, value, placeholder, options, segmented, items, icon, title, caption, text, leading, trailing, actions, min, max
         case isWarning = "is_warning"
         case infoText = "info_text"
+        case pathPreview = "path_preview"
         case monospace
         case actionID = "action_id"
         case actionLabel = "action_label"
@@ -776,7 +783,8 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
                 id: try c.decode(String.self, forKey: .id),
                 label: try c.decode(String.self, forKey: .label),
                 value: try c.decode(Bool.self, forKey: .value),
-                infoText: try c.decodeIfPresent(String.self, forKey: .infoText)
+                infoText: try c.decodeIfPresent(String.self, forKey: .infoText),
+                pathPreview: try c.decodeIfPresent(String.self, forKey: .pathPreview)
             )
         case "text_field":
             self = .textField(
@@ -920,7 +928,7 @@ public struct PluginUiOverlayListDTO: Codable, Equatable, Sendable {
     }
 }
 
-/// Draggable circular floating progress ring HUD emitted by a pure-Rust plugin.
+/// Draggable circular floating progress ring or Notch Box HUD emitted by a pure-Rust plugin.
 public struct PluginUiFloatingRingDTO: Codable, Equatable, Sendable {
     public let progress: Double
     public let centerText: String
@@ -929,14 +937,37 @@ public struct PluginUiFloatingRingDTO: Codable, Equatable, Sendable {
     public let autoHideSecs: Double
     public let posX: Double?
     public let posY: Double?
+    public let style: String
+    public let title: String?
+    public let subtitle: String?
+    public let deltaText: String?
+    public let usageText: String?
 
     enum CodingKeys: String, CodingKey {
-        case progress, tint
+        case progress, tint, style, title, subtitle
         case centerText = "center_text"
         case detailText = "detail_text"
         case autoHideSecs = "auto_hide_secs"
         case posX = "pos_x"
         case posY = "pos_y"
+        case deltaText = "delta_text"
+        case usageText = "usage_text"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.progress = try c.decode(Double.self, forKey: .progress)
+        self.centerText = try c.decode(String.self, forKey: .centerText)
+        self.detailText = try c.decodeIfPresent(String.self, forKey: .detailText)
+        self.tint = try c.decode(String.self, forKey: .tint)
+        self.autoHideSecs = try c.decode(Double.self, forKey: .autoHideSecs)
+        self.posX = try c.decodeIfPresent(Double.self, forKey: .posX)
+        self.posY = try c.decodeIfPresent(Double.self, forKey: .posY)
+        self.style = try c.decodeIfPresent(String.self, forKey: .style) ?? "ring"
+        self.title = try c.decodeIfPresent(String.self, forKey: .title)
+        self.subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
+        self.deltaText = try c.decodeIfPresent(String.self, forKey: .deltaText)
+        self.usageText = try c.decodeIfPresent(String.self, forKey: .usageText)
     }
 }
 

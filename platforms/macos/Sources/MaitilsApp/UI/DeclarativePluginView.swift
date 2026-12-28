@@ -131,16 +131,23 @@ struct DeclarativePluginView: View {
                 }
             }
 
-        case .toggle(let id, let label, let value, let infoText):
+        case .toggle(let id, let label, let value, let infoText, let pathPreview):
             let binding = Binding(
                 get: { value },
                 set: { plugin.dispatch(.setBool(id: id, value: $0)) }
             )
-            if let infoText, !infoText.isEmpty {
+            let hasInfo = infoText.map { !$0.isEmpty } ?? false
+            let hasPath = pathPreview.map { !$0.isEmpty } ?? false
+            if hasInfo || hasPath {
                 Toggle(isOn: binding) {
                     HStack(spacing: 5) {
                         Text(label)
-                        HoverInfoButton(text: infoText)
+                        if let pathPreview, !pathPreview.isEmpty {
+                            HoverPathButton(path: pathPreview)
+                        }
+                        if let infoText, !infoText.isEmpty {
+                            HoverInfoButton(text: infoText)
+                        }
                     }
                 }
             } else {
@@ -186,7 +193,14 @@ struct DeclarativePluginView: View {
                 )
             ) {
                 ForEach(options) { option in
-                    Text(option.label).tag(option.value)
+                    if segmented, let symbol = option.systemImage, !symbol.isEmpty {
+                        Image(systemName: symbol)
+                            .help(option.label)
+                            .accessibilityLabel(option.label)
+                            .tag(option.value)
+                    } else {
+                        Text(option.label).tag(option.value)
+                    }
                 }
             }
             if segmented {

@@ -227,6 +227,32 @@ pub struct UiActionButton {
 pub struct UiPickerOption {
     pub value: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_image: Option<String>,
+}
+
+impl UiPickerOption {
+    /// Creates a text-only picker option.
+    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+            system_image: None,
+        }
+    }
+
+    /// Creates a picker option displaying an SF Symbol (used in icon segmented pickers).
+    pub fn with_icon(
+        value: impl Into<String>,
+        label: impl Into<String>,
+        system_image: impl Into<String>,
+    ) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+            system_image: Some(system_image.into()),
+        }
+    }
 }
 
 /// Single searchable row displayed inside a native [`UiOverlayList`] floating panel.
@@ -250,12 +276,16 @@ pub struct UiOverlayList {
     pub items: Vec<UiOverlayItem>,
 }
 
-/// Draggable circular floating progress ring HUD rendered natively by the host shell.
+fn default_hud_style() -> String {
+    "ring".to_string()
+}
+
+/// Draggable circular floating progress ring or Notch Box HUD rendered natively by the host shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UiFloatingRing {
     /// Progress ratio in `0.0..=1.0` (e.g. remaining quota percentage).
     pub progress: f64,
-    /// Compact text centered inside the ring (e.g. `"72%"`, `"128k"`, `"+4.2k"`).
+    /// Compact text centered inside the ring or shown as primary metric in Notch Box (e.g. `"72%"`, `"128k"`, `"+4.2k"`).
     pub center_text: String,
     /// Optional tooltip/detail string shown on hover.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -264,12 +294,27 @@ pub struct UiFloatingRing {
     pub tint: String,
     /// Idle seconds before auto-hiding and releasing the native floating panel.
     pub auto_hide_secs: f64,
-    /// Optional persisted screen X origin (defaults to top-right when unset).
+    /// Optional persisted screen X origin (defaults to top-right for ring, top-center under notch for notch_box).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pos_x: Option<f64>,
-    /// Optional persisted screen Y origin (defaults to top-right when unset).
+    /// Optional persisted screen Y origin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pos_y: Option<f64>,
+    /// Presentation style: `"ring"` (default circular ring) or `"notch_box"` (hover-expandable rounded pill).
+    #[serde(default = "default_hud_style")]
+    pub style: String,
+    /// Optional concise header label (e.g. `"Claude"`, `"Codex"`, `"Antigravity"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Optional subtitle shown in expanded Notch Box (e.g. `"Claude Pro · 5h"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    /// Optional delta label shown in expanded Notch Box (e.g. `"+4.2k"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_text: Option<String>,
+    /// Optional usage ratio label shown in expanded Notch Box (e.g. `"56k / 5M"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_text: Option<String>,
 }
 
 /// Individual declarative row rendered by the native OS host shell.
@@ -297,6 +342,8 @@ pub enum UiRow {
         value: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         info_text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path_preview: Option<String>,
     },
     TextField {
         id: String,
@@ -629,6 +676,11 @@ mod tests {
                 auto_hide_secs: 8.0,
                 pos_x: Some(1200.0),
                 pos_y: Some(740.0),
+                style: "notch_box".into(),
+                title: Some("Claude".into()),
+                subtitle: Some("Claude Pro · 5h".into()),
+                delta_text: Some("+4.2k".into()),
+                usage_text: Some("56k / 5M".into()),
             },
         };
         let ring_json = serde_json::to_string(&ring_effect).unwrap();

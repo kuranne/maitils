@@ -178,6 +178,7 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "index_recent_tracks".into(),
@@ -194,6 +195,7 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::Toggle {
                             id: "fetch_artwork".into(),
@@ -210,6 +212,7 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                                 )
                                 .into(),
                             ),
+                            path_preview: None,
                         },
                         UiRow::IntField {
                             id: "max_recent_tracks".into(),
@@ -228,14 +231,17 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                                 UiPickerOption {
                                     value: "open_app".into(),
                                     label: t(loc, "Open Player", &[("th", "เปิดแอพเล่นเพลง")]).into(),
+                                    system_image: None,
                                 },
                                 UiPickerOption {
                                     value: "play_pause".into(),
                                     label: t(loc, "Play / Pause", &[("th", "เล่น / หยุด")]).into(),
+                                    system_image: None,
                                 },
                                 UiPickerOption {
                                     value: "copy_link".into(),
                                     label: t(loc, "Copy Track Link", &[("th", "คัดลอกลิงก์เพลง")]).into(),
+                                    system_image: None,
                                 },
                             ],
                         },
