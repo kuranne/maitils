@@ -68,6 +68,11 @@ final class MusicSpotlightRegistry {
         guard let active else { return false }
         return active.handleSpotlightActivity(identifier: identifier)
     }
+
+    func handleURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
+        guard let active else { return false }
+        return active.handleMusicURL(url, bypassExternalGate: bypassExternalGate)
+    }
 }
 
 /// Lightweight Apple Events adapter for Spotify desktop playback (zero polling, never force-launches on reads).
@@ -186,6 +191,16 @@ actor SpotifyBridge {
     func clearArtworkCache() {
         artworkCache.removeAll()
         artworkOrder.removeAll()
+    }
+
+    func play(bundleID: String, appName: String) -> Bool {
+        guard isPlayerRunning(bundleID: bundleID) else { return false }
+        return runAppleScript(#"tell application "\#(escapeAppleScript(appName))" to play"#) != nil
+    }
+
+    func pause(bundleID: String, appName: String) -> Bool {
+        guard isPlayerRunning(bundleID: bundleID) else { return false }
+        return runAppleScript(#"tell application "\#(escapeAppleScript(appName))" to pause"#) != nil
     }
 
     func playPause(bundleID: String, appName: String) -> Bool {
@@ -335,6 +350,10 @@ final class MusicSpotlightCapability: HostPluginCapability {
         (config["fetch_artwork"] as? Bool) ?? true
     }
 
+    private var allowUrlTriggers: Bool {
+        (config["allow_url_triggers"] as? Bool) ?? false
+    }
+
     private var maxRecentTracks: Int {
         max(5, min(100, (config["max_recent_tracks"] as? Int) ?? 20))
     }
@@ -379,6 +398,7 @@ final class MusicSpotlightCapability: HostPluginCapability {
             "index_now_playing": indexNowPlaying,
             "index_recent_tracks": indexRecentTracks,
             "fetch_artwork": fetchArtworkEnabled,
+            "allow_url_triggers": allowUrlTriggers,
             "max_recent_tracks": maxRecentTracks,
             "now_playing_action": nowPlayingAction,
             "target_app_bundle_id": targetBundleID,
@@ -414,6 +434,8 @@ final class MusicSpotlightCapability: HostPluginCapability {
                     config[key] = v
                     if !v { currentArtworkData = nil }
                     shouldRefresh = true
+                case ("allow_url_triggers", .bool(let v)):
+                    config[key] = v
                 case ("max_recent_tracks", .int(let v)):
                     config[key] = max(5, min(100, v))
                     trimRecentTracks()
@@ -460,6 +482,7 @@ final class MusicSpotlightCapability: HostPluginCapability {
                     "index_now_playing": true,
                     "index_recent_tracks": true,
                     "fetch_artwork": true,
+                    "allow_url_triggers": false,
                     "max_recent_tracks": 20,
                     "now_playing_action": "open_app",
                     "target_app_bundle_id": Self.defaultBundleID,
@@ -588,6 +611,58 @@ final class MusicSpotlightCapability: HostPluginCapability {
 
     func openTargetPlayer() async {
         await SpotifyBridge.shared.openApp(bundleID: targetBundleID, appName: targetAppName)
+    }
+
+    /// Handles `maitils://music/play|pause|toggle|next|previous|volume/<0-100>` (`maitils-dev://` on Dev).
+    /// In-process callers (Workspace Flow, URL Hook) pass `bypassExternalGate: true`.
+    func handleMusicURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
+        guard isEnabled else { return false }
+        let scheme = url.scheme?.lowercased() ?? ""
+        guard scheme == "maitils" || scheme == "maitils-dev" else { return false }
+        guard url.host?.lowercased() == "music" else { return false }
+        guard bypassExternalGate || allowUrlTriggers else { return false }
+
+        let parts = url.pathComponents.filter { $0 != "/" }
+        let action = parts.first?.lowercased() ?? ""
+        let bundleID = targetBundleID
+        let appName = targetAppName
+
+        let operation: (@Sendable () async -> Bool)?
+        switch action {
+        case "play":
+            operation = { await SpotifyBridge.shared.play(bundleID: bundleID, appName: appName) }
+        case "pause":
+            operation = { await SpotifyBridge.shared.pause(bundleID: bundleID, appName: appName) }
+        case "toggle", "playpause", "play-pause", "play_pause":
+            operation = { await SpotifyBridge.shared.playPause(bundleID: bundleID, appName: appName) }
+        case "next":
+            operation = { await SpotifyBridge.shared.nextTrack(bundleID: bundleID, appName: appName) }
+        case "previous", "prev":
+            operation = { await SpotifyBridge.shared.previousTrack(bundleID: bundleID, appName: appName) }
+        case "volume":
+            let queryLevel = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?
+                .first(where: { $0.name == "level" || $0.name == "value" })?
+                .value
+                .flatMap(Int.init)
+            guard let rawLevel = parts.dropFirst().first.flatMap(Int.init) ?? queryLevel else {
+                return false
+            }
+            let clamped = max(0, min(100, rawLevel))
+            operation = { await SpotifyBridge.shared.setVolume(clamped, bundleID: bundleID, appName: appName) }
+        default:
+            return false
+        }
+
+        guard let operation else { return false }
+        Task { @MainActor [weak self] in
+            let ok = await operation()
+            if ok {
+                try? await Task.sleep(for: .milliseconds(250))
+                self?.refreshNowPlaying()
+            }
+        }
+        return true
     }
 
     func handleSpotlightActivity(identifier: String) -> Bool {

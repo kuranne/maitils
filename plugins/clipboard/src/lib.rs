@@ -76,6 +76,7 @@ impl MaitilsPlugin for ClipboardPlugin {
         let fifo_count = ctx_i64(ctx, "fifo_count", 0);
         let item_count = ctx_i64(ctx, "item_count", 0);
         let persist_history = ctx_bool(ctx, "persist_history", true);
+        let capture_paused = ctx_bool(ctx, "capture_paused", false);
         let store_images = ctx_bool(ctx, "store_images", true);
         let max_image_mb = ctx_i64(ctx, "max_image_mb", 5);
         let max_history = ctx_i64(ctx, "max_history", 200);
@@ -146,49 +147,60 @@ impl MaitilsPlugin for ClipboardPlugin {
                 UiSection {
                     title: Some("Status & Queue".into()),
                     info_text: None,
-                    rows: vec![
-                        ax_row,
-                        UiRow::Picker {
-                            id: "sequential_mode".into(),
-                            label: "Sequential Order".into(),
-                            value: mode,
-                            segmented: true,
-                            options: vec![
-                                UiPickerOption { value: "fifo".into(), label: "FIFO (Oldest First)".into(), system_image: None },
-                                UiPickerOption { value: "lifo".into(), label: "LIFO (Newest First)".into(), system_image: None },
-                            ],
-                        },
-                        UiRow::Status {
-                            label: format!("{mode_label} Queue"),
-                            value: queue_text,
-                            is_warning: false,
-                            monospace: false,
-                        },
-                        UiRow::ActionBar {
-                            leading: vec![
-                                UiActionButton {
-                                    id: "open_popup".into(),
-                                    label: "Open Popup".into(),
-                                    disabled: false,
-                                },
-                                UiActionButton {
-                                    id: "paste_next".into(),
-                                    label: "Paste Next".into(),
-                                    disabled: fifo_count == 0,
-                                },
-                                UiActionButton {
-                                    id: "clear_fifo".into(),
-                                    label: "Clear Queue".into(),
-                                    disabled: fifo_count == 0,
-                                },
-                            ],
-                            trailing: vec![UiActionButton {
-                                id: "clear_history".into(),
-                                label: "Clear History".into(),
-                                disabled: item_count == 0,
-                            }],
-                        },
-                    ],
+                    rows: {
+                        let mut status_rows = vec![ax_row];
+                        if capture_paused {
+                            status_rows.push(UiRow::Status {
+                                label: "Recording".into(),
+                                value: "Paused by Workspace (Screen-Share Mode)".into(),
+                                is_warning: true,
+                                monospace: false,
+                            });
+                        }
+                        status_rows.extend([
+                            UiRow::Picker {
+                                id: "sequential_mode".into(),
+                                label: "Sequential Order".into(),
+                                value: mode,
+                                segmented: true,
+                                options: vec![
+                                    UiPickerOption { value: "fifo".into(), label: "FIFO (Oldest First)".into(), system_image: None },
+                                    UiPickerOption { value: "lifo".into(), label: "LIFO (Newest First)".into(), system_image: None },
+                                ],
+                            },
+                            UiRow::Status {
+                                label: format!("{mode_label} Queue"),
+                                value: queue_text,
+                                is_warning: false,
+                                monospace: false,
+                            },
+                            UiRow::ActionBar {
+                                leading: vec![
+                                    UiActionButton {
+                                        id: "open_popup".into(),
+                                        label: "Open Popup".into(),
+                                        disabled: false,
+                                    },
+                                    UiActionButton {
+                                        id: "paste_next".into(),
+                                        label: "Paste Next".into(),
+                                        disabled: fifo_count == 0,
+                                    },
+                                    UiActionButton {
+                                        id: "clear_fifo".into(),
+                                        label: "Clear Queue".into(),
+                                        disabled: fifo_count == 0,
+                                    },
+                                ],
+                                trailing: vec![UiActionButton {
+                                    id: "clear_history".into(),
+                                    label: "Clear History".into(),
+                                    disabled: item_count == 0,
+                                }],
+                            },
+                        ]);
+                        status_rows
+                    },
                 },
                 UiSection {
                     title: Some("Storage & Limits".into()),

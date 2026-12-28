@@ -64,6 +64,8 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     private let runtime: RustRuntime
     private let currentKeepAwakeMode: (@MainActor () -> String)?
     private let applyKeepAwakeMode: (@MainActor (String) -> (appliedMode: String?, warning: String?))?
+    private let applyAgentNotiMuteMode: (@MainActor (String) -> String?)?
+    private let applyClipboardCapturePaused: (@MainActor (Bool) -> String?)?
     let dockManager: DockManager
     let workspaceStore: WorkspaceStore
     private let overlayController = OverlayListController()
@@ -147,11 +149,15 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     init(
         runtime: RustRuntime,
         currentKeepAwakeMode: (@MainActor () -> String)? = nil,
-        applyKeepAwakeMode: (@MainActor (String) -> (appliedMode: String?, warning: String?))? = nil
+        applyKeepAwakeMode: (@MainActor (String) -> (appliedMode: String?, warning: String?))? = nil,
+        applyAgentNotiMuteMode: (@MainActor (String) -> String?)? = nil,
+        applyClipboardCapturePaused: (@MainActor (Bool) -> String?)? = nil
     ) {
         self.runtime = runtime
         self.currentKeepAwakeMode = currentKeepAwakeMode
         self.applyKeepAwakeMode = applyKeepAwakeMode
+        self.applyAgentNotiMuteMode = applyAgentNotiMuteMode
+        self.applyClipboardCapturePaused = applyClipboardCapturePaused
         let configDir = runtime.getState()?.configDir ?? ""
         self.dockManager = DockManager(configDir: configDir)
         self.workspaceStore = WorkspaceStore(configDir: configDir)
@@ -486,12 +492,30 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     }
 
     func shutdown() {
+        _ = applyFocusOverrides(agentNoti: "keep", clipboardCapture: "keep")
         hotkeyManager.unregisterAll()
         overlayController.hide()
         dockToastController.hideImmediately()
         if WorkspaceFlowRegistry.shared.active === self {
             WorkspaceFlowRegistry.shared.active = nil
         }
+    }
+
+    private func applyFocusOverrides(agentNoti: String, clipboardCapture: String) -> [String] {
+        var warnings: [String] = []
+        if InstalledPluginRegistry.shared.isAnyInstalled(["agent-noti", "agent-meter"]) {
+            let muteMode = (agentNoti == "mute" || agentNoti == "mute_sound") ? agentNoti : "none"
+            if let warn = applyAgentNotiMuteMode?(muteMode) {
+                warnings.append(warn)
+            }
+        }
+        if InstalledPluginRegistry.shared.isInstalled("clipboard") {
+            let clipPaused = (clipboardCapture == "pause")
+            if let warn = applyClipboardCapturePaused?(clipPaused) {
+                warnings.append(warn)
+            }
+        }
+        return warnings
     }
 
     /// Handles `maitils://workspace/<id>[/toggle]`, `maitils://dock/<id|restore>`, and `maitils://switcher` when opted in.
@@ -754,20 +778,27 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
         }
 
         let targetKeepAwake = target.environment.keepAwake
-        if targetKeepAwake != "keep" {
-            if activeWorkspaceID != target.id {
-                pushKeepAwakeSnapshot(currentKeepAwakeMode?() ?? "off")
-            }
-            if let outcome = applyKeepAwakeMode?(targetKeepAwake), let warn = outcome.warning {
-                warnings.append(warn)
-            }
-        } else if prevKeepAwake != "keep" {
-            if let restored = popKeepAwakeSnapshot(),
-               let outcome = applyKeepAwakeMode?(restored),
-               let warn = outcome.warning {
-                warnings.append(warn)
+        if InstalledPluginRegistry.shared.isInstalled("keep-awake") {
+            if targetKeepAwake != "keep" {
+                if activeWorkspaceID != target.id {
+                    pushKeepAwakeSnapshot(currentKeepAwakeMode?() ?? "off")
+                }
+                if let outcome = applyKeepAwakeMode?(targetKeepAwake), let warn = outcome.warning {
+                    warnings.append(warn)
+                }
+            } else if prevKeepAwake != "keep" {
+                if let restored = popKeepAwakeSnapshot(),
+                   let outcome = applyKeepAwakeMode?(restored),
+                   let warn = outcome.warning {
+                    warnings.append(warn)
+                }
             }
         }
+
+        warnings.append(contentsOf: applyFocusOverrides(
+            agentNoti: target.environment.agentNoti,
+            clipboardCapture: target.environment.clipboardCapture
+        ))
 
         activeWorkspaceID = target.id
         config["active_workspace"] = activeWorkspaceID
@@ -837,12 +868,15 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
             }
         }
 
-        if ws.environment.keepAwake != "keep",
+        if InstalledPluginRegistry.shared.isInstalled("keep-awake"),
+           ws.environment.keepAwake != "keep",
            let restored = popKeepAwakeSnapshot(),
            let outcome = applyKeepAwakeMode?(restored),
            let warn = outcome.warning {
             warnings.append(warn)
         }
+
+        _ = applyFocusOverrides(agentNoti: "keep", clipboardCapture: "keep")
 
         activeWorkspaceID = ""
         previousDockProfile = ""
@@ -908,6 +942,7 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     }
 
     private func liveApplyActiveWorkspaceKeepAwake(from previousMode: String, to newMode: String) {
+        guard InstalledPluginRegistry.shared.isInstalled("keep-awake") else { return }
         guard !selectedWorkspaceID.isEmpty, selectedWorkspaceID == activeWorkspaceID else { return }
         if newMode != "keep" {
             if previousMode == "keep" {
@@ -1113,6 +1148,17 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
                 if ws.environment.keepAwake != prevEnv.keepAwake {
                     liveApplyActiveWorkspaceKeepAwake(from: prevEnv.keepAwake, to: ws.environment.keepAwake)
                 }
+                if ws.environment.agentNoti != prevEnv.agentNoti
+                    || ws.environment.clipboardCapture != prevEnv.clipboardCapture {
+                    let focusWarnings = applyFocusOverrides(
+                        agentNoti: ws.environment.agentNoti,
+                        clipboardCapture: ws.environment.clipboardCapture
+                    )
+                    if !focusWarnings.isEmpty {
+                        statusIsWarning = true
+                        lastActionNote = focusWarnings.joined(separator: " · ")
+                    }
+                }
             }
         } catch {
             statusIsWarning = true
@@ -1124,7 +1170,11 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     func updateWorkspaceFromCurrent(id: String) {
         guard !id.isEmpty, var ws = workspaceStore.load(id: id) else { return }
         var captured = WorkspaceRunner.captureCurrentEnvironment()
-        captured.keepAwake = currentKeepAwakeMode?() ?? "keep"
+        captured.keepAwake = InstalledPluginRegistry.shared.isInstalled("keep-awake")
+            ? (currentKeepAwakeMode?() ?? "keep")
+            : ws.environment.keepAwake
+        captured.agentNoti = ws.environment.agentNoti
+        captured.clipboardCapture = ws.environment.clipboardCapture
         ws.environment = captured
         do {
             try workspaceStore.save(ws)

@@ -421,6 +421,14 @@ impl MaitilsPlugin for AgentNotiPlugin {
         let ping_on_error = ctx_bool(ctx, "ping_on_error", true);
         let ping_cooldown_secs = ctx_i64(ctx, "ping_cooldown_secs", 5).clamp(0, 120);
 
+        // Keep Awake integration (shown only when keep-awake plugin is installed)
+        let has_keep_awake = ctx_bool(ctx, "has_keep_awake", false);
+        let keep_awake_while_active = ctx_bool(ctx, "keep_awake_while_active", false);
+        let keep_awake_closed_lid = ctx_bool(ctx, "keep_awake_closed_lid", false);
+        let keep_awake_idle_minutes = ctx_i64(ctx, "keep_awake_idle_minutes", 5).clamp(1, 60);
+        let agent_keep_awake_status = ctx_str(ctx, "agent_keep_awake_status", "");
+        let agent_keep_awake_warning = ctx_bool(ctx, "agent_keep_awake_warning", false);
+
         // Shared sources
         let watch_antigravity = ctx_bool(ctx, "watch_antigravity_logs", true);
         let watch_claude = ctx_bool(ctx, "watch_claude_logs", true);
@@ -429,6 +437,7 @@ impl MaitilsPlugin for AgentNotiPlugin {
 
         let last_activity = ctx_str(ctx, "last_activity", "");
         let last_ping = ctx_str(ctx, "last_ping", "");
+        let workspace_mute_mode = ctx_str(ctx, "workspace_mute_mode", "none");
         let feed_path = ctx_str(ctx, "feed_path", "~/.cache/maitils/agent-noti.json");
         let config_path = ctx_str(ctx, "config_path", "");
 
@@ -728,42 +737,143 @@ impl MaitilsPlugin for AgentNotiPlugin {
             )
             .into(),
             enabled,
-            sections: vec![
-                UiSection {
-                    title: Some(t(loc, "Status", &[("th", "สถานะ")]).into()),
-                    info_text: None,
-                    rows: vec![
-                        UiRow::Status {
-                            label: t(loc, "Last Activity", &[("th", "การใช้งานล่าสุด")]).into(),
-                            value: activity_label,
-                            is_warning: false,
-                            monospace: false,
+            sections: {
+                let mut sections = vec![
+                    UiSection {
+                        title: Some(t(loc, "Status", &[("th", "สถานะ")]).into()),
+                        info_text: None,
+                        rows: {
+                            let mut status_rows = vec![
+                                UiRow::Status {
+                                    label: t(loc, "Last Activity", &[("th", "การใช้งานล่าสุด")]).into(),
+                                    value: activity_label,
+                                    is_warning: false,
+                                    monospace: false,
+                                },
+                                UiRow::Status {
+                                    label: t(loc, "Last Ping", &[("th", "การแจ้งเตือนล่าสุด")]).into(),
+                                    value: ping_label,
+                                    is_warning: false,
+                                    monospace: false,
+                                },
+                                UiRow::Status {
+                                    label: t(loc, "JSON Feed", &[("th", "ไฟล์ JSON รับข้อมูล")]).into(),
+                                    value: feed_path.into(),
+                                    is_warning: false,
+                                    monospace: true,
+                                },
+                            ];
+                            if workspace_mute_mode == "mute" || workspace_mute_mode == "mute_sound" {
+                                let label = if workspace_mute_mode == "mute" {
+                                    t(
+                                        loc,
+                                        "HUD & Sound Muted by Workspace",
+                                        &[("th", "ปิดเสียงและซ่อน HUD ชั่วคราวโดย Workspace")],
+                                    )
+                                } else {
+                                    t(
+                                        loc,
+                                        "Sound Muted by Workspace",
+                                        &[("th", "ปิดเสียงชั่วคราวโดย Workspace")],
+                                    )
+                                };
+                                status_rows.push(UiRow::Status {
+                                    label: t(loc, "Focus Override", &[("th", "โหมดโฟกัส (Workspace)")])
+                                        .into(),
+                                    value: label.into(),
+                                    is_warning: true,
+                                    monospace: false,
+                                });
+                            }
+                            status_rows
                         },
-                        UiRow::Status {
-                            label: t(loc, "Last Ping", &[("th", "การแจ้งเตือนล่าสุด")]).into(),
-                            value: ping_label,
-                            is_warning: false,
-                            monospace: false,
-                        },
-                        UiRow::Status {
-                            label: t(loc, "JSON Feed", &[("th", "ไฟล์ JSON รับข้อมูล")]).into(),
-                            value: feed_path.into(),
-                            is_warning: false,
-                            monospace: true,
-                        },
-                    ],
-                },
-                UiSection {
-                    title: Some(t(loc, "Token Usage HUD", &[("th", "HUD โทเคน")]).into()),
-                    info_text: None,
-                    rows: meter_rows,
-                },
-                UiSection {
-                    title: Some(t(loc, "Ping Notifications", &[("th", "การแจ้งเตือน Ping")]).into()),
-                    info_text: None,
-                    rows: ping_rows,
-                },
-                UiSection {
+                    },
+                    UiSection {
+                        title: Some(t(loc, "Token Usage HUD", &[("th", "HUD โทเคน")]).into()),
+                        info_text: None,
+                        rows: meter_rows,
+                    },
+                    UiSection {
+                        title: Some(t(loc, "Ping Notifications", &[("th", "การแจ้งเตือน Ping")]).into()),
+                        info_text: None,
+                        rows: ping_rows,
+                    },
+                ];
+                if has_keep_awake {
+                    let mut ka_rows = vec![UiRow::Toggle {
+                        id: "keep_awake_while_active".into(),
+                        label: t(
+                            loc,
+                            "Keep Mac Awake While Agent Active",
+                            &[("th", "กันเครื่องหลับระหว่าง Agent ทำงาน")],
+                        )
+                        .into(),
+                        value: keep_awake_while_active,
+                        info_text: None,
+                        path_preview: None,
+                    }];
+                    if keep_awake_while_active {
+                        ka_rows.push(UiRow::Toggle {
+                            id: "keep_awake_closed_lid".into(),
+                            label: t(loc, "Allow Closed-Lid Mode", &[("th", "เปิดโหมดปิดฝาด้วย")])
+                                .into(),
+                            value: keep_awake_closed_lid,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Uses Keep Awake's Closed-Lid (pmset disablesleep) setting while an agent is active.",
+                                    &[(
+                                        "th",
+                                        "ใช้โหมดปิดฝา (pmset disablesleep) ของ Keep Awake ระหว่างที่ Agent ทำงาน",
+                                    )],
+                                )
+                                .into(),
+                            ),
+                            path_preview: None,
+                        });
+                        ka_rows.push(UiRow::IntField {
+                            id: "keep_awake_idle_minutes".into(),
+                            label: t(
+                                loc,
+                                "Idle Release (min)",
+                                &[("th", "ปล่อยหลังหยุดนิ่ง (นาที)")],
+                            )
+                            .into(),
+                            value: keep_awake_idle_minutes,
+                            default_value: 5,
+                            min: 1,
+                            max: 60,
+                        });
+                        if !agent_keep_awake_status.is_empty() {
+                            ka_rows.push(UiRow::Status {
+                                label: t(loc, "Keep Awake Status", &[("th", "สถานะ Keep Awake")])
+                                    .into(),
+                                value: agent_keep_awake_status.into(),
+                                is_warning: agent_keep_awake_warning,
+                                monospace: false,
+                            });
+                        }
+                    }
+                    sections.push(UiSection {
+                        title: Some(
+                            t(loc, "Keep Awake Integration", &[("th", "กันเครื่องหลับอัตโนมัติ")])
+                                .into(),
+                        ),
+                        info_text: Some(
+                            t(
+                                loc,
+                                "Automatically activates Keep Awake while an AI agent is consuming tokens, and releases it when the agent finishes, asks for input, errors, or goes idle. Never disables a manually enabled Keep Awake.",
+                                &[(
+                                    "th",
+                                    "เปิด Keep Awake อัตโนมัติระหว่างที่ AI Agent กำลังทำงาน และปล่อยคืนเมื่อทำงานเสร็จ รอการยืนยัน เกิดข้อผิดพลาด หรือหยุดนิ่งครบเวลา โดยไม่ปิด Keep Awake ที่คุณเปิดเอง",
+                                )],
+                            )
+                            .into(),
+                        ),
+                        rows: ka_rows,
+                    });
+                }
+                sections.push(UiSection {
                     title: Some(t(loc, "Sources", &[("th", "แหล่งข้อมูล")]).into()),
                     info_text: Some(
                         t(
@@ -803,8 +913,8 @@ impl MaitilsPlugin for AgentNotiPlugin {
                             path_preview: Some("~/.codex/sessions".into()),
                         },
                     ],
-                },
-                UiSection {
+                });
+                sections.push(UiSection {
                     title: Some(t(loc, "Configuration", &[("th", "ไฟล์ตั้งค่า")]).into()),
                     info_text: None,
                     rows: vec![UiRow::CompactDetail {
@@ -821,8 +931,9 @@ impl MaitilsPlugin for AgentNotiPlugin {
                         primary_action_id: Some("open_config".into()),
                         primary_label: Some(t(loc, "Open", &[("th", "เปิด")]).into()),
                     }],
-                },
-            ],
+                });
+                sections
+            },
         }
     }
 
@@ -880,6 +991,8 @@ impl MaitilsPlugin for AgentNotiPlugin {
                         | "ping_on_done"
                         | "ping_on_approval"
                         | "ping_on_error"
+                        | "keep_awake_while_active"
+                        | "keep_awake_closed_lid"
                 ) =>
             {
                 PluginActionResponse::single(HostEffect::SetField {
@@ -920,6 +1033,12 @@ impl MaitilsPlugin for AgentNotiPlugin {
                 PluginActionResponse::single(HostEffect::SetField {
                     key: id,
                     value: json!(value.clamp(0, 120)),
+                })
+            }
+            UiEvent::SetInt { id, value } if id == "keep_awake_idle_minutes" => {
+                PluginActionResponse::single(HostEffect::SetField {
+                    key: id,
+                    value: json!(value.clamp(1, 60)),
                 })
             }
             UiEvent::SetDouble { id, value } if id == "auto_hide_secs" => {
@@ -1524,5 +1643,103 @@ mod tests {
             .filter(|r| matches!(r, UiRow::Toggle { id, .. } if id.starts_with("meter_alert_")))
             .count();
         assert_eq!(left_milestone_count, 3);
+    }
+
+    #[test]
+    fn keep_awake_integration_controls_and_clamping() {
+        let missing_page = AgentNotiPlugin::render_ui(&json!({
+            "has_keep_awake": false,
+            "keep_awake_while_active": true
+        }));
+        assert!(missing_page
+            .sections
+            .iter()
+            .all(|s| s.title.as_deref() != Some("Keep Awake Integration")));
+
+        let off_page = AgentNotiPlugin::render_ui(&json!({
+            "has_keep_awake": true,
+            "keep_awake_while_active": false
+        }));
+        let ka_section_off = off_page
+            .sections
+            .iter()
+            .find(|s| s.title.as_deref() == Some("Keep Awake Integration"))
+            .expect("Keep Awake Integration section");
+        assert_eq!(ka_section_off.rows.len(), 1);
+
+        let on_page = AgentNotiPlugin::render_ui(&json!({
+            "has_keep_awake": true,
+            "keep_awake_while_active": true,
+            "keep_awake_closed_lid": true,
+            "keep_awake_idle_minutes": 10,
+            "agent_keep_awake_status": "Holding Keep Awake (Closed-Lid)",
+            "agent_keep_awake_warning": false
+        }));
+        let ka_section_on = on_page
+            .sections
+            .iter()
+            .find(|s| s.title.as_deref() == Some("Keep Awake Integration"))
+            .expect("Keep Awake Integration section");
+        assert_eq!(ka_section_on.rows.len(), 4);
+
+        let bool_resp = AgentNotiPlugin::handle_event(
+            &json!({}),
+            UiEvent::SetBool {
+                id: "keep_awake_while_active".into(),
+                value: true,
+            },
+        );
+        assert_eq!(
+            bool_resp.effects,
+            vec![HostEffect::SetField {
+                key: "keep_awake_while_active".into(),
+                value: json!(true),
+            }]
+        );
+
+        let lid_resp = AgentNotiPlugin::handle_event(
+            &json!({}),
+            UiEvent::SetBool {
+                id: "keep_awake_closed_lid".into(),
+                value: true,
+            },
+        );
+        assert_eq!(
+            lid_resp.effects,
+            vec![HostEffect::SetField {
+                key: "keep_awake_closed_lid".into(),
+                value: json!(true),
+            }]
+        );
+
+        let low = AgentNotiPlugin::handle_event(
+            &json!({}),
+            UiEvent::SetInt {
+                id: "keep_awake_idle_minutes".into(),
+                value: 0,
+            },
+        );
+        assert_eq!(
+            low.effects,
+            vec![HostEffect::SetField {
+                key: "keep_awake_idle_minutes".into(),
+                value: json!(1),
+            }]
+        );
+
+        let high = AgentNotiPlugin::handle_event(
+            &json!({}),
+            UiEvent::SetInt {
+                id: "keep_awake_idle_minutes".into(),
+                value: 999,
+            },
+        );
+        assert_eq!(
+            high.effects,
+            vec![HostEffect::SetField {
+                key: "keep_awake_idle_minutes".into(),
+                value: json!(60),
+            }]
+        );
     }
 }

@@ -346,6 +346,16 @@ final class ClipboardCapability: HostPluginCapability {
 
     var isPopupVisible: Bool { popup.isVisible }
 
+    var isCapturePaused: Bool { controller.isCapturePaused }
+
+    func setCapturePaused(_ paused: Bool) {
+        if paused {
+            popup.hide(restoreFocus: false)
+        }
+        controller.setCapturePaused(paused)
+        subject.send()
+    }
+
     func fixLayoutForSelectedPopupItem() {
         popup.fixLayout()
     }
@@ -353,6 +363,7 @@ final class ClipboardCapability: HostPluginCapability {
     func contextJSON() -> String {
         var dict: [String: Any] = [
             "enabled": controller.isEnabled,
+            "capture_paused": controller.isCapturePaused,
             "has_accessibility": controller.hasAccessibilityPermission,
             "sequential_mode": controller.sequentialMode,
             "fifo_count": controller.fifoCount,
@@ -584,6 +595,12 @@ final class GenericPureRustCapability: HostPluginCapability {
     private let actionHotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C41) // 'MTLA'
     private var keepAwakeService: KeepAwakeService!
     private var agentNotiWatcher: AgentNotiWatcher!
+    private var agentOwnedKeepAwake = false
+    private var agentRestoredKeepAwakeMode: String?
+    private var agentIdleTimer: DispatchSourceTimer?
+    private var agentKeepAwakeStatus: String = ""
+    private var agentKeepAwakeWarning: Bool = false
+    private(set) var workspaceMuteMode: String = "none"
     private var actionHotkeyError: String?
     private let subject = PassthroughSubject<Void, Never>()
 
@@ -697,7 +714,8 @@ final class GenericPureRustCapability: HostPluginCapability {
         }
         self.agentNotiWatcher = AgentNotiWatcher(
             onMeterUpdate: { [weak self] update in
-                self?.onDispatchEvent(
+                guard let self else { return }
+                self.onDispatchEvent(
                     .meterUpdate(
                         source: update.source,
                         used: update.used,
@@ -705,9 +723,13 @@ final class GenericPureRustCapability: HostPluginCapability {
                         delta: update.delta
                     )
                 )
+                if update.delta > 0 {
+                    self.handleAgentActivity(source: update.source)
+                }
             },
             onSignal: { [weak self] signal in
-                self?.onDispatchEvent(
+                guard let self else { return }
+                self.onDispatchEvent(
                     .agentSignal(
                         source: signal.source,
                         state: signal.state,
@@ -717,8 +739,14 @@ final class GenericPureRustCapability: HostPluginCapability {
                         isForeground: signal.isForeground
                     )
                 )
+                self.handleAgentSignalAutomation(signal: signal)
             }
         )
+        if id == "agent-noti" || id == "agent-meter" {
+            AgentNotiStateRegistry.shared.onUrlHookInterestChanged = { [weak self] in
+                self?.syncAgentNotiWatcher()
+            }
+        }
         if let appExtension {
             self.appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
             self.extraAppexStatus = Self.queryExtraStatus(for: appExtension)
@@ -761,6 +789,10 @@ final class GenericPureRustCapability: HostPluginCapability {
         }
         if id == "agent-noti" || id == "agent-meter" {
             dict["feed_path"] = AgentNotiWatcher.defaultFeedURL.path
+            dict["has_keep_awake"] = InstalledPluginRegistry.shared.isInstalled("keep-awake")
+            dict["agent_keep_awake_status"] = agentKeepAwakeStatus
+            dict["agent_keep_awake_warning"] = agentKeepAwakeWarning
+            dict["workspace_mute_mode"] = workspaceMuteMode
         }
         return encodeContextDict(dict)
     }
@@ -815,12 +847,20 @@ final class GenericPureRustCapability: HostPluginCapability {
             case .replaceSelectedText(let text, let switchInputSource):
                 textTransformService.replaceSelectedText(text, switchInputSource: switchInputSource)
             case .showFloatingRing(let ring):
+                if (id == "agent-noti" || id == "agent-meter") && workspaceMuteMode == "mute" {
+                    break
+                }
                 floatingRingController.show(ring: ring) { [weak self] x, y in
                     self?.onDispatchEvent(.savePosition(x: x, y: y))
                 }
             case .hideFloatingRing:
                 floatingRingController.hide()
             case .showToast(let toast):
+                let isAgentNoti = (id == "agent-noti" || id == "agent-meter")
+                if isAgentNoti && workspaceMuteMode == "mute" {
+                    break
+                }
+                let soundOverride = (isAgentNoti && workspaceMuteMode == "mute_sound") ? nil : toast.sound
                 let pos: DockToastPosition = (toast.position == "dock") ? .dock : .notch
                 toastController.show(
                     DockToastMessage(
@@ -829,12 +869,16 @@ final class GenericPureRustCapability: HostPluginCapability {
                         systemImage: toast.systemImage,
                         tint: toast.tint,
                         position: pos,
-                        sound: toast.sound,
+                        sound: soundOverride,
                         focusApp: toast.focusApp
                     ),
                     duration: toast.durationSecs
                 )
             case .playSound(let name):
+                if (id == "agent-noti" || id == "agent-meter")
+                    && (workspaceMuteMode == "mute" || workspaceMuteMode == "mute_sound") {
+                    break
+                }
                 let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
                     NSSound(named: NSSound.Name(trimmed))?.play()
@@ -945,6 +989,23 @@ final class GenericPureRustCapability: HostPluginCapability {
         subject.send()
     }
 
+    /// Temporary Focus & Screen-Share mute override controlled by Workspace Flow (never persisted).
+    func setWorkspaceMuteMode(_ rawMode: String) {
+        let normalized: String
+        switch rawMode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "mute": normalized = "mute"
+        case "mute_sound": normalized = "mute_sound"
+        default: normalized = "none"
+        }
+        guard workspaceMuteMode != normalized else { return }
+        workspaceMuteMode = normalized
+        if normalized == "mute" {
+            floatingRingController.hide()
+            toastController.hideImmediately()
+        }
+        subject.send()
+    }
+
     /// Live Keep Awake mode (`"off"`, `"on"`, or `"on_closed_lid"`) for Workspace Flow snapshots.
     var currentKeepAwakeMode: String {
         guard keepAwakeService.isActive else { return "off" }
@@ -954,7 +1015,7 @@ final class GenericPureRustCapability: HostPluginCapability {
     /// Applies an external Keep Awake mode (`"off"`, `"on"`, `"on_closed_lid"`, or `"toggle"`)
     /// without mutating saved `prevent_lid_sleep` preference in `keep-awake.toml`.
     @discardableResult
-    func applyExternalKeepAwakeMode(_ rawMode: String) -> String {
+    func applyExternalKeepAwakeMode(_ rawMode: String, explicitPreventLid: Bool? = nil) -> String {
         let normalized: String
         switch rawMode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "toggle":
@@ -973,7 +1034,7 @@ final class GenericPureRustCapability: HostPluginCapability {
         let cutoff = (values["low_battery_cutoff"] as? Int) ?? 20
 
         let active = (normalized != "off")
-        let preventLid = (normalized == "on_closed_lid") ? true : savedPreventLid
+        let preventLid = explicitPreventLid ?? ((normalized == "on_closed_lid") ? true : savedPreventLid)
         enabled = active
         keepAwakeService.update(
             active: active,
@@ -1037,6 +1098,12 @@ final class GenericPureRustCapability: HostPluginCapability {
         if id == "keep-awake", KeepAwakeRegistry.shared.active === self {
             KeepAwakeRegistry.shared.active = nil
         }
+        if id == "agent-noti" || id == "agent-meter" {
+            cancelAgentIdleTimer()
+            AgentNotiStateRegistry.shared.isAgentActive = false
+            AgentNotiStateRegistry.shared.onUrlHookInterestChanged = nil
+            releaseAgentKeepAwakeIfOwned(reason: "shutdown")
+        }
         actionHotkeyManager.unregisterAll()
         agentNotiWatcher.stop()
         toastController.hideImmediately()
@@ -1045,11 +1112,163 @@ final class GenericPureRustCapability: HostPluginCapability {
         keepAwakeService.release(allowInteractivePrompt: true, synchronousForShutdown: true)
     }
 
+    private func handleAgentActivity(source: String) {
+        if !AgentNotiStateRegistry.shared.isAgentActive {
+            AgentNotiStateRegistry.shared.isAgentActive = true
+            NotificationCenter.default.post(
+                name: .maitilsAgentNotiEvent,
+                object: nil,
+                userInfo: [
+                    "trigger": "agent_active",
+                    "source": source,
+                    "names": AgentNotiWatcher.sourceAliases(for: source),
+                ]
+            )
+        }
+        scheduleAgentIdleTimer()
+        if (values["keep_awake_while_active"] as? Bool) == true,
+           InstalledPluginRegistry.shared.isInstalled("keep-awake") {
+            acquireAgentKeepAwakeIfNeeded()
+        }
+    }
+
+    private func handleAgentSignalAutomation(signal: AgentNotiWatcher.Signal) {
+        cancelAgentIdleTimer()
+        AgentNotiStateRegistry.shared.isAgentActive = false
+        releaseAgentKeepAwakeIfOwned(reason: signal.state)
+
+        let trigger: String
+        switch signal.state.lowercased() {
+        case "done": trigger = "agent_completed"
+        case "approval": trigger = "agent_needs_input"
+        case "error": trigger = "agent_error"
+        default: return
+        }
+        NotificationCenter.default.post(
+            name: .maitilsAgentNotiEvent,
+            object: nil,
+            userInfo: [
+                "trigger": trigger,
+                "source": signal.source,
+                "names": AgentNotiWatcher.sourceAliases(for: signal.source),
+                "title": signal.title ?? "",
+            ]
+        )
+    }
+
+    private func scheduleAgentIdleTimer() {
+        cancelAgentIdleTimer()
+        let minutes = max(1, min(60, (values["keep_awake_idle_minutes"] as? Int) ?? 5))
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + .seconds(minutes * 60))
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.cancelAgentIdleTimer()
+                AgentNotiStateRegistry.shared.isAgentActive = false
+                self.releaseAgentKeepAwakeIfOwned(reason: "Idle")
+                self.subject.send()
+            }
+        }
+        timer.resume()
+        agentIdleTimer = timer
+    }
+
+    private func cancelAgentIdleTimer() {
+        agentIdleTimer?.cancel()
+        agentIdleTimer = nil
+    }
+
+    private func acquireAgentKeepAwakeIfNeeded() {
+        let isTH = AppLocale.effectiveLanguageCode() == "th"
+        let wantClosedLid = (values["keep_awake_closed_lid"] as? Bool) ?? false
+        guard let keepAwake = KeepAwakeRegistry.shared.active else {
+            agentKeepAwakeWarning = true
+            agentKeepAwakeStatus = isTH ? "ไม่ได้ติดตั้งปลั๊กอิน Keep Awake" : "Keep Awake plugin not installed"
+            subject.send()
+            return
+        }
+
+        let current = keepAwake.currentKeepAwakeMode
+        if agentOwnedKeepAwake {
+            if wantClosedLid && current != "on_closed_lid" {
+                keepAwake.applyExternalKeepAwakeMode("on_closed_lid", explicitPreventLid: true)
+            }
+            agentKeepAwakeWarning = false
+            agentKeepAwakeStatus = wantClosedLid
+                ? (isTH ? "กำลังถือ Keep Awake (ปิดฝาได้)" : "Holding Keep Awake (Closed-Lid)")
+                : (isTH ? "กำลังถือ Keep Awake" : "Holding Keep Awake")
+            subject.send()
+            return
+        }
+
+        if current == "off" {
+            agentOwnedKeepAwake = true
+            agentRestoredKeepAwakeMode = "off"
+            keepAwake.applyExternalKeepAwakeMode(
+                wantClosedLid ? "on_closed_lid" : "on",
+                explicitPreventLid: wantClosedLid
+            )
+            agentKeepAwakeWarning = false
+            agentKeepAwakeStatus = wantClosedLid
+                ? (isTH ? "กำลังถือ Keep Awake (ปิดฝาได้)" : "Holding Keep Awake (Closed-Lid)")
+                : (isTH ? "กำลังถือ Keep Awake" : "Holding Keep Awake")
+        } else if current == "on" && wantClosedLid {
+            agentOwnedKeepAwake = true
+            agentRestoredKeepAwakeMode = "on"
+            keepAwake.applyExternalKeepAwakeMode("on_closed_lid", explicitPreventLid: true)
+            agentKeepAwakeWarning = false
+            agentKeepAwakeStatus = isTH
+                ? "ยกระดับเป็นปิดฝาได้ (จะคืนค่าเป็นเปิด)"
+                : "Upgraded to Closed-Lid (will restore On)"
+        } else {
+            agentOwnedKeepAwake = false
+            agentKeepAwakeWarning = false
+            agentKeepAwakeStatus = isTH ? "เปิดใช้งานอยู่แล้วโดยผู้ใช้" : "Already active manually"
+        }
+        subject.send()
+    }
+
+    private func releaseAgentKeepAwakeIfOwned(reason: String) {
+        _ = reason
+        guard agentOwnedKeepAwake else {
+            if !agentKeepAwakeStatus.isEmpty || agentKeepAwakeWarning {
+                agentKeepAwakeStatus = ""
+                agentKeepAwakeWarning = false
+                subject.send()
+            }
+            return
+        }
+        let restore = agentRestoredKeepAwakeMode ?? "off"
+        agentOwnedKeepAwake = false
+        agentRestoredKeepAwakeMode = nil
+        agentKeepAwakeStatus = ""
+        agentKeepAwakeWarning = false
+        if let keepAwake = KeepAwakeRegistry.shared.active {
+            if restore == "off" {
+                keepAwake.applyExternalKeepAwakeMode("off", explicitPreventLid: false)
+            } else if restore == "on" {
+                keepAwake.applyExternalKeepAwakeMode("on", explicitPreventLid: false)
+            }
+        }
+        subject.send()
+    }
+
     private func syncAgentNotiWatcher() {
         guard id == "agent-noti" || id == "agent-meter" else { return }
         let meterEnabled = (values["meter_hud_enabled"] as? Bool) ?? true
         let pingHudEnabled = (values["ping_hud_enabled"] as? Bool) ?? true
         let pingSoundEnabled = (values["ping_sound_enabled"] as? Bool) ?? true
+        let hasKeepAwake = InstalledPluginRegistry.shared.isInstalled("keep-awake")
+        let keepAwakeEnabled = ((values["keep_awake_while_active"] as? Bool) ?? false) && hasKeepAwake
+        if !enabled || !keepAwakeEnabled {
+            releaseAgentKeepAwakeIfOwned(reason: "disabled")
+        }
+        if !enabled {
+            cancelAgentIdleTimer()
+            AgentNotiStateRegistry.shared.isAgentActive = false
+        }
+        let automationNeedsWatcher = keepAwakeEnabled || AgentNotiStateRegistry.shared.urlHookNeedsAgentEvents
         let watchFeed = (values["watch_generic_feed"] as? Bool) ?? true
         let watchAntigravity = (values["watch_antigravity_logs"] as? Bool) ?? true
         let watchClaude = (values["watch_claude_logs"] as? Bool) ?? true
@@ -1061,8 +1280,8 @@ final class GenericPureRustCapability: HostPluginCapability {
         let cooldownSecs = (values["ping_cooldown_secs"] as? Int) ?? 5
         agentNotiWatcher.configure(
             enabled: enabled,
-            meterEnabled: meterEnabled,
-            pingEnabled: pingHudEnabled || pingSoundEnabled,
+            meterEnabled: meterEnabled || automationNeedsWatcher,
+            pingEnabled: pingHudEnabled || pingSoundEnabled || automationNeedsWatcher,
             watchFeed: watchFeed,
             watchAntigravity: watchAntigravity,
             watchClaude: watchClaude,

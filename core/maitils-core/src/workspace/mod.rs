@@ -38,6 +38,10 @@ pub struct WorkspaceEnvironment {
     pub menubar_autohide: String,
     /// `"keep"` | `"off"` | `"on"` | `"on_closed_lid"`
     pub keep_awake: String,
+    /// `"keep"` | `"mute"` | `"mute_sound"`
+    pub agent_noti: String,
+    /// `"keep"` | `"pause"`
+    pub clipboard_capture: String,
 }
 
 impl Default for WorkspaceEnvironment {
@@ -48,6 +52,8 @@ impl Default for WorkspaceEnvironment {
             dock_autohide: "keep".into(),
             menubar_autohide: "keep".into(),
             keep_awake: "keep".into(),
+            agent_noti: "keep".into(),
+            clipboard_capture: "keep".into(),
         }
     }
 }
@@ -85,6 +91,15 @@ impl WorkspaceEnvironment {
             "off" => "off".into(),
             "on" => "on".into(),
             "on_closed_lid" | "closed_lid" | "closed-lid" | "lid" => "on_closed_lid".into(),
+            _ => "keep".into(),
+        };
+        self.agent_noti = match self.agent_noti.trim().to_ascii_lowercase().as_str() {
+            "mute" | "silent" | "hide" | "mute_all" | "off" => "mute".into(),
+            "mute_sound" | "sound_off" | "quiet" | "no_sound" => "mute_sound".into(),
+            _ => "keep".into(),
+        };
+        self.clipboard_capture = match self.clipboard_capture.trim().to_ascii_lowercase().as_str() {
+            "pause" | "paused" | "off" | "stop" => "pause".into(),
             _ => "keep".into(),
         };
         self
@@ -177,6 +192,8 @@ mod tests {
                 dock_autohide: "on".into(),
                 menubar_autohide: "hide when full".into(),
                 keep_awake: "closed-lid".into(),
+                agent_noti: "mute_sound".into(),
+                clipboard_capture: "pause".into(),
             },
             on_enter_urls: vec![],
             on_exit_urls: vec![],
@@ -192,6 +209,8 @@ mod tests {
         assert_eq!(parsed.environment.dock_autohide, "on");
         assert_eq!(parsed.environment.menubar_autohide, "fullscreen_only");
         assert_eq!(parsed.environment.keep_awake, "on_closed_lid");
+        assert_eq!(parsed.environment.agent_noti, "mute_sound");
+        assert_eq!(parsed.environment.clipboard_capture, "pause");
 
         let legacy_toml = r#"
 id = "old"
@@ -202,6 +221,29 @@ dark_mode = "light"
         let legacy = WorkspaceProfile::from_toml_str(legacy_toml).unwrap();
         assert_eq!(legacy.environment.menubar_autohide, "keep");
         assert_eq!(legacy.environment.keep_awake, "keep");
+        assert_eq!(legacy.environment.agent_noti, "keep");
+        assert_eq!(legacy.environment.clipboard_capture, "keep");
+
+        assert_eq!(
+            WorkspaceEnvironment { agent_noti: "silent".into(), ..Default::default() }.sanitized().agent_noti,
+            "mute"
+        );
+        assert_eq!(
+            WorkspaceEnvironment { agent_noti: "quiet".into(), ..Default::default() }.sanitized().agent_noti,
+            "mute_sound"
+        );
+        assert_eq!(
+            WorkspaceEnvironment { agent_noti: "bogus".into(), ..Default::default() }.sanitized().agent_noti,
+            "keep"
+        );
+        assert_eq!(
+            WorkspaceEnvironment { clipboard_capture: "paused".into(), ..Default::default() }.sanitized().clipboard_capture,
+            "pause"
+        );
+        assert_eq!(
+            WorkspaceEnvironment { clipboard_capture: "bogus".into(), ..Default::default() }.sanitized().clipboard_capture,
+            "keep"
+        );
 
         assert_eq!(
             WorkspaceEnvironment { keep_awake: "lid".into(), ..Default::default() }.sanitized().keep_awake,

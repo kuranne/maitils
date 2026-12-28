@@ -400,7 +400,9 @@ final class MaitilsFFIBridgeTests: XCTestCase {
                 hideDesktopIcons: "invalid",
                 dockAutohide: "on",
                 menubarAutohide: "desktop_only",
-                keepAwake: "on_closed_lid"
+                keepAwake: "on_closed_lid",
+                agentNoti: "mute",
+                clipboardCapture: "pause"
             ),
             onEnterShell: ["echo hi"]
         )
@@ -410,6 +412,8 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertTrue(toml.contains("hide_desktop_icons = \"keep\""))
         XCTAssertTrue(toml.contains("menubar_autohide = \"desktop_only\""))
         XCTAssertTrue(toml.contains("keep_awake = \"on_closed_lid\""))
+        XCTAssertTrue(toml.contains("agent_noti = \"mute\""))
+        XCTAssertTrue(toml.contains("clipboard_capture = \"pause\""))
 
         let decoded = try RustRuntime.parseWorkspaceTOML(toml, fallbackID: "fallback").get()
         XCTAssertEqual(decoded.id, "coding")
@@ -419,6 +423,8 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertEqual(decoded.environment.dockAutohide, "on")
         XCTAssertEqual(decoded.environment.menubarAutohide, "desktop_only")
         XCTAssertEqual(decoded.environment.keepAwake, "on_closed_lid")
+        XCTAssertEqual(decoded.environment.agentNoti, "mute")
+        XCTAssertEqual(decoded.environment.clipboardCapture, "pause")
         XCTAssertEqual(decoded.openApps, ["com.microsoft.VSCode"])
         XCTAssertEqual(decoded.onEnterShell, ["echo hi"])
 
@@ -476,5 +482,38 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: legacyURL.path))
         XCTAssertEqual(migrated.rules.count, 1)
         XCTAssertEqual(migrated.rules[0].trigger, "media_play")
+
+        // Verify Agent Noti trigger + agent_active condition round-trip through C ABI.
+        let agentRule = UrlHookRuleDTO(
+            id: "agent-done-notify",
+            name: "Agent Done",
+            enabled: true,
+            trigger: "agent_completed",
+            triggerTarget: "claude",
+            matchMode: "all",
+            conditions: [UrlHookConditionDTO(kind: "agent_active", value: "", negate: true)],
+            thenLinks: [HookLinkDTO(url: "https://example.com/done", delay: 0.0)],
+            elseLinks: [HookLinkDTO(url: "https://example.com/still-busy", delay: 0.0)]
+        )
+        let agentCfg = UrlHookConfigDTO(enabled: true, rules: [agentRule])
+        let agentEv = UrlHookEventDTO(trigger: "agent_completed", target: "Claude Code", targetNames: ["claude", "Claude Code"])
+
+        let idleActions = RustRuntime.evaluateUrlHook(
+            config: agentCfg,
+            event: agentEv,
+            context: UrlHookContextDTO(agentActive: false)
+        )
+        XCTAssertEqual(idleActions.count, 1)
+        XCTAssertEqual(idleActions[0].branch, "then")
+        XCTAssertEqual(idleActions[0].links.first?.url, "https://example.com/done")
+
+        let busyActions = RustRuntime.evaluateUrlHook(
+            config: agentCfg,
+            event: agentEv,
+            context: UrlHookContextDTO(agentActive: true)
+        )
+        XCTAssertEqual(busyActions.count, 1)
+        XCTAssertEqual(busyActions[0].branch, "else")
+        XCTAssertEqual(busyActions[0].links.first?.url, "https://example.com/still-busy")
     }
 }

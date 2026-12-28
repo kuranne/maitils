@@ -1,7 +1,7 @@
 import MaitilsBridge
 import SwiftUI
 
-/// Apple Terminal Profiles-inspired master-detail settings UI for `URL Hook` (`url-hook`, `v0.1.0`).
+/// Apple Terminal Profiles-inspired master-detail settings UI for `URL Hook` (`url-hook`, `v0.2.0`).
 struct UrlHookSettingsView: View {
     private enum RuleSubTab: String, CaseIterable, Identifiable {
         case triggerAndConditions
@@ -12,9 +12,33 @@ struct UrlHookSettingsView: View {
     }
 
     @ObservedObject var capability: UrlHookCapability
+    @ObservedObject private var installedPlugins = InstalledPluginRegistry.shared
     let openShortcuts: @MainActor () -> Void
     let toggleSummary: @MainActor () -> String?
     let onUninstall: @MainActor () -> Void
+
+    private var hasWorkspaceFlow: Bool { installedPlugins.isInstalled("workspace-flow") }
+    private var hasAgentNoti: Bool { installedPlugins.isAnyInstalled(["agent-noti", "agent-meter"]) }
+    private var hasKeepAwake: Bool { installedPlugins.isInstalled("keep-awake") }
+    private var hasMusicSpotlight: Bool { installedPlugins.isInstalled("music-spotlight") }
+
+    private var maitilsLinkExamples: [String] {
+        var links: [String] = []
+        if hasWorkspaceFlow { links.append("maitils://workspace/coding") }
+        if hasKeepAwake { links.append("maitils://keep-awake/on") }
+        if hasMusicSpotlight { links.append("maitils://music/pause") }
+        return links
+    }
+
+    private func isWorkspaceTrigger(_ trigger: String) -> Bool {
+        trigger == "workspace_enter" || trigger == "workspace_exit" || trigger == "dock_switch"
+    }
+
+    private func missingTriggerPluginName(_ trigger: String) -> String? {
+        if isWorkspaceTrigger(trigger) && !hasWorkspaceFlow { return "Workspace Flow" }
+        if trigger.hasPrefix("agent_") && !hasAgentNoti { return "Agent Noti" }
+        return nil
+    }
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var selectedRuleID: String?
@@ -411,18 +435,48 @@ struct UrlHookSettingsView: View {
                                 Text(triggerLabel("app_quit")).tag("app_quit")
                                 Text(triggerLabel("app_focus")).tag("app_focus")
                             }
-                            Section("Workspace Flow") {
-                                Text(triggerLabel("workspace_enter")).tag("workspace_enter")
-                                Text(triggerLabel("workspace_exit")).tag("workspace_exit")
-                                Text(triggerLabel("dock_switch")).tag("dock_switch")
+                            if hasWorkspaceFlow {
+                                Section("Workspace Flow") {
+                                    Text(triggerLabel("workspace_enter")).tag("workspace_enter")
+                                    Text(triggerLabel("workspace_exit")).tag("workspace_exit")
+                                    Text(triggerLabel("dock_switch")).tag("dock_switch")
+                                }
+                            } else if isWorkspaceTrigger(rule.trigger) {
+                                Section("Workspace Flow") {
+                                    Text("\(triggerLabel(rule.trigger)) (\(isTH ? "ไม่ได้ติดตั้ง" : "Not Installed"))")
+                                        .tag(rule.trigger)
+                                }
                             }
                             Section(isTH ? "พลังงาน (Power)" : "Power") {
                                 Text(triggerLabel("power_ac")).tag("power_ac")
                                 Text(triggerLabel("power_battery")).tag("power_battery")
                                 Text(triggerLabel("system_wake")).tag("system_wake")
                             }
+                            if hasAgentNoti {
+                                Section("AI Agents (Agent Noti)") {
+                                    Text(triggerLabel("agent_active")).tag("agent_active")
+                                    Text(triggerLabel("agent_completed")).tag("agent_completed")
+                                    Text(triggerLabel("agent_needs_input")).tag("agent_needs_input")
+                                    Text(triggerLabel("agent_error")).tag("agent_error")
+                                }
+                            } else if rule.trigger.hasPrefix("agent_") {
+                                Section("AI Agents (Agent Noti)") {
+                                    Text("\(triggerLabel(rule.trigger)) (\(isTH ? "ไม่ได้ติดตั้ง" : "Not Installed"))")
+                                        .tag(rule.trigger)
+                                }
+                            }
                         }
                         .labelsHidden()
+                    }
+
+                    if let missingName = missingTriggerPluginName(rule.trigger) {
+                        Text(
+                            isTH
+                                ? "ต้องติดตั้งปลั๊กอิน \(missingName) เพื่อให้กฎนี้ทำงาน"
+                                : "Requires \(missingName) plugin to trigger."
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.orange)
                     }
 
                     if triggerSupportsTarget(rule.trigger) {
@@ -507,8 +561,17 @@ struct UrlHookSettingsView: View {
                 Text(isTH ? "แอพด้านหน้า" : "Frontmost App").tag("frontmost_app")
                 Text(isTH ? "เพลงกำลังเล่น" : "Media Playing").tag("media_playing")
                 Text(isTH ? "โดเมนเบราว์เซอร์" : "Browser Domain").tag("browser_domain")
-                Text("Active Workspace").tag("active_workspace")
+                if hasWorkspaceFlow {
+                    Text("Active Workspace").tag("active_workspace")
+                } else if cond.kind == "active_workspace" {
+                    Text("Active Workspace (\(isTH ? "ไม่ได้ติดตั้ง" : "Not Installed"))").tag("active_workspace")
+                }
                 Text(isTH ? "เสียบชาร์จ (AC)" : "On AC Power").tag("on_ac_power")
+                if hasAgentNoti {
+                    Text(isTH ? "Agent กำลังทำงาน" : "Agent Active").tag("agent_active")
+                } else if cond.kind == "agent_active" {
+                    Text(isTH ? "Agent กำลังทำงาน (ไม่ได้ติดตั้ง)" : "Agent Active (Not Installed)").tag("agent_active")
+                }
             }
             .labelsHidden()
             .frame(width: 140)
@@ -609,7 +672,12 @@ struct UrlHookSettingsView: View {
                     items: formatted,
                     emptyPlaceholder: isElse
                         ? (isTH ? "ไม่มีลิงก์ฝั่ง ELSE" : "No ELSE links configured")
-                        : (isTH ? "เพิ่มลิงก์เช่น maitils://workspace/coding | 1.5s" : "Add links like maitils://workspace/coding | 1.5s"),
+                        : {
+                            let sample = maitilsLinkExamples.first ?? "https://example.com"
+                            return isTH
+                                ? "เพิ่มลิงก์เช่น \(sample) | 1.5s"
+                                : "Add links like \(sample) | 1.5s"
+                        }(),
                     iconName: "link",
                     addPrompt: isTH ? "URL หรือ URL | วินาที (เช่น https://… | 1.5s)" : "URL or URL | delay (e.g. https://… | 1.5s)",
                     onAdd: { raw in
@@ -640,9 +708,18 @@ struct UrlHookSettingsView: View {
     private func footerBar(ruleCount: Int) -> some View {
         HStack(spacing: 10) {
             HoverInfoButton(
-                text: isTH
-                    ? "สร้างกฎแบบ WHEN → IF → THEN / ELSE โดยรองรับทั้งลิงก์ภายนอก (https://, shortcuts://) และลิงก์ภายใน (maitils://workspace/..., maitils://dock/..., maitils://keep-awake/...)"
-                    : "Create WHEN → IF → THEN / ELSE rules launching external URLs (https://, shortcuts://) or in-process Maitils actions (maitils://workspace/..., maitils://dock/..., maitils://keep-awake/...).",
+                text: {
+                    let extras = maitilsLinkExamples
+                    if extras.isEmpty {
+                        return isTH
+                            ? "สร้างกฎแบบ WHEN → IF → THEN / ELSE เพื่อเปิดลิงก์ภายนอก (https://, shortcuts://) แบบหน่วงเวลาได้"
+                            : "Create WHEN → IF → THEN / ELSE rules launching external URLs (https://, shortcuts://) with staggered delays."
+                    }
+                    let joined = extras.joined(separator: ", ")
+                    return isTH
+                        ? "สร้างกฎแบบ WHEN → IF → THEN / ELSE โดยรองรับทั้งลิงก์ภายนอก (https://, shortcuts://) และลิงก์ภายใน (\(joined))"
+                        : "Create WHEN → IF → THEN / ELSE rules launching external URLs (https://, shortcuts://) or in-process Maitils actions (\(joined))."
+                }(),
                 systemImage: "questionmark.circle",
                 arrowEdge: .top,
                 iconSize: 17
@@ -683,12 +760,20 @@ struct UrlHookSettingsView: View {
                 Text(triggerLabel("app_launch")).tag("app_launch")
                 Text(triggerLabel("app_quit")).tag("app_quit")
                 Text(triggerLabel("app_focus")).tag("app_focus")
-                Text(triggerLabel("workspace_enter")).tag("workspace_enter")
-                Text(triggerLabel("workspace_exit")).tag("workspace_exit")
-                Text(triggerLabel("dock_switch")).tag("dock_switch")
+                if hasWorkspaceFlow {
+                    Text(triggerLabel("workspace_enter")).tag("workspace_enter")
+                    Text(triggerLabel("workspace_exit")).tag("workspace_exit")
+                    Text(triggerLabel("dock_switch")).tag("dock_switch")
+                }
                 Text(triggerLabel("power_ac")).tag("power_ac")
                 Text(triggerLabel("power_battery")).tag("power_battery")
                 Text(triggerLabel("system_wake")).tag("system_wake")
+                if hasAgentNoti {
+                    Text(triggerLabel("agent_active")).tag("agent_active")
+                    Text(triggerLabel("agent_completed")).tag("agent_completed")
+                    Text(triggerLabel("agent_needs_input")).tag("agent_needs_input")
+                    Text(triggerLabel("agent_error")).tag("agent_error")
+                }
             }
 
             HStack {
@@ -731,6 +816,7 @@ struct UrlHookSettingsView: View {
         case "app_launch", "app_quit", "app_focus": return "app.badge"
         case "workspace_enter", "workspace_exit", "dock_switch": return "rectangle.3.group"
         case "power_ac", "power_battery", "system_wake": return "bolt.fill"
+        case "agent_active", "agent_completed", "agent_needs_input", "agent_error": return "bell.badge.waveform"
         default: return "link"
         }
     }
@@ -748,15 +834,24 @@ struct UrlHookSettingsView: View {
         case "power_ac": return isTH ? "เสียบสายชาร์จ (AC)" : "AC Power Connected"
         case "power_battery": return isTH ? "ถอดสายชาร์จ (แบต)" : "Switched to Battery"
         case "system_wake": return isTH ? "เครื่องตื่นจาก Sleep" : "System Wake"
+        case "agent_active": return isTH ? "Agent เริ่มทำงาน" : "Agent Active (Working)"
+        case "agent_completed": return isTH ? "Agent ทำงานเสร็จ" : "Agent Completed"
+        case "agent_needs_input": return isTH ? "Agent รอการยืนยัน / ถามคำถาม" : "Agent Needs Input / Approval"
+        case "agent_error": return isTH ? "Agent เกิดข้อผิดพลาด" : "Agent Error"
         default: return trigger
         }
     }
 
     private func triggerSupportsTarget(_ trigger: String) -> Bool {
-        trigger.hasPrefix("app_") || trigger.hasPrefix("workspace_") || trigger == "dock_switch"
+        trigger.hasPrefix("app_") || trigger.hasPrefix("workspace_") || trigger == "dock_switch" || trigger.hasPrefix("agent_")
     }
 
     private func triggerTargetPlaceholder(_ trigger: String) -> String {
+        if trigger.hasPrefix("agent_") {
+            return isTH
+                ? "กรองตามชื่อ Agent (antigravity, claude, codex; ว่าง = ทุกตัว)"
+                : "Optional agent source (antigravity, claude, codex; blank = any)"
+        }
         if trigger.hasPrefix("app_") {
             return isTH ? "กรองตาม Bundle ID / ชื่อแอพ (ว่าง = ทุกแอพ)" : "Optional app bundle ID or name (blank = any)"
         }
@@ -767,7 +862,7 @@ struct UrlHookSettingsView: View {
     }
 
     private func conditionNeedsValue(_ kind: String) -> Bool {
-        kind != "media_playing" && kind != "on_ac_power"
+        kind != "media_playing" && kind != "on_ac_power" && kind != "agent_active"
     }
 
     private func conditionPlaceholder(_ kind: String) -> String {

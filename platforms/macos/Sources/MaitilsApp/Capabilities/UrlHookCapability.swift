@@ -5,7 +5,7 @@ import IOKit.ps
 import MaitilsBridge
 import SwiftUI
 
-/// Native macOS host capability powering the rule-based `URL Hook` plugin (`url-hook`, `v0.1.0`).
+/// Native macOS host capability powering the rule-based `URL Hook` plugin (`url-hook`, `v0.2.0`).
 ///
 /// Zero idle overhead: `MediaRemoteAdapter`, `IOKit.ps`, and notification listeners are started
 /// strictly when at least one enabled rule references that event family or condition kind.
@@ -38,12 +38,14 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     private var appObservers: [NSObjectProtocol] = []
     private var workspaceObservers: [NSObjectProtocol] = []
     private var wakeObserver: NSObjectProtocol?
+    private var agentObserver: NSObjectProtocol?
     private let powerCallbackBox = PowerCallbackBox()
     private nonisolated(unsafe) var powerRunLoopSource: CFRunLoopSource?
 
     private var pendingRuleTasks: [String: [Task<Void, Never>]] = [:]
     private var lastRuleFireMs: [String: UInt64] = [:]
     private var activeDispatchDepth: Int = 0
+    private var installedPluginsCancellable: AnyCancellable?
 
     var isEnabled: Bool {
         get { config.enabled }
@@ -86,13 +88,15 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     }
 
     var needsWorkspaceListener: Bool {
-        config.enabled && config.rules.contains { rule in
-            rule.enabled && (
-                rule.trigger == "workspace_enter"
-                    || rule.trigger == "workspace_exit"
-                    || rule.trigger == "dock_switch"
-            )
-        }
+        config.enabled
+            && InstalledPluginRegistry.shared.isInstalled("workspace-flow")
+            && config.rules.contains { rule in
+                rule.enabled && (
+                    rule.trigger == "workspace_enter"
+                        || rule.trigger == "workspace_exit"
+                        || rule.trigger == "dock_switch"
+                )
+            }
     }
 
     var needsPowerListener: Bool {
@@ -111,6 +115,20 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         }
     }
 
+    var needsAgentListener: Bool {
+        config.enabled
+            && InstalledPluginRegistry.shared.isAnyInstalled(["agent-noti", "agent-meter"])
+            && config.rules.contains { rule in
+                rule.enabled && (
+                    rule.trigger == "agent_active"
+                        || rule.trigger == "agent_completed"
+                        || rule.trigger == "agent_needs_input"
+                        || rule.trigger == "agent_error"
+                        || rule.conditions.contains { $0.kind == "agent_active" }
+                )
+            }
+    }
+
     var stateChangedPublisher: AnyPublisher<Void, Never> {
         subject.eraseToAnyPublisher()
     }
@@ -122,6 +140,12 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         self.lastPowerOnAC = Self.readOnACPower()
         loadInitialConfig()
         reconfigureListeners()
+        installedPluginsCancellable = InstalledPluginRegistry.shared.$installedIDs
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.reconfigureListeners()
+                self?.notifyChanged()
+            }
     }
 
     deinit {
@@ -202,11 +226,15 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
 
     func shutdown() {
         isShuttingDown = true
+        installedPluginsCancellable?.cancel()
+        installedPluginsCancellable = nil
         cancelAllPendingTasks()
         stopMediaStream()
         removeAppObservers()
         removeWorkspaceObservers()
         removeWakeObserver()
+        removeAgentObserver()
+        AgentNotiStateRegistry.shared.setUrlHookNeedsAgentEvents(false)
         stopPowerMonitoring()
     }
 
@@ -443,6 +471,14 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         } else {
             removeWakeObserver()
         }
+
+        let agentNeeded = needsAgentListener
+        AgentNotiStateRegistry.shared.setUrlHookNeedsAgentEvents(agentNeeded)
+        if agentNeeded {
+            installAgentObserverIfNeeded()
+        } else {
+            removeAgentObserver()
+        }
     }
 
     private func startMediaStream() {
@@ -666,6 +702,29 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         }
     }
 
+    private func installAgentObserverIfNeeded() {
+        guard agentObserver == nil else { return }
+        agentObserver = NotificationCenter.default.addObserver(
+            forName: .maitilsAgentNotiEvent,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let trigger = note.userInfo?["trigger"] as? String else { return }
+            let source = (note.userInfo?["source"] as? String) ?? ""
+            let names = (note.userInfo?["names"] as? [String]) ?? []
+            Task { @MainActor [weak self] in
+                self?.dispatchEvent(UrlHookEventDTO(trigger: trigger, target: source, targetNames: names))
+            }
+        }
+    }
+
+    private func removeAgentObserver() {
+        if let agentObserver {
+            NotificationCenter.default.removeObserver(agentObserver)
+            self.agentObserver = nil
+        }
+    }
+
     private func startPowerMonitoringIfNeeded() {
         guard powerRunLoopSource == nil else { return }
         lastPowerOnAC = Self.readOnACPower()
@@ -769,7 +828,8 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             mediaPlaying: isPlayingNow,
             browserDomain: browserDomain,
             activeWorkspace: WorkspaceFlowRegistry.shared.active?.activeWorkspaceID ?? "",
-            onAcPower: Self.readOnACPower()
+            onAcPower: Self.readOnACPower(),
+            agentActive: AgentNotiStateRegistry.shared.isAgentActive
         )
     }
 
@@ -816,6 +876,9 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             }
             activeDispatchDepth += 1
             defer { activeDispatchDepth -= 1 }
+            if MusicSpotlightRegistry.shared.handleURL(url, bypassExternalGate: true) {
+                return
+            }
             if KeepAwakeRegistry.shared.handleURL(url, bypassExternalGate: true) {
                 return
             }
