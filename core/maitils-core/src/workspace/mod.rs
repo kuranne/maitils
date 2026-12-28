@@ -34,6 +34,8 @@ pub struct WorkspaceEnvironment {
     pub hide_desktop_icons: String,
     /// `"keep"` | `"on"` | `"off"`
     pub dock_autohide: String,
+    /// `"keep"` | `"never"` | `"always"` | `"fullscreen_only"` | `"desktop_only"`
+    pub menubar_autohide: String,
 }
 
 impl Default for WorkspaceEnvironment {
@@ -42,6 +44,7 @@ impl Default for WorkspaceEnvironment {
             dark_mode: "keep".into(),
             hide_desktop_icons: "keep".into(),
             dock_autohide: "keep".into(),
+            menubar_autohide: "keep".into(),
         }
     }
 }
@@ -62,6 +65,17 @@ impl WorkspaceEnvironment {
         self.dock_autohide = match self.dock_autohide.trim().to_ascii_lowercase().as_str() {
             "on" => "on".into(),
             "off" => "off".into(),
+            _ => "keep".into(),
+        };
+        self.menubar_autohide = match self.menubar_autohide.trim().to_ascii_lowercase().as_str() {
+            "never" | "no_hide" | "no hide" | "off" | "show" => "never".into(),
+            "always" | "always_hide" | "always hide" | "on" | "hide" => "always".into(),
+            "fullscreen_only" | "hide_when_full" | "hide when full" | "fullscreen" | "full_screen" => {
+                "fullscreen_only".into()
+            }
+            "desktop_only" | "hide_in_desktop" | "hide in desktop" | "desktop" => {
+                "desktop_only".into()
+            }
             _ => "keep".into(),
         };
         self
@@ -152,6 +166,7 @@ mod tests {
                 dark_mode: "dark".into(),
                 hide_desktop_icons: "invalid".into(),
                 dock_autohide: "on".into(),
+                menubar_autohide: "hide when full".into(),
             },
             on_enter_urls: vec![],
             on_exit_urls: vec![],
@@ -165,5 +180,32 @@ mod tests {
         assert_eq!(parsed.environment.dark_mode, "dark");
         assert_eq!(parsed.environment.hide_desktop_icons, "keep");
         assert_eq!(parsed.environment.dock_autohide, "on");
+        assert_eq!(parsed.environment.menubar_autohide, "fullscreen_only");
+
+        let legacy_toml = r#"
+id = "old"
+name = "Old"
+[environment]
+dark_mode = "light"
+"#;
+        let legacy = WorkspaceProfile::from_toml_str(legacy_toml).unwrap();
+        assert_eq!(legacy.environment.menubar_autohide, "keep");
+
+        assert_eq!(
+            WorkspaceEnvironment { menubar_autohide: "no hide".into(), ..Default::default() }.sanitized().menubar_autohide,
+            "never"
+        );
+        assert_eq!(
+            WorkspaceEnvironment { menubar_autohide: "always hide".into(), ..Default::default() }.sanitized().menubar_autohide,
+            "always"
+        );
+        assert_eq!(
+            WorkspaceEnvironment { menubar_autohide: "hide in desktop".into(), ..Default::default() }.sanitized().menubar_autohide,
+            "desktop_only"
+        );
+        assert_eq!(
+            WorkspaceEnvironment { menubar_autohide: "bogus".into(), ..Default::default() }.sanitized().menubar_autohide,
+            "keep"
+        );
     }
 }

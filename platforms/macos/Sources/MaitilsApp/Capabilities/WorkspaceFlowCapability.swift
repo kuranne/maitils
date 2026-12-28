@@ -97,6 +97,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
 
     private(set) var activeDockProfile: String = ""
     private(set) var previousDockProfile: String = ""
+    private var previousMenuBarAutohide: String = ""
     private(set) var activeWorkspaceID: String = ""
     private var activeWorkspaceLaunchedApps: [String] = []
     private var selectedDockProfile: String = ""
@@ -329,6 +330,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             "enabled": isEnabled,
             "active_dock_profile": activeDockProfile.isEmpty ? "Original / Unmanaged" : activeDockProfile,
             "active_workspace": activeWorkspaceID.isEmpty ? "None" : activeWorkspaceID,
+            "active_workspace_id": activeWorkspaceID,
             "last_action_note": lastActionNote,
             "status_is_warning": statusIsWarning,
             "has_original_backup": dockManager.hasOriginalBackup,
@@ -346,6 +348,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             "workspace_dark_mode": selectedWS?.environment.darkMode ?? "keep",
             "workspace_hide_desktop": selectedWS?.environment.hideDesktopIcons ?? "keep",
             "workspace_dock_autohide": selectedWS?.environment.dockAutohide ?? "keep",
+            "workspace_menubar_autohide": selectedWS?.environment.menubarAutohide ?? "keep",
             "locale": AppLocale.effectiveLanguageCode(),
         ]
         guard JSONSerialization.isValidJSONObject(dict),
@@ -386,10 +389,16 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                     updateSelectedWorkspace { $0.toggleMode = v }
                 case ("workspace_dark_mode", .string(let v)):
                     updateSelectedWorkspace { $0.environment.darkMode = v }
+                    liveApplyActiveWorkspaceEnvironment(darkMode: v)
                 case ("workspace_hide_desktop", .string(let v)):
                     updateSelectedWorkspace { $0.environment.hideDesktopIcons = v }
+                    liveApplyActiveWorkspaceEnvironment(hideDesktopIcons: v)
                 case ("workspace_dock_autohide", .string(let v)):
                     updateSelectedWorkspace { $0.environment.dockAutohide = v }
+                    liveApplyActiveWorkspaceEnvironment(dockAutohide: v)
+                case ("workspace_menubar_autohide", .string(let v)):
+                    updateSelectedWorkspace { $0.environment.menubarAutohide = v }
+                    liveApplyActiveWorkspaceEnvironment(menubarAutohide: v)
                 default:
                     break
                 }
@@ -577,12 +586,12 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         guard isEnabled else { return }
         guard let slug = DockManager.sanitizeID(rawID) else { return }
         do {
-            let warn = try dockManager.applyProfile(id: slug)
+            let outcome = try dockManager.applyProfile(id: slug)
             activeDockProfile = slug
             config["active_dock_profile"] = slug
             persistConfig()
-            statusIsWarning = (warn != nil)
-            lastActionNote = warn ?? "Applied Dock profile '\(slug)'"
+            statusIsWarning = (outcome.warning != nil)
+            lastActionNote = outcome.warning ?? "Applied Dock profile '\(slug)'"
             presentSwitchToast(title: slug, subtitle: "Dock Profile", systemImage: "dock.rectangle", tint: "indigo")
         } catch {
             statusIsWarning = true
@@ -594,12 +603,12 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     func restoreOriginalDock() {
         guard isEnabled else { return }
         do {
-            let warn = try dockManager.restoreOriginal()
+            let outcome = try dockManager.restoreOriginal()
             activeDockProfile = ""
             config["active_dock_profile"] = ""
             persistConfig()
-            statusIsWarning = (warn != nil)
-            lastActionNote = warn ?? "Restored original Dock"
+            statusIsWarning = (outcome.warning != nil)
+            lastActionNote = outcome.warning ?? "Restored original Dock"
             let isTH = AppLocale.effectiveLanguageCode() == "th"
             presentSwitchToast(
                 title: isTH ? "Dock เดิมของระบบ" : "Original Dock",
@@ -649,13 +658,20 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 if activeWorkspaceID != target.id {
                     previousDockProfile = activeDockProfile
                 }
-                if let dockWarn = try dockManager.applyProfile(id: target.dockProfile, restartDock: true) {
+                let outcome = try dockManager.applyProfile(id: target.dockProfile, restartDock: true)
+                if let dockWarn = outcome.warning {
                     warnings.append(dockWarn)
                 }
                 activeDockProfile = target.dockProfile
-                dockRestarted = true
+                dockRestarted = outcome.changed
             } catch {
                 warnings.append(error.localizedDescription)
+            }
+        }
+
+        if target.environment.menubarAutohide != "keep" && activeWorkspaceID != target.id {
+            if activeWorkspaceID.isEmpty || previousMenuBarAutohide.isEmpty {
+                previousMenuBarAutohide = WorkspaceRunner.currentMenuBarAutohide()
             }
         }
 
@@ -664,6 +680,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 darkMode: target.environment.darkMode,
                 hideDesktopIcons: target.environment.hideDesktopIcons,
                 dockAutohide: target.environment.dockAutohide,
+                menubarAutohide: target.environment.menubarAutohide,
                 dockAlreadyRestarted: dockRestarted
             )
         )
@@ -689,6 +706,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         config["active_workspace"] = activeWorkspaceID
         config["active_dock_profile"] = activeDockProfile
         config["previous_dock_profile"] = previousDockProfile
+        config["previous_menubar_autohide"] = previousMenuBarAutohide
         config["active_workspace_launched_apps"] = activeWorkspaceLaunchedApps
         persistConfig()
 
@@ -720,12 +738,14 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 if !previousDockProfile.isEmpty
                     && previousDockProfile != ws.dockProfile
                     && dockManager.listProfiles().contains(previousDockProfile) {
-                    if let dockWarn = try dockManager.applyProfile(id: previousDockProfile, restartDock: true) {
+                    let outcome = try dockManager.applyProfile(id: previousDockProfile, restartDock: true)
+                    if let dockWarn = outcome.warning {
                         warnings.append(dockWarn)
                     }
                     activeDockProfile = previousDockProfile
                 } else if dockManager.hasOriginalBackup {
-                    if let dockWarn = try dockManager.restoreOriginal(restartDock: true) {
+                    let outcome = try dockManager.restoreOriginal(restartDock: true)
+                    if let dockWarn = outcome.warning {
                         warnings.append(dockWarn)
                     }
                     activeDockProfile = ""
@@ -735,12 +755,20 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             }
         }
 
+        if ws.environment.menubarAutohide != "keep" && !previousMenuBarAutohide.isEmpty {
+            if let warn = WorkspaceRunner.applyMenuBarAutohide(previousMenuBarAutohide) {
+                warnings.append(warn)
+            }
+        }
+
         activeWorkspaceID = ""
         previousDockProfile = ""
+        previousMenuBarAutohide = ""
         activeWorkspaceLaunchedApps = []
         config["active_workspace"] = ""
         config["active_dock_profile"] = activeDockProfile
         config["previous_dock_profile"] = ""
+        config["previous_menubar_autohide"] = ""
         config["active_workspace_launched_apps"] = []
         persistConfig()
 
@@ -760,6 +788,34 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             tint: "orange"
         )
         subject.send()
+    }
+
+    private func liveApplyActiveWorkspaceEnvironment(
+        darkMode: String = "keep",
+        hideDesktopIcons: String = "keep",
+        dockAutohide: String = "keep",
+        menubarAutohide: String = "keep"
+    ) {
+        guard !selectedWorkspaceID.isEmpty, selectedWorkspaceID == activeWorkspaceID else { return }
+        if menubarAutohide != "keep" && previousMenuBarAutohide.isEmpty {
+            previousMenuBarAutohide = WorkspaceRunner.currentMenuBarAutohide()
+            config["previous_menubar_autohide"] = previousMenuBarAutohide
+            persistConfig()
+        }
+        let warnings = WorkspaceRunner.applyEnvironment(
+            darkMode: darkMode,
+            hideDesktopIcons: hideDesktopIcons,
+            dockAutohide: dockAutohide,
+            menubarAutohide: menubarAutohide,
+            dockAlreadyRestarted: false
+        )
+        if warnings.isEmpty {
+            statusIsWarning = false
+            lastActionNote = "Applied setting to active workspace '\(selectedWorkspaceID)'"
+        } else {
+            statusIsWarning = true
+            lastActionNote = warnings.joined(separator: " · ")
+        }
     }
 
     private func updateSelectedWorkspace(_ mutate: (inout WorkspaceProfileDTO) -> Void) {
@@ -854,7 +910,10 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             let ws = WorkspaceProfileDTO(
                 id: slug,
                 name: displayName,
-                dockProfile: selectedDockProfile
+                dockProfile: selectedDockProfile,
+                environment: WorkspaceEnvironmentDTO(
+                    menubarAutohide: WorkspaceRunner.currentMenuBarAutohide()
+                )
             )
             do {
                 try workspaceStore.save(ws)
@@ -866,6 +925,24 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 statusIsWarning = true
                 lastActionNote = error.localizedDescription
             }
+        case "apply_workspace":
+            activateWorkspace(id: selectedWorkspaceID, toggleIfActive: false)
+        case "update_workspace_from_current":
+            guard !selectedWorkspaceID.isEmpty,
+                  var ws = workspaceStore.load(id: selectedWorkspaceID) else { return }
+            ws.environment = WorkspaceRunner.captureCurrentEnvironment()
+            do {
+                try workspaceStore.save(ws)
+                statusIsWarning = false
+                lastActionNote = "Updated '\(ws.id)' from current system settings"
+            } catch {
+                statusIsWarning = true
+                lastActionNote = error.localizedDescription
+            }
+        case "close_active_workspace":
+            guard !activeWorkspaceID.isEmpty,
+                  let ws = workspaceStore.load(id: activeWorkspaceID) else { return }
+            closeWorkspace(ws)
         case "trigger_workspace":
             activateWorkspace(id: selectedWorkspaceID, toggleIfActive: true)
         case "open_workspace_toml":
@@ -921,6 +998,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         allowUrlTriggers = (config["allow_url_triggers"] as? Bool) ?? false
         activeDockProfile = (config["active_dock_profile"] as? String) ?? ""
         previousDockProfile = (config["previous_dock_profile"] as? String) ?? ""
+        previousMenuBarAutohide = (config["previous_menubar_autohide"] as? String) ?? ""
         activeWorkspaceID = (config["active_workspace"] as? String) ?? ""
         activeWorkspaceLaunchedApps = (config["active_workspace_launched_apps"] as? [String]) ?? []
     }

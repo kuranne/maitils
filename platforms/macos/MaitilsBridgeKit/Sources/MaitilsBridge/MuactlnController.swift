@@ -52,6 +52,30 @@ public final class MuactlnController: ObservableObject {
         }
     }
 
+    /// Multiple Play trigger links with optional per-link delay offsets in seconds.
+    @Published public private(set) var playLinks: [HookLinkDTO] = []
+
+    /// Multiple Pause trigger links with optional per-link delay offsets in seconds.
+    @Published public private(set) var pauseLinks: [HookLinkDTO] = []
+
+    /// Formatted Play link entries for UI display, falling back to legacy `playURL` when empty.
+    public var effectivePlayLinkEntries: [String] {
+        if !playLinks.isEmpty {
+            return playLinks.map(\.formattedEntry)
+        }
+        let legacy = playURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return legacy.isEmpty ? [] : [legacy]
+    }
+
+    /// Formatted Pause link entries for UI display, falling back to legacy `pauseURL` when empty.
+    public var effectivePauseLinkEntries: [String] {
+        if !pauseLinks.isEmpty {
+            return pauseLinks.map(\.formattedEntry)
+        }
+        let legacy = pauseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return legacy.isEmpty ? [] : [legacy]
+    }
+
     /// Delay in seconds before firing `playURL`.
     @Published public var playDelay: Double = 3.0 {
         didSet {
@@ -138,7 +162,7 @@ public final class MuactlnController: ObservableObject {
     private var configWatcher: ConfigFileWatcher?
     private var suppressUpdates = false
     private var pendingSaveTask: Task<Void, Never>?
-    private var pendingTriggerTask: Task<Void, Never>?
+    private var pendingTriggerTasks: [Task<Void, Never>] = []
     private var streamRestartTask: Task<Void, Never>?
     private var streamProcess: Process?
     private var streamBuffer = Data()
@@ -238,6 +262,74 @@ public final class MuactlnController: ObservableObject {
     /// Reveals `modules/muactln.toml` in Finder.
     public func revealMuactlnConfigInFinder() {
         revealFile(at: muactlnConfigPath)
+    }
+
+    /// Parses and appends a Play link (optionally with `| <sec>s` delay), seeding from legacy `playURL` first.
+    public func addPlayLink(_ raw: String) {
+        guard let parsed = HookLinkDTO.parseEntry(raw) else { return }
+        flushPendingSave()
+        if playLinks.isEmpty {
+            let legacy = playURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !legacy.isEmpty {
+                playLinks.append(HookLinkDTO(url: legacy, delay: 0.0))
+            }
+        }
+        guard !playLinks.contains(parsed) else { return }
+        playLinks.append(parsed)
+        playURL = playLinks.first?.url ?? ""
+        persistNow()
+    }
+
+    /// Removes a matching Play link entry (formatted or raw URL) and persists immediately.
+    public func removePlayLink(_ entry: String) {
+        flushPendingSave()
+        if playLinks.isEmpty {
+            let legacy = playURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !legacy.isEmpty && (entry == legacy || HookLinkDTO.parseEntry(entry)?.url == legacy) {
+                playURL = ""
+                persistNow()
+            }
+            return
+        }
+        let before = playLinks.count
+        playLinks.removeAll { $0.formattedEntry == entry || $0.url == entry }
+        guard playLinks.count != before else { return }
+        playURL = playLinks.first?.url ?? ""
+        persistNow()
+    }
+
+    /// Parses and appends a Pause link (optionally with `| <sec>s` delay), seeding from legacy `pauseURL` first.
+    public func addPauseLink(_ raw: String) {
+        guard let parsed = HookLinkDTO.parseEntry(raw) else { return }
+        flushPendingSave()
+        if pauseLinks.isEmpty {
+            let legacy = pauseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !legacy.isEmpty {
+                pauseLinks.append(HookLinkDTO(url: legacy, delay: 0.0))
+            }
+        }
+        guard !pauseLinks.contains(parsed) else { return }
+        pauseLinks.append(parsed)
+        pauseURL = pauseLinks.first?.url ?? ""
+        persistNow()
+    }
+
+    /// Removes a matching Pause link entry (formatted or raw URL) and persists immediately.
+    public func removePauseLink(_ entry: String) {
+        flushPendingSave()
+        if pauseLinks.isEmpty {
+            let legacy = pauseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !legacy.isEmpty && (entry == legacy || HookLinkDTO.parseEntry(entry)?.url == legacy) {
+                pauseURL = ""
+                persistNow()
+            }
+            return
+        }
+        let before = pauseLinks.count
+        pauseLinks.removeAll { $0.formattedEntry == entry || $0.url == entry }
+        guard pauseLinks.count != before else { return }
+        pauseURL = pauseLinks.first?.url ?? ""
+        persistNow()
     }
 
     /// Adds an app whitelist entry through Rust, saves TOML, and applies immediately.
@@ -400,6 +492,8 @@ public final class MuactlnController: ObservableObject {
             lastConfigError = result.error ?? result.state.lastConfigError
             lastSavedDate = result.state.lastSavedUnixMs.map { Date(timeIntervalSince1970: Double($0) / 1000.0) }
             descriptors = result.state.descriptors
+            playLinks = result.state.muactlnConfig.playLinks
+            pauseLinks = result.state.muactlnConfig.pauseLinks
             appWhitelist = result.state.muactlnConfig.appWhitelist
             websiteWhitelist = result.state.muactlnConfig.websiteWhitelist
             requiredRunningApps = result.state.muactlnConfig.requiredRunningApps
@@ -455,6 +549,8 @@ public final class MuactlnController: ObservableObject {
         isEnabled = cfg.enabled
         playURL = cfg.playURL
         pauseURL = cfg.pauseURL
+        playLinks = cfg.playLinks
+        pauseLinks = cfg.pauseLinks
         playDelay = cfg.playDelay
         pauseDelay = cfg.pauseDelay
         appWhitelist = cfg.appWhitelist
@@ -520,6 +616,8 @@ public final class MuactlnController: ObservableObject {
             enabled: isEnabled,
             playURL: playURL,
             pauseURL: pauseURL,
+            playLinks: playLinks,
+            pauseLinks: pauseLinks,
             playDelay: playDelay,
             pauseDelay: pauseDelay,
             appWhitelist: appWhitelist,
@@ -757,24 +855,26 @@ public final class MuactlnController: ObservableObject {
         case .error(let note):
             cancelPendingTrigger()
             lastActionNote = note
-        case .schedule(let urlString, let delayMs, let label, let requiresAnyRunningApps):
+        case .schedule(let signature, let delayMs, let links, let label, let requiresAnyRunningApps):
             cancelPendingTrigger()
-            guard let targetURL = URL(string: urlString) else {
-                lastActionNote = "Invalid URL"
-                return
-            }
-            pendingTriggerTask = Task { [weak self] in
-                if delayMs > 0 {
-                    try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
+            let batch = links.isEmpty ? [ScheduledHookLinkDTO(url: signature, delayMs: delayMs)] : links
+            pendingTriggerTasks = batch.map { item in
+                Task { [weak self] in
+                    if item.delayMs > 0 {
+                        try? await Task.sleep(nanoseconds: item.delayMs * 1_000_000)
+                    }
+                    guard !Task.isCancelled, let self else { return }
+                    guard let targetURL = URL(string: item.url) else {
+                        self.lastActionNote = "Invalid URL"
+                        return
+                    }
+                    self.openTriggerURL(
+                        targetURL,
+                        rawURL: signature,
+                        label: label,
+                        requiresAnyRunningApps: requiresAnyRunningApps
+                    )
                 }
-                guard !Task.isCancelled, let self else { return }
-                self.pendingTriggerTask = nil
-                self.openTriggerURL(
-                    targetURL,
-                    rawURL: urlString,
-                    label: label,
-                    requiresAnyRunningApps: requiresAnyRunningApps
-                )
             }
         }
     }
@@ -826,9 +926,11 @@ public final class MuactlnController: ObservableObject {
         lastActionNote = status.lastActionNote
     }
 
-    /// Cancels any pending delayed link trigger task.
+    /// Cancels all pending delayed link trigger tasks.
     private func cancelPendingTrigger() {
-        pendingTriggerTask?.cancel()
-        pendingTriggerTask = nil
+        for task in pendingTriggerTasks {
+            task.cancel()
+        }
+        pendingTriggerTasks.removeAll()
     }
 }

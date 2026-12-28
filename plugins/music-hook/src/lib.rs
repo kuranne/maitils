@@ -1,9 +1,9 @@
 //! Pure-Rust `Music Hook` plugin declaring its native settings UI and event handlers.
 
 use maitils_plugin_sdk::{
-    export_maitils_plugin, platform_library_filename, HostEffect, MaitilsPlugin,
-    PluginActionResponse, PluginManifest, PluginPermission, UiEvent, UiPage,
-    UiRow, UiSection, PLUGIN_API_VERSION,
+    export_maitils_plugin, platform_library_filename, resolve_locale, t, HostEffect, MaitilsPlugin,
+    PluginActionResponse, PluginManifest, PluginPermission, UiEvent, UiPage, UiRow, UiSection,
+    PLUGIN_API_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -69,6 +69,7 @@ impl MaitilsPlugin for MusicHookPlugin {
     }
 
     fn render_ui(ctx: &Value) -> UiPage {
+        let loc = resolve_locale(ctx);
         let enabled = ctx_bool(ctx, "enabled", false);
         let is_playing = ctx_bool(ctx, "is_playing_now", false);
         let source = ctx_str(ctx, "current_source_label", "Idle");
@@ -78,6 +79,14 @@ impl MaitilsPlugin for MusicHookPlugin {
         let last_note = ctx_str(ctx, "last_action_note", "Idle");
         let play_url = ctx_str(ctx, "play_url", "");
         let pause_url = ctx_str(ctx, "pause_url", "");
+        let mut play_links = ctx_str_vec(ctx, "play_links");
+        if play_links.is_empty() && !play_url.trim().is_empty() {
+            play_links.push(play_url);
+        }
+        let mut pause_links = ctx_str_vec(ctx, "pause_links");
+        if pause_links.is_empty() && !pause_url.trim().is_empty() {
+            pause_links.push(pause_url);
+        }
         let play_delay = ctx_f64(ctx, "play_delay", 3.0);
         let pause_delay = ctx_f64(ctx, "pause_delay", 3.0);
         let app_whitelist = ctx_str_vec(ctx, "app_whitelist");
@@ -152,35 +161,61 @@ impl MaitilsPlugin for MusicHookPlugin {
                     ],
                 },
                 UiSection {
-                    title: Some("Trigger Links".into()),
-                    info_text: Some("Accepts any valid URL scheme (for example https://, shortcuts://, or a custom app scheme). Leave blank to skip triggering that state.".into()),
+                    title: Some(t(loc, "Trigger Links", &[("th", "ลิงก์ที่จะเรียกใช้")]).into()),
+                    info_text: Some(
+                        t(
+                            loc,
+                            "Add one or more URLs per state to fire simultaneously. Append `| <sec>s` (e.g. `https://example.com | 2.5s`) to delay an individual link after the base Play/Pause delay.",
+                            &[(
+                                "th",
+                                "เพิ่มได้หลายลิงก์ต่อสถานะเพื่อทำงานพร้อมกัน หรือต่อท้ายด้วย `| <วินาที>s` (เช่น `https://example.com | 2.5s`) เพื่อหน่วงเวลาเฉพาะลิงก์นั้นเพิ่มจาก delay หลัก",
+                            )],
+                        )
+                        .into(),
+                    ),
                     rows: vec![
-                        UiRow::TextField {
-                            id: "play_url".into(),
-                            label: "Play Link".into(),
-                            value: play_url,
-                            placeholder: "shortcuts://... or https://...".into(),
-                            action_id: Some("test_play".into()),
-                            action_label: Some("Test".into()),
+                        UiRow::EditableList {
+                            id: "play_links".into(),
+                            empty_placeholder: t(
+                                loc,
+                                "No Play links configured",
+                                &[("th", "ยังไม่มีลิงก์ตอน Play")],
+                            )
+                            .into(),
+                            icon: "play.circle".into(),
+                            add_prompt: "shortcuts://... or url | 2.5s".into(),
+                            extra_action_id: Some("test_play".into()),
+                            extra_action_label: Some(
+                                t(loc, "Test Play", &[("th", "ทดสอบ Play")]).into(),
+                            ),
+                            items: play_links,
                         },
-                        UiRow::TextField {
-                            id: "pause_url".into(),
-                            label: "Pause Link".into(),
-                            value: pause_url,
-                            placeholder: "shortcuts://... or https://...".into(),
-                            action_id: Some("test_pause".into()),
-                            action_label: Some("Test".into()),
+                        UiRow::EditableList {
+                            id: "pause_links".into(),
+                            empty_placeholder: t(
+                                loc,
+                                "No Pause links configured",
+                                &[("th", "ยังไม่มีลิงก์ตอน Pause")],
+                            )
+                            .into(),
+                            icon: "pause.circle".into(),
+                            add_prompt: "shortcuts://... or url | 2.5s".into(),
+                            extra_action_id: Some("test_pause".into()),
+                            extra_action_label: Some(
+                                t(loc, "Test Pause", &[("th", "ทดสอบ Pause")]).into(),
+                            ),
+                            items: pause_links,
                         },
                         UiRow::DoubleField {
                             id: "play_delay".into(),
-                            label: "Play Delay (sec)".into(),
+                            label: t(loc, "Play Delay (sec)", &[("th", "หน่วงเวลา Play (วินาที)")]).into(),
                             value: play_delay,
                             default_value: 3.0,
                             min: 0.0,
                         },
                         UiRow::DoubleField {
                             id: "pause_delay".into(),
-                            label: "Pause Delay (sec)".into(),
+                            label: t(loc, "Pause Delay (sec)", &[("th", "หน่วงเวลา Pause (วินาที)")]).into(),
                             value: pause_delay,
                             default_value: 3.0,
                             min: 0.0,
@@ -295,11 +330,42 @@ mod tests {
             "enabled": true,
             "is_playing_now": true,
             "current_source_label": "com.spotify.client",
+            "play_links": ["https://example.com/a", "https://example.com/b | 2s"],
+            "pause_url": "https://example.com/pause",
             "required_running_apps": ["app.example.target"],
             "active_watched_apps": []
         }));
         assert_eq!(page.title, "Music Hook");
         assert_eq!(page.sections.len(), 6);
+
+        let has_play_list = page.sections[1].rows.iter().any(|r| match r {
+            UiRow::EditableList { id, items, .. } if id == "play_links" => items.len() == 2,
+            _ => false,
+        });
+        assert!(has_play_list);
+
+        let has_pause_fallback = page.sections[1].rows.iter().any(|r| match r {
+            UiRow::EditableList { id, items, .. } if id == "pause_links" => {
+                items == &vec!["https://example.com/pause".to_string()]
+            }
+            _ => false,
+        });
+        assert!(has_pause_fallback);
+
+        let add_resp = MusicHookPlugin::handle_event(
+            &json!({}),
+            UiEvent::AddListItem {
+                id: "play_links".into(),
+                value: "https://example.com/c | 1.5s".into(),
+            },
+        );
+        assert_eq!(
+            add_resp.effects,
+            vec![HostEffect::ListAdd {
+                key: "play_links".into(),
+                value: "https://example.com/c | 1.5s".into(),
+            }]
+        );
 
         let resp = MusicHookPlugin::handle_event(
             &json!({}),

@@ -55,10 +55,29 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             .schedule(
                 url: "https://example.com/instant-reload",
                 delayMs: 0,
+                links: [ScheduledHookLinkDTO(url: "https://example.com/instant-reload", delayMs: 0)],
                 label: "Playing (youtube.com)",
                 requiresAnyRunningApps: ["app.example.target"]
             )
         )
+
+        // Verify multi-link staggered delays round-trip through the C ABI.
+        var multiCfg = reloaded.state.muactlnConfig
+        multiCfg.playDelay = 2.0
+        multiCfg.playLinks = [
+            HookLinkDTO(url: "https://example.com/one", delay: 0.0),
+            HookLinkDTO(url: "https://example.com/two", delay: 1.5),
+        ]
+        XCTAssertEqual(HookLinkDTO.parseEntry("https://example.com/two | 1.5s")?.delay, 1.5)
+        let multiSaved = try XCTUnwrap(runtime.saveMuactlnConfig(multiCfg))
+        if case .schedule(_, let firstDelay, let links, _, _) = multiSaved.decision {
+            XCTAssertEqual(firstDelay, 0)
+            XCTAssertEqual(links.count, 2)
+            XCTAssertEqual(links[0], ScheduledHookLinkDTO(url: "https://example.com/one", delayMs: 0))
+            XCTAssertEqual(links[1], ScheduledHookLinkDTO(url: "https://example.com/two", delayMs: 1500))
+        } else {
+            XCTFail("Expected schedule decision for multi-link config, got \(String(describing: multiSaved.decision))")
+        }
 
         XCTAssertEqual(runtime.searchModules(query: "music").count, 1)
         XCTAssertEqual(runtime.searchModules(query: "hyper").count, 1)
@@ -371,13 +390,19 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             quitApps: ["com.spotify.client"],
             openURLs: ["https://github.com"],
             openPaths: ["~/Projects"],
-            environment: WorkspaceEnvironmentDTO(darkMode: "dark", hideDesktopIcons: "invalid", dockAutohide: "on"),
+            environment: WorkspaceEnvironmentDTO(
+                darkMode: "dark",
+                hideDesktopIcons: "invalid",
+                dockAutohide: "on",
+                menubarAutohide: "desktop_only"
+            ),
             onEnterShell: ["echo hi"]
         )
 
         let toml = try RustRuntime.serializeWorkspaceTOML(profile).get()
         XCTAssertTrue(toml.contains("dock_profile = \"dev\""))
         XCTAssertTrue(toml.contains("hide_desktop_icons = \"keep\""))
+        XCTAssertTrue(toml.contains("menubar_autohide = \"desktop_only\""))
 
         let decoded = try RustRuntime.parseWorkspaceTOML(toml, fallbackID: "fallback").get()
         XCTAssertEqual(decoded.id, "coding")
@@ -385,6 +410,7 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertEqual(decoded.environment.darkMode, "dark")
         XCTAssertEqual(decoded.environment.hideDesktopIcons, "keep")
         XCTAssertEqual(decoded.environment.dockAutohide, "on")
+        XCTAssertEqual(decoded.environment.menubarAutohide, "desktop_only")
         XCTAssertEqual(decoded.openApps, ["com.microsoft.VSCode"])
         XCTAssertEqual(decoded.onEnterShell, ["echo hi"])
 

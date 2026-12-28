@@ -2,13 +2,13 @@
 
 All 9 official plugins ship as pure-Rust `.maitilsplugin` bundles built from `plugins/<id>/` with independent SemVer versions.
 
-## Workspace Flow (`workspace-flow`, `v0.1.1`)
+## Workspace Flow (`workspace-flow`, `v0.2.0`)
 
 Decoupled **DockFlow-style Dock Profiles** and **Bunch-style TOML Workspaces** so multiple workspaces can reuse any Dock layout (or keep the current one).
 
 - **Categories**: `Productivity`, `Automation`, `System`
 - **Dock Profiles**: Captures/applies `persistent-apps`, `persistent-others`, `autohide`, `tilesize`, `orientation`, `magnification`, and `largesize` under `~/.config/maitils/dock-profiles/`. Automatically saves `original.plist` before the first switch and supports adding spacer tiles.
-- **Workspaces**: Readable TOML files under `~/.config/maitils/workspaces/<id>.toml` supporting `dock_profile`, `toggle_mode`, `open_apps`, `quit_apps`, `open_urls`, `open_paths`, `on_enter_*`/`on_exit_*` hooks (async `/bin/zsh -lc`), Appearance (`dark_mode`), Desktop icons (`hide_desktop_icons`), and Dock `autohide`.
+- **Workspaces**: Readable TOML files under `~/.config/maitils/workspaces/<id>.toml` supporting `dock_profile`, `toggle_mode`, `open_apps`, `quit_apps`, `open_urls`, `open_paths`, `on_enter_*`/`on_exit_*` hooks (async `/bin/zsh -lc`), Appearance (`dark_mode`), Desktop icons (`hide_desktop_icons`), Dock `autohide`, and Menu Bar auto-hide (`menubar_autohide`: `keep`, `never`, `always`, `fullscreen_only`, `desktop_only`). New workspaces capture the current macOS menu bar setting automatically and restore the previous setting on toggle-off.
 - **Triggers**:
   - Searchable floating switcher (`OverlayListController`) with global hotkey.
   - Per-workspace and per-dock hotkeys grouped in a single collapsible dropdown under **Shortcuts**.
@@ -33,12 +33,12 @@ Non-OAuth Spotify playback controls and Now Playing snippet directly inside macO
 - **Actions**: `Now Playing` (`ShowsSnippetView` with bordered controls), `Play / Pause`, `Next Track`, `Previous Track`, `Toggle Shuffle`, `Toggle Repeat`, `Set Volume` (inline parameter summary), `Copy Track Link`, `Open Music Player`.
 - **Permissions**: Automation (Apple Events) only — no OAuth, API keys, or background polling.
 
-## Music Hook (`music-hook`, `v0.4.0`)
+## Music Hook (`music-hook`, `v0.5.0`)
 
-Formerly `Music Action` / `Muactln`. Listens to playback state changes via `MediaRemoteAdapter` (event-driven, zero polling) and opens configured URLs on play/pause.
+Formerly `Music Action` / `Muactln`. Listens to playback state changes via `MediaRemoteAdapter` (event-driven, zero polling) and opens one or more configured URLs simultaneously on play/pause, with optional per-link delays in seconds (`url | 2.5s`).
 
 - **Categories**: `Media`, `Automation`
-- **Key features**: Accepts any URL scheme (`shortcuts://`, `https://`, custom app schemes), optional `required_running_apps` watch list, app bundle/name whitelist, and active browser tab domain whitelist (Safari, Chrome, Arc, Brave, Edge, Vivaldi, Opera).
+- **Key features**: Multiple Play/Pause links (`play_links` / `pause_links`, backward compatible with `play_url` / `pause_url`), per-link delay offsets stacked on the base Play/Pause delay, any URL scheme (`shortcuts://`, `https://`, custom app schemes), optional `required_running_apps` watch list, app bundle/name whitelist, and active browser tab domain whitelist (Safari, Chrome, Arc, Brave, Edge, Vivaldi, Opera).
 - **Config**: `~/.config/maitils/modules/music-hook.toml` (auto-migrates legacy `music-action.toml`, `muactln.toml`, and `config.toml` without deleting them).
 
 ## Clipboard (`clipboard`, `v0.3.0`)
@@ -61,9 +61,9 @@ Zero-allocation Rust state machine behind a `CGEventTap` turning one physical ke
 - **Defaults**: **Right Option (`⌥`)** trigger, **`⌃⌥⌘` Super** chord (`include_shift = false`), **Escape** on quick tap (`250ms`). Optional **Caps Lock** trigger remaps Caps Lock → F18 via `hidutil` while active and restores on disable/exit.
 - **Permissions**: Accessibility.
 
-## Layout Typo Fixer (`layout-fixer`, `v0.3.0`)
+## Layout Typo Fixer (`layout-fixer`, `v0.3.1`)
 
-Fixes text typed in the wrong keyboard layout (e.g. `l;ylfu ↔ สวัสดี`) supporting EN QWERTY ↔ TH Kedmanee/Pattachote, with optional input-source switching.
+Fixes text typed in the wrong keyboard layout (e.g. `l;ylfu ↔ สวัสดี`) supporting EN QWERTY ↔ TH Kedmanee/Pattachote, with mixed EN+TH per-segment conversion in `Auto` mode and optional input-source switching.
 
 - **Categories**: `Input`, `Productivity`
 - **Permissions**: Accessibility (copy/replace selected text via `⌘C` / `⌘V`).
@@ -74,10 +74,11 @@ Prevents macOS from sleeping indefinitely or for a configured duration using nat
 
 - **Categories**: `System`, `Power`
 
-## Agent Noti (`agent-noti`, `v0.4.0`)
+## Agent Noti (`agent-noti`, `v0.5.0`)
 
-Combines a floating token usage HUD (draggable Ring or hover-expandable Notch Box) with clickable Liquid Glass + optional sound pings when local AI agents finish, wait for input/approval, or hit an error.
+Combines a floating token usage HUD (Liquid Glass oval Pill default or circular Ring) with clickable Liquid Glass + optional sound pings when local AI agents finish, wait for input/approval, or hit an error.
 
 - **Categories**: `AI`, `Developer`
 - **Data sources**: Incrementally watches local Antigravity, Claude Code, and Codex JSONL logs plus `~/.cache/maitils/agent-noti.json` (with non-destructive fallback to legacy `agent-meter.toml` / `agent-meter.json`, no API keys or network calls).
+- **Left-mode alerts**: In `% Left` and `Tokens Left` modes, the HUD always pops up below `10%` remaining and when crossing enabled milestone checkpoints (`75%`, `50%`, `25%`). `Active Burn` mode remains always-on per update.
 - **Independent controls**: Toggle Token HUD, Ping HUD (Notch or Dock), Sound, and background-only suppression separately.

@@ -56,6 +56,8 @@ final class WorkspaceStore: @unchecked Sendable {
 
 /// Applies environment settings, launches/quits apps, opens links/paths, and runs opted-in shell hooks.
 enum WorkspaceRunner {
+    static let controlCenterDomain = "com.apple.controlcenter"
+
     /// Returns lowercased bundle identifiers and localized names of currently running apps.
     @MainActor
     static func runningAppKeys() -> Set<String> {
@@ -71,11 +73,155 @@ enum WorkspaceRunner {
         return keys
     }
 
+    /// Captures the live macOS Appearance, Desktop icons, Dock auto-hide, and Menu Bar auto-hide settings.
+    @MainActor
+    static func captureCurrentEnvironment() -> WorkspaceEnvironmentDTO {
+        let style = CFPreferencesCopyValue(
+            "AppleInterfaceStyle" as CFString,
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        ) as? String
+        let darkMode = (style?.caseInsensitiveCompare("Dark") == .orderedSame) ? "dark" : "light"
+
+        let createDesktop = (CFPreferencesCopyAppValue(
+            "CreateDesktop" as CFString,
+            "com.apple.finder" as CFString
+        ) as? Bool) ?? true
+        let hideDesktopIcons = createDesktop ? "show" : "hide"
+
+        let dockHide = (CFPreferencesCopyAppValue(
+            "autohide" as CFString,
+            DockManager.dockDomain as CFString
+        ) as? Bool) ?? false
+        let dockAutohide = dockHide ? "on" : "off"
+
+        return WorkspaceEnvironmentDTO(
+            darkMode: darkMode,
+            hideDesktopIcons: hideDesktopIcons,
+            dockAutohide: dockAutohide,
+            menubarAutohide: currentMenuBarAutohide()
+        )
+    }
+
+    /// Reads the current macOS menu bar auto-hide mode (`never`, `always`, `fullscreen_only`, `desktop_only`).
+    @MainActor
+    static func currentMenuBarAutohide() -> String {
+        if let option = (CFPreferencesCopyAppValue(
+            "AutoHideMenuBarOption" as CFString,
+            controlCenterDomain as CFString
+        ) as? NSNumber)?.intValue {
+            switch option {
+            case 0: return "always"
+            case 1: return "desktop_only"
+            case 2: return "fullscreen_only"
+            case 3: return "never"
+            default: break
+            }
+        }
+
+        let hideDesktop = (CFPreferencesCopyValue(
+            "_HIHideMenuBar" as CFString,
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        ) as? Bool) ?? false
+        let visibleInFullscreen = (CFPreferencesCopyValue(
+            "AppleMenuBarVisibleInFullscreen" as CFString,
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        ) as? Bool) ?? false
+
+        switch (hideDesktop, visibleInFullscreen) {
+        case (false, true): return "never"
+        case (true, false): return "always"
+        case (false, false): return "fullscreen_only"
+        case (true, true): return "desktop_only"
+        }
+    }
+
+    /// Applies macOS menu bar auto-hide behavior (`never`, `always`, `fullscreen_only`, `desktop_only`).
+    @MainActor
+    static func applyMenuBarAutohide(_ mode: String) -> String? {
+        let target: (hideDesktop: Bool, visibleInFullscreen: Bool, option: Int)
+        switch mode {
+        case "never": target = (false, true, 3)
+        case "always": target = (true, false, 0)
+        case "fullscreen_only": target = (false, false, 2)
+        case "desktop_only": target = (true, true, 1)
+        default: return nil
+        }
+
+        if currentMenuBarAutohide() == mode {
+            return nil
+        }
+
+        var warnings: [String] = []
+        let currentHideDesktop = (CFPreferencesCopyValue(
+            "_HIHideMenuBar" as CFString,
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        ) as? Bool) ?? false
+
+        if currentHideDesktop != target.hideDesktop {
+            let script = NSAppleScript(
+                source: "tell application \"System Events\" to set autohide menu bar of dock preferences to \(target.hideDesktop ? "true" : "false")"
+            )
+            var err: NSDictionary?
+            script?.executeAndReturnError(&err)
+            if let err {
+                let message = (err[NSAppleScript.errorMessage] as? String) ?? "Unknown AppleScript error"
+                warnings.append("Menu bar toggle warning: \(message)")
+            }
+        }
+
+        CFPreferencesSetValue(
+            "_HIHideMenuBar" as CFString,
+            target.hideDesktop as CFBoolean,
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        )
+        CFPreferencesSetValue(
+            "AppleMenuBarVisibleInFullscreen" as CFString,
+            target.visibleInFullscreen as CFBoolean,
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        )
+        CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+
+        CFPreferencesSetAppValue(
+            "AutoHideMenuBarOption" as CFString,
+            NSNumber(value: target.option),
+            controlCenterDomain as CFString
+        )
+        CFPreferencesAppSynchronize(controlCenterDomain as CFString)
+
+        DistributedNotificationCenter.default().postNotificationName(
+            NSNotification.Name("AppleInterfaceMenuBarHidingChanged"),
+            object: nil,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+        if let warn = DockManager.restartProcess(named: "ControlCenter") {
+            warnings.append(warn)
+        }
+        if let warn = DockManager.restartProcess(named: "SystemUIServer") {
+            warnings.append(warn)
+        }
+
+        return warnings.isEmpty ? nil : warnings.joined(separator: " · ")
+    }
+
     @MainActor
     static func applyEnvironment(
         darkMode: String,
         hideDesktopIcons: String,
         dockAutohide: String,
+        menubarAutohide: String = "keep",
         dockAlreadyRestarted: Bool
     ) -> [String] {
         var warnings: [String] = []
@@ -110,13 +256,29 @@ enum WorkspaceRunner {
             let wantAutohide = (dockAutohide == "on")
             let dockDomain = DockManager.dockDomain as CFString
             let current = (CFPreferencesCopyAppValue("autohide" as CFString, dockDomain) as? Bool) ?? false
-            CFPreferencesSetAppValue("autohide" as CFString, wantAutohide as CFBoolean, dockDomain)
-            CFPreferencesAppSynchronize(dockDomain)
-            if !dockAlreadyRestarted && current != wantAutohide {
-                if let warn = DockManager.restartProcess(named: "Dock") {
-                    warnings.append(warn)
+            if current != wantAutohide {
+                // Prefer System Events so toggling Dock autohide slides smoothly without `killall Dock`.
+                let script = NSAppleScript(
+                    source: "tell application \"System Events\" to set autohide of dock preferences to \(wantAutohide ? "true" : "false")"
+                )
+                var err: NSDictionary?
+                script?.executeAndReturnError(&err)
+                if let err {
+                    let message = (err[NSAppleScript.errorMessage] as? String) ?? "Unknown AppleScript error"
+                    warnings.append("Dock autohide AppleScript failed (fell back to reload): \(message)")
+                    CFPreferencesSetAppValue("autohide" as CFString, wantAutohide as CFBoolean, dockDomain)
+                    CFPreferencesAppSynchronize(dockDomain)
+                    if !dockAlreadyRestarted {
+                        if let warn = DockManager.restartProcess(named: "Dock") {
+                            warnings.append(warn)
+                        }
+                    }
                 }
             }
+        }
+
+        if let warn = applyMenuBarAutohide(menubarAutohide) {
+            warnings.append(warn)
         }
 
         return warnings

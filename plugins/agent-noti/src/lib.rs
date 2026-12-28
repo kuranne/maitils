@@ -154,6 +154,57 @@ fn resolve_limit_and_subtitle(ctx: &Value, passed_limit: u64) -> (u64, String) {
     )
 }
 
+/// Builds a TOML-safe key storing the last seen remaining percentage per source, basis, and window.
+fn meter_prev_pct_key(ctx: &Value, source: &str) -> String {
+    let source_slug = compact_source_title(source)
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    let basis = ctx_str(ctx, "usage_basis", "subscription");
+    let window = if basis == "context" {
+        "ctx"
+    } else if ctx_str(ctx, "quota_window", "5h") == "7d" {
+        "7d"
+    } else {
+        "5h"
+    };
+    format!("meter_prev_pct_{source_slug}_{basis}_{window}")
+}
+
+/// Decides whether a token usage update should pop up the floating Token Usage HUD.
+///
+/// - `active_burn` mode always shows on every update (unchanged).
+/// - Left modes (`remaining_percent` / `remaining_tokens`) always alert below `10%`,
+///   and alert when crossing an enabled milestone (`75%`, `50%`, `25%`).
+fn should_show_meter_hud(ctx: &Value, prev_pct: Option<f64>, current_pct: f64) -> bool {
+    if ctx_str(ctx, "display_mode", "remaining_percent") == "active_burn" {
+        return true;
+    }
+    if current_pct < 10.0 {
+        return true;
+    }
+    if let Some(prev) = prev_pct {
+        let milestones = [
+            (75.0, ctx_bool(ctx, "meter_alert_75", true)),
+            (50.0, ctx_bool(ctx, "meter_alert_50", true)),
+            (25.0, ctx_bool(ctx, "meter_alert_25", true)),
+        ];
+        if milestones
+            .iter()
+            .any(|(threshold, enabled)| *enabled && prev > *threshold && current_pct <= *threshold)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn build_ring(ctx: &Value, source: &str, used: u64, limit: u64, delta: u64) -> UiFloatingRing {
     let (effective_limit, subtitle) = resolve_limit_and_subtitle(ctx, limit);
     let remaining = effective_limit.saturating_sub(used);
@@ -489,6 +540,43 @@ impl MaitilsPlugin for AgentNotiPlugin {
                 });
             }
 
+            if display_mode != "active_burn" {
+                let meter_alert_75 = ctx_bool(ctx, "meter_alert_75", true);
+                let meter_alert_50 = ctx_bool(ctx, "meter_alert_50", true);
+                let meter_alert_25 = ctx_bool(ctx, "meter_alert_25", true);
+                meter_rows.push(UiRow::Toggle {
+                    id: "meter_alert_75".into(),
+                    label: t(loc, "Alert at 75% Left", &[("th", "แจ้งเตือนเมื่อเหลือ 75%")]).into(),
+                    value: meter_alert_75,
+                    info_text: Some(
+                        t(
+                            loc,
+                            "Alerts below 10% remaining are always shown in all Left modes. Choose which milestone checkpoints (75%, 50%, 25%) also pop up the HUD.",
+                            &[(
+                                "th",
+                                "เมื่อเหลือต่ำกว่า 10% จะแจ้งเตือนเสมอทุกโหมด สามารถเลือกเปิด/ปิดจุดแจ้งเตือนที่ 75%, 50% และ 25% ได้",
+                            )],
+                        )
+                        .into(),
+                    ),
+                    path_preview: None,
+                });
+                meter_rows.push(UiRow::Toggle {
+                    id: "meter_alert_50".into(),
+                    label: t(loc, "Alert at 50% Left", &[("th", "แจ้งเตือนเมื่อเหลือ 50%")]).into(),
+                    value: meter_alert_50,
+                    info_text: None,
+                    path_preview: None,
+                });
+                meter_rows.push(UiRow::Toggle {
+                    id: "meter_alert_25".into(),
+                    label: t(loc, "Alert at 25% Left", &[("th", "แจ้งเตือนเมื่อเหลือ 25%")]).into(),
+                    value: meter_alert_25,
+                    info_text: None,
+                    path_preview: None,
+                });
+            }
+
             meter_rows.push(UiRow::DoubleField {
                 id: "auto_hide_secs".into(),
                 label: t(loc, "Auto-hide after (sec)", &[("th", "ซ่อนอัตโนมัติ (วินาที)")]).into(),
@@ -783,6 +871,9 @@ impl MaitilsPlugin for AgentNotiPlugin {
                         | "watch_claude_logs"
                         | "watch_codex_logs"
                         | "watch_generic_feed"
+                        | "meter_alert_75"
+                        | "meter_alert_50"
+                        | "meter_alert_25"
                         | "ping_hud_enabled"
                         | "ping_sound_enabled"
                         | "ping_only_background"
@@ -873,20 +964,28 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     return PluginActionResponse::none();
                 }
                 let ring = build_ring(ctx, &source, used, limit, delta);
+                let current_pct = (ring.progress * 100.0).clamp(0.0, 100.0);
+                let prev_key = meter_prev_pct_key(ctx, &source);
+                let prev_pct = ctx_opt_f64(ctx, &prev_key);
                 let note = format!(
                     "{source} (+{} · {})",
                     format_tokens(delta),
                     ring.center_text
                 );
-                PluginActionResponse {
-                    effects: vec![
-                        HostEffect::SetField {
-                            key: "last_activity".into(),
-                            value: json!(note),
-                        },
-                        HostEffect::ShowFloatingRing { ring },
-                    ],
+                let mut effects = vec![
+                    HostEffect::SetField {
+                        key: "last_activity".into(),
+                        value: json!(note),
+                    },
+                    HostEffect::SetField {
+                        key: prev_key,
+                        value: json!(current_pct),
+                    },
+                ];
+                if should_show_meter_hud(ctx, prev_pct, current_pct) {
+                    effects.push(HostEffect::ShowFloatingRing { ring });
                 }
+                PluginActionResponse { effects }
             }
             UiEvent::AgentSignal {
                 source,
@@ -1276,5 +1375,154 @@ mod tests {
             e,
             HostEffect::CopyText { text } if text.contains("agent-noti.json")
         )));
+    }
+
+    #[test]
+    fn left_mode_alerts_on_milestones_and_always_below_ten_percent() {
+        let base_ctx = json!({
+            "meter_hud_enabled": true,
+            "display_mode": "remaining_percent",
+            "usage_basis": "context",
+            "default_token_limit": 100_000,
+            "meter_alert_75": true,
+            "meter_alert_50": false,
+            "meter_alert_25": true
+        });
+        let key = meter_prev_pct_key(&base_ctx, "claude");
+        assert_eq!(key, "meter_prev_pct_claude_context_ctx");
+
+        let shows_ring = |resp: &PluginActionResponse| {
+            resp.effects
+                .iter()
+                .any(|e| matches!(e, HostEffect::ShowFloatingRing { .. }))
+        };
+
+        // Silent between milestones (82% -> 79%)
+        let mut ctx = base_ctx.clone();
+        ctx[&key] = json!(82.0);
+        let r1 = AgentNotiPlugin::handle_event(
+            &ctx,
+            UiEvent::MeterUpdate {
+                source: "claude".into(),
+                used: 21_000,
+                limit: 100_000,
+                delta: 3_000,
+            },
+        );
+        assert!(!shows_ring(&r1));
+
+        // Crosses 75% -> shows HUD
+        ctx[&key] = json!(79.0);
+        let r2 = AgentNotiPlugin::handle_event(
+            &ctx,
+            UiEvent::MeterUpdate {
+                source: "claude".into(),
+                used: 25_000,
+                limit: 100_000,
+                delta: 4_000,
+            },
+        );
+        assert!(shows_ring(&r2));
+
+        // Silent right after crossing 75% (75% -> 72%)
+        ctx[&key] = json!(75.0);
+        let r3 = AgentNotiPlugin::handle_event(
+            &ctx,
+            UiEvent::MeterUpdate {
+                source: "claude".into(),
+                used: 28_000,
+                limit: 100_000,
+                delta: 3_000,
+            },
+        );
+        assert!(!shows_ring(&r3));
+
+        // Disabled 50% milestone -> silent
+        ctx[&key] = json!(54.0);
+        let r4 = AgentNotiPlugin::handle_event(
+            &ctx,
+            UiEvent::MeterUpdate {
+                source: "claude".into(),
+                used: 51_000,
+                limit: 100_000,
+                delta: 5_000,
+            },
+        );
+        assert!(!shows_ring(&r4));
+
+        // Crosses 25% -> shows HUD
+        ctx[&key] = json!(28.0);
+        let r5 = AgentNotiPlugin::handle_event(
+            &ctx,
+            UiEvent::MeterUpdate {
+                source: "claude".into(),
+                used: 76_000,
+                limit: 100_000,
+                delta: 4_000,
+            },
+        );
+        assert!(shows_ring(&r5));
+
+        // Re-armed after recovery above 75% -> crossing 75% shows again
+        ctx[&key] = json!(80.0);
+        let r_rearm = AgentNotiPlugin::handle_event(
+            &ctx,
+            UiEvent::MeterUpdate {
+                source: "claude".into(),
+                used: 26_000,
+                limit: 100_000,
+                delta: 1_000,
+            },
+        );
+        assert!(shows_ring(&r_rearm));
+
+        // Critical < 10% ALWAYS shows in remaining_tokens & subscription even when all milestones are off & no prev
+        let crit_ctx = json!({
+            "display_mode": "remaining_tokens",
+            "usage_basis": "subscription",
+            "subscription_preset": "claude_pro",
+            "quota_window": "5h",
+            "meter_alert_75": false,
+            "meter_alert_50": false,
+            "meter_alert_25": false
+        });
+        let r_crit = AgentNotiPlugin::handle_event(
+            &crit_ctx,
+            UiEvent::MeterUpdate {
+                source: "claude".into(),
+                used: 4_600_000,
+                limit: 5_000_000,
+                delta: 50_000,
+            },
+        );
+        assert!(shows_ring(&r_crit));
+
+        // Burn mode always shows and hides milestone toggles in render_ui
+        let burn_ctx = json!({ "display_mode": "active_burn", "usage_basis": "context" });
+        let r_burn = AgentNotiPlugin::handle_event(
+            &burn_ctx,
+            UiEvent::MeterUpdate {
+                source: "claude".into(),
+                used: 10_000,
+                limit: 100_000,
+                delta: 500,
+            },
+        );
+        assert!(shows_ring(&r_burn));
+
+        let burn_page = AgentNotiPlugin::render_ui(&burn_ctx);
+        let has_milestone_in_burn = burn_page.sections[1].rows.iter().any(|r| match r {
+            UiRow::Toggle { id, .. } => id.starts_with("meter_alert_"),
+            _ => false,
+        });
+        assert!(!has_milestone_in_burn);
+
+        let left_page = AgentNotiPlugin::render_ui(&base_ctx);
+        let left_milestone_count = left_page.sections[1]
+            .rows
+            .iter()
+            .filter(|r| matches!(r, UiRow::Toggle { id, .. } if id.starts_with("meter_alert_")))
+            .count();
+        assert_eq!(left_milestone_count, 3);
     }
 }
