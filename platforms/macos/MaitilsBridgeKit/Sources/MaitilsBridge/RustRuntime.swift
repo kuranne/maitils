@@ -31,21 +31,88 @@ public struct ModuleDescriptorDTO: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+/// Single trigger link paired with an optional per-link delay offset in seconds.
+public struct HookLinkDTO: Codable, Equatable, Sendable {
+    /// Target URL opened when triggered.
+    public var url: String
+
+    /// Additional delay in seconds stacked after the base Play/Pause delay.
+    public var delay: Double
+
+    /// Creates a `HookLinkDTO`.
+    public init(url: String, delay: Double = 0.0) {
+        self.url = url
+        self.delay = delay
+    }
+
+    /// Formats this link for editable list display (`url` or `url | 2.5s`).
+    public var formattedEntry: String {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard delay.isFinite, delay > 0 else { return trimmed }
+        let rounded = (delay * 100).rounded() / 100
+        let formattedDelay = rounded.rounded() == rounded ? String(Int(rounded)) : String(rounded)
+        return "\(trimmed) | \(formattedDelay)s"
+    }
+
+    /// Parses `"url"`, `"url | 2.5s"`, `"url @ 2.5"`, or `"2.5s url"` into a `HookLinkDTO`.
+    public static func parseEntry(_ raw: String) -> HookLinkDTO? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        for sep: Character in ["|", "@"] {
+            if let idx = trimmed.lastIndex(of: sep) {
+                let left = trimmed[..<idx].trimmingCharacters(in: .whitespacesAndNewlines)
+                let right = trimmed[trimmed.index(after: idx)...].trimmingCharacters(in: .whitespacesAndNewlines)
+                if let parsedDelay = parseDelayToken(right), !left.isEmpty {
+                    return HookLinkDTO(url: left, delay: parsedDelay)
+                }
+            }
+        }
+        if let ws = trimmed.firstIndex(where: { $0.isWhitespace }) {
+            let first = trimmed[..<ws].trimmingCharacters(in: .whitespacesAndNewlines)
+            let rest = trimmed[ws...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if let parsedDelay = parseDelayToken(first), !rest.isEmpty {
+                return HookLinkDTO(url: rest, delay: parsedDelay)
+            }
+        }
+        return HookLinkDTO(url: trimmed, delay: 0.0)
+    }
+
+    private static func parseDelayToken(_ raw: String) -> Double? {
+        var token = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if token.hasSuffix("sec") {
+            token = String(token.dropLast(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if token.hasSuffix("s") {
+            token = String(token.dropLast(1)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !token.isEmpty, let value = Double(token), value.isFinite, value >= 0 else {
+            return nil
+        }
+        return value
+    }
+}
+
 /// Configuration for the `Muactln` (*Music activate link*) module.
 public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
     /// Whether `Muactln` is actively listening for media events.
     public var enabled: Bool
 
-    /// Trigger URL or bare WallpaperMachine numeric ID opened when playback starts.
+    /// Legacy single trigger URL opened when playback starts (used when `playLinks` is empty).
     public var playURL: String
 
-    /// Trigger URL or bare WallpaperMachine numeric ID opened when playback pauses or stops.
+    /// Legacy single trigger URL opened when playback pauses or stops (used when `pauseLinks` is empty).
     public var pauseURL: String
 
-    /// Delay in seconds before firing `playURL`.
+    /// Multiple trigger links opened on Play (with optional per-link delays in seconds).
+    public var playLinks: [HookLinkDTO]
+
+    /// Multiple trigger links opened on Pause (with optional per-link delays in seconds).
+    public var pauseLinks: [HookLinkDTO]
+
+    /// Base delay in seconds before firing Play links.
     public var playDelay: Double
 
-    /// Delay in seconds before firing `pauseURL`.
+    /// Base delay in seconds before firing Pause links.
     public var pauseDelay: Double
 
     /// Application bundle identifiers or localized names allowed to trigger links.
@@ -67,6 +134,8 @@ public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
         case enabled
         case playURL = "play_url"
         case pauseURL = "pause_url"
+        case playLinks = "play_links"
+        case pauseLinks = "pause_links"
         case playDelay = "play_delay"
         case pauseDelay = "pause_delay"
         case appWhitelist = "app_whitelist"
@@ -81,6 +150,8 @@ public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
         enabled: Bool,
         playURL: String,
         pauseURL: String,
+        playLinks: [HookLinkDTO] = [],
+        pauseLinks: [HookLinkDTO] = [],
         playDelay: Double,
         pauseDelay: Double,
         appWhitelist: [String],
@@ -92,6 +163,8 @@ public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
         self.enabled = enabled
         self.playURL = playURL
         self.pauseURL = pauseURL
+        self.playLinks = playLinks
+        self.pauseLinks = pauseLinks
         self.playDelay = playDelay
         self.pauseDelay = pauseDelay
         self.appWhitelist = appWhitelist
@@ -99,6 +172,22 @@ public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
         self.requiredRunningApps = requiredRunningApps
         self.adapterScript = adapterScript
         self.adapterFramework = adapterFramework
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decode(Bool.self, forKey: .enabled)
+        self.playURL = try c.decodeIfPresent(String.self, forKey: .playURL) ?? ""
+        self.pauseURL = try c.decodeIfPresent(String.self, forKey: .pauseURL) ?? ""
+        self.playLinks = try c.decodeIfPresent([HookLinkDTO].self, forKey: .playLinks) ?? []
+        self.pauseLinks = try c.decodeIfPresent([HookLinkDTO].self, forKey: .pauseLinks) ?? []
+        self.playDelay = try c.decodeIfPresent(Double.self, forKey: .playDelay) ?? 3.0
+        self.pauseDelay = try c.decodeIfPresent(Double.self, forKey: .pauseDelay) ?? 3.0
+        self.appWhitelist = try c.decodeIfPresent([String].self, forKey: .appWhitelist) ?? []
+        self.websiteWhitelist = try c.decodeIfPresent([String].self, forKey: .websiteWhitelist) ?? []
+        self.requiredRunningApps = try c.decodeIfPresent([String].self, forKey: .requiredRunningApps) ?? []
+        self.adapterScript = try c.decodeIfPresent(String.self, forKey: .adapterScript) ?? ""
+        self.adapterFramework = try c.decodeIfPresent(String.self, forKey: .adapterFramework) ?? ""
     }
 }
 
@@ -1002,22 +1091,280 @@ public struct PluginUiToastDTO: Codable, Equatable, Sendable {
     }
 }
 
+/// Single condition predicate inside a `URL Hook` rule mirroring `maitils_core::url_hook::UrlHookCondition`.
+public struct UrlHookConditionDTO: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var kind: String
+    public var value: String
+    public var negate: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case kind, value, negate
+    }
+
+    public init(id: String = UUID().uuidString, kind: String = "app_running", value: String = "", negate: Bool = false) {
+        self.id = id
+        self.kind = kind
+        self.value = value
+        self.negate = negate
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = UUID().uuidString
+        self.kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "app_running"
+        self.value = try c.decodeIfPresent(String.self, forKey: .value) ?? ""
+        self.negate = try c.decodeIfPresent(Bool.self, forKey: .negate) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(value, forKey: .value)
+        try c.encode(negate, forKey: .negate)
+    }
+}
+
+/// One `WHEN` → `IF` → `THEN / ELSE` rule mirroring `maitils_core::url_hook::UrlHookRule`.
+public struct UrlHookRuleDTO: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var enabled: Bool
+    public var trigger: String
+    public var triggerTarget: String
+    public var matchMode: String
+    public var conditions: [UrlHookConditionDTO]
+    public var delay: Double
+    public var thenLinks: [HookLinkDTO]
+    public var elseLinks: [HookLinkDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, enabled, trigger, conditions, delay
+        case triggerTarget = "trigger_target"
+        case matchMode = "match_mode"
+        case thenLinks = "then_links"
+        case elseLinks = "else_links"
+    }
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        name: String = "New Rule",
+        enabled: Bool = true,
+        trigger: String = "media_play",
+        triggerTarget: String = "",
+        matchMode: String = "all",
+        conditions: [UrlHookConditionDTO] = [],
+        delay: Double = 0.0,
+        thenLinks: [HookLinkDTO] = [],
+        elseLinks: [HookLinkDTO] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.enabled = enabled
+        self.trigger = trigger
+        self.triggerTarget = triggerTarget
+        self.matchMode = matchMode
+        self.conditions = conditions
+        self.delay = delay
+        self.thenLinks = thenLinks
+        self.elseLinks = elseLinks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString.lowercased()
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? "New Rule"
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.trigger = try c.decodeIfPresent(String.self, forKey: .trigger) ?? "media_play"
+        self.triggerTarget = try c.decodeIfPresent(String.self, forKey: .triggerTarget) ?? ""
+        self.matchMode = try c.decodeIfPresent(String.self, forKey: .matchMode) ?? "all"
+        self.conditions = try c.decodeIfPresent([UrlHookConditionDTO].self, forKey: .conditions) ?? []
+        self.delay = try c.decodeIfPresent(Double.self, forKey: .delay) ?? 0.0
+        self.thenLinks = try c.decodeIfPresent([HookLinkDTO].self, forKey: .thenLinks) ?? []
+        self.elseLinks = try c.decodeIfPresent([HookLinkDTO].self, forKey: .elseLinks) ?? []
+    }
+}
+
+/// Top-level `URL Hook` configuration mirroring `maitils_core::url_hook::UrlHookConfig`.
+public struct UrlHookConfigDTO: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var cooldownMs: Int
+    public var maxLoopDepth: Int
+    public var adapterScript: String
+    public var adapterFramework: String
+    public var rules: [UrlHookRuleDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, rules
+        case cooldownMs = "cooldown_ms"
+        case maxLoopDepth = "max_loop_depth"
+        case adapterScript = "adapter_script"
+        case adapterFramework = "adapter_framework"
+    }
+
+    public init(
+        enabled: Bool = true,
+        cooldownMs: Int = 400,
+        maxLoopDepth: Int = 2,
+        adapterScript: String = "/Applications/WallpaperMachine.app/Contents/Resources/mediaremote-adapter.pl",
+        adapterFramework: String = "/Applications/WallpaperMachine.app/Contents/Frameworks/MediaRemoteAdapter.framework",
+        rules: [UrlHookRuleDTO] = []
+    ) {
+        self.enabled = enabled
+        self.cooldownMs = cooldownMs
+        self.maxLoopDepth = maxLoopDepth
+        self.adapterScript = adapterScript
+        self.adapterFramework = adapterFramework
+        self.rules = rules
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.cooldownMs = try c.decodeIfPresent(Int.self, forKey: .cooldownMs) ?? 400
+        self.maxLoopDepth = try c.decodeIfPresent(Int.self, forKey: .maxLoopDepth) ?? 2
+        self.adapterScript = try c.decodeIfPresent(String.self, forKey: .adapterScript)
+            ?? "/Applications/WallpaperMachine.app/Contents/Resources/mediaremote-adapter.pl"
+        self.adapterFramework = try c.decodeIfPresent(String.self, forKey: .adapterFramework)
+            ?? "/Applications/WallpaperMachine.app/Contents/Frameworks/MediaRemoteAdapter.framework"
+        self.rules = try c.decodeIfPresent([UrlHookRuleDTO].self, forKey: .rules) ?? []
+    }
+}
+
+/// Event input passed into `RustRuntime.evaluateUrlHook`.
+public struct UrlHookEventDTO: Codable, Equatable, Sendable {
+    public var trigger: String
+    public var target: String
+    public var targetNames: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case trigger, target
+        case targetNames = "target_names"
+    }
+
+    public init(trigger: String, target: String = "", targetNames: [String] = []) {
+        self.trigger = trigger
+        self.target = target
+        self.targetNames = targetNames
+    }
+}
+
+/// Live system context snapshot passed into `RustRuntime.evaluateUrlHook`.
+public struct UrlHookContextDTO: Codable, Equatable, Sendable {
+    public var runningApps: [String]
+    public var frontmostApp: String
+    public var frontmostNames: [String]
+    public var mediaPlaying: Bool
+    public var browserDomain: String
+    public var activeWorkspace: String
+    public var onAcPower: Bool
+    public var agentActive: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case runningApps = "running_apps"
+        case frontmostApp = "frontmost_app"
+        case frontmostNames = "frontmost_names"
+        case mediaPlaying = "media_playing"
+        case browserDomain = "browser_domain"
+        case activeWorkspace = "active_workspace"
+        case onAcPower = "on_ac_power"
+        case agentActive = "agent_active"
+    }
+
+    public init(
+        runningApps: [String] = [],
+        frontmostApp: String = "",
+        frontmostNames: [String] = [],
+        mediaPlaying: Bool = false,
+        browserDomain: String = "",
+        activeWorkspace: String = "",
+        onAcPower: Bool = true,
+        agentActive: Bool = false
+    ) {
+        self.runningApps = runningApps
+        self.frontmostApp = frontmostApp
+        self.frontmostNames = frontmostNames
+        self.mediaPlaying = mediaPlaying
+        self.browserDomain = browserDomain
+        self.activeWorkspace = activeWorkspace
+        self.onAcPower = onAcPower
+        self.agentActive = agentActive
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.runningApps = try c.decodeIfPresent([String].self, forKey: .runningApps) ?? []
+        self.frontmostApp = try c.decodeIfPresent(String.self, forKey: .frontmostApp) ?? ""
+        self.frontmostNames = try c.decodeIfPresent([String].self, forKey: .frontmostNames) ?? []
+        self.mediaPlaying = try c.decodeIfPresent(Bool.self, forKey: .mediaPlaying) ?? false
+        self.browserDomain = try c.decodeIfPresent(String.self, forKey: .browserDomain) ?? ""
+        self.activeWorkspace = try c.decodeIfPresent(String.self, forKey: .activeWorkspace) ?? ""
+        self.onAcPower = try c.decodeIfPresent(Bool.self, forKey: .onAcPower) ?? true
+        self.agentActive = try c.decodeIfPresent(Bool.self, forKey: .agentActive) ?? false
+    }
+}
+
+/// Evaluated action returned by `RustRuntime.evaluateUrlHook`.
+public struct UrlHookActionDTO: Decodable, Equatable, Sendable {
+    public let ruleID: String
+    public let ruleName: String
+    public let branch: String
+    public let links: [ScheduledHookLinkDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case branch, links
+        case ruleID = "rule_id"
+        case ruleName = "rule_name"
+    }
+}
+
 /// Optional per-workspace system environment toggles mirroring `maitils_core::workspace::WorkspaceEnvironment`.
 public struct WorkspaceEnvironmentDTO: Codable, Equatable, Sendable {
     public var darkMode: String
     public var hideDesktopIcons: String
     public var dockAutohide: String
+    public var menubarAutohide: String
+    public var keepAwake: String
+    public var agentNoti: String
+    public var clipboardCapture: String
 
     enum CodingKeys: String, CodingKey {
         case darkMode = "dark_mode"
         case hideDesktopIcons = "hide_desktop_icons"
         case dockAutohide = "dock_autohide"
+        case menubarAutohide = "menubar_autohide"
+        case keepAwake = "keep_awake"
+        case agentNoti = "agent_noti"
+        case clipboardCapture = "clipboard_capture"
     }
 
-    public init(darkMode: String = "keep", hideDesktopIcons: String = "keep", dockAutohide: String = "keep") {
+    public init(
+        darkMode: String = "keep",
+        hideDesktopIcons: String = "keep",
+        dockAutohide: String = "keep",
+        menubarAutohide: String = "keep",
+        keepAwake: String = "keep",
+        agentNoti: String = "keep",
+        clipboardCapture: String = "keep"
+    ) {
         self.darkMode = darkMode
         self.hideDesktopIcons = hideDesktopIcons
         self.dockAutohide = dockAutohide
+        self.menubarAutohide = menubarAutohide
+        self.keepAwake = keepAwake
+        self.agentNoti = agentNoti
+        self.clipboardCapture = clipboardCapture
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.darkMode = try c.decodeIfPresent(String.self, forKey: .darkMode) ?? "keep"
+        self.hideDesktopIcons = try c.decodeIfPresent(String.self, forKey: .hideDesktopIcons) ?? "keep"
+        self.dockAutohide = try c.decodeIfPresent(String.self, forKey: .dockAutohide) ?? "keep"
+        self.menubarAutohide = try c.decodeIfPresent(String.self, forKey: .menubarAutohide) ?? "keep"
+        self.keepAwake = try c.decodeIfPresent(String.self, forKey: .keepAwake) ?? "keep"
+        self.agentNoti = try c.decodeIfPresent(String.self, forKey: .agentNoti) ?? "keep"
+        self.clipboardCapture = try c.decodeIfPresent(String.self, forKey: .clipboardCapture) ?? "keep"
     }
 }
 
@@ -1242,7 +1589,14 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
     case openUrl(url: String)
     case openPath(path: String)
     case revealPath(path: String)
-    case keepAwake(active: Bool, minutes: Int?, allowDisplaySleep: Bool)
+    case keepAwake(
+        active: Bool,
+        minutes: Int?,
+        allowDisplaySleep: Bool,
+        preventLidSleep: Bool,
+        onlyOnACPower: Bool,
+        lowBatteryCutoff: Int
+    )
     case replaceSelectedText(text: String, switchInputSource: String?)
     case showFloatingRing(ring: PluginUiFloatingRingDTO)
     case hideFloatingRing
@@ -1254,6 +1608,9 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case type, key, value, action, list, url, path, active, minutes, text, ring, toast, name
         case allowDisplaySleep = "allow_display_sleep"
+        case preventLidSleep = "prevent_lid_sleep"
+        case onlyOnACPower = "only_on_ac_power"
+        case lowBatteryCutoff = "low_battery_cutoff"
         case switchInputSource = "switch_input_source"
     }
 
@@ -1290,7 +1647,10 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
             self = .keepAwake(
                 active: try c.decode(Bool.self, forKey: .active),
                 minutes: try c.decodeIfPresent(Int.self, forKey: .minutes),
-                allowDisplaySleep: try c.decodeIfPresent(Bool.self, forKey: .allowDisplaySleep) ?? true
+                allowDisplaySleep: try c.decodeIfPresent(Bool.self, forKey: .allowDisplaySleep) ?? true,
+                preventLidSleep: try c.decodeIfPresent(Bool.self, forKey: .preventLidSleep) ?? false,
+                onlyOnACPower: try c.decodeIfPresent(Bool.self, forKey: .onlyOnACPower) ?? false,
+                lowBatteryCutoff: try c.decodeIfPresent(Int.self, forKey: .lowBatteryCutoff) ?? 0
             )
         case "replace_selected_text":
             self = .replaceSelectedText(
@@ -1639,10 +1999,26 @@ public struct BrowserLookupDTO: Codable, Equatable, Sendable {
 }
 
 /// Action decision returned by Rust `MuactlnEngine`.
+/// Single normalized trigger link scheduled at a specific millisecond delay.
+public struct ScheduledHookLinkDTO: Codable, Equatable, Sendable {
+    public let url: String
+    public let delayMs: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case url
+        case delayMs = "delay_ms"
+    }
+
+    public init(url: String, delayMs: UInt64) {
+        self.url = url
+        self.delayMs = delayMs
+    }
+}
+
 public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
     case noOp
     case cancel(note: String)
-    case schedule(url: String, delayMs: UInt64, label: String, requiresAnyRunningApps: [String])
+    case schedule(url: String, delayMs: UInt64, links: [ScheduledHookLinkDTO], label: String, requiresAnyRunningApps: [String])
     case error(note: String)
 
     enum CodingKeys: String, CodingKey {
@@ -1650,6 +2026,7 @@ public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
         case note
         case url
         case delayMs = "delay_ms"
+        case links
         case label
         case requiresAnyRunningApps = "requires_any_running_apps"
     }
@@ -1663,9 +2040,14 @@ public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
         case "cancel":
             self = .cancel(note: try container.decode(String.self, forKey: .note))
         case "schedule":
+            let url = try container.decode(String.self, forKey: .url)
+            let delayMs = try container.decode(UInt64.self, forKey: .delayMs)
+            let decodedLinks = try container.decodeIfPresent([ScheduledHookLinkDTO].self, forKey: .links) ?? []
+            let links = decodedLinks.isEmpty ? [ScheduledHookLinkDTO(url: url, delayMs: delayMs)] : decodedLinks
             self = .schedule(
-                url: try container.decode(String.self, forKey: .url),
-                delayMs: try container.decode(UInt64.self, forKey: .delayMs),
+                url: url,
+                delayMs: delayMs,
+                links: links,
                 label: try container.decode(String.self, forKey: .label),
                 requiresAnyRunningApps: try container.decodeIfPresent([String].self, forKey: .requiresAnyRunningApps) ?? []
             )
@@ -1684,10 +2066,11 @@ public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
         case .cancel(let note):
             try container.encode("cancel", forKey: .kind)
             try container.encode(note, forKey: .note)
-        case .schedule(let url, let delayMs, let label, let requiresAnyRunningApps):
+        case .schedule(let url, let delayMs, let links, let label, let requiresAnyRunningApps):
             try container.encode("schedule", forKey: .kind)
             try container.encode(url, forKey: .url)
             try container.encode(delayMs, forKey: .delayMs)
+            try container.encode(links, forKey: .links)
             try container.encode(label, forKey: .label)
             try container.encode(requiresAnyRunningApps, forKey: .requiresAnyRunningApps)
         case .error(let note):
@@ -1956,6 +2339,13 @@ public final class RustRuntime: @unchecked Sendable {
     /// Looks up a single clipboard entry by ID for pasting.
     public func getClipboardEntry(id: UInt64) -> ClipboardActionDTO? {
         decodeJSON(maitils_clipboard_get_entry_json(handle, id), as: ClipboardActionDTO.self)
+    }
+
+    /// Updates a clipboard text entry in place while preserving its ID, pin state, and queue order.
+    public func updateClipboardEntryText(id: UInt64, text: String) -> ClipboardReorderResultDTO? {
+        text.withCString { ptr in
+            decodeJSON(maitils_clipboard_update_text(handle, id, ptr), as: ClipboardReorderResultDTO.self)
+        }
     }
 
     /// Toggles pin state for `id`.
@@ -2239,6 +2629,54 @@ public final class RustRuntime: @unchecked Sendable {
                 return .success(toml)
             }
             return .failure(Self.bridgeError(env.error ?? "Failed to serialize workspace TOML."))
+        }
+    }
+
+    /// Evaluates `UrlHookConfigDTO` against one event and context snapshot inside `maitils-core`.
+    public static func evaluateUrlHook(
+        config: UrlHookConfigDTO,
+        event: UrlHookEventDTO,
+        context: UrlHookContextDTO
+    ) -> [UrlHookActionDTO] {
+        let enc = JSONEncoder()
+        let dec = JSONDecoder()
+        guard let cfgData = try? enc.encode(config),
+              let evData = try? enc.encode(event),
+              let ctxData = try? enc.encode(context),
+              let cfgStr = String(data: cfgData, encoding: .utf8),
+              let evStr = String(data: evData, encoding: .utf8),
+              let ctxStr = String(data: ctxData, encoding: .utf8) else {
+            return []
+        }
+        return cfgStr.withCString { cfgPtr in
+            evStr.withCString { evPtr in
+                ctxStr.withCString { ctxPtr in
+                    guard let resPtr = maitils_url_hook_evaluate_json(cfgPtr, evPtr, ctxPtr) else {
+                        return []
+                    }
+                    defer { maitils_string_free(resPtr) }
+                    guard let data = String(cString: resPtr).data(using: .utf8) else {
+                        return []
+                    }
+                    return (try? dec.decode([UrlHookActionDTO].self, from: data)) ?? []
+                }
+            }
+        }
+    }
+
+    /// Reads legacy `music-hook.toml` / `music-action.toml` / `muactln.toml` without deleting them
+    /// and returns a migrated `UrlHookConfigDTO` if one exists.
+    public static func migrateLegacyMusicHookRules(configDir: String) -> UrlHookConfigDTO? {
+        configDir.withCString { dirPtr in
+            guard let resPtr = maitils_url_hook_migrate_legacy_json(dirPtr) else {
+                return nil
+            }
+            defer { maitils_string_free(resPtr) }
+            let raw = String(cString: resPtr)
+            guard !raw.isEmpty, let data = raw.data(using: .utf8) else {
+                return nil
+            }
+            return try? JSONDecoder().decode(UrlHookConfigDTO.self, from: data)
         }
     }
 

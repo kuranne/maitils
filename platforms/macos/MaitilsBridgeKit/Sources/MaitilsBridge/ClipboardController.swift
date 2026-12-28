@@ -157,6 +157,9 @@ public final class ClipboardController: ObservableObject {
     /// Incrementing revision counter so open popups refresh immediately on any change.
     @Published public private(set) var historyRevision: UInt64 = 0
 
+    /// Temporary in-memory pause override controlled by Workspace Flow (never persisted to disk).
+    @Published public private(set) var isCapturePaused: Bool = false
+
     /// Whether macOS Accessibility permission has been granted for synthetic `⌘V` auto-paste.
     @Published public private(set) var hasAccessibilityPermission: Bool = false
 
@@ -236,8 +239,25 @@ public final class ClipboardController: ObservableObject {
 
     /// Checks `NSPasteboard.general` immediately so copies made within `< pollIntervalMs` are captured.
     public func syncPasteboardNow() {
-        guard enableSystemHooks, isEnabled else { return }
+        guard enableSystemHooks, isEnabled, !isCapturePaused else { return }
         checkPasteboard()
+    }
+
+    /// Temporarily pauses or resumes pasteboard recording without mutating `clipboard.toml`.
+    /// When resuming, advances `lastObservedChangeCount` first so items copied while paused are never captured.
+    public func setCapturePaused(_ paused: Bool) {
+        guard isCapturePaused != paused else { return }
+        isCapturePaused = paused
+        if paused {
+            stopMonitoring()
+            lastEventNote = "Recording paused (Workspace)"
+        } else {
+            lastObservedChangeCount = NSPasteboard.general.changeCount
+            if enableSystemHooks {
+                reconfigureSystemHooks()
+            }
+            lastEventNote = isEnabled ? "Monitoring clipboard" : "Module disabled"
+        }
     }
 
     /// Applies an external reload result dispatched by the shared `ConfigFileWatcher`.
@@ -329,6 +349,38 @@ public final class ClipboardController: ObservableObject {
             return false
         }
         if result.changed {
+            applyStatus(result.status)
+            scheduleDebouncedFlush()
+        }
+        return result.changed
+    }
+
+    /// Returns the full stored text for `id` when it is a text entry.
+    public func textContent(for id: UInt64) -> String? {
+        guard case .paste(let entry, _, _) = runtime.getClipboardEntry(id: id),
+              case .text(let content, _) = entry.payload else {
+            return nil
+        }
+        return content
+    }
+
+    /// Updates a stored text entry in place, syncing the live pasteboard if it still holds `previousText`.
+    @discardableResult
+    public func updateEntryText(id: UInt64, newText: String, previousText: String? = nil) -> Bool {
+        guard let result = runtime.updateClipboardEntryText(id: id, text: newText) else {
+            return false
+        }
+        if result.changed {
+            if enableSystemHooks, let previousText {
+                let pasteboard = NSPasteboard.general
+                if pasteboard.string(forType: .string) == previousText {
+                    pasteboard.clearContents()
+                    if pasteboard.setString(newText, forType: .string) {
+                        lastSelfWriteChangeCount = pasteboard.changeCount
+                        lastObservedChangeCount = pasteboard.changeCount
+                    }
+                }
+            }
             applyStatus(result.status)
             scheduleDebouncedFlush()
         }
@@ -480,15 +532,19 @@ public final class ClipboardController: ObservableObject {
             return
         }
 
-        lastObservedChangeCount = NSPasteboard.general.changeCount
-        let interval = Double(pollIntervalMs) / 1000.0
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.checkPasteboard()
+        if !isCapturePaused {
+            lastObservedChangeCount = NSPasteboard.general.changeCount
+            let interval = Double(pollIntervalMs) / 1000.0
+            let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    self?.checkPasteboard()
+                }
             }
+            RunLoop.main.add(timer, forMode: .common)
+            pollTimer = timer
+        } else {
+            lastEventNote = "Recording paused (Workspace)"
         }
-        RunLoop.main.add(timer, forMode: .common)
-        pollTimer = timer
 
         let failed = hotkeyManager.replaceBindings([
             (id: Self.hotkeyIDPopup, binding: popupHotkey, handler: { @MainActor @Sendable [weak self] in
@@ -524,6 +580,7 @@ public final class ClipboardController: ObservableObject {
 
     /// Inspects `NSPasteboard.general` only when `changeCount` advances.
     private func checkPasteboard() {
+        guard !isCapturePaused else { return }
         let pasteboard = NSPasteboard.general
         let currentCount = pasteboard.changeCount
         guard currentCount != lastObservedChangeCount else { return }

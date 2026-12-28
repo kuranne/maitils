@@ -20,15 +20,15 @@ A lightweight modular macOS utility host powered by a **Rust core**, **dynamic p
 
 | Plugin | Version | TL;DR |
 | --- | :---: | --- |
-| **Workspace Flow** | `0.1.1` | Decoupled macOS Dock profiles + Bunch-style TOML workspaces, floating switcher, Spotlight/URL triggers, Dock HUD & right-click menu |
+| **Workspace Flow** | `0.4.0` | Decoupled macOS Dock profiles + Bunch-style TOML workspaces (Menu Bar auto-hide, Keep Awake, Focus & Screen-Share overrides for Agent Noti/Clipboard, in-process `maitils://` hooks), switcher & Dock menu |
 | **Quick Look** | `0.2.1` | Finder previews & thumbnails for Markdown, code, JSON, TOML/YAML, binary plist, archives (`zip`/`rar`/`tar.*`/`zst`), folders & executables |
-| **Music Spotlight** | `0.1.0` | Non-OAuth Spotify Now Playing snippet & playback controls directly in macOS Spotlight |
-| **Music Hook** | `0.4.0` | Event-driven URL triggers on media play/pause with app & browser tab whitelists |
-| **Clipboard** | `0.3.0` | Searchable history popup (`⌥V`) + always-on FIFO/LIFO sequential paste (`⌥⇧V`) & `⌘`-hold reorder |
+| **Music Spotlight** | `0.2.0` | Non-OAuth Spotify Now Playing snippet, Spotlight playback controls, and `maitils://music/...` URL controls |
+| **URL Hook** | `0.2.0` | Rule-based `WHEN / IF / THEN-ELSE` URL automation triggered by media, app lifecycle, Workspace Flow, power, and AI agent events |
+| **Clipboard** | `0.4.0` | Searchable history popup (`⌥V`), always-on FIFO/LIFO sequential paste (`⌥⇧V`), `⌘`-hold reorder & temporary Workspace pause |
 | **Super Key** | `0.3.0` | Hold Right Option (or Caps Lock) for `⌃⌥⌘` Super chord; quick-tap for Escape |
-| **Layout Typo Fixer** | `0.3.0` | Instant EN QWERTY ↔ TH Kedmanee/Pattachote selected-text conversion |
-| **Keep Awake** | `0.3.0` | Native `IOPMAssertion` sleep prevention (indefinite or timed) |
-| **Agent Noti** | `0.4.0` | Floating token HUD (Ring / Notch Box) and clickable Liquid Glass + sound completion pings for AI agents |
+| **Layout Typo Fixer** | `0.3.1` | Instant EN QWERTY ↔ TH Kedmanee/Pattachote selected-text conversion (supports mixed EN+TH in Auto mode) |
+| **Keep Awake** | `0.4.0` | Native `IOPMAssertion` sleep prevention (indefinite/timed) + optional closed-lid mode with battery/AC guards |
+| **Agent Noti** | `0.6.0` | Floating token HUD (oval Pill / Ring with `75%`/`50%`/`25%` + `<10%` Left alerts), Keep Awake while active, and clickable Liquid Glass + sound pings for AI agents |
 
 ## Quick Start
 

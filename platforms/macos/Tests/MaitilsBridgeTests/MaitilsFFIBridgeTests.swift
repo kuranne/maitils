@@ -55,10 +55,29 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             .schedule(
                 url: "https://example.com/instant-reload",
                 delayMs: 0,
+                links: [ScheduledHookLinkDTO(url: "https://example.com/instant-reload", delayMs: 0)],
                 label: "Playing (youtube.com)",
                 requiresAnyRunningApps: ["app.example.target"]
             )
         )
+
+        // Verify multi-link staggered delays round-trip through the C ABI.
+        var multiCfg = reloaded.state.muactlnConfig
+        multiCfg.playDelay = 2.0
+        multiCfg.playLinks = [
+            HookLinkDTO(url: "https://example.com/one", delay: 0.0),
+            HookLinkDTO(url: "https://example.com/two", delay: 1.5),
+        ]
+        XCTAssertEqual(HookLinkDTO.parseEntry("https://example.com/two | 1.5s")?.delay, 1.5)
+        let multiSaved = try XCTUnwrap(runtime.saveMuactlnConfig(multiCfg))
+        if case .schedule(_, let firstDelay, let links, _, _) = multiSaved.decision {
+            XCTAssertEqual(firstDelay, 0)
+            XCTAssertEqual(links.count, 2)
+            XCTAssertEqual(links[0], ScheduledHookLinkDTO(url: "https://example.com/one", delayMs: 0))
+            XCTAssertEqual(links[1], ScheduledHookLinkDTO(url: "https://example.com/two", delayMs: 1500))
+        } else {
+            XCTFail("Expected schedule decision for multi-link config, got \(String(describing: multiSaved.decision))")
+        }
 
         XCTAssertEqual(runtime.searchModules(query: "music").count, 1)
         XCTAssertEqual(runtime.searchModules(query: "hyper").count, 1)
@@ -195,9 +214,14 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         let custom = try XCTUnwrap(runtime.setClipboardCustomOrder(ids: [idOne, idThree]))
         XCTAssertTrue(custom.changed)
         XCTAssertEqual(runtime.searchClipboard(query: "").map(\.preview), ["one", "three", "two"])
+
+        // Verify in-place text update preserves queue order and updates stored content.
+        let updatedEntry = try XCTUnwrap(runtime.updateClipboardEntryText(id: idOne, text: "ONE"))
+        XCTAssertTrue(updatedEntry.changed)
+        XCTAssertEqual(runtime.searchClipboard(query: "").map(\.preview), ["ONE", "three", "two"])
         if case .paste(let entry, _, _) = runtime.fifoPasteNext() {
-            XCTAssertEqual(entry.preview, "one")
-        } else { XCTFail("Expected one") }
+            XCTAssertEqual(entry.preview, "ONE")
+        } else { XCTFail("Expected ONE") }
         _ = idTwo
     }
 
@@ -371,13 +395,25 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             quitApps: ["com.spotify.client"],
             openURLs: ["https://github.com"],
             openPaths: ["~/Projects"],
-            environment: WorkspaceEnvironmentDTO(darkMode: "dark", hideDesktopIcons: "invalid", dockAutohide: "on"),
+            environment: WorkspaceEnvironmentDTO(
+                darkMode: "dark",
+                hideDesktopIcons: "invalid",
+                dockAutohide: "on",
+                menubarAutohide: "desktop_only",
+                keepAwake: "on_closed_lid",
+                agentNoti: "mute",
+                clipboardCapture: "pause"
+            ),
             onEnterShell: ["echo hi"]
         )
 
         let toml = try RustRuntime.serializeWorkspaceTOML(profile).get()
         XCTAssertTrue(toml.contains("dock_profile = \"dev\""))
         XCTAssertTrue(toml.contains("hide_desktop_icons = \"keep\""))
+        XCTAssertTrue(toml.contains("menubar_autohide = \"desktop_only\""))
+        XCTAssertTrue(toml.contains("keep_awake = \"on_closed_lid\""))
+        XCTAssertTrue(toml.contains("agent_noti = \"mute\""))
+        XCTAssertTrue(toml.contains("clipboard_capture = \"pause\""))
 
         let decoded = try RustRuntime.parseWorkspaceTOML(toml, fallbackID: "fallback").get()
         XCTAssertEqual(decoded.id, "coding")
@@ -385,11 +421,99 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertEqual(decoded.environment.darkMode, "dark")
         XCTAssertEqual(decoded.environment.hideDesktopIcons, "keep")
         XCTAssertEqual(decoded.environment.dockAutohide, "on")
+        XCTAssertEqual(decoded.environment.menubarAutohide, "desktop_only")
+        XCTAssertEqual(decoded.environment.keepAwake, "on_closed_lid")
+        XCTAssertEqual(decoded.environment.agentNoti, "mute")
+        XCTAssertEqual(decoded.environment.clipboardCapture, "pause")
         XCTAssertEqual(decoded.openApps, ["com.microsoft.VSCode"])
         XCTAssertEqual(decoded.onEnterShell, ["echo hi"])
 
         if case .success = RustRuntime.parseWorkspaceTOML("toggle_mode = [broken", fallbackID: "bad") {
             XCTFail("Expected TOML parse error")
         }
+    }
+
+    /// Verifies `URL Hook` WHEN/IF/THEN-ELSE rule evaluation and non-destructive legacy migration across the C ABI.
+    func testUrlHookEvaluateAndLegacyMigration() throws {
+        let rule = UrlHookRuleDTO(
+            id: "music-focus",
+            name: "Music Focus",
+            enabled: true,
+            trigger: "media_play",
+            matchMode: "all",
+            conditions: [UrlHookConditionDTO(kind: "app_running", value: "com.microsoft.VSCode", negate: false)],
+            delay: 0.5,
+            thenLinks: [
+                HookLinkDTO(url: "https://example.com/1", delay: 0.0),
+                HookLinkDTO(url: "maitils://workspace/coding", delay: 1.0),
+            ],
+            elseLinks: [HookLinkDTO(url: "https://example.com/4", delay: 0.25)]
+        )
+        let cfg = UrlHookConfigDTO(enabled: true, rules: [rule])
+        let ev = UrlHookEventDTO(trigger: "media_play", target: "com.spotify.client")
+
+        let thenActions = RustRuntime.evaluateUrlHook(
+            config: cfg,
+            event: ev,
+            context: UrlHookContextDTO(runningApps: ["com.microsoft.VSCode"], mediaPlaying: true)
+        )
+        XCTAssertEqual(thenActions.count, 1)
+        XCTAssertEqual(thenActions[0].branch, "then")
+        XCTAssertEqual(thenActions[0].links.map(\.delayMs), [500, 1500])
+
+        let elseActions = RustRuntime.evaluateUrlHook(
+            config: cfg,
+            event: ev,
+            context: UrlHookContextDTO(runningApps: [], mediaPlaying: true)
+        )
+        XCTAssertEqual(elseActions.count, 1)
+        XCTAssertEqual(elseActions[0].branch, "else")
+        XCTAssertEqual(elseActions[0].links.first?.url, "https://example.com/4")
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("maitils-url-hook-mig-\(UUID().uuidString)", isDirectory: true)
+        let modulesDir = tempDir.appendingPathComponent("modules", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try FileManager.default.createDirectory(at: modulesDir, withIntermediateDirectories: true)
+        let legacyURL = modulesDir.appendingPathComponent("music-hook.toml")
+        try "enabled = true\nplay_url = \"https://example.com/play\"\n".write(to: legacyURL, atomically: true, encoding: .utf8)
+
+        let migrated = try XCTUnwrap(RustRuntime.migrateLegacyMusicHookRules(configDir: tempDir.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacyURL.path))
+        XCTAssertEqual(migrated.rules.count, 1)
+        XCTAssertEqual(migrated.rules[0].trigger, "media_play")
+
+        // Verify Agent Noti trigger + agent_active condition round-trip through C ABI.
+        let agentRule = UrlHookRuleDTO(
+            id: "agent-done-notify",
+            name: "Agent Done",
+            enabled: true,
+            trigger: "agent_completed",
+            triggerTarget: "claude",
+            matchMode: "all",
+            conditions: [UrlHookConditionDTO(kind: "agent_active", value: "", negate: true)],
+            thenLinks: [HookLinkDTO(url: "https://example.com/done", delay: 0.0)],
+            elseLinks: [HookLinkDTO(url: "https://example.com/still-busy", delay: 0.0)]
+        )
+        let agentCfg = UrlHookConfigDTO(enabled: true, rules: [agentRule])
+        let agentEv = UrlHookEventDTO(trigger: "agent_completed", target: "Claude Code", targetNames: ["claude", "Claude Code"])
+
+        let idleActions = RustRuntime.evaluateUrlHook(
+            config: agentCfg,
+            event: agentEv,
+            context: UrlHookContextDTO(agentActive: false)
+        )
+        XCTAssertEqual(idleActions.count, 1)
+        XCTAssertEqual(idleActions[0].branch, "then")
+        XCTAssertEqual(idleActions[0].links.first?.url, "https://example.com/done")
+
+        let busyActions = RustRuntime.evaluateUrlHook(
+            config: agentCfg,
+            event: agentEv,
+            context: UrlHookContextDTO(agentActive: true)
+        )
+        XCTAssertEqual(busyActions.count, 1)
+        XCTAssertEqual(busyActions[0].branch, "else")
+        XCTAssertEqual(busyActions[0].links.first?.url, "https://example.com/still-busy")
     }
 }

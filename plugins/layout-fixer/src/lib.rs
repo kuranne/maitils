@@ -146,8 +146,8 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                     info_text: Some(
                         t(
                             loc,
-                            "Auto-detect checks the ratio of non-ASCII layout characters versus English QWERTY characters.",
-                            &[("th", "โหมดอัตโนมัติจะตรวจสัดส่วนอักขระภาษาไทยกับตัวอักษรภาษาอังกฤษเพื่อเลือกทิศทางการแปลงให้เอง")],
+                            "Auto-detect converts each word or mixed-script segment independently, so English and Thai can be fixed together in one pass.",
+                            &[("th", "โหมดอัตโนมัติจะตรวจและแปลงแยกตามคำหรือช่วงตัวอักษร จึงแก้ข้อความอังกฤษและไทยที่ปนกันพร้อมกันได้ในครั้งเดียว")],
                         )
                         .into(),
                     ),

@@ -52,7 +52,7 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
             permissions: vec![PluginPermission {
                 id: "automation".into(),
                 title: "Dock & Workspace Automation".into(),
-                reason: "Reads and updates native macOS Dock layout preferences, toggles appearance/desktop settings, launches or gently quits apps, and runs your configured workspace hooks.".into(),
+                reason: "Reads and updates native macOS Dock layout preferences, toggles appearance/desktop/menu bar settings, launches or gently quits apps, and runs your configured workspace hooks.".into(),
             }],
             app_extension: None,
         }
@@ -91,6 +91,7 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
         }
         let has_selected_dock = !selected_dock.is_empty() && dock_profiles.iter().any(|p| p == &selected_dock);
 
+        let active_workspace_id = ctx_str(ctx, "active_workspace_id", "");
         let workspaces = ctx_str_vec(ctx, "workspaces");
         let selected_ws = ctx_str(ctx, "selected_workspace", "");
         let new_ws_name = ctx_str(ctx, "new_workspace_name", "");
@@ -99,7 +100,10 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
         let ws_dark_mode = ctx_str(ctx, "workspace_dark_mode", "keep");
         let ws_hide_desktop = ctx_str(ctx, "workspace_hide_desktop", "keep");
         let ws_dock_autohide = ctx_str(ctx, "workspace_dock_autohide", "keep");
+        let ws_menubar_autohide = ctx_str(ctx, "workspace_menubar_autohide", "keep");
+        let ws_keep_awake = ctx_str(ctx, "workspace_keep_awake", "keep");
         let has_selected_ws = !selected_ws.is_empty() && workspaces.iter().any(|w| w == &selected_ws);
+        let is_selected_active = has_selected_ws && selected_ws == active_workspace_id;
 
         let mut ws_options: Vec<UiPickerOption> = workspaces
             .iter()
@@ -211,14 +215,44 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                         UiPickerOption { value: "off".into(), label: t(loc, "Off", &[("th", "ปิด")]).into(), system_image: None },
                     ],
                 },
+                UiRow::Picker {
+                    id: "workspace_menubar_autohide".into(),
+                    label: t(loc, "Menu Bar", &[("th", "แถบเมนู (Menu Bar)")]).into(),
+                    value: ws_menubar_autohide,
+                    segmented: false,
+                    options: vec![
+                        UiPickerOption::new("keep", t(loc, "Keep", &[("th", "คงเดิม")])),
+                        UiPickerOption::new("never", t(loc, "Never Hide", &[("th", "ไม่ซ่อน")])),
+                        UiPickerOption::new("always", t(loc, "Always Hide", &[("th", "ซ่อนตลอด")])),
+                        UiPickerOption::new("fullscreen_only", t(loc, "Hide in Full Screen", &[("th", "ซ่อนตอนเต็มจอ")])),
+                        UiPickerOption::new("desktop_only", t(loc, "Hide on Desktop", &[("th", "ซ่อนบนเดสก์ท็อป")])),
+                    ],
+                },
+                UiRow::Picker {
+                    id: "workspace_keep_awake".into(),
+                    label: t(loc, "Keep Awake", &[("th", "กันเครื่องหลับ (Keep Awake)")]).into(),
+                    value: ws_keep_awake,
+                    segmented: false,
+                    options: vec![
+                        UiPickerOption::new("keep", t(loc, "Keep", &[("th", "คงเดิม")])),
+                        UiPickerOption::new("off", t(loc, "Off", &[("th", "ปิด")])),
+                        UiPickerOption::new("on", t(loc, "On", &[("th", "เปิด")])),
+                        UiPickerOption::new("on_closed_lid", t(loc, "On + Closed-Lid", &[("th", "เปิด + โหมดปิดฝา")])),
+                    ],
+                },
             ]);
         }
 
         workspace_rows.push(UiRow::ActionBar {
             leading: vec![
                 UiActionButton {
-                    id: "trigger_workspace".into(),
-                    label: t(loc, "Switch / Toggle", &[("th", "สลับ / เปิดปิด")]).into(),
+                    id: "apply_workspace".into(),
+                    label: t(loc, "Apply", &[("th", "ใช้งาน")]).into(),
+                    disabled: !has_selected_ws,
+                },
+                UiActionButton {
+                    id: "update_workspace_from_current".into(),
+                    label: t(loc, "Update from Current", &[("th", "อัปเดตจากค่าปัจจุบัน")]).into(),
                     disabled: !has_selected_ws,
                 },
                 UiActionButton {
@@ -232,11 +266,18 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     disabled: !has_selected_ws,
                 },
             ],
-            trailing: vec![UiActionButton {
-                id: "reveal_workspaces_dir".into(),
-                label: t(loc, "Reveal Folder", &[("th", "เปิดโฟลเดอร์")]).into(),
-                disabled: false,
-            }],
+            trailing: vec![
+                UiActionButton {
+                    id: "close_active_workspace".into(),
+                    label: t(loc, "Close", &[("th", "ปิด")]).into(),
+                    disabled: !is_selected_active,
+                },
+                UiActionButton {
+                    id: "reveal_workspaces_dir".into(),
+                    label: t(loc, "Reveal Folder", &[("th", "เปิดโฟลเดอร์")]).into(),
+                    disabled: false,
+                },
+            ],
         });
 
         UiPage {
@@ -444,7 +485,9 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                 | "workspace_dock_profile"
                 | "workspace_dark_mode"
                 | "workspace_hide_desktop"
-                | "workspace_dock_autohide" => PluginActionResponse::single(HostEffect::SetField {
+                | "workspace_dock_autohide"
+                | "workspace_menubar_autohide"
+                | "workspace_keep_awake" => PluginActionResponse::single(HostEffect::SetField {
                     key: id,
                     value: json!(value),
                 }),
@@ -458,6 +501,9 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                 | "add_dock_spacer"
                 | "restore_original_dock"
                 | "create_workspace"
+                | "apply_workspace"
+                | "update_workspace_from_current"
+                | "close_active_workspace"
                 | "trigger_workspace"
                 | "open_workspace_toml"
                 | "reveal_workspaces_dir"
@@ -562,5 +608,76 @@ mod tests {
                 value: json!(true),
             }]
         );
+
+        let has_menubar_picker = page.sections[2].rows.iter().any(|r| match r {
+            UiRow::Picker { id, options, segmented, .. } if id == "workspace_menubar_autohide" => {
+                !segmented && options.len() == 5
+            }
+            _ => false,
+        });
+        assert!(has_menubar_picker);
+
+        let mb_resp = WorkspaceFlowPlugin::handle_event(
+            &json!({}),
+            UiEvent::SetString {
+                id: "workspace_menubar_autohide".into(),
+                value: "fullscreen_only".into(),
+            },
+        );
+        assert_eq!(
+            mb_resp.effects,
+            vec![HostEffect::SetField {
+                key: "workspace_menubar_autohide".into(),
+                value: json!("fullscreen_only"),
+            }]
+        );
+
+        let has_keep_awake_picker = page.sections[2].rows.iter().any(|r| match r {
+            UiRow::Picker { id, options, segmented, .. } if id == "workspace_keep_awake" => {
+                !segmented && options.len() == 4
+            }
+            _ => false,
+        });
+        assert!(has_keep_awake_picker);
+
+        let ka_resp = WorkspaceFlowPlugin::handle_event(
+            &json!({}),
+            UiEvent::SetString {
+                id: "workspace_keep_awake".into(),
+                value: "on_closed_lid".into(),
+            },
+        );
+        assert_eq!(
+            ka_resp.effects,
+            vec![HostEffect::SetField {
+                key: "workspace_keep_awake".into(),
+                value: json!("on_closed_lid"),
+            }]
+        );
+
+        let action_ids: Vec<String> = page.sections[2]
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                UiRow::ActionBar { leading, trailing } => {
+                    let mut ids: Vec<String> = leading.iter().map(|b| b.id.clone()).collect();
+                    ids.extend(trailing.iter().map(|b| b.id.clone()));
+                    Some(ids)
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert!(action_ids.contains(&"apply_workspace".to_string()));
+        assert!(action_ids.contains(&"update_workspace_from_current".to_string()));
+        assert!(action_ids.contains(&"close_active_workspace".to_string()));
+
+        for act in ["apply_workspace", "update_workspace_from_current", "close_active_workspace"] {
+            let r = WorkspaceFlowPlugin::handle_event(
+                &json!({}),
+                UiEvent::TriggerAction { id: act.into() },
+            );
+            assert_eq!(r.effects, vec![HostEffect::CapabilityAction { action: act.into() }]);
+        }
     }
 }

@@ -59,7 +59,7 @@ SIGN_IDENTITY="$(resolve_sign_identity)"
 echo "Using code-signing identity: $SIGN_IDENTITY"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi -p maitils-plugin-music-hook -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-workspace-flow
+cargo build --release -p maitils-ffi -p maitils-plugin-url-hook -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-workspace-flow
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
 
@@ -319,15 +319,15 @@ EOF
 
 PLUGIN_RECORDS=()
 package_rust_plugin \
-    "music-hook" \
-    "maitils_plugin_music_hook" \
-    "Music Hook" \
-    "Media" \
-    '["Media", "Automation"]' \
-    "Runs configurable links when whitelisted media apps or browser tabs play or pause." \
-    "music.note" \
+    "url-hook" \
+    "maitils_plugin_url_hook" \
+    "URL Hook" \
+    "Automation" \
+    '["Automation", "Media", "Productivity"]' \
+    "Rule-based WHEN/IF/THEN-ELSE URL automation triggered by media, app lifecycle, Workspace Flow, and power events." \
+    "link.badge.plus" \
     "orange" \
-    '[{"id":"media_remote","title":"Media Playback Events","reason":"Reads currently playing app and playback state via MediaRemoteAdapter to trigger configured links."},{"id":"automation","title":"Browser Tab URLs (Optional)","reason":"Reads the active browser tab domain only when a browser is added to your website whitelist."}]'
+    '[{"id":"media_remote","title":"Media Playback Events (Lazy)","reason":"Starts MediaRemoteAdapter only when an enabled rule uses Media triggers or conditions."},{"id":"automation","title":"Browser Tab URLs (Optional)","reason":"Reads the active browser tab domain lazily only when a triggered rule uses a Browser Domain condition."}]'
 
 package_rust_plugin \
     "music-spotlight" \

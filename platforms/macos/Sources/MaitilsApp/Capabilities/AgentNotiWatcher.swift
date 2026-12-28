@@ -2,6 +2,28 @@ import AppKit
 import Darwin
 import Foundation
 
+extension Notification.Name {
+    static let maitilsAgentNotiEvent = Notification.Name("MaitilsAgentNotiEvent")
+}
+
+/// Shared lightweight state bridging `Agent Noti` activity with `URL Hook` rules.
+@MainActor
+final class AgentNotiStateRegistry {
+    static let shared = AgentNotiStateRegistry()
+
+    var isAgentActive: Bool = false
+    private(set) var urlHookNeedsAgentEvents: Bool = false
+    var onUrlHookInterestChanged: (@MainActor () -> Void)?
+
+    private init() {}
+
+    func setUrlHookNeedsAgentEvents(_ needed: Bool) {
+        guard urlHookNeedsAgentEvents != needed else { return }
+        urlHookNeedsAgentEvents = needed
+        onUrlHookInterestChanged?()
+    }
+}
+
 /// Unified event-driven watcher for `~/.cache/maitils/agent-noti.json` (plus legacy `agent-meter.json`)
 /// and single-pass incremental JSONL tailing for Antigravity, Claude Code, and Codex sessions.
 ///
@@ -881,5 +903,32 @@ final class AgentNotiWatcher {
             return 1_000_000
         }
         return fallback
+    }
+
+    /// Returns deduplicated normalized aliases so URL Hook target filters match either
+    /// display labels (e.g. `"Claude Code"`) or short names (e.g. `"claude"`).
+    static func sourceAliases(for rawSource: String) -> [String] {
+        let trimmed = rawSource.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let lower = trimmed.lowercased()
+        var aliases: [String] = []
+        func appendUnique(_ value: String) {
+            if !value.isEmpty && !aliases.contains(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) {
+                aliases.append(value)
+            }
+        }
+        appendUnique(trimmed)
+        appendUnique(lower)
+        if lower.contains("claude") {
+            appendUnique("claude")
+            appendUnique("Claude Code")
+        } else if lower.contains("antigravity") || lower.contains("gemini") {
+            appendUnique("antigravity")
+            appendUnique("Antigravity")
+        } else if lower.contains("codex") {
+            appendUnique("codex")
+            appendUnique("Codex")
+        }
+        return aliases
     }
 }

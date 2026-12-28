@@ -162,6 +162,13 @@ char *maitils_clipboard_set_custom_order_json(
 /** Returns a JSON `ClipboardAction` for pasting a specific history entry by ID. */
 char *maitils_clipboard_get_entry_json(MaitilsRuntime *runtime, uint64_t entry_id);
 
+/** Updates a clipboard text entry in place while preserving pin state and queue order. */
+char *maitils_clipboard_update_text(
+    MaitilsRuntime *runtime,
+    uint64_t entry_id,
+    const char *text
+);
+
 /** Toggles pin state for a clipboard history entry. */
 char *maitils_clipboard_toggle_pin(MaitilsRuntime *runtime, uint64_t entry_id);
 
@@ -249,6 +256,16 @@ char *maitils_workspace_parse_toml_json(const char *toml_text, const char *fallb
 
 /** Serializes a JSON `WorkspaceProfile` into formatted TOML using `maitils-core`. */
 char *maitils_workspace_serialize_toml_json(const char *profile_json);
+
+/** Evaluates `UrlHookConfig` JSON against an event and context JSON, returning `UrlHookAction[]` JSON. */
+char *maitils_url_hook_evaluate_json(
+    const char *config_json,
+    const char *event_json,
+    const char *context_json
+);
+
+/** Migrates legacy `music-hook.toml`/`music-action.toml`/`muactln.toml` into `UrlHookConfig` JSON without deleting legacy files. */
+char *maitils_url_hook_migrate_legacy_json(const char *config_dir);
 
 #ifdef __cplusplus
 }

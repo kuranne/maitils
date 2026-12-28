@@ -366,6 +366,35 @@ impl ClipboardEngine {
         }
     }
 
+    /// Updates the stored text of an existing text entry in place, preserving its ID, pin state,
+    /// history slot, and FIFO/LIFO queue position.
+    pub fn update_entry_text(&mut self, entry_id: u64, new_text: &str) -> bool {
+        if new_text.is_empty() || new_text.len() > self.config.max_text_bytes {
+            return false;
+        }
+        let Some(entry) = self.entries.iter_mut().find(|e| e.id == entry_id) else {
+            return false;
+        };
+        let ClipboardItemKind::Text { content, .. } = &entry.payload else {
+            return false;
+        };
+        if content == new_text {
+            return false;
+        }
+
+        let byte_len = new_text.len();
+        let preview = make_text_preview(new_text);
+        entry.dedupe_key = format!("text:{:016x}:{byte_len}", fnv1a_64(new_text.as_bytes()));
+        entry.preview = preview.clone();
+        entry.payload = ClipboardItemKind::Text {
+            content: new_text.to_string(),
+            byte_len,
+        };
+        self.last_event_note = format!("Updated: {preview}");
+        self.dirty = true;
+        true
+    }
+
     /// Toggles the pinned flag for `entry_id`. Returns true if the entry existed.
     pub fn toggle_pin(&mut self, entry_id: u64) -> bool {
         let Some(entry) = self.entries.iter_mut().find(|e| e.id == entry_id) else {
@@ -909,6 +938,40 @@ mod tests {
         assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("C"));
         assert_eq!(text_of(engine.dequeue_fifo_next()).as_deref(), Some("A"));
         assert_eq!(id_a, reordered[2].id);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn updates_text_entry_in_place_preserving_pin_and_fifo_order() {
+        let dir = temp_data_dir("update-text");
+        let mut engine = ClipboardEngine::new(ClipboardConfig::default(), dir.clone());
+        assert!(engine.record_text("l;ylfu", None, 1));
+        assert!(engine.record_text("้ำสสน", None, 2));
+        assert!(engine.record_files(vec!["/tmp/a.txt".into()], None, 3));
+
+        let initial = engine.search("");
+        let first_id = initial.iter().find(|e| e.preview == "l;ylfu").unwrap().id;
+        let file_id = initial.iter().find(|e| e.kind_label == "files").unwrap().id;
+        assert!(engine.toggle_pin(first_id));
+
+        assert!(!engine.update_entry_text(first_id, ""));
+        assert!(!engine.update_entry_text(first_id, "l;ylfu"));
+        assert!(!engine.update_entry_text(file_id, "converted"));
+        assert!(!engine.update_entry_text(9999, "missing"));
+
+        assert!(engine.update_entry_text(first_id, "สวัสดี"));
+        let updated = engine.search("");
+        let row = updated.iter().find(|e| e.id == first_id).unwrap();
+        assert_eq!(row.preview, "สวัสดี");
+        assert_eq!(row.byte_len, "สวัสดี".len());
+        assert!(row.pinned);
+        assert_eq!(row.fifo_position, Some(1));
+
+        engine.flush_if_dirty().expect("flush");
+        let mut reloaded = ClipboardEngine::new(ClipboardConfig::default(), dir.clone());
+        assert_eq!(text_of(reloaded.get_entry_action(first_id)).as_deref(), Some("สวัสดี"));
+        assert_eq!(text_of(reloaded.dequeue_fifo_next()).as_deref(), Some("สวัสดี"));
 
         let _ = fs::remove_dir_all(dir);
     }

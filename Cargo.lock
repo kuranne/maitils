@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-core"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "flate2",
  "libloading",
@@ -309,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-ffi"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "maitils-core",
  "serde",
@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-agent-noti"
-version = "0.4.0"
+version = "0.6.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",
@@ -326,30 +326,6 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-clipboard"
-version = "0.3.0"
-dependencies = [
- "maitils-plugin-sdk",
- "serde_json",
-]
-
-[[package]]
-name = "maitils-plugin-keep-awake"
-version = "0.3.0"
-dependencies = [
- "maitils-plugin-sdk",
- "serde_json",
-]
-
-[[package]]
-name = "maitils-plugin-layout-fixer"
-version = "0.3.0"
-dependencies = [
- "maitils-plugin-sdk",
- "serde_json",
-]
-
-[[package]]
-name = "maitils-plugin-music-hook"
 version = "0.4.0"
 dependencies = [
  "maitils-plugin-sdk",
@@ -357,8 +333,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "maitils-plugin-keep-awake"
+version = "0.4.0"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
+name = "maitils-plugin-layout-fixer"
+version = "0.3.1"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
 name = "maitils-plugin-music-spotlight"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",
@@ -385,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-sdk"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -400,8 +392,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "maitils-plugin-url-hook"
+version = "0.2.0"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
 name = "maitils-plugin-workspace-flow"
-version = "0.1.1"
+version = "0.4.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde",

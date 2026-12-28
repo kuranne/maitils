@@ -912,6 +912,24 @@ pub extern "C" fn maitils_clipboard_get_entry_json(
     })
 }
 
+/// Updates the text content of an existing clipboard text entry in place while preserving its ID,
+/// pin state, history slot, and FIFO/LIFO queue order.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_update_text(
+    runtime: *mut MaitilsRuntime,
+    entry_id: u64,
+    text: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let new_text = read_optional_str(text).unwrap_or_default();
+        let changed = inner.clipboard.update_entry_text(entry_id, &new_text);
+        to_json(&ClipboardReorderResult {
+            changed,
+            status: inner.clipboard.status(),
+        })
+    })
+}
+
 /// Toggles pin state for `entry_id` and returns updated `ClipboardStatus` JSON.
 #[no_mangle]
 pub extern "C" fn maitils_clipboard_toggle_pin(
@@ -1627,6 +1645,53 @@ pub extern "C" fn maitils_workspace_serialize_toml_json(
     into_c_string(to_json(&result))
 }
 
+/// Evaluates `UrlHookConfig` JSON against an incoming `UrlHookEvent` and `UrlHookContext` JSON.
+#[no_mangle]
+pub extern "C" fn maitils_url_hook_evaluate_json(
+    config_json: *const c_char,
+    event_json: *const c_char,
+    context_json: *const c_char,
+) -> *mut c_char {
+    let result = std::panic::catch_unwind(|| {
+        let cfg_raw = read_optional_str(config_json).unwrap_or_default();
+        let ev_raw = read_optional_str(event_json).unwrap_or_default();
+        let ctx_raw = read_optional_str(context_json).unwrap_or_default();
+        let cfg: maitils_core::url_hook::UrlHookConfig =
+            match serde_json::from_str(&cfg_raw) {
+                Ok(parsed) => parsed,
+                Err(_) => return "[]".to_string(),
+            };
+        let ev: maitils_core::url_hook::UrlHookEvent =
+            match serde_json::from_str(&ev_raw) {
+                Ok(parsed) => parsed,
+                Err(_) => return "[]".to_string(),
+            };
+        let ctx: maitils_core::url_hook::UrlHookContext =
+            serde_json::from_str(&ctx_raw).unwrap_or_default();
+        let actions = maitils_core::url_hook::evaluate_event(&cfg.sanitized(), &ev, &ctx);
+        to_json(&actions)
+    })
+    .unwrap_or_else(|_| "[]".to_string());
+    into_c_string(result)
+}
+
+/// Reads legacy `music-hook.toml`/`music-action.toml`/`muactln.toml` without deleting them and
+/// returns migrated `UrlHookConfig` JSON (or empty string when no legacy file exists).
+#[no_mangle]
+pub extern "C" fn maitils_url_hook_migrate_legacy_json(config_dir: *const c_char) -> *mut c_char {
+    let result = std::panic::catch_unwind(|| {
+        let Some(dir) = read_optional_str(config_dir) else {
+            return String::new();
+        };
+        match maitils_core::url_hook::migrate_legacy_music_hook_toml(PathBuf::from(&dir).as_path()) {
+            Some(cfg) => to_json(&cfg),
+            None => String::new(),
+        }
+    })
+    .unwrap_or_default();
+    into_c_string(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1663,8 +1728,25 @@ mod tests {
             let _ = take_string(maitils_clipboard_record_text(runtime, first.as_ptr(), ptr::null(), 1));
             let _ = take_string(maitils_clipboard_record_text(runtime, second.as_ptr(), ptr::null(), 2));
 
+            let empty_query = CString::new("").unwrap();
+            let listed = take_string(maitils_clipboard_search_json(runtime, empty_query.as_ptr()));
+            let entries: Vec<serde_json::Value> = serde_json::from_str(&listed).unwrap();
+            let alpha_id = entries
+                .iter()
+                .find(|e| e["preview"] == "alpha")
+                .unwrap()["id"]
+                .as_u64()
+                .unwrap();
+            let updated_text = CString::new("ALPHA").unwrap();
+            let update_json = take_string(maitils_clipboard_update_text(
+                runtime,
+                alpha_id,
+                updated_text.as_ptr(),
+            ));
+            assert!(update_json.contains("\"changed\":true"));
+
             let paste1 = take_string(maitils_clipboard_fifo_next_json(runtime));
-            assert!(paste1.contains("\"alpha\""));
+            assert!(paste1.contains("\"ALPHA\""));
             let paste2 = take_string(maitils_clipboard_fifo_next_json(runtime));
             assert!(paste2.contains("\"beta\""));
             let empty = take_string(maitils_clipboard_fifo_next_json(runtime));

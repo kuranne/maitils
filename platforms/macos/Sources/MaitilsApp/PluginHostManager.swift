@@ -113,6 +113,32 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
         }
     }
 
+    /// Runs a text-transform plugin event without synthesizing paste or switching input sources.
+    func transformTextInline(actionID: String, text: String) -> String? {
+        let contextJSON = enrichedContextJSON()
+        guard case .success(let effects) = runtime.handlePluginEvent(
+            id: id,
+            contextJSON: contextJSON,
+            event: .transformText(id: actionID, text: text)
+        ) else {
+            return nil
+        }
+        var replaced: String?
+        var sideEffects: [PluginHostEffectDTO] = []
+        for effect in effects {
+            if case .replaceSelectedText(let converted, _) = effect {
+                replaced = converted
+            } else {
+                sideEffects.append(effect)
+            }
+        }
+        if !sideEffects.isEmpty {
+            capability.applyEffects(sideEffects)
+        }
+        bumpRevision()
+        return replaced
+    }
+
     func dispatchEventJSON(_ eventJSON: String) {
         let contextJSON = enrichedContextJSON()
         switch runtime.handlePluginEventJSON(id: id, contextJSON: contextJSON, eventJSON: eventJSON) {
@@ -125,6 +151,13 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
     }
 
     func makeSettingsSheetView(onUninstall: @escaping @MainActor () -> Void) -> AnyView {
+        if let customView = capability.makeCustomSettingsView(
+            openShortcuts: openShortcuts,
+            toggleSummary: toggleBindingSummary,
+            onUninstall: onUninstall
+        ) {
+            return customView
+        }
         if let nativeUILib = manifest.nativeUILibraryForCurrentOS {
             if !nativeUIAttempted {
                 nativeUIAttempted = true
@@ -184,6 +217,29 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
     }
 }
 
+/// Reactive registry of currently loaded/installed plugin IDs for dynamic cross-plugin integration.
+@MainActor
+final class InstalledPluginRegistry: ObservableObject {
+    static let shared = InstalledPluginRegistry()
+
+    @Published private(set) var installedIDs: Set<String> = []
+
+    private init() {}
+
+    func isInstalled(_ id: String) -> Bool {
+        installedIDs.contains(id)
+    }
+
+    func isAnyInstalled(_ ids: [String]) -> Bool {
+        ids.contains { installedIDs.contains($0) }
+    }
+
+    func update(_ ids: Set<String>) {
+        guard installedIDs != ids else { return }
+        installedIDs = ids
+    }
+}
+
 /// Loads, installs (SHA-256 verified), updates, and uninstalls pure-Rust `.maitilsplugin` bundles at runtime.
 @MainActor
 public final class PluginHostManager: ObservableObject {
@@ -194,7 +250,25 @@ public final class PluginHostManager: ObservableObject {
     @Published public private(set) var catalog: [PluginCatalogEntryDTO] = []
 
     /// Currently loaded live pure-Rust plugin instances keyed by plugin ID.
-    @Published public private(set) var loadedPlugins: [String: any MaitilsLoadedPlugin] = [:]
+    @Published public private(set) var loadedPlugins: [String: any MaitilsLoadedPlugin] = [:] {
+        didSet {
+            syncInstalledPluginRegistry()
+        }
+    }
+
+    private func syncInstalledPluginRegistry() {
+        let ids = Set(loadedPlugins.keys)
+        guard InstalledPluginRegistry.shared.installedIDs != ids else { return }
+        InstalledPluginRegistry.shared.update(ids)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            for plugin in self.loadedPlugins.values {
+                if let hosted = plugin as? NativeHostedPlugin {
+                    hosted.notifyLocaleChanged()
+                }
+            }
+        }
+    }
 
     /// Installed plugin metadata discovered on disk keyed by plugin ID.
     @Published public private(set) var installedInfo: [String: InstalledPluginDTO] = [:]
@@ -935,6 +1009,8 @@ public final class PluginHostManager: ObservableObject {
 
         let capability: any HostPluginCapability
         switch info.id {
+        case "url-hook":
+            capability = UrlHookCapability(runtime: runtime)
         case "music-hook", "music-action":
             capability = MusicActionCapability(id: info.id, runtime: runtime)
         case "music-spotlight":
@@ -948,10 +1024,82 @@ public final class PluginHostManager: ObservableObject {
         case "superkey":
             capability = SuperKeyCapability(runtime: runtime, openPluginPage: openFeatureSheet)
         case "clipboard":
-            capability = ClipboardCapability(runtime: runtime)
+            capability = ClipboardCapability(
+                runtime: runtime,
+                layoutFixerTransform: { [weak self] text in
+                    guard let hosted = self?.loadedPlugins["layout-fixer"] as? NativeHostedPlugin,
+                          hosted.isEnabled else {
+                        return nil
+                    }
+                    return hosted.transformTextInline(actionID: "fix_layout", text: text)
+                },
+                isLayoutFixerAvailable: { [weak self] in
+                    (self?.loadedPlugins["layout-fixer"] as? NativeHostedPlugin)?.isEnabled ?? false
+                },
+                layoutFixerHotkeyProvider: { [weak self] in
+                    guard let hosted = self?.loadedPlugins["layout-fixer"] as? NativeHostedPlugin,
+                          hosted.isEnabled,
+                          let generic = hosted.capability as? GenericPureRustCapability else {
+                        return nil
+                    }
+                    let binding = generic.layoutFixerHotkey
+                    guard binding.enabled, binding.modifiers != 0, !binding.display.isEmpty else {
+                        return nil
+                    }
+                    return binding.display
+                }
+            )
         case "workspace-flow":
-            capability = WorkspaceFlowCapability(runtime: runtime)
+            capability = WorkspaceFlowCapability(
+                runtime: runtime,
+                currentKeepAwakeMode: { [weak self] in
+                    guard let generic = (self?.loadedPlugins["keep-awake"] as? NativeHostedPlugin)?.capability as? GenericPureRustCapability else {
+                        return "off"
+                    }
+                    return generic.currentKeepAwakeMode
+                },
+                applyKeepAwakeMode: { [weak self] mode in
+                    guard let hosted = self?.loadedPlugins["keep-awake"] as? NativeHostedPlugin,
+                          let generic = hosted.capability as? GenericPureRustCapability else {
+                        return (nil, nil)
+                    }
+                    let applied = generic.applyExternalKeepAwakeMode(mode)
+                    hosted.notifyLocaleChanged()
+                    return (applied, nil)
+                },
+                applyAgentNotiMuteMode: { [weak self] mode in
+                    let hosted = (self?.loadedPlugins["agent-noti"] ?? self?.loadedPlugins["agent-meter"]) as? NativeHostedPlugin
+                    guard let hosted, let generic = hosted.capability as? GenericPureRustCapability else {
+                        return nil
+                    }
+                    generic.setWorkspaceMuteMode(mode)
+                    hosted.notifyLocaleChanged()
+                    return nil
+                },
+                applyClipboardCapturePaused: { [weak self] paused in
+                    guard let hosted = self?.loadedPlugins["clipboard"] as? NativeHostedPlugin,
+                          let clip = hosted.capability as? ClipboardCapability else {
+                        return nil
+                    }
+                    clip.setCapturePaused(paused)
+                    hosted.notifyLocaleChanged()
+                    return nil
+                }
+            )
         default:
+            let interceptLayoutFix: (@MainActor () -> Bool)?
+            if info.id == "layout-fixer" {
+                interceptLayoutFix = { [weak self] in
+                    guard let clip = (self?.loadedPlugins["clipboard"] as? NativeHostedPlugin)?.capability as? ClipboardCapability,
+                          clip.isPopupVisible else {
+                        return false
+                    }
+                    clip.fixLayoutForSelectedPopupItem()
+                    return true
+                }
+            } else {
+                interceptLayoutFix = nil
+            }
             capability = GenericPureRustCapability(
                 id: info.id,
                 bundlePath: info.bundlePath,
@@ -960,7 +1108,8 @@ public final class PluginHostManager: ObservableObject {
                 onDispatchEvent: { [weak self] event in
                     guard let hosted = self?.loadedPlugins[info.id] as? NativeHostedPlugin else { return }
                     hosted.dispatch(event)
-                }
+                },
+                onInterceptLayoutFixHotkey: interceptLayoutFix
             )
         }
 

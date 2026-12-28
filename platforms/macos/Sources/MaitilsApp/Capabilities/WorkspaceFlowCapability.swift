@@ -4,6 +4,12 @@ import Foundation
 import MaitilsBridge
 import SwiftUI
 
+extension Notification.Name {
+    static let maitilsWorkspaceDidEnter = Notification.Name("local.kuranne.maitils.workspaceDidEnter")
+    static let maitilsWorkspaceDidExit = Notification.Name("local.kuranne.maitils.workspaceDidExit")
+    static let maitilsDockDidSwitch = Notification.Name("local.kuranne.maitils.dockDidSwitch")
+}
+
 /// Shared registry exposing the active `WorkspaceFlowCapability` to `AppIntents`, URL handlers, Dock menus, and hotkeys.
 @MainActor
 final class WorkspaceFlowRegistry {
@@ -12,9 +18,9 @@ final class WorkspaceFlowRegistry {
 
     private init() {}
 
-    func handleURL(_ url: URL) -> Bool {
+    func handleURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
         guard let active else { return false }
-        return active.handleURL(url)
+        return active.handleURL(url, bypassExternalGate: bypassExternalGate)
     }
 
     func buildDockMenu() -> NSMenu? {
@@ -52,10 +58,14 @@ private final class WorkspaceFlowDockMenuTarget: NSObject {
 
 /// Host capability backing the pure-Rust `workspace-flow` plugin.
 @MainActor
-final class WorkspaceFlowCapability: HostPluginCapability {
+final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     let id = "workspace-flow"
 
     private let runtime: RustRuntime
+    private let currentKeepAwakeMode: (@MainActor () -> String)?
+    private let applyKeepAwakeMode: (@MainActor (String) -> (appliedMode: String?, warning: String?))?
+    private let applyAgentNotiMuteMode: (@MainActor (String) -> String?)?
+    private let applyClipboardCapturePaused: (@MainActor (Bool) -> String?)?
     let dockManager: DockManager
     let workspaceStore: WorkspaceStore
     private let overlayController = OverlayListController()
@@ -64,13 +74,14 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C57) // 'MTLW'
     private let subject = PassthroughSubject<Void, Never>()
     private var config: [String: Any] = [:]
+    private var suppressConfigDidSet = false
 
     var switcherHotkey: HotkeyBindingDTO = .unassigned {
         didSet {
             guard oldValue != switcherHotkey else { return }
             persistHotkeys()
             syncHotkeys()
-            subject.send()
+            notifyChanged()
         }
     }
 
@@ -85,7 +96,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             }
             persistConfig()
             syncHotkeys()
-            subject.send()
+            notifyChanged()
         }
     }
 
@@ -97,6 +108,9 @@ final class WorkspaceFlowCapability: HostPluginCapability {
 
     private(set) var activeDockProfile: String = ""
     private(set) var previousDockProfile: String = ""
+    private var previousMenuBarAutohide: String = ""
+    /// Bounded restore stack (max 3, drop oldest) storing prior Keep Awake modes across workspace switches.
+    private var keepAwakeStack: [String] = []
     private(set) var activeWorkspaceID: String = ""
     private var activeWorkspaceLaunchedApps: [String] = []
     private var selectedDockProfile: String = ""
@@ -105,12 +119,45 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     private var newWorkspaceName: String = ""
     private(set) var lastActionNote: String = "Idle"
     private(set) var statusIsWarning: Bool = false
-    private var showSwitchHud: Bool = true
-    private var allowShellHooks: Bool = false
-    private var allowUrlTriggers: Bool = false
+    var showSwitchHud: Bool = true {
+        didSet {
+            guard !suppressConfigDidSet, oldValue != showSwitchHud else { return }
+            persistConfig()
+            notifyChanged()
+        }
+    }
+    var allowShellHooks: Bool = false {
+        didSet {
+            guard !suppressConfigDidSet, oldValue != allowShellHooks else { return }
+            persistConfig()
+            notifyChanged()
+        }
+    }
+    var allowUrlTriggers: Bool = false {
+        didSet {
+            guard !suppressConfigDidSet, oldValue != allowUrlTriggers else { return }
+            persistConfig()
+            notifyChanged()
+        }
+    }
 
-    init(runtime: RustRuntime) {
+    private func notifyChanged() {
+        objectWillChange.send()
+        subject.send()
+    }
+
+    init(
+        runtime: RustRuntime,
+        currentKeepAwakeMode: (@MainActor () -> String)? = nil,
+        applyKeepAwakeMode: (@MainActor (String) -> (appliedMode: String?, warning: String?))? = nil,
+        applyAgentNotiMuteMode: (@MainActor (String) -> String?)? = nil,
+        applyClipboardCapturePaused: (@MainActor (Bool) -> String?)? = nil
+    ) {
         self.runtime = runtime
+        self.currentKeepAwakeMode = currentKeepAwakeMode
+        self.applyKeepAwakeMode = applyKeepAwakeMode
+        self.applyAgentNotiMuteMode = applyAgentNotiMuteMode
+        self.applyClipboardCapturePaused = applyClipboardCapturePaused
         let configDir = runtime.getState()?.configDir ?? ""
         self.dockManager = DockManager(configDir: configDir)
         self.workspaceStore = WorkspaceStore(configDir: configDir)
@@ -237,7 +284,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         }
         persistHotkeys()
         syncHotkeys()
-        subject.send()
+        notifyChanged()
     }
 
     func showSwitcher() {
@@ -329,6 +376,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             "enabled": isEnabled,
             "active_dock_profile": activeDockProfile.isEmpty ? "Original / Unmanaged" : activeDockProfile,
             "active_workspace": activeWorkspaceID.isEmpty ? "None" : activeWorkspaceID,
+            "active_workspace_id": activeWorkspaceID,
             "last_action_note": lastActionNote,
             "status_is_warning": statusIsWarning,
             "has_original_backup": dockManager.hasOriginalBackup,
@@ -346,6 +394,8 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             "workspace_dark_mode": selectedWS?.environment.darkMode ?? "keep",
             "workspace_hide_desktop": selectedWS?.environment.hideDesktopIcons ?? "keep",
             "workspace_dock_autohide": selectedWS?.environment.dockAutohide ?? "keep",
+            "workspace_menubar_autohide": selectedWS?.environment.menubarAutohide ?? "keep",
+            "workspace_keep_awake": selectedWS?.environment.keepAwake ?? "keep",
             "locale": AppLocale.effectiveLanguageCode(),
         ]
         guard JSONSerialization.isValidJSONObject(dict),
@@ -386,10 +436,20 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                     updateSelectedWorkspace { $0.toggleMode = v }
                 case ("workspace_dark_mode", .string(let v)):
                     updateSelectedWorkspace { $0.environment.darkMode = v }
+                    liveApplyActiveWorkspaceEnvironment(darkMode: v)
                 case ("workspace_hide_desktop", .string(let v)):
                     updateSelectedWorkspace { $0.environment.hideDesktopIcons = v }
+                    liveApplyActiveWorkspaceEnvironment(hideDesktopIcons: v)
                 case ("workspace_dock_autohide", .string(let v)):
                     updateSelectedWorkspace { $0.environment.dockAutohide = v }
+                    liveApplyActiveWorkspaceEnvironment(dockAutohide: v)
+                case ("workspace_menubar_autohide", .string(let v)):
+                    updateSelectedWorkspace { $0.environment.menubarAutohide = v }
+                    liveApplyActiveWorkspaceEnvironment(menubarAutohide: v)
+                case ("workspace_keep_awake", .string(let v)):
+                    let previousMode = workspaceStore.load(id: selectedWorkspaceID)?.environment.keepAwake ?? "keep"
+                    updateSelectedWorkspace { $0.environment.keepAwake = v }
+                    liveApplyActiveWorkspaceKeepAwake(from: previousMode, to: v)
                 default:
                     break
                 }
@@ -408,7 +468,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 break
             }
         }
-        subject.send()
+        notifyChanged()
     }
 
     func makeShortcutsSectionView() -> AnyView? {
@@ -422,16 +482,17 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         loadHotkeys()
         syncSelections()
         syncHotkeys()
-        subject.send()
+        notifyChanged()
     }
 
     func refreshPermissionStatus() {
         syncSelections()
         syncHotkeys()
-        subject.send()
+        notifyChanged()
     }
 
     func shutdown() {
+        _ = applyFocusOverrides(agentNoti: "keep", clipboardCapture: "keep")
         hotkeyManager.unregisterAll()
         overlayController.hide()
         dockToastController.hideImmediately()
@@ -440,15 +501,32 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         }
     }
 
+    private func applyFocusOverrides(agentNoti: String, clipboardCapture: String) -> [String] {
+        var warnings: [String] = []
+        if InstalledPluginRegistry.shared.isAnyInstalled(["agent-noti", "agent-meter"]) {
+            let muteMode = (agentNoti == "mute" || agentNoti == "mute_sound") ? agentNoti : "none"
+            if let warn = applyAgentNotiMuteMode?(muteMode) {
+                warnings.append(warn)
+            }
+        }
+        if InstalledPluginRegistry.shared.isInstalled("clipboard") {
+            let clipPaused = (clipboardCapture == "pause")
+            if let warn = applyClipboardCapturePaused?(clipPaused) {
+                warnings.append(warn)
+            }
+        }
+        return warnings
+    }
+
     /// Handles `maitils://workspace/<id>[/toggle]`, `maitils://dock/<id|restore>`, and `maitils://switcher` when opted in.
-    func handleURL(_ url: URL) -> Bool {
+    func handleURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
         guard isEnabled else { return false }
         let scheme = url.scheme?.lowercased() ?? ""
         guard scheme == "maitils" || scheme == "maitils-dev" else { return false }
-        guard allowUrlTriggers else {
+        guard bypassExternalGate || allowUrlTriggers else {
             statusIsWarning = true
             lastActionNote = "URL trigger ignored (enable Allow URL Scheme Triggers in Workspace Flow settings)"
-            subject.send()
+            notifyChanged()
             return false
         }
         let host = url.host?.lowercased() ?? ""
@@ -569,7 +647,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             guard let self else { return }
             self.statusIsWarning = true
             self.lastActionNote = message
-            self.subject.send()
+            self.notifyChanged()
         }
     }
 
@@ -577,29 +655,30 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         guard isEnabled else { return }
         guard let slug = DockManager.sanitizeID(rawID) else { return }
         do {
-            let warn = try dockManager.applyProfile(id: slug)
+            let outcome = try dockManager.applyProfile(id: slug)
             activeDockProfile = slug
             config["active_dock_profile"] = slug
             persistConfig()
-            statusIsWarning = (warn != nil)
-            lastActionNote = warn ?? "Applied Dock profile '\(slug)'"
+            statusIsWarning = (outcome.warning != nil)
+            lastActionNote = outcome.warning ?? "Applied Dock profile '\(slug)'"
             presentSwitchToast(title: slug, subtitle: "Dock Profile", systemImage: "dock.rectangle", tint: "indigo")
+            NotificationCenter.default.post(name: .maitilsDockDidSwitch, object: nil, userInfo: ["id": slug])
         } catch {
             statusIsWarning = true
             lastActionNote = error.localizedDescription
         }
-        subject.send()
+        notifyChanged()
     }
 
     func restoreOriginalDock() {
         guard isEnabled else { return }
         do {
-            let warn = try dockManager.restoreOriginal()
+            let outcome = try dockManager.restoreOriginal()
             activeDockProfile = ""
             config["active_dock_profile"] = ""
             persistConfig()
-            statusIsWarning = (warn != nil)
-            lastActionNote = warn ?? "Restored original Dock"
+            statusIsWarning = (outcome.warning != nil)
+            lastActionNote = outcome.warning ?? "Restored original Dock"
             let isTH = AppLocale.effectiveLanguageCode() == "th"
             presentSwitchToast(
                 title: isTH ? "Dock เดิมของระบบ" : "Original Dock",
@@ -607,11 +686,12 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 systemImage: "arrow.uturn.backward",
                 tint: "blue"
             )
+            NotificationCenter.default.post(name: .maitilsDockDidSwitch, object: nil, userInfo: ["id": "original"])
         } catch {
             statusIsWarning = true
             lastActionNote = error.localizedDescription
         }
-        subject.send()
+        notifyChanged()
     }
 
     /// Switches to `rawID`, or closes only the apps this workspace launched when toggled off.
@@ -622,7 +702,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
               let target = workspaceStore.load(id: slug) else {
             statusIsWarning = true
             lastActionNote = "Workspace '\(rawID)' not found."
-            subject.send()
+            notifyChanged()
             return
         }
 
@@ -632,8 +712,12 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         }
 
         // Run previous workspace exit hooks before switching.
+        var prevKeepAwake = "keep"
+        var exitedWorkspaceInfo: [String: String]?
         if !activeWorkspaceID.isEmpty && activeWorkspaceID != target.id,
            let prev = workspaceStore.load(id: activeWorkspaceID) {
+            prevKeepAwake = prev.environment.keepAwake
+            exitedWorkspaceInfo = ["id": prev.id, "name": prev.name]
             WorkspaceRunner.openURLs(prev.onExitURLs)
             WorkspaceRunner.runShellHooks(prev.onExitShell, allowed: runHooks) { [weak self] msg in
                 self?.reportHookWarning(msg)
@@ -649,13 +733,20 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 if activeWorkspaceID != target.id {
                     previousDockProfile = activeDockProfile
                 }
-                if let dockWarn = try dockManager.applyProfile(id: target.dockProfile, restartDock: true) {
+                let outcome = try dockManager.applyProfile(id: target.dockProfile, restartDock: true)
+                if let dockWarn = outcome.warning {
                     warnings.append(dockWarn)
                 }
                 activeDockProfile = target.dockProfile
-                dockRestarted = true
+                dockRestarted = outcome.changed
             } catch {
                 warnings.append(error.localizedDescription)
+            }
+        }
+
+        if target.environment.menubarAutohide != "keep" && activeWorkspaceID != target.id {
+            if activeWorkspaceID.isEmpty || previousMenuBarAutohide.isEmpty {
+                previousMenuBarAutohide = WorkspaceRunner.currentMenuBarAutohide()
             }
         }
 
@@ -664,6 +755,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 darkMode: target.environment.darkMode,
                 hideDesktopIcons: target.environment.hideDesktopIcons,
                 dockAutohide: target.environment.dockAutohide,
+                menubarAutohide: target.environment.menubarAutohide,
                 dockAlreadyRestarted: dockRestarted
             )
         )
@@ -685,10 +777,35 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             self?.reportHookWarning(msg)
         }
 
+        let targetKeepAwake = target.environment.keepAwake
+        if InstalledPluginRegistry.shared.isInstalled("keep-awake") {
+            if targetKeepAwake != "keep" {
+                if activeWorkspaceID != target.id {
+                    pushKeepAwakeSnapshot(currentKeepAwakeMode?() ?? "off")
+                }
+                if let outcome = applyKeepAwakeMode?(targetKeepAwake), let warn = outcome.warning {
+                    warnings.append(warn)
+                }
+            } else if prevKeepAwake != "keep" {
+                if let restored = popKeepAwakeSnapshot(),
+                   let outcome = applyKeepAwakeMode?(restored),
+                   let warn = outcome.warning {
+                    warnings.append(warn)
+                }
+            }
+        }
+
+        warnings.append(contentsOf: applyFocusOverrides(
+            agentNoti: target.environment.agentNoti,
+            clipboardCapture: target.environment.clipboardCapture
+        ))
+
         activeWorkspaceID = target.id
         config["active_workspace"] = activeWorkspaceID
         config["active_dock_profile"] = activeDockProfile
         config["previous_dock_profile"] = previousDockProfile
+        config["previous_menubar_autohide"] = previousMenuBarAutohide
+        config["keep_awake_stack"] = keepAwakeStack
         config["active_workspace_launched_apps"] = activeWorkspaceLaunchedApps
         persistConfig()
 
@@ -702,7 +819,15 @@ final class WorkspaceFlowCapability: HostPluginCapability {
 
         let subtitle = target.dockProfile.isEmpty ? "Workspace" : "Workspace · Dock: \(target.dockProfile)"
         presentSwitchToast(title: target.name, subtitle: subtitle, systemImage: "rectangle.3.group", tint: "blue")
-        subject.send()
+        if let exitedWorkspaceInfo {
+            NotificationCenter.default.post(name: .maitilsWorkspaceDidExit, object: nil, userInfo: exitedWorkspaceInfo)
+        }
+        NotificationCenter.default.post(
+            name: .maitilsWorkspaceDidEnter,
+            object: nil,
+            userInfo: ["id": target.id, "name": target.name]
+        )
+        notifyChanged()
     }
 
     private func closeWorkspace(_ ws: WorkspaceProfileDTO, allowShellHooksOverride: Bool? = nil) {
@@ -720,12 +845,14 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 if !previousDockProfile.isEmpty
                     && previousDockProfile != ws.dockProfile
                     && dockManager.listProfiles().contains(previousDockProfile) {
-                    if let dockWarn = try dockManager.applyProfile(id: previousDockProfile, restartDock: true) {
+                    let outcome = try dockManager.applyProfile(id: previousDockProfile, restartDock: true)
+                    if let dockWarn = outcome.warning {
                         warnings.append(dockWarn)
                     }
                     activeDockProfile = previousDockProfile
                 } else if dockManager.hasOriginalBackup {
-                    if let dockWarn = try dockManager.restoreOriginal(restartDock: true) {
+                    let outcome = try dockManager.restoreOriginal(restartDock: true)
+                    if let dockWarn = outcome.warning {
                         warnings.append(dockWarn)
                     }
                     activeDockProfile = ""
@@ -735,12 +862,31 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             }
         }
 
+        if ws.environment.menubarAutohide != "keep" && !previousMenuBarAutohide.isEmpty {
+            if let warn = WorkspaceRunner.applyMenuBarAutohide(previousMenuBarAutohide) {
+                warnings.append(warn)
+            }
+        }
+
+        if InstalledPluginRegistry.shared.isInstalled("keep-awake"),
+           ws.environment.keepAwake != "keep",
+           let restored = popKeepAwakeSnapshot(),
+           let outcome = applyKeepAwakeMode?(restored),
+           let warn = outcome.warning {
+            warnings.append(warn)
+        }
+
+        _ = applyFocusOverrides(agentNoti: "keep", clipboardCapture: "keep")
+
         activeWorkspaceID = ""
         previousDockProfile = ""
+        previousMenuBarAutohide = ""
         activeWorkspaceLaunchedApps = []
         config["active_workspace"] = ""
         config["active_dock_profile"] = activeDockProfile
         config["previous_dock_profile"] = ""
+        config["previous_menubar_autohide"] = ""
+        config["keep_awake_stack"] = keepAwakeStack
         config["active_workspace_launched_apps"] = []
         persistConfig()
 
@@ -759,7 +905,350 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             systemImage: "xmark.circle",
             tint: "orange"
         )
-        subject.send()
+        NotificationCenter.default.post(
+            name: .maitilsWorkspaceDidExit,
+            object: nil,
+            userInfo: ["id": ws.id, "name": ws.name]
+        )
+        notifyChanged()
+    }
+
+    private func liveApplyActiveWorkspaceEnvironment(
+        darkMode: String = "keep",
+        hideDesktopIcons: String = "keep",
+        dockAutohide: String = "keep",
+        menubarAutohide: String = "keep"
+    ) {
+        guard !selectedWorkspaceID.isEmpty, selectedWorkspaceID == activeWorkspaceID else { return }
+        if menubarAutohide != "keep" && previousMenuBarAutohide.isEmpty {
+            previousMenuBarAutohide = WorkspaceRunner.currentMenuBarAutohide()
+            config["previous_menubar_autohide"] = previousMenuBarAutohide
+            persistConfig()
+        }
+        let warnings = WorkspaceRunner.applyEnvironment(
+            darkMode: darkMode,
+            hideDesktopIcons: hideDesktopIcons,
+            dockAutohide: dockAutohide,
+            menubarAutohide: menubarAutohide,
+            dockAlreadyRestarted: false
+        )
+        if warnings.isEmpty {
+            statusIsWarning = false
+            lastActionNote = "Applied setting to active workspace '\(selectedWorkspaceID)'"
+        } else {
+            statusIsWarning = true
+            lastActionNote = warnings.joined(separator: " · ")
+        }
+    }
+
+    private func liveApplyActiveWorkspaceKeepAwake(from previousMode: String, to newMode: String) {
+        guard InstalledPluginRegistry.shared.isInstalled("keep-awake") else { return }
+        guard !selectedWorkspaceID.isEmpty, selectedWorkspaceID == activeWorkspaceID else { return }
+        if newMode != "keep" {
+            if previousMode == "keep" {
+                pushKeepAwakeSnapshot(currentKeepAwakeMode?() ?? "off")
+                config["keep_awake_stack"] = keepAwakeStack
+                persistConfig()
+            }
+            if let outcome = applyKeepAwakeMode?(newMode) {
+                if let warning = outcome.warning {
+                    statusIsWarning = true
+                    lastActionNote = warning
+                } else {
+                    statusIsWarning = false
+                    lastActionNote = "Applied Keep Awake '\(outcome.appliedMode ?? newMode)' to active workspace '\(selectedWorkspaceID)'"
+                }
+            }
+        } else if previousMode != "keep", let restored = popKeepAwakeSnapshot() {
+            config["keep_awake_stack"] = keepAwakeStack
+            persistConfig()
+            if let outcome = applyKeepAwakeMode?(restored) {
+                if let warning = outcome.warning {
+                    statusIsWarning = true
+                    lastActionNote = warning
+                } else {
+                    statusIsWarning = false
+                    lastActionNote = "Restored Keep Awake '\(outcome.appliedMode ?? restored)'"
+                }
+            }
+        }
+    }
+
+    private func pushKeepAwakeSnapshot(_ mode: String) {
+        let normalized = (mode == "on" || mode == "on_closed_lid") ? mode : "off"
+        keepAwakeStack.append(normalized)
+        if keepAwakeStack.count > 3 {
+            keepAwakeStack.removeFirst(keepAwakeStack.count - 3)
+        }
+    }
+
+    private func popKeepAwakeSnapshot() -> String? {
+        keepAwakeStack.popLast()
+    }
+
+    func makeCustomSettingsView(
+        openShortcuts: @escaping @MainActor () -> Void,
+        toggleSummary: @escaping @MainActor () -> String?,
+        onUninstall: @escaping @MainActor () -> Void
+    ) -> AnyView? {
+        AnyView(
+            WorkspaceFlowSettingsView(
+                capability: self,
+                openShortcuts: openShortcuts,
+                toggleSummary: toggleSummary,
+                onUninstall: onUninstall
+            )
+        )
+    }
+
+    func listWorkspaces() -> [WorkspaceProfileDTO] {
+        workspaceStore.listIDs().compactMap { workspaceStore.load(id: $0) }
+    }
+
+    func loadWorkspace(id: String) -> WorkspaceProfileDTO? {
+        workspaceStore.load(id: id)
+    }
+
+    func dockProfileSummary(id: String) -> DockProfileSummary? {
+        dockManager.summarizeProfile(id: id)
+    }
+
+    @discardableResult
+    func createWorkspace(named rawName: String) -> String? {
+        let displayName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let slug = DockManager.sanitizeID(displayName) else {
+            statusIsWarning = true
+            lastActionNote = "Enter a valid workspace name."
+            notifyChanged()
+            return nil
+        }
+        let ws = WorkspaceProfileDTO(
+            id: slug,
+            name: displayName,
+            dockProfile: selectedDockProfile,
+            environment: WorkspaceEnvironmentDTO(
+                menubarAutohide: WorkspaceRunner.currentMenuBarAutohide()
+            )
+        )
+        do {
+            try workspaceStore.save(ws)
+            selectedWorkspaceID = slug
+            statusIsWarning = false
+            lastActionNote = "Created workspace '\(slug)'"
+            notifyChanged()
+            return slug
+        } catch {
+            statusIsWarning = true
+            lastActionNote = error.localizedDescription
+            notifyChanged()
+            return nil
+        }
+    }
+
+    @discardableResult
+    func captureDockProfile(named rawName: String) -> String? {
+        guard let slug = DockManager.sanitizeID(rawName) else {
+            statusIsWarning = true
+            lastActionNote = "Enter a valid profile name (letters, numbers, hyphens)."
+            notifyChanged()
+            return nil
+        }
+        if slug == DockManager.originalProfileID {
+            statusIsWarning = true
+            lastActionNote = "'original' is reserved for the automatic backup."
+            notifyChanged()
+            return nil
+        }
+        do {
+            try dockManager.captureProfile(id: slug)
+            selectedDockProfile = slug
+            statusIsWarning = false
+            lastActionNote = "Captured Dock profile '\(slug)'"
+            notifyChanged()
+            return slug
+        } catch {
+            statusIsWarning = true
+            lastActionNote = error.localizedDescription
+            notifyChanged()
+            return nil
+        }
+    }
+
+    func updateDockProfile(id: String) {
+        guard !id.isEmpty else { return }
+        do {
+            try dockManager.captureProfile(id: id)
+            statusIsWarning = false
+            lastActionNote = "Updated Dock profile '\(id)'"
+        } catch {
+            statusIsWarning = true
+            lastActionNote = error.localizedDescription
+        }
+        notifyChanged()
+    }
+
+    func addSpacerToDock() {
+        do {
+            let warn = try dockManager.addSpacer()
+            statusIsWarning = (warn != nil)
+            lastActionNote = warn ?? "Added spacer tile to Dock"
+        } catch {
+            statusIsWarning = true
+            lastActionNote = error.localizedDescription
+        }
+        notifyChanged()
+    }
+
+    func deleteDockProfile(id: String) {
+        guard !id.isEmpty else { return }
+        do {
+            try dockManager.deleteProfile(id: id)
+            if activeDockProfile == id {
+                activeDockProfile = ""
+                config["active_dock_profile"] = ""
+                persistConfig()
+            }
+            if previousDockProfile == id {
+                previousDockProfile = ""
+                config["previous_dock_profile"] = ""
+                persistConfig()
+            }
+            syncSelections()
+            statusIsWarning = false
+            lastActionNote = "Deleted Dock profile '\(id)'"
+        } catch {
+            statusIsWarning = true
+            lastActionNote = error.localizedDescription
+        }
+        notifyChanged()
+    }
+
+    func updateWorkspace(id: String, mutate: (inout WorkspaceProfileDTO) -> Void) {
+        guard !id.isEmpty, var ws = workspaceStore.load(id: id) else { return }
+        selectedWorkspaceID = id
+        let prevEnv = ws.environment
+        mutate(&ws)
+        do {
+            try workspaceStore.save(ws)
+            statusIsWarning = false
+            lastActionNote = "Updated workspace '\(ws.id)'"
+            if id == activeWorkspaceID {
+                if ws.environment.darkMode != prevEnv.darkMode {
+                    liveApplyActiveWorkspaceEnvironment(darkMode: ws.environment.darkMode)
+                }
+                if ws.environment.hideDesktopIcons != prevEnv.hideDesktopIcons {
+                    liveApplyActiveWorkspaceEnvironment(hideDesktopIcons: ws.environment.hideDesktopIcons)
+                }
+                if ws.environment.dockAutohide != prevEnv.dockAutohide {
+                    liveApplyActiveWorkspaceEnvironment(dockAutohide: ws.environment.dockAutohide)
+                }
+                if ws.environment.menubarAutohide != prevEnv.menubarAutohide {
+                    liveApplyActiveWorkspaceEnvironment(menubarAutohide: ws.environment.menubarAutohide)
+                }
+                if ws.environment.keepAwake != prevEnv.keepAwake {
+                    liveApplyActiveWorkspaceKeepAwake(from: prevEnv.keepAwake, to: ws.environment.keepAwake)
+                }
+                if ws.environment.agentNoti != prevEnv.agentNoti
+                    || ws.environment.clipboardCapture != prevEnv.clipboardCapture {
+                    let focusWarnings = applyFocusOverrides(
+                        agentNoti: ws.environment.agentNoti,
+                        clipboardCapture: ws.environment.clipboardCapture
+                    )
+                    if !focusWarnings.isEmpty {
+                        statusIsWarning = true
+                        lastActionNote = focusWarnings.joined(separator: " · ")
+                    }
+                }
+            }
+        } catch {
+            statusIsWarning = true
+            lastActionNote = error.localizedDescription
+        }
+        notifyChanged()
+    }
+
+    func updateWorkspaceFromCurrent(id: String) {
+        guard !id.isEmpty, var ws = workspaceStore.load(id: id) else { return }
+        var captured = WorkspaceRunner.captureCurrentEnvironment()
+        captured.keepAwake = InstalledPluginRegistry.shared.isInstalled("keep-awake")
+            ? (currentKeepAwakeMode?() ?? "keep")
+            : ws.environment.keepAwake
+        captured.agentNoti = ws.environment.agentNoti
+        captured.clipboardCapture = ws.environment.clipboardCapture
+        ws.environment = captured
+        do {
+            try workspaceStore.save(ws)
+            statusIsWarning = false
+            lastActionNote = "Updated '\(ws.id)' from current system settings"
+        } catch {
+            statusIsWarning = true
+            lastActionNote = error.localizedDescription
+        }
+        notifyChanged()
+    }
+
+    func closeActiveWorkspace() {
+        guard !activeWorkspaceID.isEmpty, let ws = workspaceStore.load(id: activeWorkspaceID) else { return }
+        closeWorkspace(ws)
+        notifyChanged()
+    }
+
+    func deleteWorkspace(id: String) {
+        guard !id.isEmpty else { return }
+        do {
+            try workspaceStore.delete(id: id)
+            if activeWorkspaceID == id {
+                activeWorkspaceID = ""
+                activeWorkspaceLaunchedApps = []
+                config["active_workspace"] = ""
+                config["active_workspace_launched_apps"] = []
+                persistConfig()
+            }
+            syncSelections()
+            statusIsWarning = false
+            lastActionNote = "Deleted workspace '\(id)'"
+        } catch {
+            statusIsWarning = true
+            lastActionNote = error.localizedDescription
+        }
+        notifyChanged()
+    }
+
+    func openWorkspaceTOML(id: String) {
+        guard !id.isEmpty else { return }
+        NSWorkspace.shared.open(workspaceStore.fileURL(for: id))
+    }
+
+    func revealWorkspacesDir() {
+        try? FileManager.default.createDirectory(at: workspaceStore.workspacesDir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(workspaceStore.workspacesDir)
+    }
+
+    func revealDockProfilesDir() {
+        try? FileManager.default.createDirectory(at: dockManager.profilesDir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dockManager.profilesDir)
+    }
+
+    func resetSettingsDefaults() {
+        suppressConfigDidSet = true
+        showSwitchHud = true
+        allowShellHooks = false
+        allowUrlTriggers = false
+        suppressConfigDidSet = false
+        persistConfig()
+        statusIsWarning = false
+        lastActionNote = "Reset settings to defaults"
+        notifyChanged()
+    }
+
+    func pickAppBundleID() -> String? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return Bundle(url: url)?.bundleIdentifier ?? url.deletingPathExtension().lastPathComponent
     }
 
     private func updateSelectedWorkspace(_ mutate: (inout WorkspaceProfileDTO) -> Void) {
@@ -854,7 +1343,10 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             let ws = WorkspaceProfileDTO(
                 id: slug,
                 name: displayName,
-                dockProfile: selectedDockProfile
+                dockProfile: selectedDockProfile,
+                environment: WorkspaceEnvironmentDTO(
+                    menubarAutohide: WorkspaceRunner.currentMenuBarAutohide()
+                )
             )
             do {
                 try workspaceStore.save(ws)
@@ -866,6 +1358,26 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 statusIsWarning = true
                 lastActionNote = error.localizedDescription
             }
+        case "apply_workspace":
+            activateWorkspace(id: selectedWorkspaceID, toggleIfActive: false)
+        case "update_workspace_from_current":
+            guard !selectedWorkspaceID.isEmpty,
+                  var ws = workspaceStore.load(id: selectedWorkspaceID) else { return }
+            var captured = WorkspaceRunner.captureCurrentEnvironment()
+            captured.keepAwake = currentKeepAwakeMode?() ?? "keep"
+            ws.environment = captured
+            do {
+                try workspaceStore.save(ws)
+                statusIsWarning = false
+                lastActionNote = "Updated '\(ws.id)' from current system settings"
+            } catch {
+                statusIsWarning = true
+                lastActionNote = error.localizedDescription
+            }
+        case "close_active_workspace":
+            guard !activeWorkspaceID.isEmpty,
+                  let ws = workspaceStore.load(id: activeWorkspaceID) else { return }
+            closeWorkspace(ws)
         case "trigger_workspace":
             activateWorkspace(id: selectedWorkspaceID, toggleIfActive: true)
         case "open_workspace_toml":
@@ -915,12 +1427,19 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         } else {
             config = ["enabled": true]
         }
+        suppressConfigDidSet = true
         isEnabled = (config["enabled"] as? Bool) ?? true
         showSwitchHud = (config["show_switch_hud"] as? Bool) ?? true
         allowShellHooks = (config["allow_shell_hooks"] as? Bool) ?? false
         allowUrlTriggers = (config["allow_url_triggers"] as? Bool) ?? false
+        suppressConfigDidSet = false
         activeDockProfile = (config["active_dock_profile"] as? String) ?? ""
         previousDockProfile = (config["previous_dock_profile"] as? String) ?? ""
+        previousMenuBarAutohide = (config["previous_menubar_autohide"] as? String) ?? ""
+        keepAwakeStack = (config["keep_awake_stack"] as? [String]) ?? []
+        if keepAwakeStack.count > 3 {
+            keepAwakeStack.removeFirst(keepAwakeStack.count - 3)
+        }
         activeWorkspaceID = (config["active_workspace"] as? String) ?? ""
         activeWorkspaceLaunchedApps = (config["active_workspace_launched_apps"] as? [String]) ?? []
     }

@@ -214,6 +214,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
+            if MusicSpotlightRegistry.shared.handleURL(url) {
+                continue
+            }
+            if KeepAwakeRegistry.shared.handleURL(url) {
+                continue
+            }
             _ = WorkspaceFlowRegistry.shared.handleURL(url)
         }
     }
