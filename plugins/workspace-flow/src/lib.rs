@@ -1,10 +1,13 @@
 //! Pure-Rust `Workspace Flow` plugin combining DockFlow-style Dock Profiles
 //! and Bunch-style TOML Workspaces with reusable triggers.
 
+use std::collections::BTreeMap;
+
 use maitils_plugin_sdk::{
-    export_maitils_plugin, platform_library_filename, resolve_locale, t, HostEffect,
-    MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission, UiActionButton,
-    UiEvent, UiPage, UiPickerOption, UiRow, UiSection, PLUGIN_API_VERSION,
+    export_maitils_plugin, platform_library_filename, resolve_locale, t, ConditionContribution,
+    ConditionValueKind, HostEffect, MaitilsPlugin, PluginActionResponse, PluginManifest,
+    PluginPermission, TriggerContribution, UiActionButton, UiEvent, UiPage, UiPickerOption, UiRow,
+    UiSection, UrlActionContribution, PLUGIN_API_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -37,7 +40,7 @@ fn ctx_str_vec(ctx: &Value, key: &str) -> Vec<String> {
 impl MaitilsPlugin for WorkspaceFlowPlugin {
     fn manifest() -> PluginManifest {
         PluginManifest {
-            id: "workspace-flow".into(),
+            id: "kuranne/workspace-flow".into(),
             name: "Workspace Flow".into(),
             category: "Productivity".into(),
             categories: vec!["Productivity".into(), "Automation".into(), "System".into()],
@@ -55,6 +58,80 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                 reason: "Reads and updates native macOS Dock layout preferences, toggles appearance/desktop/menu bar settings, launches or gently quits apps, and runs your configured workspace hooks.".into(),
             }],
             app_extension: None,
+            triggers: vec![
+                TriggerContribution {
+                    id: "kuranne/workspace-flow.enter".into(),
+                    label: "Workspace Entered".into(),
+                    labels: BTreeMap::from([("th".into(), "เข้า Workspace".into())]),
+                    group: "Workspace Flow".into(),
+                    group_labels: BTreeMap::new(),
+                    system_image: "rectangle.3.group".into(),
+                    supports_target: true,
+                    target_placeholder: Some("Optional Workspace ID (blank = any)".into()),
+                    target_placeholders: BTreeMap::from([("th".into(), "กรองตาม Workspace ID (ว่าง = ทุกอัน)".into())]),
+                },
+                TriggerContribution {
+                    id: "kuranne/workspace-flow.exit".into(),
+                    label: "Workspace Exited".into(),
+                    labels: BTreeMap::from([("th".into(), "ออก Workspace".into())]),
+                    group: "Workspace Flow".into(),
+                    group_labels: BTreeMap::new(),
+                    system_image: "rectangle.3.group".into(),
+                    supports_target: true,
+                    target_placeholder: Some("Optional Workspace ID (blank = any)".into()),
+                    target_placeholders: BTreeMap::from([("th".into(), "กรองตาม Workspace ID (ว่าง = ทุกอัน)".into())]),
+                },
+                TriggerContribution {
+                    id: "kuranne/workspace-flow.dock.switch".into(),
+                    label: "Dock Profile Switched".into(),
+                    labels: BTreeMap::from([("th".into(), "เปลี่ยน Dock Profile".into())]),
+                    group: "Workspace Flow".into(),
+                    group_labels: BTreeMap::new(),
+                    system_image: "rectangle.3.group".into(),
+                    supports_target: true,
+                    target_placeholder: Some("Optional Dock profile ID (blank = any)".into()),
+                    target_placeholders: BTreeMap::from([("th".into(), "กรองตาม Dock Profile ID (ว่าง = ทุกอัน)".into())]),
+                },
+            ],
+            conditions: vec![ConditionContribution {
+                id: "kuranne/workspace-flow.active".into(),
+                label: "Active Workspace".into(),
+                labels: BTreeMap::from([("th".into(), "Workspace ที่ใช้งานอยู่".into())]),
+                value_kind: ConditionValueKind::String,
+                value_placeholder: Some("coding".into()),
+            }],
+            url_actions: vec![
+                UrlActionContribution {
+                    action: "enter".into(),
+                    label: "Enter Workspace".into(),
+                    labels: BTreeMap::from([("th".into(), "เข้า Workspace".into())]),
+                    arg_placeholder: Some("workspace-id".into()),
+                    example: "maitils://kuranne/workspace-flow/enter/coding".into(),
+                },
+                UrlActionContribution {
+                    action: "toggle".into(),
+                    label: "Toggle Workspace".into(),
+                    labels: BTreeMap::from([("th".into(), "สลับ Workspace".into())]),
+                    arg_placeholder: Some("workspace-id".into()),
+                    example: "maitils://kuranne/workspace-flow/toggle/coding".into(),
+                },
+                UrlActionContribution {
+                    action: "dock".into(),
+                    label: "Switch Dock Profile".into(),
+                    labels: BTreeMap::from([("th".into(), "เปลี่ยน Dock Profile".into())]),
+                    arg_placeholder: Some("profile-id".into()),
+                    example: "maitils://kuranne/workspace-flow/dock/dev".into(),
+                },
+                UrlActionContribution {
+                    action: "switcher".into(),
+                    label: "Open Switcher".into(),
+                    labels: BTreeMap::from([("th".into(), "เปิด Switcher".into())]),
+                    arg_placeholder: None,
+                    example: "maitils://kuranne/workspace-flow/switcher".into(),
+                },
+            ],
+            workspace_overrides: Vec::new(),
+            services: Vec::new(),
         }
     }
 
@@ -527,7 +604,7 @@ mod tests {
     #[test]
     fn manifest_declares_categories_and_permission() {
         let manifest = WorkspaceFlowPlugin::manifest();
-        assert_eq!(manifest.id, "workspace-flow");
+        assert_eq!(manifest.id, "kuranne/workspace-flow");
         assert_eq!(manifest.name, "Workspace Flow");
         assert_eq!(
             manifest.resolved_categories(),

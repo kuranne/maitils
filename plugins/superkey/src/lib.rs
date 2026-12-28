@@ -28,7 +28,7 @@ fn ctx_i64(ctx: &Value, key: &str, default: i64) -> i64 {
 impl MaitilsPlugin for SuperKeyPlugin {
     fn manifest() -> PluginManifest {
         PluginManifest {
-            id: "superkey".into(),
+            id: "kuranne/superkey".into(),
             name: "Super Key".into(),
             category: "Input".into(),
             categories: vec!["Input".into(), "Productivity".into()],
@@ -46,6 +46,11 @@ impl MaitilsPlugin for SuperKeyPlugin {
                 reason: "Intercepts the configured trigger key via CGEventTap to emit Super modifier chords or tap actions.".into(),
             }],
             app_extension: None,
+            triggers: Vec::new(),
+            conditions: Vec::new(),
+            url_actions: Vec::new(),
+            workspace_overrides: Vec::new(),
+            services: Vec::new(),
         }
     }
 
@@ -235,7 +240,7 @@ mod tests {
     #[test]
     fn renders_superkey_page_and_clamps_timeout() {
         let manifest = SuperKeyPlugin::manifest();
-        assert_eq!(manifest.id, "superkey");
+        assert_eq!(manifest.id, "kuranne/superkey");
         assert_eq!(manifest.plugin_api_version, PLUGIN_API_VERSION);
 
         let page = SuperKeyPlugin::render_ui(&json!({
