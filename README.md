@@ -20,14 +20,14 @@ A lightweight modular macOS utility host powered by a **Rust core**, **dynamic p
 
 | Plugin | Version | TL;DR |
 | --- | :---: | --- |
-| **Workspace Flow** | `0.2.0` | Decoupled macOS Dock profiles + Bunch-style TOML workspaces (with Menu Bar auto-hide modes), floating switcher, Spotlight/URL triggers, Dock HUD & right-click menu |
+| **Workspace Flow** | `0.3.0` | Decoupled macOS Dock profiles + Bunch-style TOML workspaces (with Menu Bar auto-hide & Keep Awake modes), floating switcher, Spotlight/URL triggers, Dock HUD & right-click menu |
 | **Quick Look** | `0.2.1` | Finder previews & thumbnails for Markdown, code, JSON, TOML/YAML, binary plist, archives (`zip`/`rar`/`tar.*`/`zst`), folders & executables |
 | **Music Spotlight** | `0.1.0` | Non-OAuth Spotify Now Playing snippet & playback controls directly in macOS Spotlight |
 | **Music Hook** | `0.5.0` | Event-driven multi-link URL triggers with per-link second delays on media play/pause |
 | **Clipboard** | `0.3.0` | Searchable history popup (`⌥V`) + always-on FIFO/LIFO sequential paste (`⌥⇧V`) & `⌘`-hold reorder |
 | **Super Key** | `0.3.0` | Hold Right Option (or Caps Lock) for `⌃⌥⌘` Super chord; quick-tap for Escape |
 | **Layout Typo Fixer** | `0.3.1` | Instant EN QWERTY ↔ TH Kedmanee/Pattachote selected-text conversion (supports mixed EN+TH in Auto mode) |
-| **Keep Awake** | `0.3.0` | Native `IOPMAssertion` sleep prevention (indefinite or timed) |
+| **Keep Awake** | `0.4.0` | Native `IOPMAssertion` sleep prevention (indefinite/timed) + optional closed-lid mode with battery/AC guards |
 | **Agent Noti** | `0.5.0` | Floating token HUD (oval Pill / Ring with `75%`/`50%`/`25%` + `<10%` Left alerts) and clickable Liquid Glass + sound completion pings for AI agents |
 
 ## Quick Start

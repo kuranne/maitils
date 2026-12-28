@@ -101,6 +101,7 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
         let ws_hide_desktop = ctx_str(ctx, "workspace_hide_desktop", "keep");
         let ws_dock_autohide = ctx_str(ctx, "workspace_dock_autohide", "keep");
         let ws_menubar_autohide = ctx_str(ctx, "workspace_menubar_autohide", "keep");
+        let ws_keep_awake = ctx_str(ctx, "workspace_keep_awake", "keep");
         let has_selected_ws = !selected_ws.is_empty() && workspaces.iter().any(|w| w == &selected_ws);
         let is_selected_active = has_selected_ws && selected_ws == active_workspace_id;
 
@@ -225,6 +226,18 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                         UiPickerOption::new("always", t(loc, "Always Hide", &[("th", "ซ่อนตลอด")])),
                         UiPickerOption::new("fullscreen_only", t(loc, "Hide in Full Screen", &[("th", "ซ่อนตอนเต็มจอ")])),
                         UiPickerOption::new("desktop_only", t(loc, "Hide on Desktop", &[("th", "ซ่อนบนเดสก์ท็อป")])),
+                    ],
+                },
+                UiRow::Picker {
+                    id: "workspace_keep_awake".into(),
+                    label: t(loc, "Keep Awake", &[("th", "กันเครื่องหลับ (Keep Awake)")]).into(),
+                    value: ws_keep_awake,
+                    segmented: false,
+                    options: vec![
+                        UiPickerOption::new("keep", t(loc, "Keep", &[("th", "คงเดิม")])),
+                        UiPickerOption::new("off", t(loc, "Off", &[("th", "ปิด")])),
+                        UiPickerOption::new("on", t(loc, "On", &[("th", "เปิด")])),
+                        UiPickerOption::new("on_closed_lid", t(loc, "On + Closed-Lid", &[("th", "เปิด + โหมดปิดฝา")])),
                     ],
                 },
             ]);
@@ -473,7 +486,8 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                 | "workspace_dark_mode"
                 | "workspace_hide_desktop"
                 | "workspace_dock_autohide"
-                | "workspace_menubar_autohide" => PluginActionResponse::single(HostEffect::SetField {
+                | "workspace_menubar_autohide"
+                | "workspace_keep_awake" => PluginActionResponse::single(HostEffect::SetField {
                     key: id,
                     value: json!(value),
                 }),
@@ -615,6 +629,29 @@ mod tests {
             vec![HostEffect::SetField {
                 key: "workspace_menubar_autohide".into(),
                 value: json!("fullscreen_only"),
+            }]
+        );
+
+        let has_keep_awake_picker = page.sections[2].rows.iter().any(|r| match r {
+            UiRow::Picker { id, options, segmented, .. } if id == "workspace_keep_awake" => {
+                !segmented && options.len() == 4
+            }
+            _ => false,
+        });
+        assert!(has_keep_awake_picker);
+
+        let ka_resp = WorkspaceFlowPlugin::handle_event(
+            &json!({}),
+            UiEvent::SetString {
+                id: "workspace_keep_awake".into(),
+                value: "on_closed_lid".into(),
+            },
+        );
+        assert_eq!(
+            ka_resp.effects,
+            vec![HostEffect::SetField {
+                key: "workspace_keep_awake".into(),
+                value: json!("on_closed_lid"),
             }]
         );
 

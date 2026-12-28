@@ -29,6 +29,13 @@ protocol HostPluginCapability: AnyObject {
     /// Optional quick action button contributed to the host's unified toolbar.
     func makeToolbarActionView() -> AnyView?
 
+    /// Optional custom native SwiftUI settings view overriding the generic declarative renderer.
+    func makeCustomSettingsView(
+        openShortcuts: @escaping @MainActor () -> Void,
+        toggleSummary: @escaping @MainActor () -> String?,
+        onUninstall: @escaping @MainActor () -> Void
+    ) -> AnyView?
+
     /// Dispatches an external TOML reload from the host's shared `ConfigFileWatcher`.
     func applyExternalReload(_ result: OperationResultDTO)
 
@@ -37,6 +44,16 @@ protocol HostPluginCapability: AnyObject {
 
     /// Stops all listeners, timers, event taps, and subprocesses before unload or quit.
     func shutdown()
+}
+
+extension HostPluginCapability {
+    func makeCustomSettingsView(
+        openShortcuts: @escaping @MainActor () -> Void,
+        toggleSummary: @escaping @MainActor () -> String?,
+        onUninstall: @escaping @MainActor () -> Void
+    ) -> AnyView? {
+        nil
+    }
 }
 
 private func encodeContextDict(_ dict: [String: Any]) -> String {
@@ -436,89 +453,6 @@ final class ClipboardCapability: HostPluginCapability {
     }
 }
 
-/// Manages a single native macOS `IOPMAssertion` with optional auto-expiry timer (zero polling).
-@MainActor
-final class KeepAwakeService {
-    private var assertionID: IOPMAssertionID = 0
-    private var hasAssertion = false
-    private var expiryTimer: DispatchSourceTimer?
-    private var expiryDate: Date?
-    private let onStateChange: @MainActor () -> Void
-
-    init(onStateChange: @escaping @MainActor () -> Void) {
-        self.onStateChange = onStateChange
-    }
-
-    var isActive: Bool { hasAssertion }
-
-    var statusSummary: String {
-        guard hasAssertion else { return "Inactive" }
-        guard let expiryDate else { return "Active · Indefinite" }
-        let remaining = max(0, expiryDate.timeIntervalSinceNow)
-        let minutes = Int(ceil(remaining / 60.0))
-        if minutes >= 60 {
-            let hours = minutes / 60
-            let mins = minutes % 60
-            return mins > 0 ? "Active · \(hours)h \(mins)m left" : "Active · \(hours)h left"
-        }
-        return "Active · \(max(1, minutes)) min left"
-    }
-
-    func update(active: Bool, minutes: Int?, allowDisplaySleep: Bool) {
-        release()
-        guard active else {
-            onStateChange()
-            return
-        }
-
-        let assertionType = (allowDisplaySleep ? kIOPMAssertionTypePreventUserIdleSystemSleep : kIOPMAssertionTypePreventUserIdleDisplaySleep) as CFString
-        let reason = "Maitils Keep Awake" as CFString
-        var createdID: IOPMAssertionID = 0
-        let status = IOPMAssertionCreateWithName(
-            assertionType,
-            IOPMAssertionLevel(kIOPMAssertionLevelOn),
-            reason,
-            &createdID
-        )
-        guard status == kIOReturnSuccess else {
-            onStateChange()
-            return
-        }
-
-        assertionID = createdID
-        hasAssertion = true
-
-        if let minutes, minutes > 0 {
-            expiryDate = Date().addingTimeInterval(Double(minutes) * 60.0)
-            let timer = DispatchSource.makeTimerSource(queue: .main)
-            timer.schedule(deadline: .now() + .seconds(minutes * 60))
-            timer.setEventHandler { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.release()
-                    self?.onStateChange()
-                }
-            }
-            timer.resume()
-            expiryTimer = timer
-        } else {
-            expiryDate = nil
-        }
-
-        onStateChange()
-    }
-
-    func release() {
-        expiryTimer?.cancel()
-        expiryTimer = nil
-        expiryDate = nil
-        if hasAssertion {
-            IOPMAssertionRelease(assertionID)
-            assertionID = 0
-            hasAssertion = false
-        }
-    }
-}
-
 /// Reusable service that captures selected text via `⌘C`, replaces it via `⌘V` while preserving
 /// clipboard contents, and optionally switches the active macOS keyboard input source.
 @MainActor
@@ -660,7 +594,17 @@ final class GenericPureRustCapability: HostPluginCapability {
             if id == "keep-awake" {
                 let mins = (values["duration_minutes"] as? Int) ?? 0
                 let allowDisplay = (values["allow_display_sleep"] as? Bool) ?? true
-                keepAwakeService.update(active: newValue, minutes: mins > 0 ? mins : nil, allowDisplaySleep: allowDisplay)
+                let preventLid = (values["prevent_lid_sleep"] as? Bool) ?? false
+                let onlyAC = (values["only_on_ac_power"] as? Bool) ?? false
+                let cutoff = (values["low_battery_cutoff"] as? Int) ?? 20
+                keepAwakeService.update(
+                    active: newValue,
+                    minutes: mins > 0 ? mins : nil,
+                    allowDisplaySleep: allowDisplay,
+                    preventLidSleep: preventLid,
+                    onlyOnACPower: onlyAC,
+                    lowBatteryCutoff: cutoff
+                )
             }
             persistConfig()
             if let appExtension {
@@ -675,6 +619,9 @@ final class GenericPureRustCapability: HostPluginCapability {
     }
 
     var needsAttention: Bool {
+        if id == "keep-awake" && keepAwakeService.needsSleepRestore {
+            return true
+        }
         if id == "layout-fixer" && enabled && !AXIsProcessTrusted() {
             return true
         }
@@ -742,7 +689,7 @@ final class GenericPureRustCapability: HostPluginCapability {
         }
         self.keepAwakeService = KeepAwakeService { [weak self] in
             guard let self else { return }
-            if !self.keepAwakeService.isActive && self.id == "keep-awake" {
+            if self.id == "keep-awake" && !self.keepAwakeService.isActive && self.enabled {
                 self.enabled = false
                 self.persistConfig()
             }
@@ -781,6 +728,9 @@ final class GenericPureRustCapability: HostPluginCapability {
         }
         syncActionHotkeys()
         syncAgentNotiWatcher()
+        if id == "keep-awake" {
+            KeepAwakeRegistry.shared.active = self
+        }
     }
 
     private static func queryExtraStatus(for manifest: AppExtensionManifestDTO) -> AppExtensionStatus? {
@@ -802,6 +752,12 @@ final class GenericPureRustCapability: HostPluginCapability {
         if id == "keep-awake" {
             dict["keep_awake_active"] = keepAwakeService.isActive
             dict["keep_awake_status"] = keepAwakeService.statusSummary
+            dict["closed_lid_active"] = keepAwakeService.closedLidActive
+            dict["closed_lid_status"] = keepAwakeService.closedLidStatusSummary
+            dict["closed_lid_is_warning"] = keepAwakeService.closedLidIsWarning
+            dict["has_passwordless_pmset"] = keepAwakeService.hasPasswordlessPmset
+            dict["sudoers_rule_installed"] = keepAwakeService.sudoersRuleInstalled
+            dict["needs_sleep_restore"] = keepAwakeService.needsSleepRestore
         }
         if id == "agent-noti" || id == "agent-meter" {
             dict["feed_path"] = AgentNotiWatcher.defaultFeedURL.path
@@ -847,8 +803,15 @@ final class GenericPureRustCapability: HostPluginCapability {
                 NSWorkspace.shared.open(URL(fileURLWithPath: path))
             case .revealPath(let path):
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-            case .keepAwake(let active, let minutes, let allowDisplaySleep):
-                keepAwakeService.update(active: active, minutes: minutes, allowDisplaySleep: allowDisplaySleep)
+            case .keepAwake(let active, let minutes, let allowDisplaySleep, let preventLidSleep, let onlyOnACPower, let lowBatteryCutoff):
+                keepAwakeService.update(
+                    active: active,
+                    minutes: minutes,
+                    allowDisplaySleep: allowDisplaySleep,
+                    preventLidSleep: preventLidSleep,
+                    onlyOnACPower: onlyOnACPower,
+                    lowBatteryCutoff: lowBatteryCutoff
+                )
             case .replaceSelectedText(let text, let switchInputSource):
                 textTransformService.replaceSelectedText(text, switchInputSource: switchInputSource)
             case .showFloatingRing(let ring):
@@ -918,6 +881,12 @@ final class GenericPureRustCapability: HostPluginCapability {
                         appexStatus = AppExtensionManager.queryStatus(manifest: appExtension)
                         extraAppexStatus = Self.queryExtraStatus(for: appExtension)
                     }
+                case "install_pmset_sudoers":
+                    keepAwakeService.installPasswordlessRule()
+                case "remove_pmset_sudoers":
+                    keepAwakeService.removePasswordlessRule()
+                case "restore_sleep_disabled":
+                    keepAwakeService.restoreSystemSleepInteractive()
                 default:
                     break
                 }
@@ -976,13 +945,104 @@ final class GenericPureRustCapability: HostPluginCapability {
         subject.send()
     }
 
+    /// Live Keep Awake mode (`"off"`, `"on"`, or `"on_closed_lid"`) for Workspace Flow snapshots.
+    var currentKeepAwakeMode: String {
+        guard keepAwakeService.isActive else { return "off" }
+        return keepAwakeService.isPreventLidSleepRequested ? "on_closed_lid" : "on"
+    }
+
+    /// Applies an external Keep Awake mode (`"off"`, `"on"`, `"on_closed_lid"`, or `"toggle"`)
+    /// without mutating saved `prevent_lid_sleep` preference in `keep-awake.toml`.
+    @discardableResult
+    func applyExternalKeepAwakeMode(_ rawMode: String) -> String {
+        let normalized: String
+        switch rawMode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "toggle":
+            normalized = keepAwakeService.isActive ? "off" : "on"
+        case "off":
+            normalized = "off"
+        case "on_closed_lid", "closed_lid", "closed-lid", "lid":
+            normalized = "on_closed_lid"
+        default:
+            normalized = "on"
+        }
+
+        let allowDisplay = (values["allow_display_sleep"] as? Bool) ?? true
+        let savedPreventLid = (values["prevent_lid_sleep"] as? Bool) ?? false
+        let onlyAC = (values["only_on_ac_power"] as? Bool) ?? false
+        let cutoff = (values["low_battery_cutoff"] as? Int) ?? 20
+
+        let active = (normalized != "off")
+        let preventLid = (normalized == "on_closed_lid") ? true : savedPreventLid
+        enabled = active
+        keepAwakeService.update(
+            active: active,
+            minutes: nil,
+            allowDisplaySleep: allowDisplay,
+            preventLidSleep: preventLid,
+            onlyOnACPower: onlyAC,
+            lowBatteryCutoff: cutoff
+        )
+        persistConfig()
+        subject.send()
+        return normalized
+    }
+
+    /// Handles `maitils://keep-awake/on|off|toggle|closed-lid` URL triggers when opted in.
+    func handleKeepAwakeURL(_ url: URL) -> Bool {
+        guard id == "keep-awake" else { return false }
+        let scheme = url.scheme?.lowercased() ?? ""
+        guard scheme == "maitils" || scheme == "maitils-dev" else { return false }
+        let host = url.host?.lowercased() ?? ""
+        guard host == "keep-awake" || host == "keepawake" else { return false }
+        guard (values["allow_url_triggers"] as? Bool) ?? false else { return false }
+
+        let raw = url.pathComponents.first(where: { $0 != "/" })?.lowercased() ?? "toggle"
+        let mapped: String
+        switch raw {
+        case "on":
+            mapped = "on"
+        case "off":
+            mapped = "off"
+        case "closed-lid", "closed_lid", "on_closed_lid", "lid":
+            mapped = "on_closed_lid"
+        default:
+            mapped = "toggle"
+        }
+
+        let applied = applyExternalKeepAwakeMode(mapped)
+        let isTH = AppLocale.effectiveLanguageCode() == "th"
+        let subtitle: String
+        switch applied {
+        case "off": subtitle = isTH ? "ปิด" : "Off"
+        case "on_closed_lid": subtitle = isTH ? "เปิด + โหมดปิดฝา" : "On + Closed-Lid"
+        default: subtitle = isTH ? "เปิด" : "On"
+        }
+        toastController.show(
+            DockToastMessage(
+                title: "Keep Awake",
+                subtitle: subtitle,
+                systemImage: applied == "off" ? "moon.zzz" : "cup.and.saucer.fill",
+                tint: applied == "off" ? "orange" : "green",
+                position: .dock,
+                sound: nil,
+                focusApp: nil
+            ),
+            duration: 2.0
+        )
+        return true
+    }
+
     func shutdown() {
+        if id == "keep-awake", KeepAwakeRegistry.shared.active === self {
+            KeepAwakeRegistry.shared.active = nil
+        }
         actionHotkeyManager.unregisterAll()
         agentNotiWatcher.stop()
         toastController.hideImmediately()
         floatingRingController.hide()
         overlayController.hide()
-        keepAwakeService.release()
+        keepAwakeService.release(allowInteractivePrompt: true, synchronousForShutdown: true)
     }
 
     private func syncAgentNotiWatcher() {

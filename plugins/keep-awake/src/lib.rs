@@ -2,11 +2,14 @@
 //! (`GenericPureRustCapability`, `UiOverlayList`, `KeepAwake`, and generic TOML storage).
 
 use maitils_plugin_sdk::{
-    export_maitils_plugin, platform_library_filename, HostEffect, MaitilsPlugin,
-    PluginActionResponse, PluginManifest, PluginPermission, UiActionButton, UiEvent,
-    UiOverlayItem, UiOverlayList, UiPage, UiPickerOption, UiRow, UiSection, PLUGIN_API_VERSION,
+    export_maitils_plugin, platform_library_filename, resolve_locale, t, HostEffect,
+    MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission, UiActionButton,
+    UiEvent, UiOverlayItem, UiOverlayList, UiPage, UiPickerOption, UiRow, UiSection,
+    PLUGIN_API_VERSION,
 };
 use serde_json::{json, Value};
+
+const DEFAULT_LOW_BATTERY_CUTOFF: i64 = 20;
 
 /// Pure-Rust implementation of the `Keep Awake` Maitils plugin.
 pub struct KeepAwakePlugin;
@@ -37,7 +40,14 @@ fn duration_minutes_to_preset(minutes: i64) -> &'static str {
     }
 }
 
-fn keep_awake_effect(active: bool, minutes: i64, allow_display_sleep: bool) -> HostEffect {
+fn keep_awake_effect(
+    active: bool,
+    minutes: i64,
+    allow_display_sleep: bool,
+    prevent_lid_sleep: bool,
+    only_on_ac_power: bool,
+    low_battery_cutoff: i64,
+) -> HostEffect {
     let opt_minutes = if minutes > 0 {
         Some(minutes as u64)
     } else {
@@ -47,61 +57,101 @@ fn keep_awake_effect(active: bool, minutes: i64, allow_display_sleep: bool) -> H
         active,
         minutes: opt_minutes,
         allow_display_sleep,
+        prevent_lid_sleep,
+        only_on_ac_power,
+        low_battery_cutoff: low_battery_cutoff.clamp(0, 95) as u8,
     }
 }
 
-fn build_quick_picker() -> UiOverlayList {
+fn build_quick_picker(loc: &str) -> UiOverlayList {
     UiOverlayList {
-        title: "Keep Awake Duration".into(),
-        placeholder: "Choose a duration…".into(),
+        title: t(loc, "Keep Awake Duration", &[("th", "ระยะเวลาเปิดกันหลับ")]).into(),
+        placeholder: t(loc, "Choose a duration…", &[("th", "เลือกระยะเวลา…")]).into(),
         items: vec![
             UiOverlayItem {
                 id: "indefinite".into(),
-                title: "Indefinitely".into(),
-                subtitle: Some("Stay awake until turned off manually".into()),
+                title: t(loc, "Indefinitely", &[("th", "ไม่จำกัดเวลา")]).into(),
+                subtitle: Some(
+                    t(
+                        loc,
+                        "Stay awake until turned off manually",
+                        &[("th", "เปิดค้างไว้จนกว่าจะปิดเอง")],
+                    )
+                    .into(),
+                ),
                 badge: Some("∞".into()),
                 system_image: Some("infinity".into()),
             },
             UiOverlayItem {
                 id: "15".into(),
-                title: "15 Minutes".into(),
-                subtitle: Some("Quick focus or short download".into()),
+                title: t(loc, "15 Minutes", &[("th", "15 นาที")]).into(),
+                subtitle: Some(
+                    t(
+                        loc,
+                        "Quick focus or short download",
+                        &[("th", "โฟกัสสั้นๆ หรือดาวน์โหลดไฟล์")],
+                    )
+                    .into(),
+                ),
                 badge: Some("15m".into()),
                 system_image: Some("timer".into()),
             },
             UiOverlayItem {
                 id: "30".into(),
-                title: "30 Minutes".into(),
-                subtitle: Some("Presentation or meeting".into()),
+                title: t(loc, "30 Minutes", &[("th", "30 นาที")]).into(),
+                subtitle: Some(
+                    t(
+                        loc,
+                        "Presentation or meeting",
+                        &[("th", "พรีเซนต์หรือประชุม")],
+                    )
+                    .into(),
+                ),
                 badge: Some("30m".into()),
                 system_image: Some("timer".into()),
             },
             UiOverlayItem {
                 id: "60".into(),
-                title: "1 Hour".into(),
-                subtitle: Some("Build, upload, or render task".into()),
+                title: t(loc, "1 Hour", &[("th", "1 ชั่วโมง")]).into(),
+                subtitle: Some(
+                    t(
+                        loc,
+                        "Build, upload, or render task",
+                        &[("th", "งาน build, อัปโหลด หรือ render")],
+                    )
+                    .into(),
+                ),
                 badge: Some("1h".into()),
                 system_image: Some("clock".into()),
             },
             UiOverlayItem {
                 id: "120".into(),
-                title: "2 Hours".into(),
-                subtitle: Some("Extended session".into()),
+                title: t(loc, "2 Hours", &[("th", "2 ชั่วโมง")]).into(),
+                subtitle: Some(t(loc, "Extended session", &[("th", "ใช้งานต่อเนื่อง")]).into()),
                 badge: Some("2h".into()),
                 system_image: Some("clock".into()),
             },
             UiOverlayItem {
                 id: "240".into(),
-                title: "4 Hours".into(),
-                subtitle: Some("Long background job".into()),
+                title: t(loc, "4 Hours", &[("th", "4 ชั่วโมง")]).into(),
+                subtitle: Some(
+                    t(loc, "Long background job", &[("th", "งานพื้นหลังระยะยาว")]).into(),
+                ),
                 badge: Some("4h".into()),
                 system_image: Some("clock".into()),
             },
             UiOverlayItem {
                 id: "off".into(),
-                title: "Turn Off".into(),
-                subtitle: Some("Allow your Mac to sleep normally".into()),
-                badge: Some("Off".into()),
+                title: t(loc, "Turn Off", &[("th", "ปิด")]).into(),
+                subtitle: Some(
+                    t(
+                        loc,
+                        "Allow your Mac to sleep normally",
+                        &[("th", "ปล่อยให้ Mac หลับตามปกติ")],
+                    )
+                    .into(),
+                ),
+                badge: Some(t(loc, "Off", &[("th", "ปิด")]).into()),
                 system_image: Some("moon.zzz".into()),
             },
         ],
@@ -117,7 +167,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
             categories: vec!["System".into(), "Power".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
-            summary: "Prevents your Mac from sleeping indefinitely or for a timed duration using native power assertions.".into(),
+            summary: "Prevents your Mac from sleeping (including optional closed-lid mode with battery/AC guards) using native power assertions and pmset.".into(),
             system_image: "cup.and.saucer".into(),
             tint: "green".into(),
             library: platform_library_filename("maitils_plugin_keep_awake"),
@@ -126,88 +176,234 @@ impl MaitilsPlugin for KeepAwakePlugin {
             permissions: vec![PluginPermission {
                 id: "power_assertion".into(),
                 title: "Prevent System Sleep".into(),
-                reason: "Creates a macOS IOPMAssertion to keep your Mac awake until turned off or the timer expires.".into(),
+                reason: "Creates a macOS IOPMAssertion to keep your Mac awake, and optionally requests admin privileges for closed-lid pmset disablesleep.".into(),
             }],
             app_extension: None,
         }
     }
 
     fn render_ui(ctx: &Value) -> UiPage {
+        let loc = resolve_locale(ctx);
         let active = ctx_bool(ctx, "keep_awake_active", ctx_bool(ctx, "enabled", false));
         let status_summary = ctx_str(
             ctx,
             "keep_awake_status",
-            if active { "Active · Indefinite" } else { "Inactive" },
+            if active {
+                t(loc, "Active · Indefinite", &[("th", "ทำงานอยู่ · ไม่จำกัดเวลา")])
+            } else {
+                t(loc, "Inactive", &[("th", "ไม่ได้ทำงาน")])
+            },
         );
         let allow_display_sleep = ctx_bool(ctx, "allow_display_sleep", true);
+        let allow_url_triggers = ctx_bool(ctx, "allow_url_triggers", false);
+        let prevent_lid_sleep = ctx_bool(ctx, "prevent_lid_sleep", false);
+        let only_on_ac_power = ctx_bool(ctx, "only_on_ac_power", false);
+        let low_battery_cutoff =
+            ctx_i64(ctx, "low_battery_cutoff", DEFAULT_LOW_BATTERY_CUTOFF).clamp(0, 95);
         let duration_minutes = ctx_i64(ctx, "duration_minutes", 0).clamp(0, 1440);
         let duration_preset = ctx_str(
             ctx,
             "duration_preset",
             duration_minutes_to_preset(duration_minutes),
         );
+        let closed_lid_status = ctx_str(
+            ctx,
+            "closed_lid_status",
+            if prevent_lid_sleep {
+                t(
+                    loc,
+                    "Ready (Starts with Keep Awake)",
+                    &[("th", "พร้อม (เริ่มพร้อม Keep Awake)")],
+                )
+            } else {
+                t(loc, "Off", &[("th", "ปิด")])
+            },
+        );
+        let closed_lid_is_warning = ctx_bool(ctx, "closed_lid_is_warning", false);
+        let needs_sleep_restore = ctx_bool(ctx, "needs_sleep_restore", false);
+        let has_passwordless_pmset = ctx_bool(ctx, "has_passwordless_pmset", false);
+        let sudoers_rule_installed = ctx_bool(ctx, "sudoers_rule_installed", false);
         let config_path = ctx_str(ctx, "config_path", "");
 
+        let lid_actions = if needs_sleep_restore {
+            vec![UiActionButton {
+                id: "restore_sleep_disabled".into(),
+                label: t(loc, "Restore Sleep", &[("th", "คืนค่า Sleep")]).into(),
+                disabled: false,
+            }]
+        } else {
+            vec![]
+        };
+
+        let (auth_value, auth_actions) = if has_passwordless_pmset && sudoers_rule_installed {
+            (
+                t(loc, "Passwordless Ready", &[("th", "พร้อมใช้แบบไม่ต้องใส่รหัส")]).into(),
+                vec![UiActionButton {
+                    id: "remove_pmset_sudoers".into(),
+                    label: t(loc, "Remove Rule", &[("th", "ถอดสิทธิ์")]).into(),
+                    disabled: false,
+                }],
+            )
+        } else if has_passwordless_pmset {
+            (
+                t(
+                    loc,
+                    "Passwordless Ready (System)",
+                    &[("th", "พร้อมใช้แบบไม่ต้องใส่รหัส (ระบบ)")],
+                )
+                .into(),
+                vec![],
+            )
+        } else {
+            (
+                t(loc, "Admin Prompt", &[("th", "ถามรหัสผู้ดูแลทุกครั้ง")]).into(),
+                vec![UiActionButton {
+                    id: "install_pmset_sudoers".into(),
+                    label: t(
+                        loc,
+                        "Enable Passwordless…",
+                        &[("th", "เปิดใช้ไม่ต้องใส่รหัส…")],
+                    )
+                    .into(),
+                    disabled: false,
+                }],
+            )
+        };
+
         UiPage {
-            title: "Keep Awake".into(),
-            subtitle: "Prevents idle sleep using a lightweight macOS power assertion (zero polling).".into(),
+            title: t(loc, "Keep Awake", &[("th", "Keep Awake (กันเครื่องหลับ)")]).into(),
+            subtitle: t(
+                loc,
+                "Prevents idle sleep (and optional closed-lid sleep) using native macOS power controls.",
+                &[("th", "ป้องกัน Mac หลับระหว่างใช้งาน (รองรับโหมดปิดฝาพร้อมตัวป้องกันแบตเตอรี่)")],
+            )
+            .into(),
             system_image: "cup.and.saucer".into(),
             tint: "green".into(),
-            help_text: "Toggle on to keep your Mac awake immediately, or click Quick Duration… to choose a preset from the floating overlay picker. Use 0 minutes for indefinite mode.".into(),
+            help_text: t(
+                loc,
+                "Toggle on to keep your Mac awake immediately, or click Quick Duration… to choose a preset. Closed-Lid Mode uses `pmset -a disablesleep` so your Mac stays awake when the lid is closed, and automatically restores sleep on disable, expiry, quit, or low battery.",
+                &[("th", "เปิดใช้งานเพื่อกันเครื่องหลับทันที หรือกดเลือกเวลาด่วน โหมดปิดฝาใช้ `pmset -a disablesleep` เพื่อให้เครื่องยังทำงานเมื่อปิดฝา และจะคืนค่า sleep อัตโนมัติเมื่อปิด หมดเวลา ออกแอป หรือแบตต่ำกว่าเกณฑ์")],
+            )
+            .into(),
             enabled: active,
             sections: vec![
                 UiSection {
-                    title: Some("Status".into()),
+                    title: Some(t(loc, "Status", &[("th", "สถานะ")]).into()),
                     info_text: None,
                     rows: vec![
                         UiRow::Status {
-                            label: "Power Assertion".into(),
+                            label: t(loc, "Power Assertion", &[("th", "การกันหลับ")]).into(),
                             value: status_summary,
                             is_warning: false,
                             monospace: false,
                         },
+                        UiRow::StatusWithActions {
+                            label: t(loc, "Closed-Lid Sleep", &[("th", "โหมดปิดฝา")]).into(),
+                            value: closed_lid_status,
+                            is_warning: closed_lid_is_warning,
+                            actions: lid_actions,
+                        },
                         UiRow::ActionBar {
                             leading: vec![UiActionButton {
                                 id: "open_quick_picker".into(),
-                                label: "Quick Duration…".into(),
+                                label: t(loc, "Quick Duration…", &[("th", "เลือกเวลาด่วน…")]).into(),
                                 disabled: false,
                             }],
                             trailing: vec![UiActionButton {
                                 id: "turn_off".into(),
-                                label: "Turn Off".into(),
+                                label: t(loc, "Turn Off", &[("th", "ปิด")]).into(),
                                 disabled: !active,
                             }],
                         },
                     ],
                 },
                 UiSection {
-                    title: Some("Behavior".into()),
-                    info_text: Some("Allow Display Sleep prevents system sleep while letting the screen dim and turn off to save battery.".into()),
+                    title: Some(t(loc, "Behavior", &[("th", "การทำงาน")]).into()),
+                    info_text: Some(
+                        t(
+                            loc,
+                            "Allow Display Sleep prevents system sleep while letting the screen dim and turn off to save battery.",
+                            &[("th", "อนุญาตให้ปิดหน้าจอจะกันเฉพาะเครื่องหลับ แต่ปล่อยให้จอหรี่และดับเองเพื่อประหยัดแบตเตอรี่")],
+                        )
+                        .into(),
+                    ),
                     rows: vec![
                         UiRow::Toggle {
                             id: "allow_display_sleep".into(),
-                            label: "Allow Display Sleep".into(),
+                            label: t(loc, "Allow Display Sleep", &[("th", "อนุญาตให้จอหลับ")]).into(),
                             value: allow_display_sleep,
                             info_text: None,
                             path_preview: None,
                         },
+                        UiRow::Toggle {
+                            id: "allow_url_triggers".into(),
+                            label: t(
+                                loc,
+                                "Allow URL Scheme Triggers",
+                                &[("th", "อนุญาตการสั่งงานผ่านลิงก์ URL")],
+                            )
+                            .into(),
+                            value: allow_url_triggers,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Allows external apps and links to trigger maitils://keep-awake/on|off|toggle|closed-lid (maitils-dev:// on Dev). Disabled by default.",
+                                    &[(
+                                        "th",
+                                        "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้ maitils://keep-awake/on|off|toggle|closed-lid (maitils-dev:// ใน Dev) ปิดไว้เป็นค่าเริ่มต้น",
+                                    )],
+                                )
+                                .into(),
+                            ),
+                            path_preview: None,
+                        },
                         UiRow::Picker {
                             id: "duration_preset".into(),
-                            label: "Duration Preset".into(),
+                            label: t(loc, "Duration Preset", &[("th", "ระยะเวลาสำเร็จรูป")]).into(),
                             value: duration_preset,
                             segmented: false,
                             options: vec![
-                                UiPickerOption { value: "indefinite".into(), label: "Indefinitely".into(), system_image: None },
-                                UiPickerOption { value: "15".into(), label: "15 Minutes".into(), system_image: None },
-                                UiPickerOption { value: "30".into(), label: "30 Minutes".into(), system_image: None },
-                                UiPickerOption { value: "60".into(), label: "1 Hour".into(), system_image: None },
-                                UiPickerOption { value: "120".into(), label: "2 Hours".into(), system_image: None },
-                                UiPickerOption { value: "240".into(), label: "4 Hours".into(), system_image: None },
+                                UiPickerOption {
+                                    value: "indefinite".into(),
+                                    label: t(loc, "Indefinitely", &[("th", "ไม่จำกัดเวลา")]).into(),
+                                    system_image: None,
+                                },
+                                UiPickerOption {
+                                    value: "15".into(),
+                                    label: t(loc, "15 Minutes", &[("th", "15 นาที")]).into(),
+                                    system_image: None,
+                                },
+                                UiPickerOption {
+                                    value: "30".into(),
+                                    label: t(loc, "30 Minutes", &[("th", "30 นาที")]).into(),
+                                    system_image: None,
+                                },
+                                UiPickerOption {
+                                    value: "60".into(),
+                                    label: t(loc, "1 Hour", &[("th", "1 ชั่วโมง")]).into(),
+                                    system_image: None,
+                                },
+                                UiPickerOption {
+                                    value: "120".into(),
+                                    label: t(loc, "2 Hours", &[("th", "2 ชั่วโมง")]).into(),
+                                    system_image: None,
+                                },
+                                UiPickerOption {
+                                    value: "240".into(),
+                                    label: t(loc, "4 Hours", &[("th", "4 ชั่วโมง")]).into(),
+                                    system_image: None,
+                                },
                             ],
                         },
                         UiRow::IntField {
                             id: "duration_minutes".into(),
-                            label: "Custom Minutes (0 = ∞)".into(),
+                            label: t(
+                                loc,
+                                "Custom Minutes (0 = ∞)",
+                                &[("th", "กำหนดนาทีเอง (0 = ∞)")],
+                            )
+                            .into(),
                             value: duration_minutes,
                             default_value: 0,
                             min: 0,
@@ -216,16 +412,77 @@ impl MaitilsPlugin for KeepAwakePlugin {
                     ],
                 },
                 UiSection {
-                    title: Some("Configuration".into()),
+                    title: Some(t(loc, "Closed-Lid Mode", &[("th", "โหมดปิดฝา (Closed-Lid)")]).into()),
+                    info_text: Some(
+                        t(
+                            loc,
+                            "Uses `pmset -a disablesleep 1/0` so macOS stays awake with the lid closed. Avoid keeping a running laptop sealed in a bag. Enabling the passwordless rule installs a visudo-checked rule scoped solely to `pmset -a disablesleep 0/1`, letting timers, battery cutoff, and quit restore sleep silently.",
+                            &[("th", "ใช้ `pmset -a disablesleep 1/0` เพื่อให้ Mac ยังทำงานขณะปิดฝา (หลีกเลี่ยงการเก็บเครื่องไว้ในกระเป๋าตอนเปิดโหมดนี้) การเปิดใช้แบบไม่ต้องใส่รหัสจะติดตั้งกฎ sudoers ที่ตรวจด้วย visudo แล้วและอนุญาตเฉพาะคำสั่ง `pmset -a disablesleep 0/1` เพื่อให้หมดเวลา แบตต่ำ และปิดแอปคืนค่าได้อัตโนมัติ")],
+                        )
+                        .into(),
+                    ),
+                    rows: vec![
+                        UiRow::Toggle {
+                            id: "prevent_lid_sleep".into(),
+                            label: t(
+                                loc,
+                                "Prevent Lid-Close Sleep",
+                                &[("th", "กันเครื่องหลับเมื่อปิดฝา")],
+                            )
+                            .into(),
+                            value: prevent_lid_sleep,
+                            info_text: None,
+                            path_preview: None,
+                        },
+                        UiRow::Toggle {
+                            id: "only_on_ac_power".into(),
+                            label: t(
+                                loc,
+                                "Only While Plugged In (AC Power)",
+                                &[("th", "ทำงานเฉพาะตอนเสียบชาร์จ (AC)")],
+                            )
+                            .into(),
+                            value: only_on_ac_power,
+                            info_text: None,
+                            path_preview: None,
+                        },
+                        UiRow::IntField {
+                            id: "low_battery_cutoff".into(),
+                            label: t(
+                                loc,
+                                "Auto-Stop Below Battery (%)",
+                                &[("th", "ปิดอัตโนมัติเมื่อแบตต่ำกว่า (%)")],
+                            )
+                            .into(),
+                            value: low_battery_cutoff,
+                            default_value: DEFAULT_LOW_BATTERY_CUTOFF,
+                            min: 0,
+                            max: 95,
+                        },
+                        UiRow::StatusWithActions {
+                            label: t(loc, "Authorization", &[("th", "สิทธิ์รัน pmset")]).into(),
+                            value: auth_value,
+                            is_warning: !has_passwordless_pmset && prevent_lid_sleep,
+                            actions: auth_actions,
+                        },
+                    ],
+                },
+                UiSection {
+                    title: Some(t(loc, "Configuration", &[("th", "ไฟล์ตั้งค่า")]).into()),
                     info_text: None,
                     rows: vec![UiRow::CompactDetail {
                         title: "keep-awake.toml".into(),
                         value: config_path,
-                        caption: "Stored automatically via Maitils generic plugin storage.".into(),
+                        caption: t(
+                            loc,
+                            "Stored automatically via Maitils generic plugin storage.",
+                            &[("th", "จัดเก็บอัตโนมัติผ่านระบบไฟล์ตั้งค่าของ Maitils")],
+                        )
+                        .into(),
                         secondary_action_id: Some("reveal_config".into()),
-                        secondary_label: Some("Reveal".into()),
+                        secondary_label: Some(t(loc, "Reveal", &[("th", "แสดงใน Finder")]).into()),
                         primary_action_id: Some("open_config".into()),
-                        primary_label: Some("Open…".into()),
+                        primary_label: Some(t(loc, "Open…", &[("th", "เปิด…")]).into()),
                     }],
                 },
             ],
@@ -233,9 +490,14 @@ impl MaitilsPlugin for KeepAwakePlugin {
     }
 
     fn handle_event(ctx: &Value, event: UiEvent) -> PluginActionResponse {
+        let loc = resolve_locale(ctx);
         let active = ctx_bool(ctx, "keep_awake_active", ctx_bool(ctx, "enabled", false));
         let minutes = ctx_i64(ctx, "duration_minutes", 0).clamp(0, 1440);
         let allow_display_sleep = ctx_bool(ctx, "allow_display_sleep", true);
+        let prevent_lid_sleep = ctx_bool(ctx, "prevent_lid_sleep", false);
+        let only_on_ac_power = ctx_bool(ctx, "only_on_ac_power", false);
+        let low_battery_cutoff =
+            ctx_i64(ctx, "low_battery_cutoff", DEFAULT_LOW_BATTERY_CUTOFF).clamp(0, 95);
         let config_path = ctx_str(ctx, "config_path", "");
 
         match event {
@@ -245,17 +507,70 @@ impl MaitilsPlugin for KeepAwakePlugin {
                         key: "enabled".into(),
                         value: json!(value),
                     },
-                    keep_awake_effect(value, minutes, allow_display_sleep),
+                    keep_awake_effect(
+                        value,
+                        minutes,
+                        allow_display_sleep,
+                        prevent_lid_sleep,
+                        only_on_ac_power,
+                        low_battery_cutoff,
+                    ),
                 ],
             },
-            UiEvent::SetBool { id, value } if id == "allow_display_sleep" => PluginActionResponse {
-                effects: vec![
-                    HostEffect::SetField {
-                        key: id,
-                        value: json!(value),
-                    },
-                    keep_awake_effect(active, minutes, value),
-                ],
+            UiEvent::SetBool { id, value } => match id.as_str() {
+                "allow_url_triggers" => PluginActionResponse::single(HostEffect::SetField {
+                    key: id,
+                    value: json!(value),
+                }),
+                "allow_display_sleep" => PluginActionResponse {
+                    effects: vec![
+                        HostEffect::SetField {
+                            key: id,
+                            value: json!(value),
+                        },
+                        keep_awake_effect(
+                            active,
+                            minutes,
+                            value,
+                            prevent_lid_sleep,
+                            only_on_ac_power,
+                            low_battery_cutoff,
+                        ),
+                    ],
+                },
+                "prevent_lid_sleep" => PluginActionResponse {
+                    effects: vec![
+                        HostEffect::SetField {
+                            key: id,
+                            value: json!(value),
+                        },
+                        keep_awake_effect(
+                            active,
+                            minutes,
+                            allow_display_sleep,
+                            value,
+                            only_on_ac_power,
+                            low_battery_cutoff,
+                        ),
+                    ],
+                },
+                "only_on_ac_power" => PluginActionResponse {
+                    effects: vec![
+                        HostEffect::SetField {
+                            key: id,
+                            value: json!(value),
+                        },
+                        keep_awake_effect(
+                            active,
+                            minutes,
+                            allow_display_sleep,
+                            prevent_lid_sleep,
+                            value,
+                            low_battery_cutoff,
+                        ),
+                    ],
+                },
+                _ => PluginActionResponse::none(),
             },
             UiEvent::SetString { id, value } if id == "duration_preset" => {
                 let next_minutes = value.parse::<i64>().unwrap_or(0).clamp(0, 1440);
@@ -269,30 +584,66 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             key: "duration_minutes".into(),
                             value: json!(next_minutes),
                         },
-                        keep_awake_effect(active, next_minutes, allow_display_sleep),
+                        keep_awake_effect(
+                            active,
+                            next_minutes,
+                            allow_display_sleep,
+                            prevent_lid_sleep,
+                            only_on_ac_power,
+                            low_battery_cutoff,
+                        ),
                     ],
                 }
             }
-            UiEvent::SetInt { id, value } if id == "duration_minutes" => {
-                let clamped = value.clamp(0, 1440);
-                let preset = duration_minutes_to_preset(clamped);
-                PluginActionResponse {
-                    effects: vec![
-                        HostEffect::SetField {
-                            key: "duration_minutes".into(),
-                            value: json!(clamped),
-                        },
-                        HostEffect::SetField {
-                            key: "duration_preset".into(),
-                            value: json!(preset),
-                        },
-                        keep_awake_effect(active, clamped, allow_display_sleep),
-                    ],
+            UiEvent::SetInt { id, value } => match id.as_str() {
+                "duration_minutes" => {
+                    let clamped = value.clamp(0, 1440);
+                    let preset = duration_minutes_to_preset(clamped);
+                    PluginActionResponse {
+                        effects: vec![
+                            HostEffect::SetField {
+                                key: "duration_minutes".into(),
+                                value: json!(clamped),
+                            },
+                            HostEffect::SetField {
+                                key: "duration_preset".into(),
+                                value: json!(preset),
+                            },
+                            keep_awake_effect(
+                                active,
+                                clamped,
+                                allow_display_sleep,
+                                prevent_lid_sleep,
+                                only_on_ac_power,
+                                low_battery_cutoff,
+                            ),
+                        ],
+                    }
                 }
-            }
+                "low_battery_cutoff" => {
+                    let clamped = value.clamp(0, 95);
+                    PluginActionResponse {
+                        effects: vec![
+                            HostEffect::SetField {
+                                key: "low_battery_cutoff".into(),
+                                value: json!(clamped),
+                            },
+                            keep_awake_effect(
+                                active,
+                                minutes,
+                                allow_display_sleep,
+                                prevent_lid_sleep,
+                                only_on_ac_power,
+                                clamped,
+                            ),
+                        ],
+                    }
+                }
+                _ => PluginActionResponse::none(),
+            },
             UiEvent::TriggerAction { id } => match id.as_str() {
                 "open_quick_picker" => PluginActionResponse::single(HostEffect::ShowOverlayList {
-                    list: build_quick_picker(),
+                    list: build_quick_picker(loc),
                 }),
                 "turn_off" => PluginActionResponse {
                     effects: vec![
@@ -300,9 +651,19 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             key: "enabled".into(),
                             value: json!(false),
                         },
-                        keep_awake_effect(false, minutes, allow_display_sleep),
+                        keep_awake_effect(
+                            false,
+                            minutes,
+                            allow_display_sleep,
+                            prevent_lid_sleep,
+                            only_on_ac_power,
+                            low_battery_cutoff,
+                        ),
                     ],
                 },
+                "install_pmset_sudoers" | "remove_pmset_sudoers" | "restore_sleep_disabled" => {
+                    PluginActionResponse::single(HostEffect::CapabilityAction { action: id })
+                }
                 "reveal_config" if !config_path.is_empty() => {
                     PluginActionResponse::single(HostEffect::RevealPath { path: config_path })
                 }
@@ -319,7 +680,14 @@ impl MaitilsPlugin for KeepAwakePlugin {
                                 key: "enabled".into(),
                                 value: json!(false),
                             },
-                            keep_awake_effect(false, minutes, allow_display_sleep),
+                            keep_awake_effect(
+                                false,
+                                minutes,
+                                allow_display_sleep,
+                                prevent_lid_sleep,
+                                only_on_ac_power,
+                                low_battery_cutoff,
+                            ),
                         ],
                     }
                 } else {
@@ -339,7 +707,14 @@ impl MaitilsPlugin for KeepAwakePlugin {
                                 key: "duration_preset".into(),
                                 value: json!(preset),
                             },
-                            keep_awake_effect(true, next_minutes, allow_display_sleep),
+                            keep_awake_effect(
+                                true,
+                                next_minutes,
+                                allow_display_sleep,
+                                prevent_lid_sleep,
+                                only_on_ac_power,
+                                low_battery_cutoff,
+                            ),
                         ],
                     }
                 }
@@ -347,7 +722,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
             UiEvent::ResetDefaults => PluginActionResponse {
                 effects: vec![
                     HostEffect::ResetDefaults,
-                    keep_awake_effect(false, 0, true),
+                    keep_awake_effect(false, 0, true, false, false, DEFAULT_LOW_BATTERY_CUTOFF),
                 ],
             },
             _ => PluginActionResponse::none(),
@@ -370,12 +745,18 @@ mod tests {
         assert_eq!(manifest.plugin_api_version, PLUGIN_API_VERSION);
 
         let page = KeepAwakePlugin::render_ui(&json!({
+            "locale": "en",
             "keep_awake_active": true,
             "keep_awake_status": "Active · 30 min left",
-            "duration_minutes": 30
+            "duration_minutes": 30,
+            "prevent_lid_sleep": true,
+            "has_passwordless_pmset": false
         }));
         assert!(page.enabled);
-        assert_eq!(page.sections.len(), 3);
+        assert_eq!(page.sections.len(), 4);
+
+        let th_page = KeepAwakePlugin::render_ui(&json!({ "locale": "th" }));
+        assert_eq!(th_page.sections[2].title.as_deref(), Some("โหมดปิดฝา (Closed-Lid)"));
 
         let picker_resp = KeepAwakePlugin::handle_event(
             &json!({}),
@@ -389,13 +770,76 @@ mod tests {
         ));
 
         let pick_resp = KeepAwakePlugin::handle_event(
-            &json!({ "allow_display_sleep": false }),
+            &json!({
+                "allow_display_sleep": false,
+                "prevent_lid_sleep": true,
+                "only_on_ac_power": true,
+                "low_battery_cutoff": 25
+            }),
             UiEvent::SelectOverlayItem { id: "60".into() },
         );
         assert!(pick_resp.effects.contains(&HostEffect::KeepAwake {
             active: true,
             minutes: Some(60),
             allow_display_sleep: false,
+            prevent_lid_sleep: true,
+            only_on_ac_power: true,
+            low_battery_cutoff: 25,
         }));
+    }
+
+    #[test]
+    fn clamps_low_battery_cutoff_and_routes_pmset_actions() {
+        let clamped = KeepAwakePlugin::handle_event(
+            &json!({ "keep_awake_active": true, "prevent_lid_sleep": true }),
+            UiEvent::SetInt {
+                id: "low_battery_cutoff".into(),
+                value: 150,
+            },
+        );
+        assert!(clamped.effects.contains(&HostEffect::SetField {
+            key: "low_battery_cutoff".into(),
+            value: json!(95),
+        }));
+        assert!(clamped.effects.contains(&HostEffect::KeepAwake {
+            active: true,
+            minutes: None,
+            allow_display_sleep: true,
+            prevent_lid_sleep: true,
+            only_on_ac_power: false,
+            low_battery_cutoff: 95,
+        }));
+
+        for action in [
+            "install_pmset_sudoers",
+            "remove_pmset_sudoers",
+            "restore_sleep_disabled",
+        ] {
+            let resp = KeepAwakePlugin::handle_event(
+                &json!({}),
+                UiEvent::TriggerAction { id: action.into() },
+            );
+            assert_eq!(
+                resp.effects,
+                vec![HostEffect::CapabilityAction {
+                    action: action.into()
+                }]
+            );
+        }
+
+        let url_resp = KeepAwakePlugin::handle_event(
+            &json!({}),
+            UiEvent::SetBool {
+                id: "allow_url_triggers".into(),
+                value: true,
+            },
+        );
+        assert_eq!(
+            url_resp.effects,
+            vec![HostEffect::SetField {
+                key: "allow_url_triggers".into(),
+                value: json!(true),
+            }]
+        );
     }
 }

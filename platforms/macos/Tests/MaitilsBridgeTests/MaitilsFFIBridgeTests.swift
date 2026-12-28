@@ -399,7 +399,8 @@ final class MaitilsFFIBridgeTests: XCTestCase {
                 darkMode: "dark",
                 hideDesktopIcons: "invalid",
                 dockAutohide: "on",
-                menubarAutohide: "desktop_only"
+                menubarAutohide: "desktop_only",
+                keepAwake: "on_closed_lid"
             ),
             onEnterShell: ["echo hi"]
         )
@@ -408,6 +409,7 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertTrue(toml.contains("dock_profile = \"dev\""))
         XCTAssertTrue(toml.contains("hide_desktop_icons = \"keep\""))
         XCTAssertTrue(toml.contains("menubar_autohide = \"desktop_only\""))
+        XCTAssertTrue(toml.contains("keep_awake = \"on_closed_lid\""))
 
         let decoded = try RustRuntime.parseWorkspaceTOML(toml, fallbackID: "fallback").get()
         XCTAssertEqual(decoded.id, "coding")
@@ -416,6 +418,7 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertEqual(decoded.environment.hideDesktopIcons, "keep")
         XCTAssertEqual(decoded.environment.dockAutohide, "on")
         XCTAssertEqual(decoded.environment.menubarAutohide, "desktop_only")
+        XCTAssertEqual(decoded.environment.keepAwake, "on_closed_lid")
         XCTAssertEqual(decoded.openApps, ["com.microsoft.VSCode"])
         XCTAssertEqual(decoded.onEnterShell, ["echo hi"])
 
