@@ -33,7 +33,7 @@ struct UrlHookSettingsView: View {
     @State private var ruleTab: RuleSubTab = .triggerAndConditions
     @State private var showCreateSheet: Bool = false
     @State private var draftRuleName: String = ""
-    @State private var draftRuleTrigger: String = "system.media.play"
+    @State private var draftRuleTrigger: String = UrlHookSystemIDs.mediaPlay
 
     private var isTH: Bool { AppLocale.effectiveLanguageCode() == "th" }
 
@@ -173,7 +173,7 @@ struct UrlHookSettingsView: View {
             HStack(spacing: 2) {
                 Button {
                     draftRuleName = ""
-                    draftRuleTrigger = "system.media.play"
+                    draftRuleTrigger = UrlHookSystemIDs.mediaPlay
                     showCreateSheet = true
                 } label: {
                     Image(systemName: "plus")
@@ -416,18 +416,18 @@ struct UrlHookSettingsView: View {
                             )
                         ) {
                             Section(isTH ? "สื่อ (Media)" : "Media") {
-                                Text(triggerLabel("system.media.play")).tag("system.media.play")
-                                Text(triggerLabel("system.media.pause")).tag("system.media.pause")
+                                Text(triggerLabel(UrlHookSystemIDs.mediaPlay)).tag(UrlHookSystemIDs.mediaPlay)
+                                Text(triggerLabel(UrlHookSystemIDs.mediaPause)).tag(UrlHookSystemIDs.mediaPause)
                             }
                             Section(isTH ? "แอพ (App Lifecycle)" : "App Lifecycle") {
-                                Text(triggerLabel("system.app.launch")).tag("system.app.launch")
-                                Text(triggerLabel("system.app.quit")).tag("system.app.quit")
-                                Text(triggerLabel("system.app.focus")).tag("system.app.focus")
+                                Text(triggerLabel(UrlHookSystemIDs.appLaunch)).tag(UrlHookSystemIDs.appLaunch)
+                                Text(triggerLabel(UrlHookSystemIDs.appQuit)).tag(UrlHookSystemIDs.appQuit)
+                                Text(triggerLabel(UrlHookSystemIDs.appFocus)).tag(UrlHookSystemIDs.appFocus)
                             }
                             Section(isTH ? "พลังงาน (Power)" : "Power") {
-                                Text(triggerLabel("system.power.ac")).tag("system.power.ac")
-                                Text(triggerLabel("system.power.battery")).tag("system.power.battery")
-                                Text(triggerLabel("system.power.wake")).tag("system.power.wake")
+                                Text(triggerLabel(UrlHookSystemIDs.powerAC)).tag(UrlHookSystemIDs.powerAC)
+                                Text(triggerLabel(UrlHookSystemIDs.powerBattery)).tag(UrlHookSystemIDs.powerBattery)
+                                Text(triggerLabel(UrlHookSystemIDs.powerWake)).tag(UrlHookSystemIDs.powerWake)
                             }
                             ForEach(groupedTriggers.keys.sorted(), id: \.self) { groupName in
                                 Section(groupName) {
@@ -508,7 +508,7 @@ struct UrlHookSettingsView: View {
 
                     Button {
                         capability.updateRule(id: rule.id) {
-                            $0.conditions.append(UrlHookConditionDTO(kind: "system.app.running", value: "", negate: false))
+                            $0.conditions.append(UrlHookConditionDTO(kind: UrlHookSystemIDs.appRunning, value: "", negate: false))
                         }
                     } label: {
                         Label(isTH ? "เพิ่มเงื่อนไข" : "Add Condition", systemImage: "plus.circle")
@@ -537,11 +537,11 @@ struct UrlHookSettingsView: View {
                     }
                 )
             ) {
-                Text(isTH ? "แอพเปิดอยู่" : "App Running").tag("system.app.running")
-                Text(isTH ? "แอพด้านหน้า" : "Frontmost App").tag("system.app.frontmost")
-                Text(isTH ? "เพลงกำลังเล่น" : "Media Playing").tag("system.media.playing")
-                Text(isTH ? "โดเมนเบราว์เซอร์" : "Browser Domain").tag("system.browser.domain")
-                Text(isTH ? "เสียบชาร์จ (AC)" : "On AC Power").tag("system.power.ac")
+                Text(isTH ? "แอพเปิดอยู่" : "App Running").tag(UrlHookSystemIDs.appRunning)
+                Text(isTH ? "แอพด้านหน้า" : "Frontmost App").tag(UrlHookSystemIDs.appFrontmost)
+                Text(isTH ? "เพลงกำลังเล่น" : "Media Playing").tag(UrlHookSystemIDs.mediaPlaying)
+                Text(isTH ? "โดเมนเบราว์เซอร์" : "Browser Domain").tag(UrlHookSystemIDs.browserDomain)
+                Text(isTH ? "เสียบชาร์จ (AC)" : "On AC Power").tag(UrlHookSystemIDs.onACPower)
                 ForEach(pluginBus.allConditions) { spec in
                     Text(spec.localizedLabel(for: locale)).tag(spec.id)
                 }
@@ -585,7 +585,7 @@ struct UrlHookSettingsView: View {
                 )
                 .textFieldStyle(.roundedBorder)
 
-                if cond.kind == "system.app.running" || cond.kind == "system.app.frontmost" {
+                if cond.kind == UrlHookSystemIDs.appRunning || cond.kind == UrlHookSystemIDs.appFrontmost {
                     Button {
                         if let picked = capability.pickAppBundleID() {
                             capability.updateRule(id: rule.id) {
@@ -837,9 +837,9 @@ struct UrlHookSettingsView: View {
 
     private func triggerSymbol(_ trigger: String) -> String {
         switch trigger {
-        case "system.media.play", "system.media.pause": return "music.note"
-        case "system.app.launch", "system.app.quit", "system.app.focus": return "app.badge"
-        case "system.power.ac", "system.power.battery", "system.power.wake": return "bolt.fill"
+        case UrlHookSystemIDs.mediaPlay, UrlHookSystemIDs.mediaPause: return "music.note"
+        case UrlHookSystemIDs.appLaunch, UrlHookSystemIDs.appQuit, UrlHookSystemIDs.appFocus: return "app.badge"
+        case UrlHookSystemIDs.powerAC, UrlHookSystemIDs.powerBattery, UrlHookSystemIDs.powerWake: return "bolt.fill"
         default:
             if let spec = pluginBus.allTriggers.first(where: { $0.id == trigger }), !spec.systemImage.isEmpty {
                 return spec.systemImage
@@ -850,14 +850,14 @@ struct UrlHookSettingsView: View {
 
     private func triggerLabel(_ trigger: String) -> String {
         switch trigger {
-        case "system.media.play": return isTH ? "เพลงเริ่มเล่น (Play)" : "Media Play"
-        case "system.media.pause": return isTH ? "เพลงหยุด (Pause)" : "Media Pause"
-        case "system.app.launch": return isTH ? "เปิดแอพ" : "App Launched"
-        case "system.app.quit": return isTH ? "ปิดแอพ" : "App Quit"
-        case "system.app.focus": return isTH ? "สลับโฟกัสแอพ" : "App Focused"
-        case "system.power.ac": return isTH ? "เสียบสายชาร์จ (AC)" : "AC Power Connected"
-        case "system.power.battery": return isTH ? "ถอดสายชาร์จ (แบต)" : "Switched to Battery"
-        case "system.power.wake": return isTH ? "เครื่องตื่นจาก Sleep" : "System Wake"
+        case UrlHookSystemIDs.mediaPlay: return isTH ? "เพลงเริ่มเล่น (Play)" : "Media Play"
+        case UrlHookSystemIDs.mediaPause: return isTH ? "เพลงหยุด (Pause)" : "Media Pause"
+        case UrlHookSystemIDs.appLaunch: return isTH ? "เปิดแอพ" : "App Launched"
+        case UrlHookSystemIDs.appQuit: return isTH ? "ปิดแอพ" : "App Quit"
+        case UrlHookSystemIDs.appFocus: return isTH ? "สลับโฟกัสแอพ" : "App Focused"
+        case UrlHookSystemIDs.powerAC: return isTH ? "เสียบสายชาร์จ (AC)" : "AC Power Connected"
+        case UrlHookSystemIDs.powerBattery: return isTH ? "ถอดสายชาร์จ (แบต)" : "Switched to Battery"
+        case UrlHookSystemIDs.powerWake: return isTH ? "เครื่องตื่นจาก Sleep" : "System Wake"
         default:
             if let spec = pluginBus.allTriggers.first(where: { $0.id == trigger }) {
                 return spec.localizedLabel(for: AppLocale.effectiveLanguageCode())
@@ -888,9 +888,9 @@ struct UrlHookSettingsView: View {
 
     private func conditionNeedsValue(_ kind: String) -> Bool {
         switch kind {
-        case "system.app.running", "system.app.frontmost", "system.browser.domain":
+        case UrlHookSystemIDs.appRunning, UrlHookSystemIDs.appFrontmost, UrlHookSystemIDs.browserDomain:
             return true
-        case "system.media.playing", "system.power.ac":
+        case UrlHookSystemIDs.mediaPlaying, UrlHookSystemIDs.onACPower:
             return false
         default:
             if let spec = pluginBus.allConditions.first(where: { $0.id == kind }) {
@@ -902,8 +902,8 @@ struct UrlHookSettingsView: View {
 
     private func conditionPlaceholder(_ kind: String) -> String {
         switch kind {
-        case "system.browser.domain": return "youtube.com"
-        case "system.app.running", "system.app.frontmost": return "com.microsoft.VSCode"
+        case UrlHookSystemIDs.browserDomain: return "youtube.com"
+        case UrlHookSystemIDs.appRunning, UrlHookSystemIDs.appFrontmost: return "com.microsoft.VSCode"
         default:
             if let spec = pluginBus.allConditions.first(where: { $0.id == kind }),
                let placeholder = spec.valuePlaceholder,

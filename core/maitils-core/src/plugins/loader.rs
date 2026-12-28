@@ -163,6 +163,7 @@ impl NativePluginLoader {
                 manifest.id, live_manifest.plugin_api_version
             ));
         }
+        super::manager::validate_manifest_paths(&live_manifest)?;
         super::manager::validate_manifest_contributions(&live_manifest)?;
 
         self.loaded.insert(

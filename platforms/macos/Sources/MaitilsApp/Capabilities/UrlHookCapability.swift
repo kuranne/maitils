@@ -5,6 +5,24 @@ import IOKit.ps
 import MaitilsBridge
 import SwiftUI
 
+/// Built-in OS trigger and condition identifiers matching `maitils_core::url_hook`.
+enum UrlHookSystemIDs {
+    static let mediaPlay = "system.media.play"
+    static let mediaPause = "system.media.pause"
+    static let appLaunch = "system.app.launch"
+    static let appQuit = "system.app.quit"
+    static let appFocus = "system.app.focus"
+    static let powerAC = "system.power.ac"
+    static let powerBattery = "system.power.battery"
+    static let powerWake = "system.power.wake"
+
+    static let appRunning = "system.app.running"
+    static let appFrontmost = "system.app.frontmost"
+    static let mediaPlaying = "system.media.playing"
+    static let browserDomain = "system.browser.domain"
+    static let onACPower = "system.power.on_ac"
+}
+
 /// Native macOS host capability powering the rule-based `URL Hook` plugin (`kuranne/url-hook`).
 ///
 /// Zero idle overhead: `MediaRemoteAdapter`, `IOKit.ps`, OS observers, and plugin trigger
@@ -68,9 +86,9 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     var needsMediaListener: Bool {
         config.enabled && config.rules.contains { rule in
             rule.enabled && (
-                rule.trigger == "system.media.play"
-                    || rule.trigger == "system.media.pause"
-                    || rule.conditions.contains { $0.kind == "system.media.playing" }
+                rule.trigger == UrlHookSystemIDs.mediaPlay
+                    || rule.trigger == UrlHookSystemIDs.mediaPause
+                    || rule.conditions.contains { $0.kind == UrlHookSystemIDs.mediaPlaying }
             )
         }
     }
@@ -78,9 +96,9 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     var needsAppListener: Bool {
         config.enabled && config.rules.contains { rule in
             rule.enabled && (
-                rule.trigger == "system.app.launch"
-                    || rule.trigger == "system.app.quit"
-                    || rule.trigger == "system.app.focus"
+                rule.trigger == UrlHookSystemIDs.appLaunch
+                    || rule.trigger == UrlHookSystemIDs.appQuit
+                    || rule.trigger == UrlHookSystemIDs.appFocus
             )
         }
     }
@@ -88,16 +106,16 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     var needsPowerListener: Bool {
         config.enabled && config.rules.contains { rule in
             rule.enabled && (
-                rule.trigger == "system.power.ac"
-                    || rule.trigger == "system.power.battery"
-                    || rule.conditions.contains { $0.kind == "system.power.ac" }
+                rule.trigger == UrlHookSystemIDs.powerAC
+                    || rule.trigger == UrlHookSystemIDs.powerBattery
+                    || rule.conditions.contains { $0.kind == UrlHookSystemIDs.onACPower }
             )
         }
     }
 
     var needsWakeListener: Bool {
         config.enabled && config.rules.contains { rule in
-            rule.enabled && rule.trigger == "system.power.wake"
+            rule.enabled && rule.trigger == UrlHookSystemIDs.powerWake
         }
     }
 
@@ -229,7 +247,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     // MARK: - Rule & Settings Mutation API
 
     @discardableResult
-    func addRule(named rawName: String, trigger: String = "system.media.play") -> String {
+    func addRule(named rawName: String, trigger: String = UrlHookSystemIDs.mediaPlay) -> String {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = name.isEmpty ? "New Rule" : name
         let slugBase = RustRuntime.sanitizeWorkspaceID(finalName) ?? "rule"
@@ -442,6 +460,12 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             removeAppObservers()
         }
 
+        if needsPowerListener {
+            startPowerMonitoringIfNeeded()
+        } else {
+            stopPowerMonitoring()
+        }
+
         if needsWakeListener {
             installWakeObserverIfNeeded()
         } else {
@@ -546,7 +570,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             isPlayingNow = false
             if lastMediaPlayingState == true {
                 lastMediaPlayingState = false
-                dispatchEvent(UrlHookEventDTO(trigger: "system.media.pause"))
+                dispatchEvent(UrlHookEventDTO(trigger: UrlHookSystemIDs.mediaPause))
             }
             return
         }
@@ -573,7 +597,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         lastMediaPlayingState = playing
         guard prev != nil || playing else { return }
 
-        let trigger = playing ? "system.media.play" : "system.media.pause"
+        let trigger = playing ? UrlHookSystemIDs.mediaPlay : UrlHookSystemIDs.mediaPause
         var names: [String] = []
         if !bundleID.isEmpty,
            let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID }),
@@ -591,7 +615,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             let bundle = app?.bundleIdentifier ?? ""
             let name = app?.localizedName
             Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: "system.app.launch", target: bundle, targetNames: name.map { [$0] } ?? []))
+                self?.dispatchEvent(UrlHookEventDTO(trigger: UrlHookSystemIDs.appLaunch, target: bundle, targetNames: name.map { [$0] } ?? []))
             }
         }
         let quit = center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
@@ -599,7 +623,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             let bundle = app?.bundleIdentifier ?? ""
             let name = app?.localizedName
             Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: "system.app.quit", target: bundle, targetNames: name.map { [$0] } ?? []))
+                self?.dispatchEvent(UrlHookEventDTO(trigger: UrlHookSystemIDs.appQuit, target: bundle, targetNames: name.map { [$0] } ?? []))
             }
         }
         let focus = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
@@ -607,7 +631,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             let bundle = app?.bundleIdentifier ?? ""
             let name = app?.localizedName
             Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: "system.app.focus", target: bundle, targetNames: name.map { [$0] } ?? []))
+                self?.dispatchEvent(UrlHookEventDTO(trigger: UrlHookSystemIDs.appFocus, target: bundle, targetNames: name.map { [$0] } ?? []))
             }
         }
         appObservers = [launch, quit, focus]
@@ -629,7 +653,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: "system.power.wake"))
+                self?.dispatchEvent(UrlHookEventDTO(trigger: UrlHookSystemIDs.powerWake))
             }
         }
     }
@@ -650,7 +674,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
                 let nowAC = Self.readOnACPower()
                 guard nowAC != self.lastPowerOnAC else { return }
                 self.lastPowerOnAC = nowAC
-                self.dispatchEvent(UrlHookEventDTO(trigger: nowAC ? "system.power.ac" : "system.power.battery"))
+                self.dispatchEvent(UrlHookEventDTO(trigger: nowAC ? UrlHookSystemIDs.powerAC : UrlHookSystemIDs.powerBattery))
             }
         }
         let refcon = Unmanaged.passUnretained(powerCallbackBox).toOpaque()
@@ -715,7 +739,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         // Lazily query browser active tab domain ONLY when a candidate rule inspects system.browser.domain.
         var browserDomain = ""
         let needsBrowser = candidateRules.contains { rule in
-            rule.conditions.contains { $0.kind == "system.browser.domain" }
+            rule.conditions.contains { $0.kind == UrlHookSystemIDs.browserDomain }
         }
         if needsBrowser {
             let candidates: [String]
@@ -802,9 +826,12 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             }
             activeDispatchDepth += 1
             defer { activeDispatchDepth -= 1 }
-            if PluginBus.shared.dispatchURL(url, bypassExternalGate: true) {
-                return
+            if !PluginBus.shared.dispatchURL(url, bypassExternalGate: true) {
+                statusIsWarning = true
+                lastActionNote = "Unhandled Maitils URL: \(rawURL)"
+                notifyChanged()
             }
+            return
         }
         NSWorkspace.shared.open(url)
         lastActionNote = "\(ruleName) (\(branch)) → \(rawURL)"

@@ -755,8 +755,9 @@ public final class PluginHostManager: ObservableObject {
                     lastError = "Failed to download \(entry.name) (HTTP \(http.statusCode))"
                     return
                 }
+                let safeID = entry.id.replacingOccurrences(of: "/", with: "--")
                 let stagingURL = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("maitils-\(entry.id)-\(UUID().uuidString).tar.gz")
+                    .appendingPathComponent("maitils-\(safeID)-\(UUID().uuidString).tar.gz")
                 try FileManager.default.moveItem(at: downloadedURL, to: stagingURL)
                 archivePath = stagingURL.path
                 tempArchiveToDelete = stagingURL
@@ -769,6 +770,7 @@ public final class PluginHostManager: ObservableObject {
             }
 
             if let existing = loadedPlugins.removeValue(forKey: entry.id) {
+                PluginBus.shared.unregister(id: entry.id)
                 existing.shutdown()
             }
             pluginCancellables.removeValue(forKey: entry.id)
@@ -970,9 +972,13 @@ public final class PluginHostManager: ObservableObject {
 
         let liveManifest: PluginManifestDTO
         if let payload = loadResult.payload,
-           let data = payload.data(using: .utf8),
-           let decoded = try? JSONDecoder().decode(PluginManifestDTO.self, from: data) {
-            liveManifest = decoded
+           let data = payload.data(using: .utf8) {
+            do {
+                liveManifest = try JSONDecoder().decode(PluginManifestDTO.self, from: data)
+            } catch {
+                NSLog("MaitilsPluginHost: failed to decode live manifest for %@: %@", info.id, error.localizedDescription)
+                liveManifest = info.manifest
+            }
         } else {
             liveManifest = info.manifest
         }
@@ -999,7 +1005,8 @@ public final class PluginHostManager: ObservableObject {
             capability = GenericPureRustCapability(
                 id: info.id,
                 bundlePath: info.bundlePath,
-                appExtension: liveManifest.appExtension,
+                // Preserve channel-specific app_extension bundle IDs written to manifest.toml by build-app.sh.
+                appExtension: info.manifest.appExtension ?? liveManifest.appExtension,
                 runtime: runtime,
                 onDispatchEvent: { [weak self] event in
                     guard let hosted = self?.loadedPlugins[info.id] as? NativeHostedPlugin else { return }

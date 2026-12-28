@@ -352,14 +352,16 @@ enum WorkspaceRunner {
             let scheme = url.scheme?.lowercased() ?? ""
             if scheme == "maitils" || scheme == "maitils-dev" {
                 // Skip self-recursive workspace enter/toggle loops while allowing all plugin URL actions.
+                // Never fall through to NSWorkspace.shared.open, which would bounce back via LaunchServices.
                 let host = url.host?.lowercased() ?? ""
                 let parts = url.pathComponents.filter { $0 != "/" }
                 let targetPlugin = parts.first?.lowercased() ?? ""
                 let action = parts.dropFirst().first?.lowercased() ?? ""
                 let isSelfLoop = (host == "kuranne" && targetPlugin == "workspace-flow" && (action == "enter" || action == "toggle"))
-                if !isSelfLoop, PluginBus.shared.dispatchURL(url, bypassExternalGate: true) {
-                    continue
+                if !isSelfLoop {
+                    _ = PluginBus.shared.dispatchURL(url, bypassExternalGate: true)
                 }
+                continue
             }
             NSWorkspace.shared.open(url)
         }

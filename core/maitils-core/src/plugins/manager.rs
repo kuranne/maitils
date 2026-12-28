@@ -237,7 +237,7 @@ pub fn resolve_manifest_path(bundle_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Validates that every trigger, condition, and workspace override ID belongs to `manifest.id`.
+/// Validates that every trigger, condition, workspace override, and URL action belongs to `manifest.id`.
 pub fn validate_manifest_contributions(manifest: &PluginManifest) -> Result<(), String> {
     for trig in &manifest.triggers {
         validate_contribution_id(&manifest.id, &trig.id)?;
@@ -248,7 +248,42 @@ pub fn validate_manifest_contributions(manifest: &PluginManifest) -> Result<(), 
     for ov in &manifest.workspace_overrides {
         validate_contribution_id(&manifest.id, &ov.id)?;
     }
+    for ua in &manifest.url_actions {
+        if !is_valid_url_action_slug(&ua.action) {
+            return Err(format!(
+                "Invalid url_action slug {:?} in plugin {}",
+                ua.action, manifest.id
+            ));
+        }
+        let expected_prefix = format!("maitils://{}/{}", manifest.id, ua.action);
+        let matches_prefix = ua.example == expected_prefix
+            || ua
+                .example
+                .strip_prefix(&expected_prefix)
+                .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('?'));
+        if !matches_prefix {
+            return Err(format!(
+                "Invalid url_action example {:?} in plugin {}: must start with {expected_prefix}",
+                ua.example, manifest.id
+            ));
+        }
+    }
     Ok(())
+}
+
+/// Validates that a URL action segment is a single lowercase `[a-z0-9_-]` slug bounded by alphanumerics.
+fn is_valid_url_action_slug(action: &str) -> bool {
+    if action.is_empty() || action.len() > 64 {
+        return false;
+    }
+    let bytes = action.as_bytes();
+    let is_alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    if !is_alnum(bytes[0]) || !is_alnum(bytes[bytes.len() - 1]) {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|&b| is_alnum(b) || b == b'-' || b == b'_')
 }
 
 /// Streams a file through SHA-256 and returns its lowercase hex digest.
@@ -316,7 +351,7 @@ fn is_valid_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn validate_manifest_paths(manifest: &PluginManifest) -> Result<(), String> {
+pub(crate) fn validate_manifest_paths(manifest: &PluginManifest) -> Result<(), String> {
     if !manifest.library.is_empty() && !is_safe_single_filename(&manifest.library) {
         return Err(format!("Unsafe plugin library filename: {:?}", manifest.library));
     }
@@ -693,6 +728,46 @@ group = "Fake"
             .expect_err("spoofed contribution must fail");
         assert!(err.contains("must be prefixed with"));
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_spoofed_or_arbitrary_url_actions() {
+        let mut manifest: PluginManifest = super::super::model::parse_manifest_toml(&format!(
+            r#"
+id = "alice/demo"
+name = "Demo"
+category = "Utilities"
+version = "0.1.0"
+plugin_api_version = {PLUGIN_API_VERSION}
+summary = "Demo"
+system_image = "star"
+tint = "blue"
+
+[[url_actions]]
+action = "run"
+label = "Run"
+example = "maitils://alice/demo/run/now"
+"#
+        ))
+        .expect("parse");
+        assert!(validate_manifest_contributions(&manifest).is_ok());
+
+        // Cross-plugin spoof must fail.
+        manifest.url_actions[0].example = "maitils://kuranne/keep-awake/closed-lid".into();
+        assert!(validate_manifest_contributions(&manifest).is_err());
+
+        // Arbitrary OS URL scheme must fail.
+        manifest.url_actions[0].example = "file:///etc/passwd".into();
+        assert!(validate_manifest_contributions(&manifest).is_err());
+
+        // Confusable prefix without delimiter must fail.
+        manifest.url_actions[0].example = "maitils://alice/demo/runevil".into();
+        assert!(validate_manifest_contributions(&manifest).is_err());
+
+        // Traversal/slash in action slug must fail.
+        manifest.url_actions[0].action = "../evil".into();
+        manifest.url_actions[0].example = "maitils://alice/demo/../evil".into();
+        assert!(validate_manifest_contributions(&manifest).is_err());
     }
 
     #[test]
