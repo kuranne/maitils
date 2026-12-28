@@ -928,13 +928,18 @@ final class GenericPureRustCapability: HostPluginCapability {
         let watchClaude = (values["watch_claude_logs"] as? Bool) ?? true
         let watchCodex = (values["watch_codex_logs"] as? Bool) ?? true
         let limit = (values["default_token_limit"] as? Int) ?? 200_000
+        let usageBasis = (values["usage_basis"] as? String) ?? "subscription"
+        let quotaWindow = (values["quota_window"] as? String) ?? "5h"
+        let windowHours = (quotaWindow == "7d") ? 168 : 5
         agentMeterWatcher.configure(
             enabled: enabled,
             watchFeed: watchFeed,
             watchAntigravity: watchAntigravity,
             watchClaude: watchClaude,
             watchCodex: watchCodex,
-            defaultLimit: UInt64(max(1_000, limit))
+            defaultLimit: UInt64(max(1_000, limit)),
+            usageBasis: usageBasis,
+            quotaWindowHours: windowHours
         )
     }
 
