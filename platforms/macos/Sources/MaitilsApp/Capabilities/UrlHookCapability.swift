@@ -863,6 +863,9 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             }
             activeDispatchDepth += 1
             defer { activeDispatchDepth -= 1 }
+            if MusicSpotlightRegistry.shared.handleURL(url, bypassExternalGate: true) {
+                return
+            }
             if KeepAwakeRegistry.shared.handleURL(url, bypassExternalGate: true) {
                 return
             }

@@ -55,7 +55,7 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
             categories: vec!["Media".into(), "Spotlight".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
-            summary: "Shows live Spotify Now Playing, recent tracks, and interactive playback controls directly in macOS Spotlight (no OAuth).".into(),
+            summary: "Shows live Spotify Now Playing, recent tracks, interactive Spotlight controls, and maitils://music/... URL controls (no OAuth).".into(),
             system_image: "magnifyingglass.circle".into(),
             tint: "green".into(),
             library: platform_library_filename("maitils_plugin_music_spotlight"),
@@ -88,6 +88,7 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
             ctx_str(ctx, "target_app_bundle_id", DEFAULT_TARGET_APP_BUNDLE_ID);
         let target_app_name = ctx_str(ctx, "target_app_name", DEFAULT_TARGET_APP_NAME);
         let spotlight_keywords = ctx_str_vec(ctx, "spotlight_keywords", DEFAULT_SPOTLIGHT_KEYWORDS);
+        let allow_url_triggers = ctx_bool(ctx, "allow_url_triggers", false);
 
         UiPage {
             title: "Music Spotlight".into(),
@@ -293,6 +294,32 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                         },
                     ],
                 },
+                UiSection {
+                    title: Some(t(loc, "URL Scheme", &[("th", "URL Scheme")]).into()),
+                    info_text: Some(
+                        t(
+                            loc,
+                            "Workspace Flow and URL Hook always control playback in-process. Enable this only if external apps should call maitils://music/play, pause, toggle, next, previous, or volume/<0-100> (maitils-dev:// on Dev).",
+                            &[(
+                                "th",
+                                "Workspace Flow และ URL Hook สั่งคุมเพลงในแอปได้เสมอ เปิดตัวเลือกนี้เฉพาะเมื่อต้องการให้แอปภายนอกเรียก maitils://music/play, pause, toggle, next, previous หรือ volume/<0-100> (maitils-dev:// สำหรับ Dev)",
+                            )],
+                        )
+                        .into(),
+                    ),
+                    rows: vec![UiRow::Toggle {
+                        id: "allow_url_triggers".into(),
+                        label: t(
+                            loc,
+                            "Allow External URL Scheme Triggers",
+                            &[("th", "อนุญาตการสั่งผ่าน URL Scheme ภายนอก")],
+                        )
+                        .into(),
+                        value: allow_url_triggers,
+                        info_text: None,
+                        path_preview: None,
+                    }],
+                },
             ],
         }
     }
@@ -304,12 +331,13 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                 value: json!(value),
             }),
             UiEvent::SetBool { id, value } => match id.as_str() {
-                "index_now_playing" | "index_recent_tracks" | "fetch_artwork" => {
-                    PluginActionResponse::single(HostEffect::SetField {
-                        key: id,
-                        value: json!(value),
-                    })
-                }
+                "index_now_playing"
+                | "index_recent_tracks"
+                | "fetch_artwork"
+                | "allow_url_triggers" => PluginActionResponse::single(HostEffect::SetField {
+                    key: id,
+                    value: json!(value),
+                }),
                 _ => PluginActionResponse::none(),
             },
             UiEvent::SetInt { id, value } if id == "max_recent_tracks" => {
@@ -390,7 +418,22 @@ mod tests {
             "recent_count_label": "4"
         }));
         assert_eq!(page.title, "Music Spotlight");
-        assert_eq!(page.sections.len(), 3);
+        assert_eq!(page.sections.len(), 4);
+
+        let url_toggle = MusicSpotlightPlugin::handle_event(
+            &json!({}),
+            UiEvent::SetBool {
+                id: "allow_url_triggers".into(),
+                value: true,
+            },
+        );
+        assert_eq!(
+            url_toggle.effects,
+            vec![HostEffect::SetField {
+                key: "allow_url_triggers".into(),
+                value: json!(true),
+            }]
+        );
 
         let clamped = MusicSpotlightPlugin::handle_event(
             &json!({}),

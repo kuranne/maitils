@@ -348,9 +348,22 @@ enum WorkspaceRunner {
     static func openURLs(_ urls: [String]) {
         for raw in urls {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty, let url = URL(string: trimmed) {
-                NSWorkspace.shared.open(url)
+            guard !trimmed.isEmpty, let url = URL(string: trimmed) else { continue }
+            let scheme = url.scheme?.lowercased() ?? ""
+            if scheme == "maitils" || scheme == "maitils-dev" {
+                if MusicSpotlightRegistry.shared.handleURL(url, bypassExternalGate: true) {
+                    continue
+                }
+                if KeepAwakeRegistry.shared.handleURL(url, bypassExternalGate: true) {
+                    continue
+                }
+                let host = url.host?.lowercased() ?? ""
+                if (host == "dock" || host == "switcher")
+                    && WorkspaceFlowRegistry.shared.handleURL(url, bypassExternalGate: true) {
+                    continue
+                }
             }
+            NSWorkspace.shared.open(url)
         }
     }
 
