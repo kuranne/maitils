@@ -50,19 +50,37 @@ final class ClipboardPopupController: ObservableObject {
     @Published var isCommandHeld: Bool = false
     @Published var cmdPickedIDs: [UInt64] = []
     @Published var draggingItemID: UInt64? = nil
+    @Published var isLayoutFixerAvailable: Bool = false
+    @Published var layoutFixerHotkeyDisplay: String? = nil
+    @Published var recentlyTransformedID: UInt64? = nil
+
+    var skipNextSearchReset: Bool = false
+    var isVisible: Bool { panel?.isVisible == true }
 
     let clipboard: ClipboardController
 
+    private let onTransformText: (@MainActor (String) -> String?)?
+    private let isLayoutFixerAvailableProvider: (@MainActor () -> Bool)?
+    private let layoutFixerHotkeyProvider: (@MainActor () -> String?)?
     private var panel: KeyableFloatingPanel?
     private var keyMonitor: Any?
     private var globalClickMonitor: Any?
+    private var transformFlashTask: Task<Void, Never>?
     private var previousApp: NSRunningApplication?
     private var lastExternalApp: NSRunningApplication?
     private nonisolated(unsafe) var workspaceObserver: NSObjectProtocol?
 
     /// Creates a popup controller attached to `clipboard`.
-    init(clipboard: ClipboardController) {
+    init(
+        clipboard: ClipboardController,
+        onTransformText: (@MainActor (String) -> String?)? = nil,
+        isLayoutFixerAvailable: (@MainActor () -> Bool)? = nil,
+        layoutFixerHotkeyProvider: (@MainActor () -> String?)? = nil
+    ) {
         self.clipboard = clipboard
+        self.onTransformText = onTransformText
+        self.isLayoutFixerAvailableProvider = isLayoutFixerAvailable
+        self.layoutFixerHotkeyProvider = layoutFixerHotkeyProvider
         if let front = NSWorkspace.shared.frontmostApplication,
            front.bundleIdentifier != Bundle.main.bundleIdentifier {
             self.lastExternalApp = front
@@ -130,6 +148,9 @@ final class ClipboardPopupController: ObservableObject {
         isCommandHeld = false
         cmdPickedIDs.removeAll()
         draggingItemID = nil
+        isLayoutFixerAvailable = isLayoutFixerAvailableProvider?() ?? false
+        layoutFixerHotkeyDisplay = layoutFixerHotkeyProvider?()
+        recentlyTransformedID = nil
 
         let panel = ensurePanel()
         positionPanel(panel)
@@ -142,6 +163,9 @@ final class ClipboardPopupController: ObservableObject {
     /// Closes the floating panel, removes temporary monitors, and restores focus to `previousApp` when pasting.
     func hide(restoreFocus: Bool = false) {
         removeMonitors()
+        transformFlashTask?.cancel()
+        transformFlashTask = nil
+        recentlyTransformedID = nil
         isCommandHeld = false
         cmdPickedIDs.removeAll()
         draggingItemID = nil
@@ -187,6 +211,44 @@ final class ClipboardPopupController: ObservableObject {
         guard items.indices.contains(selectedIndex) else { return }
         clipboard.togglePin(id: items[selectedIndex].id)
         refreshItems()
+    }
+
+    /// Converts the selected (or specified) text entry in place using Layout Typo Fixer.
+    func fixLayout(for entryID: UInt64? = nil) {
+        let target: ClipboardEntryViewDTO?
+        if let entryID {
+            target = items.first(where: { $0.id == entryID })
+        } else if items.indices.contains(selectedIndex) {
+            target = items[selectedIndex]
+        } else {
+            target = nil
+        }
+        guard let item = target,
+              item.kindLabel == "text",
+              let original = clipboard.textContent(for: item.id),
+              let converted = onTransformText?(original),
+              converted != original else {
+            return
+        }
+        guard clipboard.updateEntryText(id: item.id, newText: converted, previousText: original) else {
+            return
+        }
+        refreshItems()
+        if !searchQuery.isEmpty && !items.contains(where: { $0.id == item.id }) {
+            skipNextSearchReset = true
+            searchQuery = ""
+            refreshItems()
+        }
+        if let newIndex = items.firstIndex(where: { $0.id == item.id }) {
+            selectedIndex = newIndex
+        }
+        recentlyTransformedID = item.id
+        transformFlashTask?.cancel()
+        transformFlashTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 750_000_000)
+            guard !Task.isCancelled, let self, self.recentlyTransformedID == item.id else { return }
+            self.recentlyTransformedID = nil
+        }
     }
 
     /// Deletes the currently selected item.
@@ -424,7 +486,11 @@ private struct ClipboardPopupView: View {
                     .font(.body)
                     .focused($searchFocused)
                     .onChange(of: popup.searchQuery) { _, _ in
-                        popup.selectedIndex = 0
+                        if popup.skipNextSearchReset {
+                            popup.skipNextSearchReset = false
+                        } else {
+                            popup.selectedIndex = 0
+                        }
                         popup.refreshItems()
                     }
 
@@ -496,6 +562,11 @@ private struct ClipboardPopupView: View {
                                     isCommandHeld: popup.isCommandHeld,
                                     isCmdPicked: popup.cmdPickedIDs.contains(item.id),
                                     isDragging: popup.draggingItemID == item.id,
+                                    isRecentlyTransformed: popup.recentlyTransformedID == item.id,
+                                    layoutFixerHotkey: popup.layoutFixerHotkeyDisplay,
+                                    onFixLayout: (popup.isLayoutFixerAvailable && item.kindLabel == "text") ? {
+                                        popup.fixLayout(for: item.id)
+                                    } : nil,
                                     onTap: {
                                         if popup.isCommandHeld || NSEvent.modifierFlags.contains(.command) {
                                             popup.commandClickItem(id: item.id)
@@ -563,6 +634,9 @@ private struct ClipboardPopupView: View {
                     Spacer()
                 } else {
                     Text("↵ Paste")
+                    if let hotkey = popup.layoutFixerHotkeyDisplay {
+                        Text("\(hotkey) Layout")
+                    }
                     Text("Hold ⌘ Reorder")
                     Text("⌘M FIFO/LIFO")
                     Spacer()
@@ -604,6 +678,9 @@ private struct ClipboardPopupRow: View {
     let isCommandHeld: Bool
     let isCmdPicked: Bool
     let isDragging: Bool
+    let isRecentlyTransformed: Bool
+    let layoutFixerHotkey: String?
+    let onFixLayout: (() -> Void)?
     let onTap: () -> Void
     let onPin: () -> Void
     let onDelete: () -> Void
@@ -678,11 +755,23 @@ private struct ClipboardPopupRow: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke((isCmdPicked || isDragging) ? Color.accentColor : Color.clear, lineWidth: 1)
+                .stroke(
+                    isRecentlyTransformed
+                        ? Color.green.opacity(0.85)
+                        : ((isCmdPicked || isDragging) ? Color.accentColor : Color.clear),
+                    lineWidth: isRecentlyTransformed ? 1.5 : 1
+                )
         )
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
         .contextMenu {
+            if let onFixLayout {
+                if let layoutFixerHotkey {
+                    Button("Fix Layout (\(layoutFixerHotkey))", action: onFixLayout)
+                } else {
+                    Button("Fix Layout", action: onFixLayout)
+                }
+            }
             Button(item.pinned ? "Unpin" : "Pin", action: onPin)
             Button("Delete", role: .destructive, action: onDelete)
         }

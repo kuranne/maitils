@@ -912,6 +912,24 @@ pub extern "C" fn maitils_clipboard_get_entry_json(
     })
 }
 
+/// Updates the text content of an existing clipboard text entry in place while preserving its ID,
+/// pin state, history slot, and FIFO/LIFO queue order.
+#[no_mangle]
+pub extern "C" fn maitils_clipboard_update_text(
+    runtime: *mut MaitilsRuntime,
+    entry_id: u64,
+    text: *const c_char,
+) -> *mut c_char {
+    with_runtime(runtime, |inner| {
+        let new_text = read_optional_str(text).unwrap_or_default();
+        let changed = inner.clipboard.update_entry_text(entry_id, &new_text);
+        to_json(&ClipboardReorderResult {
+            changed,
+            status: inner.clipboard.status(),
+        })
+    })
+}
+
 /// Toggles pin state for `entry_id` and returns updated `ClipboardStatus` JSON.
 #[no_mangle]
 pub extern "C" fn maitils_clipboard_toggle_pin(
@@ -1663,8 +1681,25 @@ mod tests {
             let _ = take_string(maitils_clipboard_record_text(runtime, first.as_ptr(), ptr::null(), 1));
             let _ = take_string(maitils_clipboard_record_text(runtime, second.as_ptr(), ptr::null(), 2));
 
+            let empty_query = CString::new("").unwrap();
+            let listed = take_string(maitils_clipboard_search_json(runtime, empty_query.as_ptr()));
+            let entries: Vec<serde_json::Value> = serde_json::from_str(&listed).unwrap();
+            let alpha_id = entries
+                .iter()
+                .find(|e| e["preview"] == "alpha")
+                .unwrap()["id"]
+                .as_u64()
+                .unwrap();
+            let updated_text = CString::new("ALPHA").unwrap();
+            let update_json = take_string(maitils_clipboard_update_text(
+                runtime,
+                alpha_id,
+                updated_text.as_ptr(),
+            ));
+            assert!(update_json.contains("\"changed\":true"));
+
             let paste1 = take_string(maitils_clipboard_fifo_next_json(runtime));
-            assert!(paste1.contains("\"alpha\""));
+            assert!(paste1.contains("\"ALPHA\""));
             let paste2 = take_string(maitils_clipboard_fifo_next_json(runtime));
             assert!(paste2.contains("\"beta\""));
             let empty = take_string(maitils_clipboard_fifo_next_json(runtime));

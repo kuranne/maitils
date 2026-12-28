@@ -113,6 +113,32 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
         }
     }
 
+    /// Runs a text-transform plugin event without synthesizing paste or switching input sources.
+    func transformTextInline(actionID: String, text: String) -> String? {
+        let contextJSON = enrichedContextJSON()
+        guard case .success(let effects) = runtime.handlePluginEvent(
+            id: id,
+            contextJSON: contextJSON,
+            event: .transformText(id: actionID, text: text)
+        ) else {
+            return nil
+        }
+        var replaced: String?
+        var sideEffects: [PluginHostEffectDTO] = []
+        for effect in effects {
+            if case .replaceSelectedText(let converted, _) = effect {
+                replaced = converted
+            } else {
+                sideEffects.append(effect)
+            }
+        }
+        if !sideEffects.isEmpty {
+            capability.applyEffects(sideEffects)
+        }
+        bumpRevision()
+        return replaced
+    }
+
     func dispatchEventJSON(_ eventJSON: String) {
         let contextJSON = enrichedContextJSON()
         switch runtime.handlePluginEventJSON(id: id, contextJSON: contextJSON, eventJSON: eventJSON) {
@@ -948,10 +974,47 @@ public final class PluginHostManager: ObservableObject {
         case "superkey":
             capability = SuperKeyCapability(runtime: runtime, openPluginPage: openFeatureSheet)
         case "clipboard":
-            capability = ClipboardCapability(runtime: runtime)
+            capability = ClipboardCapability(
+                runtime: runtime,
+                layoutFixerTransform: { [weak self] text in
+                    guard let hosted = self?.loadedPlugins["layout-fixer"] as? NativeHostedPlugin,
+                          hosted.isEnabled else {
+                        return nil
+                    }
+                    return hosted.transformTextInline(actionID: "fix_layout", text: text)
+                },
+                isLayoutFixerAvailable: { [weak self] in
+                    (self?.loadedPlugins["layout-fixer"] as? NativeHostedPlugin)?.isEnabled ?? false
+                },
+                layoutFixerHotkeyProvider: { [weak self] in
+                    guard let hosted = self?.loadedPlugins["layout-fixer"] as? NativeHostedPlugin,
+                          hosted.isEnabled,
+                          let generic = hosted.capability as? GenericPureRustCapability else {
+                        return nil
+                    }
+                    let binding = generic.layoutFixerHotkey
+                    guard binding.enabled, binding.modifiers != 0, !binding.display.isEmpty else {
+                        return nil
+                    }
+                    return binding.display
+                }
+            )
         case "workspace-flow":
             capability = WorkspaceFlowCapability(runtime: runtime)
         default:
+            let interceptLayoutFix: (@MainActor () -> Bool)?
+            if info.id == "layout-fixer" {
+                interceptLayoutFix = { [weak self] in
+                    guard let clip = (self?.loadedPlugins["clipboard"] as? NativeHostedPlugin)?.capability as? ClipboardCapability,
+                          clip.isPopupVisible else {
+                        return false
+                    }
+                    clip.fixLayoutForSelectedPopupItem()
+                    return true
+                }
+            } else {
+                interceptLayoutFix = nil
+            }
             capability = GenericPureRustCapability(
                 id: info.id,
                 bundlePath: info.bundlePath,
@@ -960,7 +1023,8 @@ public final class PluginHostManager: ObservableObject {
                 onDispatchEvent: { [weak self] event in
                     guard let hosted = self?.loadedPlugins[info.id] as? NativeHostedPlugin else { return }
                     hosted.dispatch(event)
-                }
+                },
+                onInterceptLayoutFixHotkey: interceptLayoutFix
             )
         }
 

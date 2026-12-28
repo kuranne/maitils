@@ -308,13 +308,29 @@ final class ClipboardCapability: HostPluginCapability {
         subject.eraseToAnyPublisher()
     }
 
-    init(runtime: RustRuntime) {
+    init(
+        runtime: RustRuntime,
+        layoutFixerTransform: (@MainActor (String) -> String?)? = nil,
+        isLayoutFixerAvailable: (@MainActor () -> Bool)? = nil,
+        layoutFixerHotkeyProvider: (@MainActor () -> String?)? = nil
+    ) {
         let clip = ClipboardController(runtime: runtime)
         self.controller = clip
-        self.popup = ClipboardPopupController(clipboard: clip)
+        self.popup = ClipboardPopupController(
+            clipboard: clip,
+            onTransformText: layoutFixerTransform,
+            isLayoutFixerAvailable: isLayoutFixerAvailable,
+            layoutFixerHotkeyProvider: layoutFixerHotkeyProvider
+        )
         cancellable = clip.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.subject.send() }
+    }
+
+    var isPopupVisible: Bool { popup.isVisible }
+
+    func fixLayoutForSelectedPopupItem() {
+        popup.fixLayout()
     }
 
     func contextJSON() -> String {
@@ -621,6 +637,7 @@ final class GenericPureRustCapability: HostPluginCapability {
     private let appExtension: AppExtensionManifestDTO?
     private let runtime: RustRuntime
     private let onDispatchEvent: @MainActor (PluginUiEventDTO) -> Void
+    private let onInterceptLayoutFixHotkey: (@MainActor () -> Bool)?
     private var configPath: String = ""
     private var enabled: Bool = false
     private var values: [String: Any] = [:]
@@ -707,13 +724,15 @@ final class GenericPureRustCapability: HostPluginCapability {
         bundlePath: String = "",
         appExtension: AppExtensionManifestDTO? = nil,
         runtime: RustRuntime,
-        onDispatchEvent: @escaping @MainActor (PluginUiEventDTO) -> Void
+        onDispatchEvent: @escaping @MainActor (PluginUiEventDTO) -> Void,
+        onInterceptLayoutFixHotkey: (@MainActor () -> Bool)? = nil
     ) {
         self.id = id
         self.bundlePath = bundlePath
         self.appExtension = appExtension
         self.runtime = runtime
         self.onDispatchEvent = onDispatchEvent
+        self.onInterceptLayoutFixHotkey = onInterceptLayoutFixHotkey
         if let loaded = runtime.readPluginConfig(id: id) {
             self.configPath = loaded.path
             self.values = loaded.config
@@ -1013,6 +1032,9 @@ final class GenericPureRustCapability: HostPluginCapability {
                 binding: binding,
                 handler: { [weak self] in
                     guard let self else { return }
+                    if self.onInterceptLayoutFixHotkey?() == true {
+                        return
+                    }
                     self.textTransformService.captureSelectedText { [weak self] text in
                         self?.onDispatchEvent(.transformText(id: "fix_layout", text: text))
                     }

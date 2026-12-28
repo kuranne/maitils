@@ -2086,6 +2086,13 @@ public final class RustRuntime: @unchecked Sendable {
         decodeJSON(maitils_clipboard_get_entry_json(handle, id), as: ClipboardActionDTO.self)
     }
 
+    /// Updates a clipboard text entry in place while preserving its ID, pin state, and queue order.
+    public func updateClipboardEntryText(id: UInt64, text: String) -> ClipboardReorderResultDTO? {
+        text.withCString { ptr in
+            decodeJSON(maitils_clipboard_update_text(handle, id, ptr), as: ClipboardReorderResultDTO.self)
+        }
+    }
+
     /// Toggles pin state for `id`.
     public func toggleClipboardPin(id: UInt64) -> ClipboardStatusDTO? {
         decodeJSON(maitils_clipboard_toggle_pin(handle, id), as: ClipboardStatusDTO.self)

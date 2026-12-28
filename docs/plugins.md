@@ -51,6 +51,7 @@ Non-activating floating history popup plus **always-on FIFO/LIFO sequential past
   - `⌥⇧V` — Sequential paste (FIFO/LIFO)
   - `⌥⇧R` — Clear sequential queue
 - **Storage & privacy**: Text inline (default 256 KB cap), file URLs stored by reference (zero copying), images saved under `$XDG_DATA_HOME/maitils/clipboard/blobs/` (default 5 MB cap, cleaned on delete/eviction), ignores concealed/transient pasteboard types and `ignored_apps`.
+- **Layout Typo Fixer integration**: When `layout-fixer` is enabled, pressing its configured shortcut (or choosing **Fix Layout** from a row's context menu) while the Clipboard popup is open converts the selected text entry in place — preserving pin state and queue order, and updating the live pasteboard if it still holds that text.
 - **Permissions**: Accessibility (for synthetic `⌘V` auto-paste).
 
 ## Super Key (`superkey`, `v0.3.0`)
@@ -63,7 +64,7 @@ Zero-allocation Rust state machine behind a `CGEventTap` turning one physical ke
 
 ## Layout Typo Fixer (`layout-fixer`, `v0.3.1`)
 
-Fixes text typed in the wrong keyboard layout (e.g. `l;ylfu ↔ สวัสดี`) supporting EN QWERTY ↔ TH Kedmanee/Pattachote, with mixed EN+TH per-segment conversion in `Auto` mode and optional input-source switching.
+Fixes text typed in the wrong keyboard layout (e.g. `l;ylfu ↔ สวัสดี`) supporting EN QWERTY ↔ TH Kedmanee/Pattachote, with mixed EN+TH per-segment conversion in `Auto` mode and optional input-source switching. Also works inside the Clipboard popup using the same shortcut to convert the selected text entry in place.
 
 - **Categories**: `Input`, `Productivity`
 - **Permissions**: Accessibility (copy/replace selected text via `⌘C` / `⌘V`).
