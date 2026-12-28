@@ -68,6 +68,7 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
         let has_original_backup = ctx_bool(ctx, "has_original_backup", false);
         let show_switch_hud = ctx_bool(ctx, "show_switch_hud", true);
         let allow_shell_hooks = ctx_bool(ctx, "allow_shell_hooks", false);
+        let allow_url_triggers = ctx_bool(ctx, "allow_url_triggers", false);
 
         let dock_profiles = ctx_str_vec(ctx, "dock_profiles");
         let selected_dock = ctx_str(ctx, "selected_dock_profile", "");
@@ -358,6 +359,22 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     info_text: None,
                     rows: vec![
                         UiRow::Toggle {
+                            id: "allow_url_triggers".into(),
+                            label: t(loc, "Allow URL Scheme Triggers", &[("th", "อนุญาตการสั่งงานผ่านลิงก์ URL")]).into(),
+                            value: allow_url_triggers,
+                            info_text: Some(
+                                t(
+                                    loc,
+                                    "Allows external apps and links to trigger maitils://workspace/... and maitils://dock/... actions. Disabled by default; shell hooks never run from URL triggers.",
+                                    &[(
+                                        "th",
+                                        "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้ maitils://workspace/... และ maitils://dock/... ได้ (ปิดไว้เป็นค่าเริ่มต้น และจะไม่รัน shell hooks จากลิงก์ URL)",
+                                    )],
+                                )
+                                .into(),
+                            ),
+                        },
+                        UiRow::Toggle {
                             id: "allow_shell_hooks".into(),
                             label: t(loc, "Allow Shell Hooks", &[("th", "อนุญาตการรัน Shell Hooks")]).into(),
                             value: allow_shell_hooks,
@@ -401,7 +418,8 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
             UiEvent::SetBool { id, value }
                 if id == "workspace_toggle_mode"
                     || id == "show_switch_hud"
-                    || id == "allow_shell_hooks" =>
+                    || id == "allow_shell_hooks"
+                    || id == "allow_url_triggers" =>
             {
                 PluginActionResponse::single(HostEffect::SetField {
                     key: id,
@@ -516,6 +534,21 @@ mod tests {
             hook_resp.effects,
             vec![HostEffect::SetField {
                 key: "allow_shell_hooks".into(),
+                value: json!(true),
+            }]
+        );
+
+        let url_resp = WorkspaceFlowPlugin::handle_event(
+            &json!({}),
+            UiEvent::SetBool {
+                id: "allow_url_triggers".into(),
+                value: true,
+            },
+        );
+        assert_eq!(
+            url_resp.effects,
+            vec![HostEffect::SetField {
+                key: "allow_url_triggers".into(),
                 value: json!(true),
             }]
         );

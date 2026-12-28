@@ -1197,4 +1197,51 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn sanitizes_markdown_html_and_dangerous_urls_with_csp() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("maitils-ql-xss-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let md_path = dir.join("README.md");
+        let payload = concat!(
+            "# Safe Title\n\n",
+            "<script>alert(1)</script>\n\n",
+            "<img src=x onerror=alert(1)>\n\n",
+            "[xss](javascript:alert(1))\n",
+            "[ok](https://example.com)\n\n",
+            "![svg](data:image/svg+xml,<svg/>)\n\n",
+            "```rust\nfn main() {}\n```\n"
+        );
+        fs::write(&md_path, payload).unwrap();
+
+        let RenderOutcome::Rendered { html } = render_file(&md_path, &QuickLookConfig::default()) else {
+            panic!("expected rendered markdown");
+        };
+        assert!(html.contains(r#"http-equiv="Content-Security-Policy""#));
+        assert!(html.contains("default-src 'none'"));
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!html.contains("<img src=x onerror=alert(1)>"));
+        assert!(!html.contains(r#"href="javascript:"#));
+        assert!(html.contains(r#"href="https://example.com""#));
+        assert!(!html.contains(r#"src="data:image/svg+xml"#));
+        assert!(html.contains(r#"class="md-code""#));
+
+        // Folder README preview uses the same sanitizer and CSP.
+        let RenderOutcome::Rendered { html: folder_html } =
+            render_file(&dir, &QuickLookConfig::default())
+        else {
+            panic!("expected rendered folder preview");
+        };
+        assert!(folder_html.contains(r#"http-equiv="Content-Security-Policy""#));
+        assert!(!folder_html.contains("<script>alert(1)</script>"));
+        assert!(!folder_html.contains(r#"href="javascript:"#));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

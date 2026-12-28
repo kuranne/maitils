@@ -1,14 +1,17 @@
 //! Verified installation, ABI validation, listing, and removal of `.maitilsplugin` bundles.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
-use tar::Archive;
+use tar::{Archive, EntryType};
 
-use super::model::{parse_manifest_toml, InstalledPluginInfo, PLUGIN_API_VERSION};
+use super::model::{parse_manifest_toml, InstalledPluginInfo, PluginManifest, PLUGIN_API_VERSION};
+
+const MAX_PLUGIN_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_PLUGIN_ARCHIVE_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Manages installed `.maitilsplugin` bundles inside a dedicated data directory.
 #[derive(Debug, Clone)]
@@ -51,6 +54,9 @@ impl PluginManager {
             if validate_plugin_id(&manifest.id).is_err() {
                 continue;
             }
+            if validate_manifest_paths(&manifest).is_err() {
+                continue;
+            }
             plugins.push(InstalledPluginInfo {
                 id: manifest.id.clone(),
                 version: manifest.version.clone(),
@@ -73,13 +79,16 @@ impl PluginManager {
     ) -> Result<InstalledPluginInfo, String> {
         validate_plugin_id(plugin_id)?;
         let expected_hash = expected_sha256.trim().to_ascii_lowercase();
-        if !expected_hash.is_empty() {
-            let actual_hash = compute_sha256_hex(archive_path)?;
-            if actual_hash != expected_hash {
-                return Err(format!(
-                    "SHA-256 mismatch for {plugin_id}: expected {expected_hash}, got {actual_hash}"
-                ));
-            }
+        if !is_valid_sha256_hex(&expected_hash) {
+            return Err(
+                "Missing or invalid SHA-256 checksum (expected 64 hex characters)".into(),
+            );
+        }
+        let actual_hash = compute_sha256_hex(archive_path)?;
+        if actual_hash != expected_hash {
+            return Err(format!(
+                "SHA-256 mismatch for {plugin_id}: expected {expected_hash}, got {actual_hash}"
+            ));
         }
 
         fs::create_dir_all(&self.plugins_dir)
@@ -129,6 +138,7 @@ impl PluginManager {
                     manifest.platforms.join(", ")
                 ));
             }
+            validate_manifest_paths(&manifest)?;
 
             let target_bundle = self.plugins_dir.join(&bundle_name);
             let backup_bundle = self
@@ -229,8 +239,91 @@ fn compute_sha256_hex(path: &Path) -> Result<String, String> {
     Ok(hex)
 }
 
-/// Extracts a `.tar.gz` archive into `dest`, rejecting path traversal and absolute entries.
+/// Validates that `name` is a single safe filename component without traversal or leading dashes.
+pub(crate) fn is_safe_single_filename(name: &str) -> bool {
+    if name.is_empty() || name.starts_with('-') || name.contains('/') || name.contains('\\') {
+        return false;
+    }
+    let mut comps = Path::new(name).components();
+    matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
+}
+
+/// Validates that `path` is a safe relative path containing only normal components.
+fn is_safe_relative_subpath(path: &str) -> bool {
+    if path.is_empty() || path.starts_with('-') || path.contains('\\') {
+        return false;
+    }
+    let mut saw_component = false;
+    for comp in Path::new(path).components() {
+        match comp {
+            Component::Normal(_) => saw_component = true,
+            _ => return false,
+        }
+    }
+    saw_component
+}
+
+/// Validates a reverse-DNS bundle identifier (no leading dashes, slashes, or empty segments).
+fn is_valid_reverse_dns(id: &str) -> bool {
+    if id.is_empty() || !id.contains('.') || id.starts_with('-') || id.starts_with('.') || id.ends_with('.') {
+        return false;
+    }
+    id.split('.').all(|segment| {
+        !segment.is_empty()
+            && !segment.starts_with('-')
+            && segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+
+fn is_valid_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn validate_manifest_paths(manifest: &PluginManifest) -> Result<(), String> {
+    if !manifest.library.is_empty() && !is_safe_single_filename(&manifest.library) {
+        return Err(format!("Unsafe plugin library filename: {:?}", manifest.library));
+    }
+    for (os, lib) in &manifest.native_ui {
+        if !lib.is_empty() && !is_safe_single_filename(lib) {
+            return Err(format!("Unsafe native_ui library filename for {os}: {lib:?}"));
+        }
+    }
+    if let Some(appex) = &manifest.app_extension {
+        if !is_safe_relative_subpath(&appex.companion_app) {
+            return Err(format!("Unsafe app_extension.companion_app: {:?}", appex.companion_app));
+        }
+        if !is_safe_relative_subpath(&appex.appex_path) {
+            return Err(format!("Unsafe app_extension.appex_path: {:?}", appex.appex_path));
+        }
+        if !is_valid_reverse_dns(&appex.bundle_id) {
+            return Err(format!("Invalid app_extension.bundle_id: {:?}", appex.bundle_id));
+        }
+        if !appex.config_mirror_subdir.is_empty()
+            && !is_safe_single_filename(&appex.config_mirror_subdir)
+        {
+            return Err(format!(
+                "Unsafe app_extension.config_mirror_subdir: {:?}",
+                appex.config_mirror_subdir
+            ));
+        }
+        for extra in &appex.extra_extensions {
+            if !is_safe_relative_subpath(&extra.appex_path) {
+                return Err(format!("Unsafe extra_extensions.appex_path: {:?}", extra.appex_path));
+            }
+            if !is_valid_reverse_dns(&extra.bundle_id) {
+                return Err(format!("Invalid extra_extensions.bundle_id: {:?}", extra.bundle_id));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Extracts a `.tar.gz` archive into `dest`, allowing only regular files and directories within `dest`.
 fn extract_tar_gz_safely(archive_path: &Path, dest: &Path) -> Result<(), String> {
+    let canonical_dest = fs::canonicalize(dest)
+        .map_err(|err| format!("Failed to canonicalize staging directory: {err}"))?;
     let file = File::open(archive_path)
         .map_err(|err| format!("Failed to open plugin archive: {err}"))?;
     let gz = GzDecoder::new(file);
@@ -239,38 +332,108 @@ fn extract_tar_gz_safely(archive_path: &Path, dest: &Path) -> Result<(), String>
         .entries()
         .map_err(|err| format!("Failed to read plugin archive entries: {err}"))?;
 
+    let mut total_written: u64 = 0;
+
     for entry_result in entries {
-        let mut entry =
+        let entry =
             entry_result.map_err(|err| format!("Corrupted plugin archive entry: {err}"))?;
+        let entry_type = entry.header().entry_type();
+        if !matches!(entry_type, EntryType::Regular | EntryType::Directory) {
+            return Err(format!(
+                "Refusing unsupported entry type ({entry_type:?}) inside plugin archive"
+            ));
+        }
+
         let rel_path = entry
             .path()
             .map_err(|err| format!("Invalid plugin archive path: {err}"))?
             .into_owned();
 
-        if rel_path.components().any(|component| {
-            matches!(
-                component,
-                Component::ParentDir | Component::RootDir | Component::Prefix(_)
-            )
-        }) {
-            return Err(format!(
-                "Refusing unsafe path inside plugin archive: {}",
-                rel_path.display()
-            ));
+        let mut normalized = PathBuf::new();
+        for component in rel_path.components() {
+            match component {
+                Component::Normal(part) => normalized.push(part),
+                Component::CurDir => continue,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return Err(format!(
+                        "Refusing unsafe path inside plugin archive: {}",
+                        rel_path.display()
+                    ));
+                }
+            }
+        }
+        if normalized.as_os_str().is_empty() {
+            continue;
         }
 
-        let target = dest.join(&rel_path);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|err| format!("Failed to create extracted parent directory: {err}"))?;
-        }
-        entry.unpack(&target).map_err(|err| {
-            if err.kind() == io::ErrorKind::AlreadyExists {
-                format!("Duplicate entry in plugin archive: {}", rel_path.display())
-            } else {
-                format!("Failed to unpack {}: {err}", rel_path.display())
+        let target = canonical_dest.join(&normalized);
+        match entry_type {
+            EntryType::Directory => {
+                fs::create_dir_all(&target)
+                    .map_err(|err| format!("Failed to create extracted directory: {err}"))?;
+                let resolved = fs::canonicalize(&target)
+                    .map_err(|err| format!("Failed to verify extracted directory: {err}"))?;
+                if !resolved.starts_with(&canonical_dest) {
+                    return Err(format!(
+                        "Refusing directory escaping staging root: {}",
+                        rel_path.display()
+                    ));
+                }
             }
-        })?;
+            EntryType::Regular => {
+                let parent = target
+                    .parent()
+                    .ok_or_else(|| format!("Invalid extraction target: {}", rel_path.display()))?;
+                fs::create_dir_all(parent)
+                    .map_err(|err| format!("Failed to create extracted parent directory: {err}"))?;
+                let canonical_parent = fs::canonicalize(parent)
+                    .map_err(|err| format!("Failed to verify parent directory: {err}"))?;
+                if !canonical_parent.starts_with(&canonical_dest) {
+                    return Err(format!(
+                        "Refusing file escaping staging root: {}",
+                        rel_path.display()
+                    ));
+                }
+
+                let mode = entry.header().mode().unwrap_or(0o644);
+                let mut out = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&target)
+                    .map_err(|err| {
+                        if err.kind() == io::ErrorKind::AlreadyExists {
+                            format!("Duplicate entry in plugin archive: {}", rel_path.display())
+                        } else {
+                            format!("Failed to create {}: {err}", rel_path.display())
+                        }
+                    })?;
+
+                let written = io::copy(&mut entry.take(MAX_PLUGIN_FILE_BYTES + 1), &mut out)
+                    .map_err(|err| format!("Failed to unpack {}: {err}", rel_path.display()))?;
+                if written > MAX_PLUGIN_FILE_BYTES {
+                    return Err(format!(
+                        "Plugin archive entry exceeds max file size ({MAX_PLUGIN_FILE_BYTES} bytes): {}",
+                        rel_path.display()
+                    ));
+                }
+                total_written = total_written
+                    .checked_add(written)
+                    .ok_or_else(|| "Plugin archive total size overflow".to_string())?;
+                if total_written > MAX_PLUGIN_ARCHIVE_BYTES {
+                    return Err(format!(
+                        "Plugin archive exceeds max extracted size ({MAX_PLUGIN_ARCHIVE_BYTES} bytes)"
+                    ));
+                }
+
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let safe_mode = if (mode & 0o111) != 0 { 0o755 } else { 0o644 };
+                    let _ = fs::set_permissions(&target, fs::Permissions::from_mode(safe_mode));
+                }
+            }
+            _ => unreachable!("entry type already allowlisted"),
+        }
     }
     Ok(())
 }
@@ -413,6 +576,102 @@ mod tests {
             .install_from_archive("wrong-os-plugin", &wrong_archive, &wrong_hash)
             .expect_err("wrong os rejected");
         assert!(err.contains("does not support"));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_symlink_and_hardlink_entries_in_plugin_archive() {
+        let root = temp_dir("links");
+        fs::create_dir_all(&root).expect("mkdir");
+        let manager = PluginManager::new(root.join("plugins"));
+
+        for entry_type in [EntryType::Symlink, EntryType::Link] {
+            let archive_path = root.join(format!("evil-{entry_type:?}.tar.gz"));
+            let file = File::create(&archive_path).expect("create");
+            let encoder = GzEncoder::new(file, Compression::default());
+            let mut builder = tar::Builder::new(encoder);
+
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(entry_type);
+            header.set_size(0);
+            header.set_mode(0o644);
+            header.set_link_name("/tmp/evil-target").expect("link name");
+            header.set_cksum();
+            builder
+                .append_data(
+                    &mut header,
+                    "evil-plugin.maitilsplugin/link",
+                    io::empty(),
+                )
+                .expect("append link");
+            builder.into_inner().expect("finish tar").finish().expect("finish gz");
+
+            let hash = compute_sha256_hex(&archive_path).expect("hash");
+            let err = manager
+                .install_from_archive("evil-plugin", &archive_path, &hash)
+                .expect_err("link entry must fail");
+            assert!(err.contains("unsupported entry type"));
+        }
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_missing_or_malformed_sha256() {
+        let root = temp_dir("sha256");
+        fs::create_dir_all(&root).expect("mkdir");
+        let manager = PluginManager::new(root.join("plugins"));
+        let (archive, _) = build_sample_archive(&root, "demo-plugin", PLUGIN_API_VERSION);
+
+        for bad_hash in ["", "abcd", "g".repeat(64).as_str()] {
+            let err = manager
+                .install_from_archive("demo-plugin", &archive, bad_hash)
+                .expect_err("bad hash must fail");
+            assert!(err.contains("SHA-256"));
+        }
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_traversal_in_manifest_library_and_app_extension() {
+        let root = temp_dir("manifest-paths");
+        fs::create_dir_all(&root).expect("mkdir");
+        let manager = PluginManager::new(root.join("plugins"));
+
+        let archive_path = root.join("bad-lib.tar.gz");
+        let file = File::create(&archive_path).expect("create");
+        let encoder = GzEncoder::new(file, Compression::default());
+        let mut builder = tar::Builder::new(encoder);
+
+        let manifest = format!(
+            "id = \"bad-lib\"\nname = \"Bad\"\ncategory = \"Utilities\"\nversion = \"0.1.0\"\nplugin_api_version = {PLUGIN_API_VERSION}\nsummary = \"Bad\"\nsystem_image = \"star\"\ntint = \"blue\"\nlibrary = \"/tmp/evil.dylib\"\n"
+        );
+        let bytes = manifest.as_bytes();
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "bad-lib.maitilsplugin/manifest.toml", bytes)
+            .expect("append");
+        builder.into_inner().expect("tar").finish().expect("gz");
+
+        let hash = compute_sha256_hex(&archive_path).expect("hash");
+        let err = manager
+            .install_from_archive("bad-lib", &archive_path, &hash)
+            .expect_err("absolute library must fail");
+        assert!(err.contains("Unsafe plugin library filename"));
+
+        let mut appex_manifest: PluginManifest = super::super::model::parse_manifest_toml(&format!(
+            "id = \"bad-appex\"\nname = \"Bad\"\ncategory = \"Utilities\"\nversion = \"0.1.0\"\nplugin_api_version = {PLUGIN_API_VERSION}\nsummary = \"Bad\"\nsystem_image = \"star\"\ntint = \"blue\"\nlibrary = \"libok.dylib\"\n[app_extension]\ncompanion_app = \"Contents/Resources/Host.app\"\nappex_path = \"../escape.appex\"\nbundle_id = \"local.kuranne.bad\"\nconfig_mirror_subdir = \"../escape\"\n"
+        )).expect("parse");
+        assert!(validate_manifest_paths(&appex_manifest).is_err());
+        appex_manifest.app_extension.as_mut().unwrap().appex_path = "Contents/PlugIns/Ext.appex".into();
+        assert!(validate_manifest_paths(&appex_manifest).is_err());
+        appex_manifest.app_extension.as_mut().unwrap().config_mirror_subdir = "SafeDir".into();
+        assert!(validate_manifest_paths(&appex_manifest).is_ok());
 
         let _ = fs::remove_dir_all(root);
     }

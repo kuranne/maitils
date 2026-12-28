@@ -1,7 +1,8 @@
 //! Clipboard history store, deduplication, disk-safe blobs, and Always-on FIFO queue.
 
 use std::collections::{HashSet, VecDeque};
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -211,11 +212,11 @@ impl ClipboardEngine {
         let blob_path = blobs_dir.join(&blob_file);
 
         if !blob_path.exists() {
-            if let Err(err) = fs::create_dir_all(&blobs_dir) {
+            if let Err(err) = ensure_private_dir(&blobs_dir) {
                 self.last_event_note = format!("Image dir error: {err}");
                 return false;
             }
-            if let Err(err) = fs::write(&blob_path, bytes) {
+            if let Err(err) = write_private_file(&blob_path, bytes) {
                 self.last_event_note = format!("Image write error: {err}");
                 return false;
             }
@@ -450,7 +451,7 @@ impl ClipboardEngine {
         }
         let history_path = clipboard_history_path(&self.data_dir);
         if let Some(parent) = history_path.parent() {
-            fs::create_dir_all(parent)
+            ensure_private_dir(parent)
                 .map_err(|err| format!("Failed to create clipboard data dir: {err}"))?;
         }
 
@@ -463,7 +464,7 @@ impl ClipboardEngine {
             .map_err(|err| format!("Failed to serialize clipboard history: {err}"))?;
 
         let tmp_path = history_path.with_file_name(format!(".history.json.tmp.{}", std::process::id()));
-        fs::write(&tmp_path, encoded.as_bytes())
+        write_private_file(&tmp_path, encoded.as_bytes())
             .map_err(|err| format!("Failed to write temp clipboard history: {err}"))?;
         if let Err(err) = fs::rename(&tmp_path, &history_path) {
             let _ = fs::remove_file(&tmp_path);
@@ -911,4 +912,61 @@ mod tests {
 
         let _ = fs::remove_dir_all(dir);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn stores_clipboard_history_and_blobs_with_owner_only_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_data_dir("perms");
+        let mut engine = ClipboardEngine::new(ClipboardConfig::default(), dir.clone());
+        assert!(engine.record_text("secret note", None, 1));
+        assert!(engine.record_image_bytes(b"\x89PNG\r\n\x1a\n", "image/png", "png", None, 2));
+        engine.flush_if_dirty().expect("flush");
+
+        let history_path = clipboard_history_path(&dir);
+        let clip_dir = history_path.parent().expect("clip dir");
+        let blobs_dir = clipboard_blobs_directory(&dir);
+
+        assert_eq!(fs::metadata(clip_dir).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(&blobs_dir).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(&history_path).unwrap().permissions().mode() & 0o777, 0o600);
+
+        for entry in fs::read_dir(&blobs_dir).unwrap() {
+            let mode = entry.unwrap().metadata().unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+fn ensure_private_dir(path: &Path) -> Result<(), String> {
+    fs::create_dir_all(path).map_err(|err| err.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+            .map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path).map_err(|err| err.to_string())?;
+    file.write_all(bytes).map_err(|err| err.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+            .map_err(|err| err.to_string())?;
+    }
+    Ok(())
 }

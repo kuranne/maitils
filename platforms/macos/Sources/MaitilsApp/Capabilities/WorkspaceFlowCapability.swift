@@ -107,6 +107,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     private(set) var statusIsWarning: Bool = false
     private var showSwitchHud: Bool = true
     private var allowShellHooks: Bool = false
+    private var allowUrlTriggers: Bool = false
 
     init(runtime: RustRuntime) {
         self.runtime = runtime
@@ -333,6 +334,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             "has_original_backup": dockManager.hasOriginalBackup,
             "show_switch_hud": showSwitchHud,
             "allow_shell_hooks": allowShellHooks,
+            "allow_url_triggers": allowUrlTriggers,
             "dock_profiles": dockProfiles,
             "selected_dock_profile": selectedDockProfile,
             "new_dock_profile_name": newDockProfileName,
@@ -367,6 +369,9 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 case ("allow_shell_hooks", .bool(let v)):
                     allowShellHooks = v
                     persistConfig()
+                case ("allow_url_triggers", .bool(let v)):
+                    allowUrlTriggers = v
+                    persistConfig()
                 case ("new_dock_profile_name", .string(let v)):
                     newDockProfileName = v
                 case ("selected_dock_profile", .string(let v)):
@@ -395,6 +400,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 newWorkspaceName = ""
                 showSwitchHud = true
                 allowShellHooks = false
+                allowUrlTriggers = false
                 persistConfig()
                 statusIsWarning = false
                 lastActionNote = "Reset UI fields"
@@ -434,11 +440,17 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         }
     }
 
-    /// Handles `maitils://workspace/<id>[/toggle]`, `maitils://dock/<id|restore>`, and `maitils://switcher`.
+    /// Handles `maitils://workspace/<id>[/toggle]`, `maitils://dock/<id|restore>`, and `maitils://switcher` when opted in.
     func handleURL(_ url: URL) -> Bool {
         guard isEnabled else { return false }
         let scheme = url.scheme?.lowercased() ?? ""
         guard scheme == "maitils" || scheme == "maitils-dev" else { return false }
+        guard allowUrlTriggers else {
+            statusIsWarning = true
+            lastActionNote = "URL trigger ignored (enable Allow URL Scheme Triggers in Workspace Flow settings)"
+            subject.send()
+            return false
+        }
         let host = url.host?.lowercased() ?? ""
         let parts = url.pathComponents.filter { $0 != "/" }
 
@@ -446,7 +458,8 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         case "workspace":
             guard let wsID = parts.first, !wsID.isEmpty else { return false }
             let isToggle = parts.dropFirst().first?.lowercased() == "toggle"
-            activateWorkspace(id: wsID, toggleIfActive: isToggle)
+            // Never execute shell hooks from external URL triggers.
+            activateWorkspace(id: wsID, toggleIfActive: isToggle, allowShellHooksOverride: false)
             return true
         case "dock":
             guard let dockID = parts.first, !dockID.isEmpty else { return false }
@@ -602,8 +615,9 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     }
 
     /// Switches to `rawID`, or closes only the apps this workspace launched when toggled off.
-    func activateWorkspace(id rawID: String, toggleIfActive: Bool) {
+    func activateWorkspace(id rawID: String, toggleIfActive: Bool, allowShellHooksOverride: Bool? = nil) {
         guard isEnabled else { return }
+        let runHooks = allowShellHooksOverride ?? allowShellHooks
         guard let slug = DockManager.sanitizeID(rawID),
               let target = workspaceStore.load(id: slug) else {
             statusIsWarning = true
@@ -613,7 +627,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         }
 
         if toggleIfActive && activeWorkspaceID == target.id && target.toggleMode {
-            closeWorkspace(target)
+            closeWorkspace(target, allowShellHooksOverride: allowShellHooksOverride)
             return
         }
 
@@ -621,7 +635,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         if !activeWorkspaceID.isEmpty && activeWorkspaceID != target.id,
            let prev = workspaceStore.load(id: activeWorkspaceID) {
             WorkspaceRunner.openURLs(prev.onExitURLs)
-            WorkspaceRunner.runShellHooks(prev.onExitShell, allowed: allowShellHooks) { [weak self] msg in
+            WorkspaceRunner.runShellHooks(prev.onExitShell, allowed: runHooks) { [weak self] msg in
                 self?.reportHookWarning(msg)
             }
         }
@@ -667,7 +681,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         WorkspaceRunner.openURLs(target.openURLs)
         WorkspaceRunner.openPaths(target.openPaths)
         WorkspaceRunner.openURLs(target.onEnterURLs)
-        WorkspaceRunner.runShellHooks(target.onEnterShell, allowed: allowShellHooks) { [weak self] msg in
+        WorkspaceRunner.runShellHooks(target.onEnterShell, allowed: runHooks) { [weak self] msg in
             self?.reportHookWarning(msg)
         }
 
@@ -691,10 +705,11 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         subject.send()
     }
 
-    private func closeWorkspace(_ ws: WorkspaceProfileDTO) {
+    private func closeWorkspace(_ ws: WorkspaceProfileDTO, allowShellHooksOverride: Bool? = nil) {
+        let runHooks = allowShellHooksOverride ?? allowShellHooks
         var warnings: [String] = []
         WorkspaceRunner.openURLs(ws.onExitURLs)
-        WorkspaceRunner.runShellHooks(ws.onExitShell, allowed: allowShellHooks) { [weak self] msg in
+        WorkspaceRunner.runShellHooks(ws.onExitShell, allowed: runHooks) { [weak self] msg in
             self?.reportHookWarning(msg)
         }
         // Only quit apps that this workspace itself launched; preserve apps that were already running.
@@ -903,6 +918,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         isEnabled = (config["enabled"] as? Bool) ?? true
         showSwitchHud = (config["show_switch_hud"] as? Bool) ?? true
         allowShellHooks = (config["allow_shell_hooks"] as? Bool) ?? false
+        allowUrlTriggers = (config["allow_url_triggers"] as? Bool) ?? false
         activeDockProfile = (config["active_dock_profile"] as? String) ?? ""
         previousDockProfile = (config["previous_dock_profile"] as? String) ?? ""
         activeWorkspaceID = (config["active_workspace"] as? String) ?? ""
@@ -913,6 +929,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         config["enabled"] = isEnabled
         config["show_switch_hud"] = showSwitchHud
         config["allow_shell_hooks"] = allowShellHooks
+        config["allow_url_triggers"] = allowUrlTriggers
         config["active_workspace_launched_apps"] = activeWorkspaceLaunchedApps
         runtime.writePluginConfig(id: id, config: config)
     }

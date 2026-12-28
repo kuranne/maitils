@@ -30,13 +30,18 @@ enum AppExtensionManager {
 
     /// Registers a plugin's companion `.app` with Launch Services and all nested `.appex` bundles with `pluginkit`.
     static func register(bundlePath: String, manifest: AppExtensionManifestDTO) {
-        let companionURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(manifest.companionApp)
+        guard let companionURL = resolveContainedURL(relativePath: manifest.companionApp, inside: bundlePath) else {
+            return
+        }
         if FileManager.default.fileExists(atPath: companionURL.path),
            FileManager.default.fileExists(atPath: lsregisterPath) {
             _ = ProcessRunner.run(lsregisterPath, arguments: ["-f", companionURL.path])
         }
         for ext in manifest.allExtensions {
-            let appexURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(ext.appexPath)
+            guard isValidBundleID(ext.bundleID),
+                  let appexURL = resolveContainedURL(relativePath: ext.appexPath, inside: bundlePath) else {
+                continue
+            }
             if FileManager.default.fileExists(atPath: appexURL.path) {
                 _ = ProcessRunner.run(pluginkitPath, arguments: ["-a", appexURL.path])
             }
@@ -48,6 +53,7 @@ enum AppExtensionManager {
     static func setEnabled(_ enabled: Bool, manifest: AppExtensionManifestDTO) {
         let election = enabled ? "use" : "ignore"
         for ext in manifest.allExtensions {
+            guard isValidBundleID(ext.bundleID) else { continue }
             _ = ProcessRunner.run(pluginkitPath, arguments: ["-e", election, "-i", ext.bundleID])
         }
         resetQuickLookCacheAsync()
@@ -55,15 +61,16 @@ enum AppExtensionManager {
 
     /// Unregisters all `.appex` bundles cleanly before their `.maitilsplugin` bundle is deleted from disk.
     static func unregister(bundlePath: String, manifest: AppExtensionManifestDTO) {
-        let companionURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(manifest.companionApp)
         for ext in manifest.allExtensions {
-            let appexURL = URL(fileURLWithPath: bundlePath).appendingPathComponent(ext.appexPath)
+            guard isValidBundleID(ext.bundleID) else { continue }
             _ = ProcessRunner.run(pluginkitPath, arguments: ["-e", "ignore", "-i", ext.bundleID])
-            if FileManager.default.fileExists(atPath: appexURL.path) {
+            if let appexURL = resolveContainedURL(relativePath: ext.appexPath, inside: bundlePath),
+               FileManager.default.fileExists(atPath: appexURL.path) {
                 _ = ProcessRunner.run(pluginkitPath, arguments: ["-r", appexURL.path])
             }
         }
         if FileManager.default.fileExists(atPath: lsregisterPath),
+           let companionURL = resolveContainedURL(relativePath: manifest.companionApp, inside: bundlePath),
            FileManager.default.fileExists(atPath: companionURL.path) {
             _ = ProcessRunner.run(lsregisterPath, arguments: ["-u", companionURL.path])
         }
@@ -77,6 +84,9 @@ enum AppExtensionManager {
 
     /// Queries `pluginkit -m -v -i <bundleID>` for any specific `.appex` identifier.
     static func queryStatus(bundleID: String) -> AppExtensionStatus {
+        guard isValidBundleID(bundleID) else {
+            return .error("Invalid extension bundle identifier.")
+        }
         let result = ProcessRunner.run(pluginkitPath, arguments: ["-m", "-v", "-i", bundleID])
         if result.exitCode != 0 && !result.stderr.isEmpty {
             return .error(result.stderr)
@@ -111,9 +121,11 @@ enum AppExtensionManager {
 
         let subdir = manifest.configMirrorSubdir.trimmingCharacters(in: .whitespacesAndNewlines)
         let folderName = subdir.isEmpty ? "MaitilsExtension" : subdir
+        guard isSafeSubdirName(folderName) else { return }
         let home = FileManager.default.homeDirectoryForCurrentUser
 
         for ext in manifest.allExtensions {
+            guard isValidBundleID(ext.bundleID) else { continue }
             let destDir = home
                 .appendingPathComponent("Library/Containers/\(ext.bundleID)/Data/Library/Application Support/\(folderName)", isDirectory: true)
             let destURL = destDir.appendingPathComponent("config.toml")
@@ -124,6 +136,64 @@ enum AppExtensionManager {
                 // Container directory may not be writable until the OS initializes it on first extension launch.
             }
         }
+    }
+
+    /// Validates a reverse-DNS bundle ID with no slashes, traversal, or leading dashes.
+    static func isValidBundleID(_ id: String) -> Bool {
+        guard !id.isEmpty, id.contains("."), !id.hasPrefix("-"), !id.hasPrefix("."), !id.hasSuffix(".") else {
+            return false
+        }
+        return id.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { segment in
+            guard !segment.isEmpty, !segment.hasPrefix("-") else { return false }
+            return segment.unicodeScalars.allSatisfy { scalar in
+                (scalar.value >= 48 && scalar.value <= 57)   // 0-9
+                    || (scalar.value >= 65 && scalar.value <= 90) // A-Z
+                    || (scalar.value >= 97 && scalar.value <= 122) // a-z
+                    || scalar.value == 45 // -
+            }
+        }
+    }
+
+    /// Validates a single safe directory name without separators, traversal, or leading dashes.
+    static func isSafeSubdirName(_ name: String) -> Bool {
+        guard !name.isEmpty, name != ".", name != "..", !name.hasPrefix("-") else {
+            return false
+        }
+        return name.unicodeScalars.allSatisfy { scalar in
+            (scalar.value >= 48 && scalar.value <= 57)
+                || (scalar.value >= 65 && scalar.value <= 90)
+                || (scalar.value >= 97 && scalar.value <= 122)
+                || scalar.value == 45 // -
+                || scalar.value == 46 // .
+                || scalar.value == 95 // _
+        }
+    }
+
+    /// Resolves `relativePath` strictly inside `bundlePath`, blocking absolute paths, `..`, and symlink escapes.
+    static func resolveContainedURL(relativePath: String, inside bundlePath: String) -> URL? {
+        let trimmed = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.hasPrefix("/"),
+              !trimmed.hasPrefix("-"),
+              !trimmed.contains("\\") else {
+            return nil
+        }
+        let parts = trimmed.split(separator: "/")
+        guard !parts.isEmpty, parts.allSatisfy({ $0 != ".." && $0 != "." }) else {
+            return nil
+        }
+        let canonicalRoot = URL(fileURLWithPath: bundlePath, isDirectory: true)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let resolved = canonicalRoot
+            .appendingPathComponent(trimmed)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let prefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
+        guard resolved.path.hasPrefix(prefix) else {
+            return nil
+        }
+        return resolved
     }
 
     /// Opens macOS System Settings directly to the Extensions / Login Items & Extensions pane.
