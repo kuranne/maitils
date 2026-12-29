@@ -25,6 +25,7 @@ A lightweight modular macOS utility host powered by a **Rust core**, **dynamic p
 | **Music Spotlight** (`kuranne/music-spotlight`) | `0.3.0` | Non-OAuth Spotify Now Playing snippet, Spotlight playback controls, and `maitils://kuranne/music-spotlight/...` URL actions |
 | **Automation** (`kuranne/automation`) | `0.5.0` | Sequential `WHEN / IF / THEN-ELSE` automation engine with 10 step kinds (incl. `sdef` App Commands, URLs, typed plugin actions, apps, files, Shortcuts, notifications, wait, opt-in shell), `system.app.property` conditions, and manual hotkeys/URLs |
 | **Menu Action** (`kuranne/menu-action`) | `0.1.0` | Floating fuzzy menu bar command popup (`⌥M`), `⌘C` canonical path copy, per-app Recent items, and `PluginBus` click/checked/enabled hooks for Automation |
+| **Menu Bar** (`kuranne/menu-bar`) | `0.1.0` | Native macOS 27 menu bar hiding behind a single arrow (`MenuBarClientCore` allowlist) with hover reveal, swipe down/up gestures, auto re-hide, and Automation/Workspace hooks (zero permissions) |
 | **Clipboard** (`kuranne/clipboard`) | `0.5.0` | Searchable history popup (`⌥V`), always-on FIFO/LIFO sequential paste (`⌥⇧V`), `⌘`-hold reorder, temporary pause override & `text.transform` consumer |
 | **Super Key** (`kuranne/superkey`) | `0.4.0` | Hold Right Option (or Caps Lock) for `⌃⌥⌘` Super chord; quick-tap for Escape |
 | **Layout Typo Fixer** (`kuranne/layout-fixer`) | `0.4.0` | Instant EN QWERTY ↔ TH Kedmanee/Pattachote selected-text conversion (`text.transform` service provider, supports mixed EN+TH in Auto mode) |
@@ -45,7 +46,7 @@ run test --json     # Run Rust & Swift test suites
 ## Documentation
 
 - [Architecture & Config](docs/architecture.md) — Workspace layout, plugin ABI v4 & `PluginBus`, 2-level XDG TOML, live reload
-- [Plugin Guide](docs/plugins.md) — Details, defaults, hotkeys, permissions & storage paths for all 10 plugins
+- [Plugin Guide](docs/plugins.md) — Details, defaults, hotkeys, permissions & storage paths for all 11 plugins
 - [App Icon & Assets](docs/app-icon.md) — SVGs, Liquid Glass layers, Icon Composer bundle & `actool` build
 - [Development & Build](docs/development.md) — [`run`](https://github.com/kuranne/run.git) tasks, Xcode project, signing & TCC notes
 - [Contributing & Git Flow](CONTRIBUTING.md) — Branching, commit conventions & release promotion

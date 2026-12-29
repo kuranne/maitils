@@ -1,6 +1,6 @@
 # Plugin Guide
 
-All 10 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v4) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
+All 11 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v4) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
 
 ## Workspace Flow (`kuranne/workspace-flow`, `v0.5.0`)
 
@@ -61,6 +61,24 @@ Non-activating floating menu bar command search popup (`⌥M` by default) powere
   - Parameterized conditions: `kuranne/menu-action.menu.checked` (`✓`) and `kuranne/menu-action.menu.enabled` (accepting `"Menu > Path"` or `"com.app.id | Menu > Path"`).
   - URL actions: `maitils://kuranne/menu-action/search` and `click/<menu-path>` (gated by opt-in `allow_url_triggers = false`).
 - **Permissions**: Accessibility.
+
+## Menu Bar (`kuranne/menu-bar`, `v0.1.0`)
+
+Native macOS 27 menu bar manager (`modules/kuranne/menu-bar.toml`). Renders a single toggle arrow (`NSStatusItem`) only while enabled and releases both the assertion and status item immediately when disabled, uninstalled, or quit.
+
+- **Categories**: `System`, `Productivity`, `Utilities`
+- **Core mechanics**: Uses macOS 27's `MenuBarClientCore` (`MBAssessmentModeAssertion`) allowlist engine via a thin ObjC shim (`MaitilsMenuBarShim`) to cleanly hide selected apps in **Hidden Apps** (via **Add Running App…**, **Pick App…**, or bundle ID) with zero gaps and zero menu collisions. Always preserves `Maitils` and system items (`0...255`). Fails gracefully without crashing if the private API changes.
+- **Triggers & Auto Re-Hide**:
+  - **Hover reveal**: Shows hidden icons after a configurable delay (`hover_delay_secs`, default `0.2s`) when moving onto the right-hand menu bar strip.
+  - **Scroll gesture**: Swipe **down** to show, swipe **up** to hide (normalizes macOS Natural Scrolling, ignores momentum, optional `invert_scroll_direction`).
+  - **Smart auto re-hide**: Automatically re-hides after leaving the menu bar (`auto_rehide_delay_secs`, default `3.0s`) or clicking outside (`rehide_on_click_outside`), while pausing when interacting with a revealed dropdown.
+  - **Global hotkey**: Customizable in **Shortcuts** (unassigned by default).
+- **Contributions**:
+  - Condition: `kuranne/menu-bar.state.hidden` (`bool`).
+  - Automation actions: `kuranne/menu-bar.show`, `kuranne/menu-bar.hide`, `kuranne/menu-bar.toggle`.
+  - Workspace Flow override: `kuranne/menu-bar.visibility` (`temporary`, `keep` | `hide` | `show`).
+  - URL actions: `maitils://kuranne/menu-bar/show|hide|toggle` (gated by opt-in `allow_url_triggers = false`).
+- **Permissions**: None required.
 
 ## Clipboard (`kuranne/clipboard`, `v0.5.0`)
 

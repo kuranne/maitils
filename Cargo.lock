@@ -365,6 +365,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "maitils-plugin-menu-bar"
+version = "0.1.0"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
 name = "maitils-plugin-music-spotlight"
 version = "0.3.0"
 dependencies = [

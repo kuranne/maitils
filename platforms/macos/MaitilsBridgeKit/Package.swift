@@ -18,8 +18,13 @@ let package = Package(
             publicHeadersPath: "include"
         ),
         .target(
+            name: "MaitilsMenuBarShim",
+            path: "Sources/MaitilsMenuBarShim",
+            publicHeadersPath: "include"
+        ),
+        .target(
             name: "MaitilsBridge",
-            dependencies: ["CMaitilsFFI"],
+            dependencies: ["CMaitilsFFI", "MaitilsMenuBarShim"],
             path: "Sources/MaitilsBridge",
             linkerSettings: [
                 .unsafeFlags([rustStaticLib]),
