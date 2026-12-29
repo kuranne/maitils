@@ -31,6 +31,9 @@ struct RegisteredAutomationAction: Identifiable, Sendable {
 extension HostPluginCapability {
     func onTriggerInterestChanged(activeTriggers: Set<String>) {}
     func evaluateCondition(id: String) -> PluginJSONValueDTO? { nil }
+    func evaluateCondition(id: String, value: String) -> PluginJSONValueDTO? {
+        evaluateCondition(id: id)
+    }
     func handleUrlAction(
         action: String,
         args: [String],
@@ -200,6 +203,15 @@ final class PluginBus: ObservableObject {
             return nil
         }
         return cap.evaluateCondition(id: id)
+    }
+
+    /// Lazily evaluates a parameterized manifest-declared condition predicate on its owning plugin.
+    func evaluateCondition(id: String, value: String) -> PluginJSONValueDTO? {
+        guard let owner = ownerPluginID(for: id),
+              let cap = capabilities[owner]?.value else {
+            return nil
+        }
+        return cap.evaluateCondition(id: id, value: value)
     }
 
     // MARK: - Canonical URL Routing (`maitils://<author>/<plugin>/<action>[/<arg>]`)

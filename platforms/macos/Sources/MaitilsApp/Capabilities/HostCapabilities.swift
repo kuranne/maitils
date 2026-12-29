@@ -51,6 +51,9 @@ protocol HostPluginCapability: AnyObject {
     /// Lazily evaluates a manifest-declared condition predicate for `PluginBus`.
     func evaluateCondition(id: String) -> PluginJSONValueDTO?
 
+    /// Lazily evaluates a parameterized manifest-declared condition predicate for `PluginBus`.
+    func evaluateCondition(id: String, value: String) -> PluginJSONValueDTO?
+
     /// Handles a canonical `maitils://<author>/<plugin>/<action>[/<arg>]` URL action.
     func handleUrlAction(
         action: String,

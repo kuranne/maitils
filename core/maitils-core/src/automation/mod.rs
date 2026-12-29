@@ -32,6 +32,7 @@ pub const COND_FRONTMOST_APP: &str = "system.app.frontmost";
 pub const COND_MEDIA_PLAYING: &str = "system.media.playing";
 pub const COND_BROWSER_DOMAIN: &str = "system.browser.domain";
 pub const COND_ON_AC_POWER: &str = "system.power.on_ac";
+pub const COND_APP_PROPERTY: &str = "system.app.property";
 
 /// Returns `true` when `id` is a built-in OS trigger/condition rather than a plugin contribution.
 pub fn is_system_id(id: &str) -> bool {
@@ -125,6 +126,18 @@ pub enum AutomationStep {
         #[serde(default)]
         command: String,
     },
+    AppCommand {
+        #[serde(default)]
+        bundle_id: String,
+        #[serde(default)]
+        operation: String, // "command" | "set_property"
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        direct_value: String,
+        #[serde(default)]
+        params: BTreeMap<String, Value>,
+    },
 }
 
 impl AutomationStep {
@@ -144,6 +157,14 @@ impl AutomationStep {
                     "notch".into()
                 } else {
                     "dock".into()
+                };
+            }
+            AutomationStep::AppCommand { operation, .. } => {
+                let normalized = operation.trim().to_ascii_lowercase();
+                *operation = if normalized == "set_property" {
+                    "set_property".into()
+                } else {
+                    "command".into()
                 };
             }
             _ => {}
@@ -340,8 +361,11 @@ pub struct AutomationContext {
     pub media_playing: bool,
     pub browser_domain: String,
     pub on_ac_power: bool,
-    /// Values resolved lazily from `PluginBus` keyed by `<author>/<plugin>.<condition>`.
+    /// Values resolved lazily from `PluginBus` keyed by `<author>/<plugin>.<condition>`
+    /// (or `<author>/<plugin>.<condition>::<value>` for parameterized conditions).
     pub plugin_conditions: BTreeMap<String, Value>,
+    /// Live scripting-dictionary application properties keyed by lowercased `<bundle_id>|<property>`.
+    pub app_properties: BTreeMap<String, String>,
 }
 
 /// Evaluated sequential execution plan returned by [`evaluate_event`] for one matching rule.
@@ -364,6 +388,14 @@ fn matches_target_filter(filter: &str, target: &str, names: &[String]) -> bool {
         return true;
     }
     names.iter().any(|n| n.eq_ignore_ascii_case(f))
+}
+
+fn normalize_bool_alias(raw: &str) -> &str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "yes" | "1" => "true",
+        "false" | "no" | "0" => "false",
+        _ => raw.trim(),
+    }
 }
 
 fn evaluate_condition(cond: &AutomationCondition, ctx: &AutomationContext) -> bool {
@@ -391,11 +423,45 @@ fn evaluate_condition(cond: &AutomationCondition, ctx: &AutomationContext) -> bo
             !needle.is_empty() && !haystack.is_empty() && haystack.contains(&needle)
         }
         COND_ON_AC_POWER => ctx.on_ac_power,
-        plugin_cond_id => match ctx.plugin_conditions.get(plugin_cond_id) {
-            Some(Value::Bool(b)) => *b,
-            Some(Value::String(s)) => !raw.is_empty() && s.eq_ignore_ascii_case(raw),
-            _ => false,
-        },
+        COND_APP_PROPERTY => {
+            let mut parts = raw.splitn(3, '|');
+            let bundle_id = parts.next().unwrap_or("").trim();
+            let prop = parts.next().unwrap_or("").trim();
+            let expected = parts.next().unwrap_or("").trim();
+            if bundle_id.is_empty() || prop.is_empty() || expected.is_empty() {
+                false
+            } else {
+                let key = format!(
+                    "{}|{}",
+                    bundle_id.to_ascii_lowercase(),
+                    prop.to_ascii_lowercase()
+                );
+                match ctx.app_properties.get(&key) {
+                    Some(actual) => {
+                        let a_norm = normalize_bool_alias(actual);
+                        let e_norm = normalize_bool_alias(expected);
+                        a_norm.eq_ignore_ascii_case(e_norm)
+                    }
+                    None => false,
+                }
+            }
+        }
+        plugin_cond_id => {
+            let param_key = if raw.is_empty() {
+                None
+            } else {
+                Some(format!("{plugin_cond_id}::{raw}"))
+            };
+            let entry = param_key
+                .as_ref()
+                .and_then(|k| ctx.plugin_conditions.get(k))
+                .or_else(|| ctx.plugin_conditions.get(plugin_cond_id));
+            match entry {
+                Some(Value::Bool(b)) => *b,
+                Some(Value::String(s)) => !raw.is_empty() && s.eq_ignore_ascii_case(raw),
+                _ => false,
+            }
+        }
     };
     if cond.negate {
         !matched
@@ -1129,5 +1195,117 @@ required_running_apps = ["com.microsoft.VSCode"]
         for bad in ["0", "4", "1 & (2 | 3", "1 &", "1 2", "1 & foo"] {
             assert!(validate_condition_expr(bad, 3).is_err(), "expected error for {bad}");
         }
+    }
+
+    #[test]
+    fn evaluates_app_property_and_parameterized_plugin_conditions_and_app_command() {
+        let cfg = AutomationConfig {
+            enabled: true,
+            rules: vec![
+                AutomationRule {
+                    id: "spotify-state".into(),
+                    name: "Spotify State".into(),
+                    enabled: true,
+                    trigger: TRIGGER_MANUAL.into(),
+                    match_mode: AutomationMatchMode::All,
+                    conditions: vec![
+                        AutomationCondition {
+                            kind: COND_APP_PROPERTY.into(),
+                            value: "com.spotify.client|player state|playing".into(),
+                            negate: false,
+                        },
+                        AutomationCondition {
+                            kind: COND_APP_PROPERTY.into(),
+                            value: "com.spotify.client|shuffling|yes".into(),
+                            negate: false,
+                        },
+                        AutomationCondition {
+                            kind: "kuranne/menu-action.menu.checked".into(),
+                            value: "File > Auto Save".into(),
+                            negate: false,
+                        },
+                    ],
+                    then_actions: vec![AutomationStep::AppCommand {
+                        bundle_id: "com.spotify.client".into(),
+                        operation: "SET_PROPERTY".into(),
+                        name: "sound volume".into(),
+                        direct_value: "50".into(),
+                        params: BTreeMap::new(),
+                    }],
+                    else_actions: vec![AutomationStep::AppCommand {
+                        bundle_id: "com.spotify.client".into(),
+                        operation: "invalid_op".into(),
+                        name: "playpause".into(),
+                        direct_value: String::new(),
+                        params: BTreeMap::new(),
+                    }],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }
+        .sanitized();
+
+        assert_eq!(
+            cfg.rules[0].then_actions[0],
+            AutomationStep::AppCommand {
+                bundle_id: "com.spotify.client".into(),
+                operation: "set_property".into(),
+                name: "sound volume".into(),
+                direct_value: "50".into(),
+                params: BTreeMap::new(),
+            }
+        );
+        assert_eq!(
+            cfg.rules[0].else_actions[0],
+            AutomationStep::AppCommand {
+                bundle_id: "com.spotify.client".into(),
+                operation: "command".into(),
+                name: "playpause".into(),
+                direct_value: String::new(),
+                params: BTreeMap::new(),
+            }
+        );
+
+        let event = AutomationEvent {
+            trigger: TRIGGER_MANUAL.into(),
+            target: "spotify-state".into(),
+            target_names: Vec::new(),
+        };
+        let then_plans = evaluate_event(
+            &cfg,
+            &event,
+            &AutomationContext {
+                app_properties: BTreeMap::from([
+                    ("com.spotify.client|player state".into(), "Playing".into()),
+                    ("com.spotify.client|shuffling".into(), "true".into()),
+                ]),
+                plugin_conditions: BTreeMap::from([(
+                    "kuranne/menu-action.menu.checked::File > Auto Save".into(),
+                    json!(true),
+                )]),
+                ..Default::default()
+            },
+        );
+        assert_eq!(then_plans.len(), 1);
+        assert_eq!(then_plans[0].branch, "then");
+
+        let else_plans = evaluate_event(
+            &cfg,
+            &event,
+            &AutomationContext {
+                app_properties: BTreeMap::from([
+                    ("com.spotify.client|player state".into(), "paused".into()),
+                    ("com.spotify.client|shuffling".into(), "true".into()),
+                ]),
+                plugin_conditions: BTreeMap::from([(
+                    "kuranne/menu-action.menu.checked::File > Auto Save".into(),
+                    json!(true),
+                )]),
+                ..Default::default()
+            },
+        );
+        assert_eq!(else_plans.len(), 1);
+        assert_eq!(else_plans[0].branch, "else");
     }
 }

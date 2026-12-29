@@ -23,6 +23,7 @@ enum AutomationSystemIDs {
     static let mediaPlaying = "system.media.playing"
     static let browserDomain = "system.browser.domain"
     static let onACPower = "system.power.on_ac"
+    static let appProperty = "system.app.property"
 }
 
 /// Native macOS host capability powering the sequential `Automation` plugin (`kuranne/automation`).
@@ -989,12 +990,28 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
             }
         }
 
+        var appProperties: [String: String] = [:]
         var pluginConditions: [String: PluginJSONValueDTO] = [:]
         for rule in candidateRules {
-            for cond in rule.conditions where !cond.kind.hasPrefix("system.") && !cond.kind.isEmpty {
-                if pluginConditions[cond.kind] == nil,
-                   let value = PluginBus.shared.evaluateCondition(id: cond.kind) {
-                    pluginConditions[cond.kind] = value
+            for cond in rule.conditions {
+                if cond.kind == AutomationSystemIDs.appProperty {
+                    let parts = cond.value.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+                    guard parts.count >= 2 else { continue }
+                    let bundleID = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let propName = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !bundleID.isEmpty, !propName.isEmpty else { continue }
+                    let key = "\(bundleID.lowercased())|\(propName.lowercased())"
+                    if appProperties[key] == nil,
+                       let value = await SdefInspector.shared.readProperty(bundleID: bundleID, propertyName: propName) {
+                        appProperties[key] = value
+                    }
+                } else if !cond.kind.hasPrefix("system.") && !cond.kind.isEmpty {
+                    let trimmedVal = cond.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let key = trimmedVal.isEmpty ? cond.kind : "\(cond.kind)::\(trimmedVal)"
+                    if pluginConditions[key] == nil,
+                       let value = PluginBus.shared.evaluateCondition(id: cond.kind, value: trimmedVal) {
+                        pluginConditions[key] = value
+                    }
                 }
             }
         }
@@ -1006,7 +1023,8 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
             mediaPlaying: isPlayingNow,
             browserDomain: browserDomain,
             onAcPower: Self.readOnACPower(),
-            pluginConditions: pluginConditions
+            pluginConditions: pluginConditions,
+            appProperties: appProperties
         )
     }
 
@@ -1216,6 +1234,21 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
                 duration: 2.5
             )
             return .success("Notified '\(finalTitle)'")
+
+        case "app_command":
+            if step.operation == "set_property" {
+                return await SdefInspector.shared.setProperty(
+                    bundleID: step.bundleID,
+                    propertyName: step.name,
+                    value: step.directValue
+                )
+            }
+            return await SdefInspector.shared.executeCommand(
+                bundleID: step.bundleID,
+                commandName: step.name,
+                directValue: step.directValue,
+                params: step.params
+            )
 
         case "shell":
             if isExternalURL {
