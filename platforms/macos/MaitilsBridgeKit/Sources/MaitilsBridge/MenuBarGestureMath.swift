@@ -120,3 +120,79 @@ public enum MenuBarNativeBridge {
         MaitilsMenuBarShim.invalidate(token)
     }
 }
+
+/// Reads Control Center Chrono extension bundle IDs from `com.apple.controlcenter` preferences
+/// so individual Control Center menu bar controls (Dark Mode, Stage Manager, Color Filters, etc.)
+/// remain visible while an `MBAssessmentModeAssertion` allowlist is active.
+public enum MenuBarControlsReader {
+    private static let domain = "com.apple.controlcenter"
+    private static let key = "ControlCenterDisplayableChronoControlsProviderConfiguration"
+
+    /// Returns extension bundle IDs for currently configured Control Center controls.
+    public static func currentExtensionIDs() -> [String] {
+        CFPreferencesAppSynchronize(domain as CFString)
+        guard let data = CFPreferencesCopyAppValue(key as CFString, domain as CFString) as? Data else {
+            return []
+        }
+        return parse(configuration: data)
+    }
+
+    /// Parses `{"Controls": [{"ControlIdentity": "<base64 NSKeyedArchive>"}]}` safely.
+    public static func parse(configuration data: Data) -> [String] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let controls = root["Controls"] as? [[String: Any]] else {
+            return []
+        }
+
+        var seen = Set<String>()
+        var ids: [String] = []
+        for control in controls {
+            guard let encoded = control["ControlIdentity"] as? String,
+                  let archive = Data(base64Encoded: encoded),
+                  let extID = extractExtensionID(fromArchive: archive),
+                  seen.insert(extID.lowercased()).inserted else {
+                continue
+            }
+            ids.append(extID)
+        }
+        return ids.sorted()
+    }
+
+    private static func extractExtensionID(fromArchive data: Data) -> String? {
+        guard let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data) else {
+            return nil
+        }
+        unarchiver.requiresSecureCoding = false
+        unarchiver.setClass(ArchivedControlIdentity.self, forClassName: "CHSControlIdentity")
+        unarchiver.setClass(ArchivedExtensionIdentity.self, forClassName: "CHSExtensionIdentity")
+        defer { unarchiver.finishDecoding() }
+        let root = unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? ArchivedControlIdentity
+        guard let id = root?.extensionID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !id.isEmpty else {
+            return nil
+        }
+        return id
+    }
+}
+
+@objc(MaitilsArchivedControlIdentity)
+private final class ArchivedControlIdentity: NSObject, NSCoding {
+    let extensionID: String?
+
+    init?(coder: NSCoder) {
+        extensionID = (coder.decodeObject(forKey: "extId") as? ArchivedExtensionIdentity)?.extensionID
+    }
+
+    func encode(with coder: NSCoder) {}
+}
+
+@objc(MaitilsArchivedExtensionIdentity)
+private final class ArchivedExtensionIdentity: NSObject, NSCoding {
+    let extensionID: String?
+
+    init?(coder: NSCoder) {
+        extensionID = coder.decodeObject(forKey: "extensionBundleIdentifier") as? String
+    }
+
+    func encode(with coder: NSCoder) {}
+}

@@ -919,6 +919,24 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertEqual(MenuBarNativeBridge.allSystemItemIDs.count, 256)
         XCTAssertTrue(MenuBarNativeBridge.isAvailable)
 
+        // Control Center Chrono controls parser: malformed data returns empty; valid archive extracts extensionBundleIdentifier.
+        XCTAssertTrue(MenuBarControlsReader.parse(configuration: Data("not-json".utf8)).isEmpty)
+        XCTAssertTrue(MenuBarControlsReader.parse(configuration: Data(#"{"Controls":[{"ControlIdentity":"%%%"}]}"#.utf8)).isEmpty)
+
+        let archiver = NSKeyedArchiver(requiringSecureCoding: false)
+        archiver.setClassName("CHSControlIdentity", for: TestCtrlID.self)
+        archiver.setClassName("CHSExtensionIdentity", for: TestExtID.self)
+        archiver.encode(TestCtrlID(TestExtID("com.apple.controls.display")), forKey: NSKeyedArchiveRootObjectKey)
+        archiver.finishEncoding()
+        let payload: [String: Any] = [
+            "Controls": [
+                ["DisplayName": "Dark Mode", "ControlIdentity": archiver.encodedData.base64EncodedString()],
+                ["DisplayName": "Dark Mode Dup", "ControlIdentity": archiver.encodedData.base64EncodedString()],
+            ]
+        ]
+        let payloadData = try JSONSerialization.data(withJSONObject: payload)
+        XCTAssertEqual(MenuBarControlsReader.parse(configuration: payloadData), ["com.apple.controls.display"])
+
         // Automation rule checking `kuranne/menu-bar.state.hidden` and invoking `show`/`hide`.
         let rule = AutomationRuleDTO(
             id: "reveal-menu-bar",
@@ -948,5 +966,25 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         )
         XCTAssertEqual(whenVisible.first?.branch, "else")
         XCTAssertEqual(whenVisible.first?.steps.first?.action, "hide")
+    }
+}
+
+@objc(MaitilsTestExtID)
+private final class TestExtID: NSObject, NSCoding {
+    let value: String
+    init(_ value: String) { self.value = value }
+    required init?(coder: NSCoder) { nil }
+    func encode(with coder: NSCoder) {
+        coder.encode(value, forKey: "extensionBundleIdentifier")
+    }
+}
+
+@objc(MaitilsTestCtrlID)
+private final class TestCtrlID: NSObject, NSCoding {
+    let ext: TestExtID
+    init(_ ext: TestExtID) { self.ext = ext }
+    required init?(coder: NSCoder) { nil }
+    func encode(with coder: NSCoder) {
+        coder.encode(ext, forKey: "extId")
     }
 }

@@ -48,8 +48,7 @@ final class MenuBarManager: NSObject {
     private var globalClickMonitor: Any?
     private var localClickMonitor: Any?
     private var appActivateObserver: NSObjectProtocol?
-    private var appLaunchObserver: NSObjectProtocol?
-    private var appTerminateObserver: NSObjectProtocol?
+    private var runningAppsObservation: NSKeyValueObservation?
 
     private var hoverTask: Task<Void, Never>?
     private var rehideTask: Task<Void, Never>?
@@ -206,8 +205,9 @@ final class MenuBarManager: NSObject {
             return
         }
         let running = NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
+        let controlExtensions = MenuBarControlsReader.currentExtensionIDs()
         let allowed = MenuBarGestureMath.allowedBundleIDs(
-            runningBundleIDs: running,
+            runningBundleIDs: running + controlExtensions,
             hiddenBundleIDs: settings.hiddenApps,
             hostBundleID: Bundle.main.bundleIdentifier
         )
@@ -445,22 +445,9 @@ final class MenuBarManager: NSObject {
             }
         }
 
-        appLaunchObserver = center.addObserver(
-            forName: NSWorkspace.didLaunchApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isStarted, self.isHidden else { return }
-                self.refreshAssertionIfNeeded()
-            }
-        }
-
-        appTerminateObserver = center.addObserver(
-            forName: NSWorkspace.didTerminateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
+        // Observe `runningApplications` via KVO so accessory/background menu bar apps (which skip
+        // `didLaunchApplicationNotification`) are added to the allowlist automatically.
+        runningAppsObservation = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
             Task { @MainActor [weak self] in
                 guard let self, self.isStarted, self.isHidden else { return }
                 self.refreshAssertionIfNeeded()
@@ -475,10 +462,12 @@ final class MenuBarManager: NSObject {
         if let localScrollMonitor { NSEvent.removeMonitor(localScrollMonitor); self.localScrollMonitor = nil }
         if let globalClickMonitor { NSEvent.removeMonitor(globalClickMonitor); self.globalClickMonitor = nil }
         if let localClickMonitor { NSEvent.removeMonitor(localClickMonitor); self.localClickMonitor = nil }
-        let center = NSWorkspace.shared.notificationCenter
-        if let appActivateObserver { center.removeObserver(appActivateObserver); self.appActivateObserver = nil }
-        if let appLaunchObserver { center.removeObserver(appLaunchObserver); self.appLaunchObserver = nil }
-        if let appTerminateObserver { center.removeObserver(appTerminateObserver); self.appTerminateObserver = nil }
+        if let appActivateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(appActivateObserver)
+            self.appActivateObserver = nil
+        }
+        runningAppsObservation?.invalidate()
+        runningAppsObservation = nil
     }
 
     private func cancelTimers() {
