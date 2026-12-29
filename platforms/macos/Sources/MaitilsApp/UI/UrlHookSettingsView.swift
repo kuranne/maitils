@@ -401,7 +401,7 @@ struct UrlHookSettingsView: View {
         let locale = AppLocale.effectiveLanguageCode()
         return Form {
             Section {
-                HStack(spacing: 10) {
+                LabeledContent(isTH ? "ชื่อกฎ" : "Rule Name") {
                     SettingsCommitTextField(
                         isTH ? "ชื่อกฎ" : "Rule name",
                         value: rule.name,
@@ -409,16 +409,17 @@ struct UrlHookSettingsView: View {
                             capability.updateRule(id: rule.id, debouncePersist: true) { $0.name = next }
                         }
                     )
-
-                    Toggle(
-                        isTH ? "เปิดใช้งาน" : "Enabled",
-                        isOn: Binding(
-                            get: { rule.enabled },
-                            set: { next in capability.updateRule(id: rule.id) { $0.enabled = next } }
-                        )
-                    )
-                    .toggleStyle(.switch)
+                    .frame(maxWidth: 260)
                 }
+
+                Toggle(
+                    isTH ? "เปิดใช้งาน" : "Enabled",
+                    isOn: Binding(
+                        get: { rule.enabled },
+                        set: { next in capability.updateRule(id: rule.id) { $0.enabled = next } }
+                    )
+                )
+                .toggleStyle(.switch)
             }
 
             Section {
@@ -609,7 +610,7 @@ struct UrlHookSettingsView: View {
                 }
             }
             .labelsHidden()
-            .frame(width: 160)
+            .frame(width: 148)
 
             Picker(
                 "Negate",
@@ -627,7 +628,7 @@ struct UrlHookSettingsView: View {
                 Text(isTH ? "ไม่ใช่" : "is not").tag(true)
             }
             .labelsHidden()
-            .frame(width: 72)
+            .frame(width: 68)
 
             if conditionNeedsValue(cond.kind) {
                 SettingsCommitTextField(
@@ -640,6 +641,7 @@ struct UrlHookSettingsView: View {
                         }
                     }
                 )
+                .frame(maxWidth: .infinity)
 
                 if cond.kind == UrlHookSystemIDs.appRunning || cond.kind == UrlHookSystemIDs.appFrontmost {
                     Button {

@@ -946,7 +946,9 @@ public struct SettingsCommitTextField: View {
     }
 
     public var body: some View {
-        TextField(placeholder, text: $draft)
+        TextField("", text: $draft, prompt: Text(placeholder))
+            .labelsHidden()
+            .multilineTextAlignment(.leading)
             .textFieldStyle(.roundedBorder)
             .font(isMonospaced ? .system(.callout, design: .monospaced) : .body)
             .focused($isFocused)
