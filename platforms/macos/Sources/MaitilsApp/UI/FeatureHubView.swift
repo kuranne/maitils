@@ -11,30 +11,7 @@ struct FeatureHubView: View {
         NavigationStack(path: $router.installedPath) {
             InstalledPluginsListView(plugins: plugins, router: router)
                 .navigationDestination(for: String.self) { pluginID in
-                    VStack(spacing: 0) {
-                        let pluginName = plugins.installedInfo[pluginID]?.manifest.name
-                            ?? plugins.catalogEntry(for: pluginID)?.name
-                            ?? pluginID
-                        HStack(spacing: 10) {
-                            SettingsNavigationPill(
-                                canGoBack: router.canGoBackInstalled,
-                                canGoForward: router.canGoForwardInstalled,
-                                onBack: { router.goBackInstalled() },
-                                onForward: { router.goForwardInstalled() }
-                            )
-
-                            Text(pluginName)
-                                .font(.headline)
-                                .lineLimit(1)
-
-                            Spacer()
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(SettingsCanvasBackground())
-
-                        Divider()
-
+                    Group {
                         if let plugin = plugins.loadedPlugins[pluginID] {
                             plugin.makeSettingsSheetView {
                                 plugins.uninstall(pluginID: pluginID)

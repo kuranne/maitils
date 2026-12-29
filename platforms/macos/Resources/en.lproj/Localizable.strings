@@ -5,6 +5,8 @@
 "General" = "General";
 "Reload Config" = "Reload Config";
 "Reload Config Files" = "Reload Config Files";
+"Back" = "Back";
+"Forward" = "Forward";
 
 /* Installed / FeatureHub */
 "No Plugins Installed" = "No Plugins Installed";

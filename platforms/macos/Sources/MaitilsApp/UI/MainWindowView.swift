@@ -51,6 +51,30 @@ struct MainWindowView: View {
         .background(SettingsCanvasBackground().ignoresSafeArea())
         .navigationTitle("")
             .toolbar {
+                ToolbarItemGroup(placement: .navigation) {
+                    Button {
+                        withAnimation(.spring(duration: 0.24, bounce: 0.0)) {
+                            router.goBack()
+                        }
+                    } label: {
+                        Label(L10n.tr("Back"), systemImage: "chevron.left")
+                    }
+                    .disabled(!router.canGoBack)
+                    .keyboardShortcut("[", modifiers: .command)
+                    .help("\(L10n.tr("Back")) (⌘[)")
+
+                    Button {
+                        withAnimation(.spring(duration: 0.24, bounce: 0.0)) {
+                            router.goForward()
+                        }
+                    } label: {
+                        Label(L10n.tr("Forward"), systemImage: "chevron.right")
+                    }
+                    .disabled(!router.canGoForward)
+                    .keyboardShortcut("]", modifiers: .command)
+                    .help("\(L10n.tr("Forward")) (⌘])")
+                }
+
                 ToolbarItem(placement: .navigation) {
                     HStack(spacing: 6) {
                         Image(nsImage: Self.toolbarAppIcon)
@@ -75,8 +99,7 @@ struct MainWindowView: View {
                                 transitionDirection = newTab.tabIndex >= lastTabIndex ? 1 : -1
                                 lastTabIndex = newTab.tabIndex
                                 withAnimation(.spring(duration: 0.24, bounce: 0.0)) {
-                                    router.installedPath.removeAll()
-                                    router.selection = newTab
+                                    router.navigate(to: newTab)
                                 }
                             }
                         ),

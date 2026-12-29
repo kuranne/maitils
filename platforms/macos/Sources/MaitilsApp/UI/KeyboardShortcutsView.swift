@@ -84,7 +84,7 @@ struct KeyboardShortcutsView: View {
 
         return Button {
             withAnimation(.snappy(duration: 0.18)) {
-                router.selectedShortcutScope = id
+                router.selectShortcutScope(id)
             }
         } label: {
             HStack(spacing: 9) {

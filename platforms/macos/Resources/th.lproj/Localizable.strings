@@ -5,6 +5,8 @@
 "General" = "ทั่วไป";
 "Reload Config" = "โหลดค่าใหม่";
 "Reload Config Files" = "โหลดไฟล์ตั้งค่าใหม่";
+"Back" = "ย้อนกลับ";
+"Forward" = "ไปข้างหน้า";
 
 /* Installed / FeatureHub */
 "No Plugins Installed" = "ยังไม่ได้ติดตั้งปลั๊กอิน";
