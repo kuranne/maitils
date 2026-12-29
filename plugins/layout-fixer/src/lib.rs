@@ -5,12 +5,14 @@
 
 mod layouts;
 
+use std::collections::BTreeMap;
+
 use layouts::{convert_text, Direction};
 use maitils_plugin_sdk::{
-    export_maitils_plugin, platform_library_filename, resolve_locale, t, HostEffect,
-    MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission, ServiceContribution,
-    ServiceRole, UiActionButton, UiEvent, UiPage, UiPickerOption, UiRow, UiSection,
-    PLUGIN_API_VERSION,
+    export_maitils_plugin, platform_library_filename, resolve_locale, t,
+    AutomationActionContribution, HostEffect, MaitilsPlugin, PluginActionResponse, PluginManifest,
+    PluginPermission, ServiceContribution, ServiceRole, UiActionButton, UiEvent, UiPage,
+    UiPickerOption, UiRow, UiSection, PLUGIN_API_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -60,6 +62,14 @@ impl MaitilsPlugin for LayoutFixerPlugin {
             triggers: Vec::new(),
             conditions: Vec::new(),
             url_actions: Vec::new(),
+            automation_actions: vec![AutomationActionContribution {
+                id: "kuranne/layout-fixer.fix_selected_text".into(),
+                action: "fix_selected_text".into(),
+                label: "Fix Selected Text Layout".into(),
+                labels: BTreeMap::from([("th".into(), "แก้คำผิดลืมสลับภาษาที่เลือก".into())]),
+                system_image: "character.cursor.ibeam".into(),
+                params: Vec::new(),
+            }],
             workspace_overrides: Vec::new(),
             services: vec![ServiceContribution {
                 capability: "text.transform".into(),

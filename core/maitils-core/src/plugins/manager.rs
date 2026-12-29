@@ -8,7 +8,11 @@ use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 use tar::{Archive, EntryType};
 
-use maitils_plugin_sdk::{parse_scoped_plugin_id, validate_contribution_id};
+use std::collections::BTreeSet;
+use maitils_plugin_sdk::{
+    parse_scoped_plugin_id, validate_any_contribution_id, validate_contribution_id,
+    AutomationParamKind,
+};
 
 use super::model::{parse_manifest_toml, InstalledPluginInfo, PluginManifest, PLUGIN_API_VERSION};
 
@@ -268,7 +272,65 @@ pub fn validate_manifest_contributions(manifest: &PluginManifest) -> Result<(), 
             ));
         }
     }
+    for aa in &manifest.automation_actions {
+        if !is_valid_url_action_slug(&aa.action) {
+            return Err(format!(
+                "Invalid automation_action slug {:?} in plugin {}",
+                aa.action, manifest.id
+            ));
+        }
+        let expected_id = format!("{}.{}", manifest.id, aa.action);
+        if aa.id != expected_id {
+            return Err(format!(
+                "Invalid automation_action id {:?} in plugin {}: expected {expected_id:?}",
+                aa.id, manifest.id
+            ));
+        }
+        let mut seen_keys = BTreeSet::new();
+        for param in &aa.params {
+            if !is_valid_param_key(&param.key) {
+                return Err(format!(
+                    "Invalid automation_action param key {:?} in {}",
+                    param.key, aa.id
+                ));
+            }
+            if !seen_keys.insert(param.key.as_str()) {
+                return Err(format!(
+                    "Duplicate automation_action param key {:?} in {}",
+                    param.key, aa.id
+                ));
+            }
+            if param.kind == AutomationParamKind::Select && param.options.is_empty() {
+                return Err(format!(
+                    "Select param {:?} in {} must declare non-empty options",
+                    param.key, aa.id
+                ));
+            }
+            if param.kind == AutomationParamKind::DynamicSelect {
+                let source = param.dynamic_source.as_deref().unwrap_or("");
+                validate_any_contribution_id(source).map_err(|err| {
+                    format!(
+                        "DynamicSelect param {:?} in {} has invalid dynamic_source: {err}",
+                        param.key, aa.id
+                    )
+                })?;
+            }
+        }
+    }
     Ok(())
+}
+
+/// Validates an automation parameter key (`[a-z0-9][a-z0-9_]*`, max 64 chars).
+fn is_valid_param_key(key: &str) -> bool {
+    if key.is_empty() || key.len() > 64 {
+        return false;
+    }
+    let bytes = key.as_bytes();
+    let first_ok = bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit();
+    first_ok
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 /// Validates that a URL action segment is a single lowercase `[a-z0-9_-]` slug bounded by alphanumerics.
@@ -767,6 +829,57 @@ example = "maitils://alice/demo/run/now"
         // Traversal/slash in action slug must fail.
         manifest.url_actions[0].action = "../evil".into();
         manifest.url_actions[0].example = "maitils://alice/demo/../evil".into();
+        assert!(validate_manifest_contributions(&manifest).is_err());
+    }
+
+    #[test]
+    fn validates_automation_actions_manifest_constraints() {
+        let mut manifest: PluginManifest = super::super::model::parse_manifest_toml(&format!(
+            r#"
+id = "alice/demo"
+name = "Demo"
+category = "Utilities"
+version = "0.1.0"
+plugin_api_version = {PLUGIN_API_VERSION}
+summary = "Demo"
+system_image = "star"
+tint = "blue"
+
+[[automation_actions]]
+id = "alice/demo.run"
+action = "run"
+label = "Run"
+system_image = "play.circle"
+
+[[automation_actions.params]]
+key = "mode"
+label = "Mode"
+kind = "select"
+options = [{{ value = "fast", label = "Fast" }}]
+
+[[automation_actions.params]]
+key = "target_id"
+label = "Target"
+kind = "dynamic_select"
+dynamic_source = "alice/demo.targets"
+"#
+        ))
+        .expect("parse");
+        assert!(validate_manifest_contributions(&manifest).is_ok());
+
+        // Mismatched ID must fail.
+        manifest.automation_actions[0].id = "alice/other.run".into();
+        assert!(validate_manifest_contributions(&manifest).is_err());
+        manifest.automation_actions[0].id = "alice/demo.run".into();
+
+        // Duplicate param key must fail.
+        let dup = manifest.automation_actions[0].params[0].clone();
+        manifest.automation_actions[0].params.push(dup);
+        assert!(validate_manifest_contributions(&manifest).is_err());
+        manifest.automation_actions[0].params.pop();
+
+        // Empty select options must fail.
+        manifest.automation_actions[0].params[0].options.clear();
         assert!(validate_manifest_contributions(&manifest).is_err());
     }
 

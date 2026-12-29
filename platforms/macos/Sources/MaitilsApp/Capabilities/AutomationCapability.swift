@@ -4,9 +4,10 @@ import Foundation
 import IOKit.ps
 import MaitilsBridge
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// Built-in OS trigger and condition identifiers matching `maitils_core::url_hook`.
-enum UrlHookSystemIDs {
+/// Built-in OS trigger and condition identifiers matching `maitils_core::automation`.
+enum AutomationSystemIDs {
     static let mediaPlay = "system.media.play"
     static let mediaPause = "system.media.pause"
     static let appLaunch = "system.app.launch"
@@ -15,6 +16,7 @@ enum UrlHookSystemIDs {
     static let powerAC = "system.power.ac"
     static let powerBattery = "system.power.battery"
     static let powerWake = "system.power.wake"
+    static let manual = "system.manual"
 
     static let appRunning = "system.app.running"
     static let appFrontmost = "system.app.frontmost"
@@ -23,13 +25,13 @@ enum UrlHookSystemIDs {
     static let onACPower = "system.power.on_ac"
 }
 
-/// Native macOS host capability powering the rule-based `URL Hook` plugin (`kuranne/url-hook`).
+/// Native macOS host capability powering the sequential `Automation` plugin (`kuranne/automation`).
 ///
 /// Zero idle overhead: `MediaRemoteAdapter`, `IOKit.ps`, OS observers, and plugin trigger
 /// subscriptions are started strictly when at least one enabled rule references that event family.
 @MainActor
-final class UrlHookCapability: HostPluginCapability, ObservableObject {
-    let id = "kuranne/url-hook"
+final class AutomationCapability: HostPluginCapability, ObservableObject {
+    let id = "kuranne/automation"
 
     private final class PowerCallbackBox: @unchecked Sendable {
         var handler: (@Sendable () -> Void)?
@@ -37,14 +39,18 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
 
     private let runtime: RustRuntime
     private let browserProvider = AppleScriptBrowserTabProvider()
+    private let toastController = DockToastController()
+    private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C4D) // 'MTLM'
     private let subject = PassthroughSubject<Void, Never>()
     private var configPath: String = ""
 
-    private(set) var config: UrlHookConfigDTO = UrlHookConfigDTO()
+    private(set) var config: AutomationConfigDTO = AutomationConfigDTO()
     private(set) var isMediaStreamRunning: Bool = false
     private(set) var isPlayingNow: Bool = false
     private(set) var lastActionNote: String = "Idle"
     private(set) var statusIsWarning: Bool = false
+    private(set) var hotkeyErrorMessage: String?
+    private(set) var runningRuleIDs: Set<String> = []
 
     private var lastPowerOnAC: Bool = true
     private var lastMediaPlayingState: Bool?
@@ -58,7 +64,8 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     private let powerCallbackBox = PowerCallbackBox()
     private nonisolated(unsafe) var powerRunLoopSource: CFRunLoopSource?
 
-    private var pendingRuleTasks: [String: [Task<Void, Never>]] = [:]
+    private var runningRuleTasks: [String: Task<Void, Never>] = [:]
+    private var runningRuleTokens: [String: UUID] = [:]
     private var lastRuleFireMs: [String: UInt64] = [:]
     private var activeDispatchDepth: Int = 0
     private var triggerCancellable: AnyCancellable?
@@ -69,8 +76,13 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         set {
             guard config.enabled != newValue else { return }
             config.enabled = newValue
+            if !newValue {
+                cancelAllRunningTasks()
+                toastController.hideImmediately()
+            }
             persistConfig()
             reconfigureListeners()
+            syncHotkeys()
             notifyChanged()
         }
     }
@@ -87,9 +99,9 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     var needsMediaListener: Bool {
         config.enabled && config.rules.contains { rule in
             rule.enabled && (
-                rule.trigger == UrlHookSystemIDs.mediaPlay
-                    || rule.trigger == UrlHookSystemIDs.mediaPause
-                    || rule.conditions.contains { $0.kind == UrlHookSystemIDs.mediaPlaying }
+                rule.trigger == AutomationSystemIDs.mediaPlay
+                    || rule.trigger == AutomationSystemIDs.mediaPause
+                    || rule.conditions.contains { $0.kind == AutomationSystemIDs.mediaPlaying }
             )
         }
     }
@@ -97,9 +109,9 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     var needsAppListener: Bool {
         config.enabled && config.rules.contains { rule in
             rule.enabled && (
-                rule.trigger == UrlHookSystemIDs.appLaunch
-                    || rule.trigger == UrlHookSystemIDs.appQuit
-                    || rule.trigger == UrlHookSystemIDs.appFocus
+                rule.trigger == AutomationSystemIDs.appLaunch
+                    || rule.trigger == AutomationSystemIDs.appQuit
+                    || rule.trigger == AutomationSystemIDs.appFocus
             )
         }
     }
@@ -107,16 +119,16 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     var needsPowerListener: Bool {
         config.enabled && config.rules.contains { rule in
             rule.enabled && (
-                rule.trigger == UrlHookSystemIDs.powerAC
-                    || rule.trigger == UrlHookSystemIDs.powerBattery
-                    || rule.conditions.contains { $0.kind == UrlHookSystemIDs.onACPower }
+                rule.trigger == AutomationSystemIDs.powerAC
+                    || rule.trigger == AutomationSystemIDs.powerBattery
+                    || rule.conditions.contains { $0.kind == AutomationSystemIDs.onACPower }
             )
         }
     }
 
     var needsWakeListener: Bool {
         config.enabled && config.rules.contains { rule in
-            rule.enabled && rule.trigger == UrlHookSystemIDs.powerWake
+            rule.enabled && rule.trigger == AutomationSystemIDs.powerWake
         }
     }
 
@@ -147,14 +159,16 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         triggerCancellable = PluginBus.shared.triggerPublisher
             .sink { [weak self] event in
                 self?.dispatchEvent(
-                    UrlHookEventDTO(
+                    AutomationEventDTO(
                         trigger: event.id,
                         target: event.target,
                         targetNames: event.targetNames
-                    )
+                    ),
+                    isExternalURL: false
                 )
             }
         reconfigureListeners()
+        syncHotkeys()
     }
 
     deinit {
@@ -198,7 +212,10 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         notifyChanged()
     }
 
-    func makeShortcutsSectionView() -> AnyView? { nil }
+    func makeShortcutsSectionView() -> AnyView? {
+        AnyView(AutomationShortcutsSection(capability: self))
+    }
+
     func makeToolbarActionView() -> AnyView? { nil }
 
     func makeCustomSettingsView(
@@ -207,7 +224,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         onUninstall: @escaping @MainActor () -> Void
     ) -> AnyView? {
         AnyView(
-            UrlHookSettingsView(
+            AutomationSettingsView(
                 capability: self,
                 openShortcuts: openShortcuts,
                 toggleSummary: toggleSummary,
@@ -223,10 +240,11 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
                 if config.semanticallyEquals(decoded) {
                     return
                 }
-                config = decoded.reconcilingConditionIDs(from: config)
+                config = decoded.reconcilingIDs(from: config)
                 reconfigureListeners()
+                syncHotkeys()
                 statusIsWarning = false
-                lastActionNote = "Reloaded url-hook.toml"
+                lastActionNote = "Reloaded automation.toml"
                 notifyChanged()
             }
         }
@@ -239,9 +257,11 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     func shutdown() {
         flushPendingPersist()
         isShuttingDown = true
+        hotkeyManager.unregisterAll()
         triggerCancellable?.cancel()
         triggerCancellable = nil
-        cancelAllPendingTasks()
+        cancelAllRunningTasks()
+        toastController.hideImmediately()
         stopMediaStream()
         removeAppObservers()
         removeWakeObserver()
@@ -249,10 +269,64 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         stopPowerMonitoring()
     }
 
+    // MARK: - PluginBus Hooks (ABI v4)
+
+    func dynamicOptions(for sourceKey: String) -> [LocalizedOptionDTO] {
+        guard sourceKey == "kuranne/automation.rules" else { return [] }
+        return config.rules.map { LocalizedOptionDTO(value: $0.id, label: $0.name) }
+    }
+
+    func invokeAutomationAction(
+        action: String,
+        params: [String: PluginJSONValueDTO]
+    ) -> Result<String?, PluginBridgeError> {
+        guard config.enabled else {
+            return .failure(PluginBridgeError("Automation is disabled"))
+        }
+        guard action == "run_rule" else {
+            return .failure(PluginBridgeError("Unsupported Automation action '\(action)'"))
+        }
+        guard case .string(let ruleID) = params["rule_id"], !ruleID.isEmpty else {
+            return .failure(PluginBridgeError("Missing 'rule_id' parameter"))
+        }
+        guard config.rules.contains(where: { $0.id == ruleID }) else {
+            return .failure(PluginBridgeError("Rule '\(ruleID)' not found"))
+        }
+        guard activeDispatchDepth < config.maxLoopDepth else {
+            return .failure(PluginBridgeError("Loop guard stopped rule '\(ruleID)' (depth ≥ \(config.maxLoopDepth))"))
+        }
+        runRule(id: ruleID, ignoreCooldown: true, isExternalURL: false)
+        return .success("Started rule '\(ruleID)'")
+    }
+
+    func handleUrlAction(
+        action: String,
+        args: [String],
+        query: [String: String],
+        bypassExternalGate: Bool
+    ) -> Bool {
+        guard config.enabled else { return false }
+        guard bypassExternalGate || config.allowUrlTriggers else {
+            statusIsWarning = true
+            lastActionNote = "URL trigger ignored (enable Allow URL Triggers in Automation settings)"
+            notifyChanged()
+            return false
+        }
+        guard action.lowercased() == "run",
+              let ruleID = args.first,
+              !ruleID.isEmpty,
+              config.rules.contains(where: { $0.id == ruleID }) else {
+            return false
+        }
+        // Always treat URL-triggered rules as external so shell steps stay unconditionally blocked.
+        runRule(id: ruleID, ignoreCooldown: false, isExternalURL: true)
+        return true
+    }
+
     // MARK: - Rule & Settings Mutation API
 
     @discardableResult
-    func addRule(named rawName: String, trigger: String = UrlHookSystemIDs.mediaPlay) -> String {
+    func addRule(named rawName: String, trigger: String = AutomationSystemIDs.mediaPlay) -> String {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = name.isEmpty ? "New Rule" : name
         let slugBase = RustRuntime.sanitizeWorkspaceID(finalName) ?? "rule"
@@ -262,10 +336,17 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             candidate = "\(slugBase)-\(counter)"
             counter += 1
         }
-        let rule = UrlHookRuleDTO(id: candidate, name: finalName, enabled: true, trigger: trigger)
+        let rule = AutomationRuleDTO(
+            id: candidate,
+            name: finalName,
+            enabled: true,
+            trigger: trigger,
+            triggerTarget: trigger == AutomationSystemIDs.manual ? candidate : ""
+        )
         config.rules.append(rule)
         persistConfig()
         reconfigureListeners()
+        syncHotkeys()
         statusIsWarning = false
         lastActionNote = "Added rule '\(finalName)'"
         notifyChanged()
@@ -284,9 +365,13 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             counter += 1
         }
         copy.id = candidate
+        if copy.trigger == AutomationSystemIDs.manual {
+            copy.triggerTarget = candidate
+        }
         config.rules.append(copy)
         persistConfig()
         reconfigureListeners()
+        syncHotkeys()
         statusIsWarning = false
         lastActionNote = "Duplicated '\(original.name)'"
         notifyChanged()
@@ -294,16 +379,18 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     }
 
     func deleteRule(id ruleID: String) {
-        cancelTasks(for: ruleID)
+        cancelTask(for: ruleID)
         config.rules.removeAll { $0.id == ruleID }
+        config.ruleHotkeys.removeValue(forKey: ruleID)
         persistConfig()
         reconfigureListeners()
+        syncHotkeys()
         statusIsWarning = false
         lastActionNote = "Deleted rule"
         notifyChanged()
     }
 
-    func updateRule(id ruleID: String, debouncePersist: Bool = false, mutate: (inout UrlHookRuleDTO) -> Void) {
+    func updateRule(id ruleID: String, debouncePersist: Bool = false, mutate: (inout AutomationRuleDTO) -> Void) {
         guard let idx = config.rules.firstIndex(where: { $0.id == ruleID }) else { return }
         mutate(&config.rules[idx])
         if debouncePersist {
@@ -312,17 +399,37 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             persistConfig()
         }
         reconfigureListeners()
+        syncHotkeys()
+        notifyChanged()
+    }
+
+    func ruleHotkey(for ruleID: String) -> HotkeyBindingDTO {
+        config.ruleHotkeys[ruleID] ?? .unassigned
+    }
+
+    func setRuleHotkey(_ binding: HotkeyBindingDTO, for ruleID: String) {
+        if binding.enabled && binding.modifiers != 0 {
+            config.ruleHotkeys[ruleID] = binding
+        } else {
+            config.ruleHotkeys.removeValue(forKey: ruleID)
+        }
+        persistConfig()
+        syncHotkeys()
         notifyChanged()
     }
 
     func updateSettings(
         cooldownMs: Int? = nil,
         maxLoopDepth: Int? = nil,
+        allowShellCommands: Bool? = nil,
+        allowUrlTriggers: Bool? = nil,
         adapterScript: String? = nil,
         adapterFramework: String? = nil
     ) {
         if let cooldownMs { config.cooldownMs = min(10_000, max(0, cooldownMs)) }
         if let maxLoopDepth { config.maxLoopDepth = min(5, max(1, maxLoopDepth)) }
+        if let allowShellCommands { config.allowShellCommands = allowShellCommands }
+        if let allowUrlTriggers { config.allowUrlTriggers = allowUrlTriggers }
         if let adapterScript { config.adapterScript = adapterScript.trimmingCharacters(in: .whitespacesAndNewlines) }
         if let adapterFramework { config.adapterFramework = adapterFramework.trimmingCharacters(in: .whitespacesAndNewlines) }
         persistConfig()
@@ -331,31 +438,53 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     }
 
     func resetDefaults() {
-        cancelAllPendingTasks()
-        config = UrlHookConfigDTO(enabled: config.enabled)
+        cancelAllRunningTasks()
+        config = AutomationConfigDTO(enabled: config.enabled)
         persistConfig()
         reconfigureListeners()
+        syncHotkeys()
         statusIsWarning = false
         lastActionNote = "Reset settings to defaults"
         notifyChanged()
     }
 
+    func stopRule(id ruleID: String) {
+        cancelTask(for: ruleID)
+        statusIsWarning = false
+        lastActionNote = "Stopped rule '\(ruleID)'"
+        notifyChanged()
+    }
+
     func testRule(id ruleID: String) {
+        runRule(id: ruleID, ignoreCooldown: true, isExternalURL: false)
+    }
+
+    func runRule(id ruleID: String, ignoreCooldown: Bool, isExternalURL: Bool) {
         guard let rule = config.rules.first(where: { $0.id == ruleID }) else { return }
         if rule.matchMode == "expr",
-           let err = RustRuntime.validateUrlHookConditionExpr(rule.conditionExpr, conditionCount: rule.conditions.count) {
+           let err = RustRuntime.validateAutomationConditionExpr(rule.conditionExpr, conditionCount: rule.conditions.count) {
             statusIsWarning = true
-            lastActionNote = "Test '\(rule.name)': \(err)"
+            lastActionNote = "'\(rule.name)': \(err)"
             notifyChanged()
             return
         }
-        let singleConfig = UrlHookConfigDTO(
+        guard activeDispatchDepth < config.maxLoopDepth else {
+            statusIsWarning = true
+            lastActionNote = "Loop guard stopped '\(rule.name)' (depth ≥ \(config.maxLoopDepth))"
+            notifyChanged()
+            return
+        }
+
+        let singleConfig = AutomationConfigDTO(
             enabled: true,
-            cooldownMs: 0,
+            cooldownMs: ignoreCooldown ? 0 : config.cooldownMs,
             maxLoopDepth: config.maxLoopDepth,
+            allowShellCommands: config.allowShellCommands,
+            allowUrlTriggers: config.allowUrlTriggers,
             adapterScript: config.adapterScript,
             adapterFramework: config.adapterFramework,
-            rules: [UrlHookRuleDTO(
+            ruleHotkeys: [:],
+            rules: [AutomationRuleDTO(
                 id: rule.id,
                 name: rule.name,
                 enabled: true,
@@ -364,24 +493,24 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
                 matchMode: rule.matchMode,
                 conditionExpr: rule.conditionExpr,
                 conditions: rule.conditions,
-                delay: rule.delay,
-                thenLinks: rule.thenLinks,
-                elseLinks: rule.elseLinks
+                stopOnError: rule.stopOnError,
+                thenActions: rule.thenActions,
+                elseActions: rule.elseActions
             )]
         )
-        let event = UrlHookEventDTO(trigger: rule.trigger)
+        let event = AutomationEventDTO(trigger: rule.trigger, target: rule.id)
         Task { @MainActor [weak self] in
             guard let self else { return }
             let ctx = await self.buildContext(for: singleConfig.rules)
-            let actions = RustRuntime.evaluateUrlHook(config: singleConfig, event: event, context: ctx)
-            guard !actions.isEmpty else {
+            let plans = RustRuntime.evaluateAutomation(config: singleConfig, event: event, context: ctx)
+            guard !plans.isEmpty else {
                 self.statusIsWarning = true
-                self.lastActionNote = "Test '\(rule.name)': matched branch has no valid links"
+                self.lastActionNote = "'\(rule.name)': matched branch has no actions"
                 self.notifyChanged()
                 return
             }
-            for action in actions {
-                self.executeAction(action, ignoreCooldown: true)
+            for plan in plans {
+                self.executePlan(plan, ignoreCooldown: ignoreCooldown, isExternalURL: isExternalURL)
             }
         }
     }
@@ -396,6 +525,15 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         return Bundle(url: url)?.bundleIdentifier ?? url.deletingPathExtension().lastPathComponent
     }
 
+    func pickFileOrFolderPath() -> String? {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return url.path
+    }
+
     func openConfigFile() {
         guard !configPath.isEmpty else { return }
         NSWorkspace.shared.open(URL(fileURLWithPath: configPath))
@@ -406,30 +544,36 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: configPath)])
     }
 
-    // MARK: - Persistence
+    // MARK: - Persistence & Non-Destructive Legacy Migration
 
     private func loadInitialConfig() {
         if let loaded = runtime.readPluginConfig(id: id) {
             configPath = loaded.path
-            if let decoded = decodeConfig(from: loaded.config), !decoded.rules.isEmpty || !loaded.config.isEmpty {
+            if !loaded.config.isEmpty, let decoded = decodeConfig(from: loaded.config) {
                 config = decoded
-                if !config.rules.isEmpty {
-                    return
-                }
+                return
             }
         }
 
-        if config.rules.isEmpty {
+        if let configDir = runtime.getState()?.configDir,
+           !configDir.isEmpty,
+           let migrated = RustRuntime.migrateLegacyAutomationConfig(configDir: configDir) {
+            config = migrated
+            statusIsWarning = false
+            lastActionNote = "Migrated legacy rules into automation.toml"
             persistConfig()
+            return
         }
+
+        persistConfig()
     }
 
-    private func decodeConfig(from dict: [String: Any]) -> UrlHookConfigDTO? {
+    private func decodeConfig(from dict: [String: Any]) -> AutomationConfigDTO? {
         guard JSONSerialization.isValidJSONObject(dict),
               let data = try? JSONSerialization.data(withJSONObject: dict) else {
             return nil
         }
-        return try? JSONDecoder().decode(UrlHookConfigDTO.self, from: data)
+        return try? JSONDecoder().decode(AutomationConfigDTO.self, from: data)
     }
 
     private func persistConfigDebounced() {
@@ -466,6 +610,47 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     private func notifyChanged() {
         objectWillChange.send()
         subject.send()
+    }
+
+    // MARK: - Global Hotkeys for Manual Rules
+
+    private func syncHotkeys() {
+        guard config.enabled else {
+            hotkeyManager.unregisterAll()
+            hotkeyErrorMessage = nil
+            return
+        }
+
+        var registrations: [(id: UInt32, binding: HotkeyBindingDTO, handler: GlobalHotkeyManager.Handler)] = []
+        var idToRuleName: [UInt32: String] = [:]
+        var nextID: UInt32 = 1
+
+        for rule in config.rules where rule.enabled {
+            guard let binding = config.ruleHotkeys[rule.id],
+                  binding.enabled,
+                  binding.modifiers != 0 else {
+                continue
+            }
+            let currentID = nextID
+            nextID &+= 1
+            let ruleID = rule.id
+            idToRuleName[currentID] = rule.name
+            registrations.append((
+                id: currentID,
+                binding: binding,
+                handler: { [weak self] in
+                    self?.runRule(id: ruleID, ignoreCooldown: false, isExternalURL: false)
+                }
+            ))
+        }
+
+        let failed = hotkeyManager.replaceBindings(registrations)
+        if failed.isEmpty {
+            hotkeyErrorMessage = nil
+        } else {
+            let names = failed.keys.sorted().compactMap { idToRuleName[$0] }
+            hotkeyErrorMessage = "Could not register shortcut for: \(names.joined(separator: ", ")) (already in use)."
+        }
     }
 
     // MARK: - Dynamic Event-Driven Listeners (Zero Idle Overhead)
@@ -597,7 +782,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             isPlayingNow = false
             if lastMediaPlayingState == true {
                 lastMediaPlayingState = false
-                dispatchEvent(UrlHookEventDTO(trigger: UrlHookSystemIDs.mediaPause))
+                dispatchEvent(AutomationEventDTO(trigger: AutomationSystemIDs.mediaPause), isExternalURL: false)
             }
             return
         }
@@ -616,7 +801,6 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             ?? ""
         isPlayingNow = playing
 
-        // Edge-detect play/pause transitions so elapsed-time updates do not re-fire rules.
         if lastMediaPlayingState == playing {
             return
         }
@@ -624,14 +808,14 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         lastMediaPlayingState = playing
         guard prev != nil || playing else { return }
 
-        let trigger = playing ? UrlHookSystemIDs.mediaPlay : UrlHookSystemIDs.mediaPause
+        let trigger = playing ? AutomationSystemIDs.mediaPlay : AutomationSystemIDs.mediaPause
         var names: [String] = []
         if !bundleID.isEmpty,
            let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID }),
            let locName = app.localizedName {
             names.append(locName)
         }
-        dispatchEvent(UrlHookEventDTO(trigger: trigger, target: bundleID, targetNames: names))
+        dispatchEvent(AutomationEventDTO(trigger: trigger, target: bundleID, targetNames: names), isExternalURL: false)
     }
 
     private func installAppObserversIfNeeded() {
@@ -642,7 +826,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             let bundle = app?.bundleIdentifier ?? ""
             let name = app?.localizedName
             Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: UrlHookSystemIDs.appLaunch, target: bundle, targetNames: name.map { [$0] } ?? []))
+                self?.dispatchEvent(AutomationEventDTO(trigger: AutomationSystemIDs.appLaunch, target: bundle, targetNames: name.map { [$0] } ?? []), isExternalURL: false)
             }
         }
         let quit = center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
@@ -650,7 +834,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             let bundle = app?.bundleIdentifier ?? ""
             let name = app?.localizedName
             Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: UrlHookSystemIDs.appQuit, target: bundle, targetNames: name.map { [$0] } ?? []))
+                self?.dispatchEvent(AutomationEventDTO(trigger: AutomationSystemIDs.appQuit, target: bundle, targetNames: name.map { [$0] } ?? []), isExternalURL: false)
             }
         }
         let focus = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
@@ -658,7 +842,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             let bundle = app?.bundleIdentifier ?? ""
             let name = app?.localizedName
             Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: UrlHookSystemIDs.appFocus, target: bundle, targetNames: name.map { [$0] } ?? []))
+                self?.dispatchEvent(AutomationEventDTO(trigger: AutomationSystemIDs.appFocus, target: bundle, targetNames: name.map { [$0] } ?? []), isExternalURL: false)
             }
         }
         appObservers = [launch, quit, focus]
@@ -680,7 +864,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.dispatchEvent(UrlHookEventDTO(trigger: UrlHookSystemIDs.powerWake))
+                self?.dispatchEvent(AutomationEventDTO(trigger: AutomationSystemIDs.powerWake), isExternalURL: false)
             }
         }
     }
@@ -701,7 +885,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
                 let nowAC = Self.readOnACPower()
                 guard nowAC != self.lastPowerOnAC else { return }
                 self.lastPowerOnAC = nowAC
-                self.dispatchEvent(UrlHookEventDTO(trigger: nowAC ? UrlHookSystemIDs.powerAC : UrlHookSystemIDs.powerBattery))
+                self.dispatchEvent(AutomationEventDTO(trigger: nowAC ? AutomationSystemIDs.powerAC : AutomationSystemIDs.powerBattery), isExternalURL: false)
             }
         }
         let refcon = Unmanaged.passUnretained(powerCallbackBox).toOpaque()
@@ -725,9 +909,9 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         }
     }
 
-    // MARK: - Event Dispatch, Lazy Context & Loop Guard
+    // MARK: - Event Dispatch, Lazy Context & Sequential Runner
 
-    private func dispatchEvent(_ event: UrlHookEventDTO) {
+    private func dispatchEvent(_ event: AutomationEventDTO, isExternalURL: Bool) {
         guard config.enabled, !isShuttingDown else { return }
         guard activeDispatchDepth < config.maxLoopDepth else {
             statusIsWarning = true
@@ -742,14 +926,14 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
             let ctx = await self.buildContext(for: candidateRules)
-            let actions = RustRuntime.evaluateUrlHook(config: self.config, event: event, context: ctx)
-            for action in actions {
-                self.executeAction(action, ignoreCooldown: false)
+            let plans = RustRuntime.evaluateAutomation(config: self.config, event: event, context: ctx)
+            for plan in plans {
+                self.executePlan(plan, ignoreCooldown: false, isExternalURL: isExternalURL)
             }
         }
     }
 
-    private func buildContext(for candidateRules: [UrlHookRuleDTO]) async -> UrlHookContextDTO {
+    private func buildContext(for candidateRules: [AutomationRuleDTO]) async -> AutomationContextDTO {
         var runningApps: [String] = []
         for app in NSWorkspace.shared.runningApplications {
             if let bid = app.bundleIdentifier, !bid.isEmpty {
@@ -763,10 +947,9 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         let frontBundle = front?.bundleIdentifier ?? ""
         let frontNames = front?.localizedName.map { [$0] } ?? []
 
-        // Lazily query browser active tab domain ONLY when a candidate rule inspects system.browser.domain.
         var browserDomain = ""
         let needsBrowser = candidateRules.contains { rule in
-            rule.conditions.contains { $0.kind == UrlHookSystemIDs.browserDomain }
+            rule.conditions.contains { $0.kind == AutomationSystemIDs.browserDomain }
         }
         if needsBrowser {
             let candidates: [String]
@@ -788,7 +971,6 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             }
         }
 
-        // Lazily evaluate non-system plugin conditions via PluginBus.
         var pluginConditions: [String: PluginJSONValueDTO] = [:]
         for rule in candidateRules {
             for cond in rule.conditions where !cond.kind.hasPrefix("system.") && !cond.kind.isEmpty {
@@ -799,7 +981,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             }
         }
 
-        return UrlHookContextDTO(
+        return AutomationContextDTO(
             runningApps: runningApps,
             frontmostApp: frontBundle,
             frontmostNames: frontNames,
@@ -810,71 +992,248 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         )
     }
 
-    private func executeAction(_ action: UrlHookActionDTO, ignoreCooldown: Bool) {
+    private func executePlan(_ plan: AutomationPlanDTO, ignoreCooldown: Bool, isExternalURL: Bool) {
         let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
         if !ignoreCooldown && config.cooldownMs > 0,
-           let lastMs = lastRuleFireMs[action.ruleID],
+           let lastMs = lastRuleFireMs[plan.ruleID],
            nowMs &- lastMs < UInt64(config.cooldownMs) {
             return
         }
-        lastRuleFireMs[action.ruleID] = nowMs
-        cancelTasks(for: action.ruleID)
+        lastRuleFireMs[plan.ruleID] = nowMs
 
-        var tasks: [Task<Void, Never>] = []
-        for link in action.links {
-            let delayNs = UInt64(max(0, link.delayMs)) * 1_000_000
-            let rawURL = link.url
-            let ruleName = action.ruleName
-            let branch = action.branch.uppercased()
-            let task = Task { @MainActor [weak self] in
-                if delayNs > 0 {
-                    try? await Task.sleep(nanoseconds: delayNs)
-                }
-                guard !Task.isCancelled, let self, !self.isShuttingDown else { return }
-                self.openLink(rawURL, ruleName: ruleName, branch: branch)
-            }
-            tasks.append(task)
-        }
-        pendingRuleTasks[action.ruleID] = tasks
+        // Re-triggering cancels the previous in-flight run of this rule.
+        cancelTask(for: plan.ruleID)
+
+        let runToken = UUID()
+        runningRuleTokens[plan.ruleID] = runToken
+        runningRuleIDs.insert(plan.ruleID)
         statusIsWarning = false
-        lastActionNote = "Fired '\(action.ruleName)' (\(action.branch.uppercased()), \(action.links.count) link\(action.links.count == 1 ? "" : "s"))"
+        lastActionNote = "Running '\(plan.ruleName)' (\(plan.branch.uppercased()), \(plan.steps.count) step\(plan.steps.count == 1 ? "" : "s"))"
         notifyChanged()
+
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.runningRuleTokens[plan.ruleID] == runToken {
+                    self.runningRuleTokens.removeValue(forKey: plan.ruleID)
+                    self.runningRuleTasks.removeValue(forKey: plan.ruleID)
+                    self.runningRuleIDs.remove(plan.ruleID)
+                    self.notifyChanged()
+                }
+            }
+
+            var warnings = 0
+            for (idx, step) in plan.steps.enumerated() {
+                if Task.isCancelled || self.isShuttingDown { return }
+                let outcome = await self.executeStep(step, isExternalURL: isExternalURL)
+                if Task.isCancelled || self.isShuttingDown { return }
+                switch outcome {
+                case .success(let note):
+                    if let note, !note.isEmpty {
+                        self.lastActionNote = "\(plan.ruleName) [\(idx + 1)/\(plan.steps.count)] → \(note)"
+                    }
+                case .failure(let error):
+                    warnings += 1
+                    self.statusIsWarning = true
+                    self.lastActionNote = "\(plan.ruleName) [\(idx + 1)/\(plan.steps.count)] failed: \(error.message)"
+                    self.notifyChanged()
+                    if plan.stopOnError {
+                        return
+                    }
+                }
+            }
+
+            if warnings == 0 {
+                self.statusIsWarning = false
+                self.lastActionNote = "Completed '\(plan.ruleName)' (\(plan.branch.uppercased()))"
+            }
+        }
+
+        runningRuleTasks[plan.ruleID] = task
     }
 
-    private func openLink(_ rawURL: String, ruleName: String, branch: String) {
-        guard let url = URL(string: rawURL) else { return }
-        let scheme = url.scheme?.lowercased() ?? ""
-        if scheme == "maitils" || scheme == "maitils-dev" {
+    private func executeStep(_ step: AutomationStepDTO, isExternalURL: Bool) async -> Result<String?, PluginBridgeError> {
+        switch step.kind {
+        case "wait":
+            let clamped = max(0.0, min(3600.0, step.seconds.isFinite ? step.seconds : 0.0))
+            if clamped > 0 {
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(clamped * 1_000_000_000))
+                } catch {
+                    return .success(nil)
+                }
+            }
+            return .success("Waited \(String(format: "%g", clamped))s")
+
+        case "open_url":
+            let trimmed = step.url.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, let url = URL(string: trimmed) else {
+                return .failure(PluginBridgeError("Invalid URL '\(step.url)'"))
+            }
+            let scheme = url.scheme?.lowercased() ?? ""
+            if scheme == "maitils" || scheme == "maitils-dev" {
+                guard activeDispatchDepth < config.maxLoopDepth else {
+                    return .failure(PluginBridgeError("Loop guard blocked \(trimmed)"))
+                }
+                activeDispatchDepth += 1
+                defer { activeDispatchDepth -= 1 }
+                if PluginBus.shared.dispatchURL(url, bypassExternalGate: !isExternalURL) {
+                    return .success(trimmed)
+                }
+                return .failure(PluginBridgeError("Unhandled Maitils URL: \(trimmed)"))
+            }
+            if NSWorkspace.shared.open(url) {
+                return .success(trimmed)
+            }
+            return .failure(PluginBridgeError("Failed to open URL '\(trimmed)'"))
+
+        case "plugin_action":
+            guard !step.pluginID.isEmpty, !step.action.isEmpty else {
+                return .failure(PluginBridgeError("Plugin action is incomplete"))
+            }
             guard activeDispatchDepth < config.maxLoopDepth else {
-                statusIsWarning = true
-                lastActionNote = "Loop guard blocked \(rawURL)"
-                notifyChanged()
-                return
+                return .failure(PluginBridgeError("Loop guard blocked \(step.pluginID).\(step.action)"))
+            }
+            if isExternalURL && step.pluginID == id && step.action == "run_rule" {
+                if case .string(let targetRule) = step.params["rule_id"],
+                   config.rules.contains(where: { $0.id == targetRule }) {
+                    activeDispatchDepth += 1
+                    defer { activeDispatchDepth -= 1 }
+                    runRule(id: targetRule, ignoreCooldown: true, isExternalURL: true)
+                    return .success("Triggered '\(targetRule)' (external)")
+                }
             }
             activeDispatchDepth += 1
             defer { activeDispatchDepth -= 1 }
-            if !PluginBus.shared.dispatchURL(url, bypassExternalGate: true) {
-                statusIsWarning = true
-                lastActionNote = "Unhandled Maitils URL: \(rawURL)"
-                notifyChanged()
+            return PluginBus.shared.invokeAutomationAction(
+                pluginID: step.pluginID,
+                action: step.action,
+                params: step.params
+            )
+
+        case "open_app":
+            let raw = step.target.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty else { return .failure(PluginBridgeError("Empty app target")) }
+            let appURL: URL?
+            if raw.hasPrefix("/") || raw.hasPrefix("~") {
+                appURL = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath)
+            } else if let byBundle = NSWorkspace.shared.urlForApplication(withBundleIdentifier: raw) {
+                appURL = byBundle
+            } else {
+                appURL = ["/Applications/\(raw).app", "/System/Applications/\(raw).app"]
+                    .first { FileManager.default.fileExists(atPath: $0) }
+                    .map { URL(fileURLWithPath: $0) }
             }
-            return
+            guard let resolvedURL = appURL else {
+                return .failure(PluginBridgeError("App not found: '\(raw)'"))
+            }
+            do {
+                _ = try await NSWorkspace.shared.openApplication(at: resolvedURL, configuration: NSWorkspace.OpenConfiguration())
+                return .success("Opened \(resolvedURL.deletingPathExtension().lastPathComponent)")
+            } catch {
+                return .failure(PluginBridgeError(error.localizedDescription))
+            }
+
+        case "quit_app":
+            let raw = step.target.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty else { return .failure(PluginBridgeError("Empty app target")) }
+            let matches = NSWorkspace.shared.runningApplications.filter { app in
+                if let bid = app.bundleIdentifier, bid.caseInsensitiveCompare(raw) == .orderedSame {
+                    return true
+                }
+                if let name = app.localizedName, name.caseInsensitiveCompare(raw) == .orderedSame {
+                    return true
+                }
+                return false
+            }
+            guard !matches.isEmpty else {
+                return .success("\(raw) not running")
+            }
+            for app in matches {
+                app.terminate()
+            }
+            return .success("Quit \(raw)")
+
+        case "open_path":
+            let raw = step.path.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty else { return .failure(PluginBridgeError("Empty path")) }
+            let expanded = (raw as NSString).expandingTildeInPath
+            guard FileManager.default.fileExists(atPath: expanded) else {
+                return .failure(PluginBridgeError("Path not found: '\(raw)'"))
+            }
+            if NSWorkspace.shared.open(URL(fileURLWithPath: expanded)) {
+                return .success(expanded)
+            }
+            return .failure(PluginBridgeError("Failed to open '\(raw)'"))
+
+        case "run_shortcut":
+            let shortcutName = step.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !shortcutName.isEmpty else { return .failure(PluginBridgeError("Empty Shortcut name")) }
+            let res = await ProcessRunner.runAsync(
+                "/usr/bin/shortcuts",
+                arguments: ["run", shortcutName],
+                stdin: step.input.isEmpty ? nil : step.input
+            )
+            if res.succeeded {
+                return .success("Shortcut '\(shortcutName)'")
+            }
+            return .failure(PluginBridgeError(res.stderr.isEmpty ? "Shortcut exited with code \(res.exitCode)" : res.stderr))
+
+        case "notify":
+            let title = step.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalTitle = title.isEmpty ? "Automation" : title
+            let subtitle = step.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sound = step.sound.trimmingCharacters(in: .whitespacesAndNewlines)
+            let pos: DockToastPosition = (step.position == "notch") ? .notch : .dock
+            toastController.show(
+                DockToastMessage(
+                    title: finalTitle,
+                    subtitle: subtitle.isEmpty ? nil : subtitle,
+                    systemImage: "gearshape.2",
+                    tint: "orange",
+                    position: pos,
+                    sound: sound.isEmpty ? nil : sound,
+                    focusApp: nil
+                ),
+                duration: 2.5
+            )
+            return .success("Notified '\(finalTitle)'")
+
+        case "shell":
+            if isExternalURL {
+                return .failure(PluginBridgeError("Shell commands are blocked for external URL triggers"))
+            }
+            guard config.allowShellCommands else {
+                return .failure(PluginBridgeError("Shell commands are disabled in Automation settings"))
+            }
+            let cmd = step.command.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cmd.isEmpty else { return .failure(PluginBridgeError("Empty shell command")) }
+            let res = await ProcessRunner.runAsync("/bin/zsh", arguments: ["-lc", cmd])
+            if res.succeeded {
+                return .success("Shell exited 0")
+            }
+            return .failure(PluginBridgeError(res.stderr.isEmpty ? "Shell exited with code \(res.exitCode)" : res.stderr))
+
+        default:
+            return .failure(PluginBridgeError("Unknown step kind '\(step.kind)'"))
         }
-        NSWorkspace.shared.open(url)
-        lastActionNote = "\(ruleName) (\(branch)) → \(rawURL)"
     }
 
-    private func cancelTasks(for ruleID: String) {
-        if let existing = pendingRuleTasks.removeValue(forKey: ruleID) {
-            for t in existing { t.cancel() }
+    private func cancelTask(for ruleID: String) {
+        runningRuleTokens.removeValue(forKey: ruleID)
+        if let existing = runningRuleTasks.removeValue(forKey: ruleID) {
+            existing.cancel()
         }
+        runningRuleIDs.remove(ruleID)
     }
 
-    private func cancelAllPendingTasks() {
-        for list in pendingRuleTasks.values {
-            for t in list { t.cancel() }
+    private func cancelAllRunningTasks() {
+        runningRuleTokens.removeAll()
+        for task in runningRuleTasks.values {
+            task.cancel()
         }
-        pendingRuleTasks.removeAll()
+        runningRuleTasks.removeAll()
+        runningRuleIDs.removeAll()
     }
 
     private nonisolated static func readOnACPower() -> Bool {
@@ -890,5 +1249,51 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
             return state == kIOPSACPowerValue
         }
         return true
+    }
+}
+
+/// Shortcut recorder section contributed to the host `Shortcuts` tab for `kuranne/automation`.
+private struct AutomationShortcutsSection: View {
+    @ObservedObject var capability: AutomationCapability
+
+    var body: some View {
+        let isTH = AppLocale.effectiveLanguageCode() == "th"
+        let rules = capability.config.rules
+
+        Section {
+            ShortcutDisclosureGroup(
+                title: isTH ? "คีย์ลัดสั่งรันกฎ Automation" : "Automation Rule Shortcuts"
+            ) {
+                if rules.isEmpty {
+                    Text(isTH ? "ยังไม่มีกฎ Automation" : "No automation rules saved yet.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 4)
+                }
+
+                ForEach(rules) { rule in
+                    ShortcutRecorderRow(
+                        title: rule.name,
+                        infoText: isTH
+                            ? "สั่งรันกฎ '\(rule.name)' ทันที"
+                            : "Runs automation rule '\(rule.name)' immediately.",
+                        binding: Binding(
+                            get: { capability.ruleHotkey(for: rule.id) },
+                            set: { capability.setRuleHotkey($0, for: rule.id) }
+                        ),
+                        onClear: {
+                            capability.setRuleHotkey(.unassigned, for: rule.id)
+                        }
+                    )
+                }
+            }
+
+            if let error = capability.hotkeyErrorMessage {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }

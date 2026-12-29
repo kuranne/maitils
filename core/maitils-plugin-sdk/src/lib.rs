@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Host plugin ABI version matched against `maitils_plugin_abi_version()` and `manifest.toml`.
-pub const PLUGIN_API_VERSION: u32 = 3;
+pub const PLUGIN_API_VERSION: u32 = 4;
 
 /// Checks that an author or plugin ID segment is 1..=64 chars of `[a-z0-9-]` bounded by alphanumerics.
 fn is_valid_id_segment(seg: &str) -> bool {
@@ -313,8 +313,60 @@ pub struct ServiceContribution {
     pub actions: Vec<String>,
 }
 
+/// Input widget / value type for a manifest-declared automation action parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationParamKind {
+    Text,
+    Int,
+    Double,
+    Bool,
+    Select,
+    DynamicSelect,
+}
+
+/// Typed parameter descriptor rendered inline inside `AutomationSettingsView`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutomationParamSpec {
+    pub key: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
+    pub kind: AutomationParamKind,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_value: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<LocalizedOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamic_source: Option<String>,
+}
+
+/// Typed action exported by a plugin for `Automation` (`kuranne/automation`) rules.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutomationActionContribution {
+    /// Fully qualified `<author>/<plugin>.<action>` identifier.
+    pub id: String,
+    /// Action slug (`[a-z0-9_-]`).
+    pub action: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
+    #[serde(default)]
+    pub system_image: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<AutomationParamSpec>,
+}
+
 /// Metadata declared inside `<plugin>.maitilsplugin/Contents/Resources/manifest.toml` and exported via FFI.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginManifest {
     /// Stable scoped lowercase plugin identifier (`<author>/<plugin>`).
     pub id: String,
@@ -359,6 +411,9 @@ pub struct PluginManifest {
     /// Canonical `maitils://<author>/<plugin>/<action>` URL actions exposed by this plugin.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub url_actions: Vec<UrlActionContribution>,
+    /// Typed automation actions discovered dynamically by `kuranne/automation`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automation_actions: Vec<AutomationActionContribution>,
     /// Per-workspace overrides discovered and rendered automatically by `Workspace Flow`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_overrides: Vec<WorkspaceOverrideContribution>,
@@ -1043,6 +1098,26 @@ mod tests {
                 labels: BTreeMap::new(),
                 arg_placeholder: None,
                 example: "maitils://demo/plugin/run".into(),
+            }],
+            automation_actions: vec![AutomationActionContribution {
+                id: "demo/plugin.run".into(),
+                action: "run".into(),
+                label: "Run".into(),
+                labels: BTreeMap::new(),
+                system_image: "play.circle".into(),
+                params: vec![AutomationParamSpec {
+                    key: "target".into(),
+                    label: "Target".into(),
+                    labels: BTreeMap::new(),
+                    kind: AutomationParamKind::Text,
+                    required: false,
+                    default_value: None,
+                    placeholder: Some("value".into()),
+                    min: None,
+                    max: None,
+                    options: Vec::new(),
+                    dynamic_source: None,
+                }],
             }],
             workspace_overrides: vec![WorkspaceOverrideContribution {
                 id: "demo/plugin.mode".into(),
