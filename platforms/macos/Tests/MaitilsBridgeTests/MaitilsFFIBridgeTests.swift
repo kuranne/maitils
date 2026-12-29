@@ -893,42 +893,31 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertFalse(MenuBarGestureMath.isPointInMenuBar(point: CGPoint(x: 1200, y: 900), screenFrame: screen, visibleFrame: visible))
         XCTAssertTrue(MenuBarGestureMath.isPointInMenuBar(point: CGPoint(x: 1200, y: 960), screenFrame: screen, visibleFrame: screen))
 
-        // Safety guard prevents expanding divider when dragged right of toggle item.
-        XCTAssertTrue(MenuBarGestureMath.isDividerOrderValid(dividerMinX: 1100, toggleMinX: 1120))
-        XCTAssertFalse(MenuBarGestureMath.isDividerOrderValid(dividerMinX: 1150, toggleMinX: 1120))
-
-        // macOS 27 concealPlan sizing: notched 14" MBP, non-notched display, and divider left of notch.
-        let notchedLeft = CGRect(x: 0, y: 950, width: 663.5, height: 32)
-        let notchedRight = CGRect(x: 848.5, y: 950, width: 663.5, height: 32)
-        let notchedPlan = MenuBarGestureMath.concealPlan(
-            boundaryRightX: 1280,
-            screenFrame: screen,
-            leftAuxArea: notchedLeft,
-            rightAuxArea: notchedRight,
-            appMenusMaxX: 360
+        // Allowlist calculation hides matching bundle IDs case-insensitively and always keeps the host app.
+        let allowed = MenuBarGestureMath.allowedBundleIDs(
+            runningBundleIDs: [
+                "com.apple.controlcenter",
+                "com.cloudflare.1dot1dot1dot1.macos",
+                "com.spotify.client",
+                "com.spotify.client",
+                "local.kuranne.Maitils.dev",
+            ],
+            hiddenBundleIDs: [
+                "COM.CLOUDFLARE.1dot1dot1dot1.macos",
+                "local.kuranne.Maitils.dev",
+            ],
+            hostBundleID: "local.kuranne.Maitils.dev"
         )
-        XCTAssertEqual(notchedPlan.primaryLength, 425.5, accuracy: 0.01)
-        XCTAssertEqual(notchedPlan.overflowSpacerLength ?? 0, 285.5, accuracy: 0.01)
-
-        let flatPlan = MenuBarGestureMath.concealPlan(
-            boundaryRightX: 1280,
-            screenFrame: screen,
-            leftAuxArea: nil,
-            rightAuxArea: nil,
-            appMenusMaxX: 360
+        XCTAssertEqual(
+            allowed,
+            [
+                "com.apple.controlcenter",
+                "com.spotify.client",
+                "local.kuranne.Maitils.dev",
+            ]
         )
-        XCTAssertEqual(flatPlan.primaryLength, 902.0, accuracy: 0.01)
-        XCTAssertNil(flatPlan.overflowSpacerLength)
-
-        let leftOfNotchPlan = MenuBarGestureMath.concealPlan(
-            boundaryRightX: 600,
-            screenFrame: screen,
-            leftAuxArea: notchedLeft,
-            rightAuxArea: notchedRight,
-            appMenusMaxX: 360
-        )
-        XCTAssertEqual(leftOfNotchPlan.primaryLength, 222.0, accuracy: 0.01)
-        XCTAssertNil(leftOfNotchPlan.overflowSpacerLength)
+        XCTAssertEqual(MenuBarNativeBridge.allSystemItemIDs.count, 256)
+        XCTAssertTrue(MenuBarNativeBridge.isAvailable)
 
         // Automation rule checking `kuranne/menu-bar.state.hidden` and invoking `show`/`hide`.
         let rule = AutomationRuleDTO(

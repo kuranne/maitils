@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import MaitilsMenuBarShim
 
 /// Action inferred from a scroll gesture over the macOS menu bar.
 public enum MenuBarScrollIntent: Equatable, Sendable {
@@ -8,53 +9,40 @@ public enum MenuBarScrollIntent: Equatable, Sendable {
     case hide
 }
 
-/// Computed spacer widths sized to fit macOS 27 `MenuBarAgent` without being discarded.
-public struct MenuBarConcealPlan: Equatable, Sendable {
-    /// Width applied to `dividerItem` (right of notch or full bar on non-notched displays).
-    public let primaryLength: CGFloat
-    /// Optional width for a hidden-only spacer placed immediately left of `dividerItem`
-    /// to seal the left-of-notch overflow area on notched MacBook displays.
-    public let overflowSpacerLength: CGFloat?
-
-    public init(primaryLength: CGFloat, overflowSpacerLength: CGFloat?) {
-        self.primaryLength = primaryLength
-        self.overflowSpacerLength = overflowSpacerLength
-    }
-}
-
-/// Pure, testable geometry and gesture helpers for the `Menu Bar` plugin (`kuranne/menu-bar`).
+/// Pure, testable geometry, gesture, and allowlist helpers for the `Menu Bar` plugin (`kuranne/menu-bar`).
 public enum MenuBarGestureMath {
-    /// Computes concealing spacer lengths guaranteed to fit inside the available menu bar regions
-    /// on macOS 27 (`MenuBarAgent` discards oversized items like `10_000pt` instead of overflowing).
-    public static func concealPlan(
-        boundaryRightX: CGFloat,
-        screenFrame: CGRect,
-        leftAuxArea: CGRect?,
-        rightAuxArea: CGRect?,
-        appMenusMaxX: CGFloat?
-    ) -> MenuBarConcealPlan {
-        let minLen: CGFloat = 24.0
-        let rightEdgeMargin: CGFloat = 6.0
-        let leftEdgeMargin: CGFloat = 18.0
-        let menusMaxX = max(screenFrame.minX, appMenusMaxX ?? (screenFrame.minX + 340.0))
+    /// Computes the sorted, deduplicated bundle ID allowlist for macOS 27 `MBAssessmentModeAssertion`.
+    ///
+    /// Always preserves `hostBundleID` so Maitils's own toggle arrow cannot be hidden.
+    public static func allowedBundleIDs(
+        runningBundleIDs: [String],
+        hiddenBundleIDs: [String],
+        hostBundleID: String?
+    ) -> [String] {
+        let hiddenSet = Set(
+            hiddenBundleIDs
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+        )
 
-        guard let leftArea = leftAuxArea, let rightArea = rightAuxArea else {
-            let len = max(minLen, boundaryRightX - menusMaxX - leftEdgeMargin)
-            return MenuBarConcealPlan(primaryLength: len, overflowSpacerLength: nil)
+        var seen = Set<String>()
+        var allowed: [String] = []
+        for raw in runningBundleIDs {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let lower = trimmed.lowercased()
+            if !hiddenSet.contains(lower) && seen.insert(lower).inserted {
+                allowed.append(trimmed)
+            }
         }
 
-        let notchMinX = leftArea.maxX
-        let notchMaxX = rightArea.minX
-        if boundaryRightX <= notchMinX {
-            let len = max(minLen, boundaryRightX - menusMaxX - leftEdgeMargin)
-            return MenuBarConcealPlan(primaryLength: len, overflowSpacerLength: nil)
+        if let host = hostBundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !host.isEmpty,
+           seen.insert(host.lowercased()).inserted {
+            allowed.append(host)
         }
 
-        let rightGap = max(0, boundaryRightX - notchMaxX)
-        let leftSegment = max(0, notchMinX - menusMaxX - leftEdgeMargin)
-        let primary = max(minLen, rightGap - rightEdgeMargin)
-        let overflow = leftSegment >= minLen ? leftSegment : nil
-        return MenuBarConcealPlan(primaryLength: primary, overflowSpacerLength: overflow)
+        return allowed.sorted()
     }
 
     /// Converts a scroll wheel delta into a physical Show (swipe down) or Hide (swipe up) intent.
@@ -102,9 +90,33 @@ public enum MenuBarGestureMath {
         let minY = screenFrame.maxY - barHeight - max(0, extraBottomPadding)
         return point.y >= minY && point.y <= screenFrame.maxY + 1.0
     }
+}
 
-    /// Safety guard preventing the expanding divider from being pushed to the right of the toggle item.
-    public static func isDividerOrderValid(dividerMinX: CGFloat, toggleMinX: CGFloat) -> Bool {
-        dividerMinX <= toggleMinX
+/// Safe Swift facade around `MaitilsMenuBarShim` (`MenuBarClientCore` / `MBAssessmentModeAssertion`).
+public enum MenuBarNativeBridge {
+    /// Wide range preserving all system items (clock, Wi-Fi, Control Center, Screen Mirroring).
+    public static let allSystemItemIDs: [NSNumber] = (0...255).map { NSNumber(value: $0) }
+
+    /// Returns `true` when macOS provides `MenuBarClientCore` assertion APIs.
+    public static var isAvailable: Bool {
+        MaitilsMenuBarShim.isAvailable()
+    }
+
+    /// Activates an allowlist assertion hiding any running app not listed in `allowedBundleIDs`.
+    public static func activate(
+        allowedBundleIDs: [String],
+        completion: @escaping @Sendable (String?) -> Void
+    ) -> AnyObject? {
+        MaitilsMenuBarShim.activate(
+            withAllowedBundleIdentifiers: allowedBundleIDs,
+            allowedSystemItems: allSystemItemIDs
+        ) { error in
+            completion(error?.localizedDescription)
+        } as AnyObject?
+    }
+
+    /// Releases an assertion token immediately, restoring all menu bar icons.
+    public static func invalidate(_ token: AnyObject?) {
+        MaitilsMenuBarShim.invalidate(token)
     }
 }

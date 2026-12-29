@@ -64,14 +64,14 @@ Non-activating floating menu bar command search popup (`⌥M` by default) powere
 
 ## Menu Bar (`kuranne/menu-bar`, `v0.1.0`)
 
-Ice-style two-section (`Visible | Hidden`) menu bar manager (`modules/kuranne/menu-bar.toml`). Creates its two `NSStatusItem`s only while enabled and removes them immediately when disabled or uninstalled.
+Native macOS 27 menu bar manager (`modules/kuranne/menu-bar.toml`). Renders a single toggle arrow (`NSStatusItem`) only while enabled and releases both the assertion and status item immediately when disabled, uninstalled, or quit.
 
 - **Categories**: `System`, `Productivity`, `Utilities`
-- **Core mechanics**: `⌘`-drag the thin `|` divider left of icons you want hidden. When hidden, the divider expands to `10,000pt` (guarded against accidental reversed order). Right-click the toggle item for Show/Hide, **Arrange Mode (Pause Auto-Hide)**, or Open Maitils.
+- **Core mechanics**: Uses macOS 27's `MenuBarClientCore` (`MBAssessmentModeAssertion`) allowlist engine via a thin ObjC shim (`MaitilsMenuBarShim`) to cleanly hide selected apps in **Hidden Apps** (via **Add Running App…**, **Pick App…**, or bundle ID) with zero gaps and zero menu collisions. Always preserves `Maitils` and system items (`0...255`). Fails gracefully without crashing if the private API changes.
 - **Triggers & Auto Re-Hide**:
   - **Hover reveal**: Shows hidden icons after a configurable delay (`hover_delay_secs`, default `0.2s`) when moving onto the right-hand menu bar strip.
   - **Scroll gesture**: Swipe **down** to show, swipe **up** to hide (normalizes macOS Natural Scrolling, ignores momentum, optional `invert_scroll_direction`).
-  - **Smart auto re-hide**: Automatically re-hides after leaving the menu bar (`auto_rehide_delay_secs`, default `3.0s`) or clicking outside (`rehide_on_click_outside`), while pausing when interacting with a revealed dropdown or in Arrange Mode.
+  - **Smart auto re-hide**: Automatically re-hides after leaving the menu bar (`auto_rehide_delay_secs`, default `3.0s`) or clicking outside (`rehide_on_click_outside`), while pausing when interacting with a revealed dropdown.
   - **Global hotkey**: Customizable in **Shortcuts** (unassigned by default).
 - **Contributions**:
   - Condition: `kuranne/menu-bar.state.hidden` (`bool`).

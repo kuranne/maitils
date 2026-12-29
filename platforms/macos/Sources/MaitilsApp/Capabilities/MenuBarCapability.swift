@@ -3,17 +3,27 @@ import Combine
 import Foundation
 import MaitilsBridge
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Native macOS host capability powering the pure-Rust `Menu Bar` plugin (`kuranne/menu-bar`).
 ///
-/// Owns `MenuBarManager` (two `NSStatusItem`s removed immediately when disabled/uninstalled),
-/// a customizable global hotkey (`'MTMB'`), and full ABI v4 `PluginBus` integration.
+/// Owns `MenuBarManager` (single toggle `NSStatusItem` + native macOS 27 `MenuBarClientCore`
+/// allowlist assertions), a customizable global hotkey (`'MTMB'`), and ABI v4 `PluginBus` hooks.
 @MainActor
 final class MenuBarCapability: HostPluginCapability, ObservableObject {
+    private static let excludedSystemBundleIDs: Set<String> = [
+        "com.apple.controlcenter",
+        "com.apple.systemuiserver",
+        "com.apple.finder",
+        "com.apple.dock",
+        "com.apple.windowmanager",
+    ]
+
     let id = "kuranne/menu-bar"
 
     private let runtime: RustRuntime
     private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4D42) // 'MTMB'
+    private let overlayController = OverlayListController()
     private let subject = PassthroughSubject<Void, Never>()
     private var manager: MenuBarManager!
     private var configPath: String = ""
@@ -34,11 +44,15 @@ final class MenuBarCapability: HostPluginCapability, ObservableObject {
     }
 
     var needsAttention: Bool {
-        enabled && manager.dividerOutOfOrder
+        enabled && !MenuBarNativeBridge.isAvailable
     }
 
     var stateChangedPublisher: AnyPublisher<Void, Never> {
         subject.eraseToAnyPublisher()
+    }
+
+    var hiddenApps: [String] {
+        (values["hidden_apps"] as? [String]) ?? []
     }
 
     var showOnHover: Bool { (values["show_on_hover"] as? Bool) ?? true }
@@ -100,6 +114,7 @@ final class MenuBarCapability: HostPluginCapability, ObservableObject {
 
     private var currentSettings: MenuBarSettings {
         MenuBarSettings(
+            hiddenApps: hiddenApps,
             showOnHover: showOnHover,
             hoverDelaySecs: hoverDelaySecs,
             showOnScroll: showOnScroll,
@@ -134,9 +149,10 @@ final class MenuBarCapability: HostPluginCapability, ObservableObject {
     func contextJSON() -> String {
         let dict: [String: Any] = [
             "enabled": enabled,
+            "native_hiding_available": MenuBarNativeBridge.isAvailable,
             "is_hidden": manager.isHidden,
-            "is_arrange_mode": manager.isArrangeMode,
-            "divider_out_of_order": manager.dividerOutOfOrder,
+            "hidden_apps": hiddenApps,
+            "hidden_count": hiddenApps.count,
             "show_on_hover": showOnHover,
             "hover_delay_secs": hoverDelaySecs,
             "show_on_scroll": showOnScroll,
@@ -188,12 +204,18 @@ final class MenuBarCapability: HostPluginCapability, ObservableObject {
                 default:
                     break
                 }
+            case .listAdd(let key, let value) where key == "hidden_apps":
+                addHiddenApp(value)
+            case .listRemove(let key, let value) where key == "hidden_apps":
+                removeHiddenApp(value)
             case .capabilityAction(let action):
                 switch action {
                 case "toggle_visibility":
                     manager.toggle()
-                case "toggle_arrange_mode":
-                    manager.setArrangeMode(!manager.isArrangeMode)
+                case "pick_hidden_app":
+                    pickHiddenAppFromFinder()
+                case "pick_running_app":
+                    presentRunningAppPicker()
                 case "reveal_config":
                     if !configPath.isEmpty {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: configPath)])
@@ -208,6 +230,7 @@ final class MenuBarCapability: HostPluginCapability, ObservableObject {
             case .resetDefaults:
                 values = [
                     "enabled": enabled,
+                    "hidden_apps": [String](),
                     "show_on_hover": true,
                     "hover_delay_secs": 0.2,
                     "show_on_scroll": true,
@@ -219,7 +242,6 @@ final class MenuBarCapability: HostPluginCapability, ObservableObject {
                     "allow_url_triggers": false,
                 ]
                 persistConfig()
-                manager.setArrangeMode(false)
                 manager.applySettings(currentSettings)
                 syncHotkeys()
             default:
@@ -255,6 +277,7 @@ final class MenuBarCapability: HostPluginCapability, ObservableObject {
 
     func shutdown() {
         hotkeyManager.unregisterAll()
+        overlayController.hide()
         manager.stop()
     }
 
@@ -319,6 +342,88 @@ final class MenuBarCapability: HostPluginCapability, ObservableObject {
         return nil
     }
 
+    // MARK: - Hidden Apps Management
+
+    private func addHiddenApp(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let host = Bundle.main.bundleIdentifier, trimmed.caseInsensitiveCompare(host) == .orderedSame {
+            return
+        }
+        var current = hiddenApps
+        guard !current.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) else {
+            return
+        }
+        current.append(trimmed)
+        values["hidden_apps"] = current
+        persistConfig()
+        manager.applySettings(currentSettings)
+        notifyChanged()
+    }
+
+    private func removeHiddenApp(_ raw: String) {
+        var current = hiddenApps
+        current.removeAll { $0.caseInsensitiveCompare(raw) == .orderedSame }
+        values["hidden_apps"] = current
+        persistConfig()
+        manager.applySettings(currentSettings)
+        notifyChanged()
+    }
+
+    private func pickHiddenAppFromFinder() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        guard panel.runModal() == .OK, let url = panel.url,
+              let bundleID = Bundle(url: url)?.bundleIdentifier else {
+            return
+        }
+        addHiddenApp(bundleID)
+    }
+
+    private func presentRunningAppPicker() {
+        let hostID = Bundle.main.bundleIdentifier?.lowercased() ?? ""
+        let existing = Set(hiddenApps.map { $0.lowercased() })
+        var seen = Set<String>()
+        var items: [PluginUiOverlayItemDTO] = []
+
+        for app in NSWorkspace.shared.runningApplications {
+            guard let bid = app.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !bid.isEmpty else {
+                continue
+            }
+            let lower = bid.lowercased()
+            if lower == hostID
+                || Self.excludedSystemBundleIDs.contains(lower)
+                || existing.contains(lower)
+                || !seen.insert(lower).inserted {
+                continue
+            }
+            let name = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            items.append(PluginUiOverlayItemDTO(
+                id: bid,
+                title: (name?.isEmpty == false ? name! : bid),
+                subtitle: bid,
+                badge: nil,
+                systemImage: "eye.slash"
+            ))
+        }
+
+        items.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        let isTH = AppLocale.effectiveLanguageCode() == "th"
+        let list = PluginUiOverlayListDTO(
+            title: isTH ? "เลือกแอพที่กำลังเปิดเพื่อซ่อน" : "Hide Running App",
+            placeholder: isTH ? "ค้นหาชื่อแอพหรือ Bundle ID…" : "Search app name or bundle ID…",
+            items: items
+        )
+        overlayController.show(list: list) { [weak self] selectedBundleID in
+            self?.addHiddenApp(selectedBundleID)
+        }
+    }
+
     // MARK: - Private Helpers
 
     private func syncManagerLifecycle() {
@@ -381,8 +486,8 @@ private struct MenuBarShortcutsSection: View {
                 ShortcutRecorderRow(
                     title: isTH ? "สลับซ่อน/แสดงไอคอน Menu Bar" : "Toggle Hidden Menu Bar Items",
                     infoText: isTH
-                        ? "สั่งซ่อนหรือแสดงไอคอนที่อยู่ทางซ้ายของเส้นคั่น '|' บน Menu Bar"
-                        : "Shows or hides icons placed to the left of the '|' divider in the menu bar.",
+                        ? "สั่งซ่อนหรือแสดงไอคอนแอพที่เลือกไว้ใน Menu Bar"
+                        : "Shows or hides the configured apps in the macOS menu bar.",
                     binding: Binding(
                         get: { capability.toggleHotkey },
                         set: { capability.toggleHotkey = $0 }

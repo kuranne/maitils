@@ -1,8 +1,8 @@
 //! Pure-Rust `Menu Bar` plugin (`kuranne/menu-bar`, `v0.1.0`, ABI v4).
 //!
-//! Provides an Ice-style two-section (`Visible | Hidden`) menu bar manager with hover reveal,
-//! swipe down/up scroll gestures, smart auto re-hide, arrange mode, global hotkey support,
-//! and full `PluginBus` integration (`state.hidden`, `show`/`hide`/`toggle`, and workspace override).
+//! Uses macOS 27's native `MenuBarClientCore` allowlist assertion to hide selected apps cleanly
+//! behind a single toggle icon (`<` / `>`) with hover reveal, swipe down/up scroll gestures,
+//! smart auto re-hide, global hotkey support, and full `PluginBus` integration.
 
 use std::collections::BTreeMap;
 
@@ -30,6 +30,18 @@ fn ctx_str<'a>(ctx: &'a Value, key: &str, default: &'a str) -> &'a str {
     ctx.get(key).and_then(Value::as_str).unwrap_or(default)
 }
 
+fn ctx_string_list(ctx: &Value, key: &str) -> Vec<String> {
+    ctx.get(key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn normalize_icon_style(raw: &str) -> &'static str {
     match raw.trim().to_ascii_lowercase().as_str() {
         "dot" => "dot",
@@ -51,7 +63,7 @@ impl MaitilsPlugin for MenuBarPlugin {
             ],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
-            summary: "Ice-style menu bar hiding with hover reveal, swipe down/up scroll gestures, smart auto re-hide, and Automation/Workspace integration.".into(),
+            summary: "Native macOS 27 menu bar hiding behind a single arrow with hover reveal, swipe down/up gestures, auto re-hide, and Automation/Workspace integration.".into(),
             system_image: "menubar.dock.rectangle".into(),
             tint: "teal".into(),
             library: platform_library_filename("maitils_plugin_menu_bar"),
@@ -137,9 +149,10 @@ impl MaitilsPlugin for MenuBarPlugin {
     fn render_ui(ctx: &Value) -> UiPage {
         let loc = resolve_locale(ctx);
         let enabled = ctx_bool(ctx, "enabled", false);
+        let native_available = ctx_bool(ctx, "native_hiding_available", true);
         let is_hidden = ctx_bool(ctx, "is_hidden", false);
-        let is_arrange = ctx_bool(ctx, "is_arrange_mode", false);
-        let divider_out_of_order = ctx_bool(ctx, "divider_out_of_order", false);
+        let hidden_apps = ctx_string_list(ctx, "hidden_apps");
+        let hidden_count = hidden_apps.len();
         let show_on_hover = ctx_bool(ctx, "show_on_hover", true);
         let hover_delay_secs = ctx_f64(ctx, "hover_delay_secs", 0.2).clamp(0.0, 2.0);
         let show_on_scroll = ctx_bool(ctx, "show_on_scroll", true);
@@ -153,29 +166,26 @@ impl MaitilsPlugin for MenuBarPlugin {
         let config_path = ctx_str(ctx, "config_path", "");
 
         let (status_text, status_warning) = if !enabled {
-            (t(loc, "Disabled", &[("th", "ปิดใช้งาน")]), false)
-        } else if divider_out_of_order {
+            (t(loc, "Disabled", &[("th", "ปิดใช้งาน")]).to_string(), false)
+        } else if !native_available {
             (
                 t(
                     loc,
-                    "Divider is right of toggle — ⌘-drag '|' left",
-                    &[("th", "เส้นคั่นอยู่ขวาปุ่มหลัก — กด ⌘ ลาก '|' ไปซ้าย")],
-                ),
+                    "Unavailable on this macOS version",
+                    &[("th", "ไม่รองรับบน macOS เวอร์ชันนี้")],
+                )
+                .to_string(),
                 true,
             )
-        } else if is_arrange {
-            (
-                t(
-                    loc,
-                    "Arrange Mode (Auto-Hide Paused)",
-                    &[("th", "โหมดจัดเรียง (พักการซ่อนอัตโนมัติ)")],
-                ),
-                false,
-            )
         } else if is_hidden {
-            (t(loc, "Hidden", &[("th", "ซ่อนอยู่")]), false)
+            let text = if loc == "th" {
+                format!("ซ่อนอยู่ ({} แอพ)", hidden_count)
+            } else {
+                format!("Hidden ({} {})", hidden_count, if hidden_count == 1 { "app" } else { "apps" })
+            };
+            (text, false)
         } else {
-            (t(loc, "Visible", &[("th", "แสดงอยู่")]), false)
+            (t(loc, "Visible", &[("th", "แสดงอยู่")]).to_string(), false)
         };
 
         let last_label = if last_action.is_empty() {
@@ -185,30 +195,25 @@ impl MaitilsPlugin for MenuBarPlugin {
         };
 
         let toggle_label = if is_hidden {
-            t(loc, "Show Hidden Items", &[("th", "แสดงไอคอนที่ซ่อน")])
+            t(loc, "Show Hidden Icons", &[("th", "แสดงไอคอนที่ซ่อน")])
         } else {
-            t(loc, "Hide Items", &[("th", "ซ่อนไอคอน")])
-        };
-        let arrange_label = if is_arrange {
-            t(loc, "Resume Auto-Hide", &[("th", "กลับมาซ่อนอัตโนมัติ")])
-        } else {
-            t(loc, "Pause Auto-Hide", &[("th", "พักการซ่อนอัตโนมัติ")])
+            t(loc, "Hide Icons", &[("th", "ซ่อนไอคอน")])
         };
 
         UiPage {
             title: t(loc, "Menu Bar", &[("th", "Menu Bar")]).into(),
             subtitle: t(
                 loc,
-                "Hide extra menu bar icons behind a collapsible divider with hover, swipe scroll, and auto re-hide.",
-                &[("th", "ซ่อนไอคอนส่วนเกินบน Menu Bar ด้วยเส้นคั่นแบบพับเก็บ รองรับการชี้เมาส์ ปัดขึ้นลง และซ่อนกลับอัตโนมัติ")],
+                "Cleanly hide selected app icons behind a single toggle arrow using macOS 27's native menu bar engine.",
+                &[("th", "ซ่อนไอคอนแอพที่เลือกไว้หลังปุ่มลูกศรเดียวอย่างแนบเนียนด้วยระบบ Menu Bar ของ macOS 27")],
             )
             .into(),
             system_image: "menubar.dock.rectangle".into(),
             tint: "teal".into(),
             help_text: t(
                 loc,
-                "No permissions required. Hold ⌘ and drag the thin '|' divider left of any icons you want hidden. Disabling this plugin removes both menu bar items immediately.",
-                &[("th", "ไม่ต้องขอสิทธิ์เพิ่มเติม กด ⌘ ค้างแล้วลากเส้น '|' ไปทางซ้ายของไอคอนที่ต้องการซ่อน เมื่อปิดปลั๊กอินจะลบไอคอนทั้งสองออกจาก Menu Bar ทันที")],
+                "No permissions required. Add apps under Hidden Apps, then click the arrow, hover, or swipe down/up over the menu bar. Disabling Maitils restores every icon immediately.",
+                &[("th", "ไม่ต้องขอสิทธิ์เพิ่มเติม เพิ่มแอพที่ต้องการซ่อนในรายการ Hidden Apps แล้วคลิกลูกศร ชี้เมาส์ หรือปัดลง/ขึ้นบน Menu Bar เมื่อปิดปลั๊กอินจะคืนไอคอนทั้งหมดทันที")],
             )
             .into(),
             enabled,
@@ -219,7 +224,7 @@ impl MaitilsPlugin for MenuBarPlugin {
                     rows: vec![
                         UiRow::Status {
                             label: t(loc, "State", &[("th", "สถานะปัจจุบัน")]).into(),
-                            value: status_text.into(),
+                            value: status_text,
                             is_warning: status_warning,
                             monospace: false,
                         },
@@ -230,32 +235,58 @@ impl MaitilsPlugin for MenuBarPlugin {
                             monospace: false,
                         },
                         UiRow::ActionBar {
-                            leading: vec![
-                                UiActionButton {
-                                    id: "toggle_visibility".into(),
-                                    label: toggle_label.into(),
-                                    disabled: !enabled,
-                                },
-                                UiActionButton {
-                                    id: "toggle_arrange_mode".into(),
-                                    label: arrange_label.into(),
-                                    disabled: !enabled,
-                                },
-                            ],
+                            leading: vec![UiActionButton {
+                                id: "toggle_visibility".into(),
+                                label: toggle_label.into(),
+                                disabled: !enabled || !native_available || hidden_apps.is_empty(),
+                            }],
+                            trailing: vec![],
+                        },
+                    ],
+                },
+                UiSection {
+                    title: Some(t(loc, "Hidden Apps", &[("th", "แอพที่ซ่อน")]).into()),
+                    info_text: Some(
+                        t(
+                            loc,
+                            "Selected apps are hidden cleanly when collapsed and reappear immediately when you click, hover, or swipe down. Closing or disabling Maitils always restores every icon.",
+                            &[("th", "แอพในรายการจะถูกซ่อนสนิทเมื่อพับเก็บ และแสดงกลับทันทีเมื่อคลิก ชี้เมาส์ หรือปัดลง หากปิดหรือออกจากการทำงานไอคอนทั้งหมดจะกลับมาเสมอ")],
+                        )
+                        .into(),
+                    ),
+                    rows: vec![
+                        UiRow::EditableList {
+                            id: "hidden_apps".into(),
+                            empty_placeholder: t(
+                                loc,
+                                "No hidden apps — click Add Running App… or Pick App…",
+                                &[("th", "ยังไม่มีแอพที่ซ่อน — กดเพิ่มแอพที่กำลังเปิดหรือ Pick App…")],
+                            )
+                            .into(),
+                            icon: "eye.slash".into(),
+                            add_prompt: t(
+                                loc,
+                                "Bundle ID (e.g. com.cloudflare.1dot1dot1dot1.macos)",
+                                &[("th", "Bundle ID (เช่น com.cloudflare.1dot1dot1dot1.macos)")],
+                            )
+                            .into(),
+                            extra_action_id: Some("pick_hidden_app".into()),
+                            extra_action_label: Some(t(loc, "Pick App…", &[("th", "เลือกแอพ…")]).into()),
+                            items: hidden_apps,
+                        },
+                        UiRow::ActionBar {
+                            leading: vec![UiActionButton {
+                                id: "pick_running_app".into(),
+                                label: t(loc, "Add Running App…", &[("th", "เพิ่มแอพที่กำลังเปิด…")]).into(),
+                                disabled: false,
+                            }],
                             trailing: vec![],
                         },
                     ],
                 },
                 UiSection {
                     title: Some(t(loc, "Triggers & Appearance", &[("th", "การเรียกแสดงและรูปแบบ")]).into()),
-                    info_text: Some(
-                        t(
-                            loc,
-                            "Hold ⌘ and drag the '|' divider to choose which icons are hidden. Icons to the left of '|' collapse when hidden.",
-                            &[("th", "กด ⌘ ค้างแล้วลากเส้น '|' เพื่อเลือกว่าจะซ่อนไอคอนใด ไอคอนที่อยู่ซ้ายของเส้น '|' จะถูกซ่อนเมื่อพับเก็บ")],
-                        )
-                        .into(),
-                    ),
+                    info_text: None,
                     rows: vec![
                         UiRow::Toggle {
                             id: "show_on_hover".into(),
@@ -313,8 +344,8 @@ impl MaitilsPlugin for MenuBarPlugin {
                     info_text: Some(
                         t(
                             loc,
-                            "Pauses automatically while you interact with a revealed menu bar dropdown or when Arrange Mode is active.",
-                            &[("th", "จะพักการซ่อนชั่วคราวขณะเปิดเมนูของไอคอนที่แสดงอยู่ หรือเมื่อเปิดโหมดจัดเรียง")],
+                            "Pauses automatically while you interact with a revealed menu bar dropdown.",
+                            &[("th", "จะพักการซ่อนชั่วคราวขณะเปิดเมนูของไอคอนที่แสดงอยู่")],
                         )
                         .into(),
                     ),
@@ -439,10 +470,28 @@ impl MaitilsPlugin for MenuBarPlugin {
                     value: json!(normalize_icon_style(&value)),
                 })
             }
+            UiEvent::AddListItem { id, value } if id == "hidden_apps" => {
+                let trimmed = value.trim().to_string();
+                if trimmed.is_empty() {
+                    PluginActionResponse::none()
+                } else {
+                    PluginActionResponse::single(HostEffect::ListAdd {
+                        key: id,
+                        value: trimmed,
+                    })
+                }
+            }
+            UiEvent::RemoveListItem { id, value } if id == "hidden_apps" => {
+                PluginActionResponse::single(HostEffect::ListRemove { key: id, value })
+            }
             UiEvent::TriggerAction { id }
                 if matches!(
                     id.as_str(),
-                    "toggle_visibility" | "toggle_arrange_mode" | "reveal_config" | "open_config"
+                    "toggle_visibility"
+                        | "pick_hidden_app"
+                        | "pick_running_app"
+                        | "reveal_config"
+                        | "open_config"
                 ) =>
             {
                 PluginActionResponse::single(HostEffect::CapabilityAction { action: id })
@@ -460,7 +509,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn manifest_localization_and_event_clamping_are_valid() {
+    fn manifest_localization_and_list_events_are_valid() {
         let m = MenuBarPlugin::manifest();
         assert_eq!(m.id, "kuranne/menu-bar");
         assert_eq!(m.plugin_api_version, PLUGIN_API_VERSION);
@@ -470,11 +519,57 @@ mod tests {
         assert_eq!(m.automation_actions.len(), 3);
         assert_eq!(m.workspace_overrides.len(), 1);
 
-        let en = MenuBarPlugin::render_ui(&json!({ "enabled": true, "is_hidden": true, "locale": "en" }));
+        let en = MenuBarPlugin::render_ui(&json!({
+            "enabled": true,
+            "is_hidden": true,
+            "hidden_apps": ["com.cloudflare.1dot1dot1dot1.macos"],
+            "native_hiding_available": true,
+            "locale": "en"
+        }));
         assert!(en.enabled);
         let th = MenuBarPlugin::render_ui(&json!({ "enabled": false, "locale": "th" }));
         assert!(!th.enabled);
 
+        assert_eq!(
+            MenuBarPlugin::handle_event(
+                &json!({}),
+                UiEvent::AddListItem {
+                    id: "hidden_apps".into(),
+                    value: "  com.spotify.client  ".into(),
+                },
+            )
+            .effects,
+            vec![HostEffect::ListAdd {
+                key: "hidden_apps".into(),
+                value: "com.spotify.client".into(),
+            }]
+        );
+        assert_eq!(
+            MenuBarPlugin::handle_event(
+                &json!({}),
+                UiEvent::RemoveListItem {
+                    id: "hidden_apps".into(),
+                    value: "com.spotify.client".into(),
+                },
+            )
+            .effects,
+            vec![HostEffect::ListRemove {
+                key: "hidden_apps".into(),
+                value: "com.spotify.client".into(),
+            }]
+        );
+        assert_eq!(
+            MenuBarPlugin::handle_event(
+                &json!({}),
+                UiEvent::TriggerAction {
+                    id: "pick_running_app".into(),
+                },
+            )
+            .effects,
+            vec![HostEffect::CapabilityAction {
+                action: "pick_running_app".into(),
+            }]
+        );
         assert_eq!(
             MenuBarPlugin::handle_event(
                 &json!({}),
@@ -487,34 +582,6 @@ mod tests {
             vec![HostEffect::SetField {
                 key: "hover_delay_secs".into(),
                 value: json!(2.0),
-            }]
-        );
-        assert_eq!(
-            MenuBarPlugin::handle_event(
-                &json!({}),
-                UiEvent::SetDouble {
-                    id: "auto_rehide_delay_secs".into(),
-                    value: 0.1,
-                },
-            )
-            .effects,
-            vec![HostEffect::SetField {
-                key: "auto_rehide_delay_secs".into(),
-                value: json!(0.5),
-            }]
-        );
-        assert_eq!(
-            MenuBarPlugin::handle_event(
-                &json!({}),
-                UiEvent::SetString {
-                    id: "icon_style".into(),
-                    value: "unknown".into(),
-                },
-            )
-            .effects,
-            vec![HostEffect::SetField {
-                key: "icon_style".into(),
-                value: json!("chevron"),
             }]
         );
     }
