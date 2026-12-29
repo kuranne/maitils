@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use maitils_plugin_sdk::{
-    export_maitils_plugin, platform_library_filename, HostEffect, LocalizedOption, MaitilsPlugin,
+    export_maitils_plugin, platform_library_filename, AutomationActionContribution,
+    AutomationParamKind, AutomationParamSpec, HostEffect, LocalizedOption, MaitilsPlugin,
     OverrideRestoreMode, PluginActionResponse, PluginManifest, PluginPermission,
     ServiceContribution, ServiceRole, UiActionButton, UiEvent, UiPage, UiPickerOption, UiRow,
     UiSection, WorkspaceOverrideContribution, PLUGIN_API_VERSION,
@@ -71,6 +72,44 @@ impl MaitilsPlugin for ClipboardPlugin {
             triggers: Vec::new(),
             conditions: Vec::new(),
             url_actions: Vec::new(),
+            automation_actions: vec![
+                AutomationActionContribution {
+                    id: "kuranne/clipboard.set_paused".into(),
+                    action: "set_paused".into(),
+                    label: "Pause / Resume Capture".into(),
+                    labels: BTreeMap::from([("th".into(), "พัก/เปิดการบันทึก Clipboard".into())]),
+                    system_image: "pause.circle".into(),
+                    params: vec![AutomationParamSpec {
+                        key: "paused".into(),
+                        label: "Paused".into(),
+                        labels: BTreeMap::from([("th".into(), "พักการบันทึก".into())]),
+                        kind: AutomationParamKind::Bool,
+                        required: true,
+                        default_value: Some(json!(true)),
+                        placeholder: None,
+                        min: None,
+                        max: None,
+                        options: Vec::new(),
+                        dynamic_source: None,
+                    }],
+                },
+                AutomationActionContribution {
+                    id: "kuranne/clipboard.clear_queue".into(),
+                    action: "clear_queue".into(),
+                    label: "Clear Paste Queue".into(),
+                    labels: BTreeMap::from([("th".into(), "ล้างคิววางต่อเนื่อง".into())]),
+                    system_image: "trash".into(),
+                    params: Vec::new(),
+                },
+                AutomationActionContribution {
+                    id: "kuranne/clipboard.toggle_sequential_mode".into(),
+                    action: "toggle_sequential_mode".into(),
+                    label: "Toggle FIFO / LIFO".into(),
+                    labels: BTreeMap::from([("th".into(), "สลับโหมด FIFO / LIFO".into())]),
+                    system_image: "arrow.up.arrow.down".into(),
+                    params: Vec::new(),
+                },
+            ],
             workspace_overrides: vec![WorkspaceOverrideContribution {
                 id: "kuranne/clipboard.capture".into(),
                 label: "Clipboard History".into(),

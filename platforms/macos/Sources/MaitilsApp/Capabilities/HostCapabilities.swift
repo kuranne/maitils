@@ -70,6 +70,15 @@ protocol HostPluginCapability: AnyObject {
 
     /// Notifies the capability when plugins register or unregister on `PluginBus`.
     func onBusTopologyChanged()
+
+    /// Supplies live options for `dynamic_select` automation action parameters.
+    func dynamicOptions(for sourceKey: String) -> [LocalizedOptionDTO]
+
+    /// Executes a typed manifest-declared automation action invoked by `kuranne/automation`.
+    func invokeAutomationAction(
+        action: String,
+        params: [String: PluginJSONValueDTO]
+    ) -> Result<String?, PluginBridgeError>
 }
 
 extension HostPluginCapability {
@@ -324,6 +333,23 @@ final class SuperKeyCapability: HostPluginCapability {
         controller.refreshPermissionStatus()
     }
 
+    func invokeAutomationAction(
+        action: String,
+        params: [String: PluginJSONValueDTO]
+    ) -> Result<String?, PluginBridgeError> {
+        switch action {
+        case "set_enabled":
+            guard case .bool(let next) = params["enabled"] else {
+                return .failure(PluginBridgeError("Missing boolean parameter 'enabled'"))
+            }
+            isEnabled = next
+            subject.send()
+            return .success(next ? "Super Key enabled" : "Super Key disabled")
+        default:
+            return .failure(PluginBridgeError("Unsupported Super Key action '\(action)'"))
+        }
+    }
+
     func shutdown() {
         controller.shutdown()
     }
@@ -385,6 +411,31 @@ final class ClipboardCapability: HostPluginCapability {
             return true
         }
         return nil
+    }
+
+    func invokeAutomationAction(
+        action: String,
+        params: [String: PluginJSONValueDTO]
+    ) -> Result<String?, PluginBridgeError> {
+        switch action {
+        case "set_paused":
+            guard case .bool(let paused) = params["paused"] else {
+                return .failure(PluginBridgeError("Missing boolean parameter 'paused'"))
+            }
+            setCapturePaused(paused)
+            return .success(paused ? "Clipboard paused" : "Clipboard resumed")
+        case "clear_queue":
+            controller.clearFIFO()
+            subject.send()
+            return .success("Cleared paste queue")
+        case "toggle_sequential_mode":
+            let next = (controller.sequentialMode == "fifo") ? "lifo" : "fifo"
+            controller.sequentialMode = next
+            subject.send()
+            return .success("Clipboard mode: \(next.uppercased())")
+        default:
+            return .failure(PluginBridgeError("Unsupported Clipboard action '\(action)'"))
+        }
     }
 
     func contextJSON() -> String {
@@ -1062,6 +1113,150 @@ final class GenericPureRustCapability: HostPluginCapability {
             return nil
         }
         return nil
+    }
+
+    func invokeAutomationAction(
+        action: String,
+        params: [String: PluginJSONValueDTO]
+    ) -> Result<String?, PluginBridgeError> {
+        if isKeepAwakePlugin {
+            switch action {
+            case "set_mode":
+                let mode: String
+                if case .string(let s) = params["mode"] {
+                    mode = s
+                } else {
+                    mode = "indefinite"
+                }
+                let allowDisplay = (values["allow_display_sleep"] as? Bool) ?? true
+                let savedPreventLid = (values["prevent_lid_sleep"] as? Bool) ?? false
+                let onlyAC = (values["only_on_ac_power"] as? Bool) ?? false
+                let cutoff = (values["low_battery_cutoff"] as? Int) ?? 20
+                switch mode {
+                case "15m", "30m", "1h", "2h":
+                    let mins: Int = switch mode {
+                    case "15m": 15
+                    case "30m": 30
+                    case "1h": 60
+                    default: 120
+                    }
+                    enabled = true
+                    keepAwakeService.update(
+                        active: true,
+                        minutes: mins,
+                        allowDisplaySleep: allowDisplay,
+                        preventLidSleep: savedPreventLid,
+                        onlyOnACPower: onlyAC,
+                        lowBatteryCutoff: cutoff
+                    )
+                    persistConfig()
+                    subject.send()
+                    return .success("Keep Awake (\(mode))")
+                case "closed_lid", "on_closed_lid":
+                    _ = applyExternalKeepAwakeMode("on_closed_lid", explicitPreventLid: true)
+                    return .success("Keep Awake (Closed-Lid)")
+                default:
+                    _ = applyExternalKeepAwakeMode("on")
+                    return .success("Keep Awake enabled")
+                }
+            case "off":
+                _ = applyExternalKeepAwakeMode("off")
+                return .success("Keep Awake off")
+            default:
+                return .failure(PluginBridgeError("Unsupported Keep Awake action '\(action)'"))
+            }
+        }
+
+        if isAgentNotiPlugin {
+            switch action {
+            case "set_muted":
+                guard case .bool(let muted) = params["muted"] else {
+                    return .failure(PluginBridgeError("Missing boolean parameter 'muted'"))
+                }
+                setWorkspaceMuteMode(muted ? "mute" : "none")
+                return .success(muted ? "Agent Noti muted" : "Agent Noti unmuted")
+            case "set_hud_visible":
+                guard case .bool(let visible) = params["visible"] else {
+                    return .failure(PluginBridgeError("Missing boolean parameter 'visible'"))
+                }
+                values["meter_hud_enabled"] = visible
+                values["ping_hud_enabled"] = visible
+                persistConfig()
+                if !visible {
+                    floatingRingController.hide()
+                    toastController.hideImmediately()
+                }
+                syncAgentNotiWatcher()
+                subject.send()
+                return .success(visible ? "Agent Noti HUD shown" : "Agent Noti HUD hidden")
+            case "send_ping":
+                let title: String
+                if case .string(let s) = params["title"], !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    title = s
+                } else {
+                    title = "Automation"
+                }
+                let subtitle: String?
+                if case .string(let s) = params["subtitle"], !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    subtitle = s
+                } else {
+                    subtitle = nil
+                }
+                let state: String
+                if case .string(let s) = params["state"] {
+                    state = s.lowercased()
+                } else {
+                    state = "done"
+                }
+                let (symbol, tint, defaultSound): (String, String, String?) = switch state {
+                case "approval": ("exclamationmark.bubble.fill", "orange", "Ping")
+                case "error": ("xmark.octagon.fill", "red", "Basso")
+                default: ("checkmark.circle.fill", "green", "Glass")
+                }
+                let soundEnabled = (values["ping_sound_enabled"] as? Bool) ?? true
+                let sound = (soundEnabled && workspaceMuteMode == "none") ? defaultSound : nil
+                if workspaceMuteMode != "mute" {
+                    toastController.show(
+                        DockToastMessage(
+                            title: title,
+                            subtitle: subtitle,
+                            systemImage: symbol,
+                            tint: tint,
+                            position: .notch,
+                            sound: sound,
+                            focusApp: nil
+                        ),
+                        duration: 3.0
+                    )
+                }
+                return .success("Sent ping '\(title)'")
+            default:
+                return .failure(PluginBridgeError("Unsupported Agent Noti action '\(action)'"))
+            }
+        }
+
+        if isLayoutFixerPlugin && action == "fix_selected_text" {
+            guard AXIsProcessTrusted() else {
+                return .failure(PluginBridgeError("Accessibility permission is required"))
+            }
+            if !enabled {
+                return .failure(PluginBridgeError("Layout Fixer is disabled"))
+            }
+            textTransformService.captureSelectedText { [weak self] text in
+                self?.onDispatchEvent(.transformText(id: "fix_layout", text: text))
+            }
+            return .success("Fixing selected text")
+        }
+
+        if id == "kuranne/quicklook" && action == "set_enabled" {
+            guard case .bool(let next) = params["enabled"] else {
+                return .failure(PluginBridgeError("Missing boolean parameter 'enabled'"))
+            }
+            isEnabled = next
+            return .success(next ? "QuickLook enabled" : "QuickLook disabled")
+        }
+
+        return .failure(PluginBridgeError("Unsupported action '\(action)' on '\(id)'"))
     }
 
     func handleUrlAction(

@@ -325,6 +325,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "maitils-plugin-automation"
+version = "0.4.0"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
 name = "maitils-plugin-clipboard"
 version = "0.5.0"
 dependencies = [
@@ -386,14 +394,6 @@ dependencies = [
 [[package]]
 name = "maitils-plugin-superkey"
 version = "0.4.0"
-dependencies = [
- "maitils-plugin-sdk",
- "serde_json",
-]
-
-[[package]]
-name = "maitils-plugin-url-hook"
-version = "0.3.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",

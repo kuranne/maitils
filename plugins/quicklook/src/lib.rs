@@ -9,15 +9,16 @@ pub mod folder;
 pub mod renderer;
 pub mod thumbnail;
 
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::path::Path;
 
 use maitils_plugin_sdk::{
     export_maitils_plugin, platform_library_filename, resolve_locale, t, AdditionalAppExtension,
-    AppExtensionManifest, HostEffect, MaitilsPlugin, PluginActionResponse, PluginManifest,
-    PluginPermission, UiActionButton, UiEvent, UiPage, UiPickerOption, UiRow, UiSection,
-    PLUGIN_API_VERSION,
+    AppExtensionManifest, AutomationActionContribution, AutomationParamKind, AutomationParamSpec,
+    HostEffect, MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission,
+    UiActionButton, UiEvent, UiPage, UiPickerOption, UiRow, UiSection, PLUGIN_API_VERSION,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -67,6 +68,26 @@ impl MaitilsPlugin for QuickLookPlugin {
             triggers: Vec::new(),
             conditions: Vec::new(),
             url_actions: Vec::new(),
+            automation_actions: vec![AutomationActionContribution {
+                id: "kuranne/quicklook.set_enabled".into(),
+                action: "set_enabled".into(),
+                label: "Enable / Disable Quick Look".into(),
+                labels: BTreeMap::from([("th".into(), "เปิด/ปิด Quick Look".into())]),
+                system_image: "eye".into(),
+                params: vec![AutomationParamSpec {
+                    key: "enabled".into(),
+                    label: "Enabled".into(),
+                    labels: BTreeMap::from([("th".into(), "เปิดใช้งาน".into())]),
+                    kind: AutomationParamKind::Bool,
+                    required: true,
+                    default_value: Some(serde_json::json!(true)),
+                    placeholder: None,
+                    min: None,
+                    max: None,
+                    options: Vec::new(),
+                    dynamic_source: None,
+                }],
+            }],
             workspace_overrides: Vec::new(),
             services: Vec::new(),
         }

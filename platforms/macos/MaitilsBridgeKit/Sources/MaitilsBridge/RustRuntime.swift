@@ -877,6 +877,76 @@ public struct ServiceContributionDTO: Codable, Equatable, Sendable {
     }
 }
 
+/// Typed parameter specification for a manifest-declared automation action.
+public struct AutomationParamSpecDTO: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { key }
+    public let key: String
+    public let label: String
+    public let labels: [String: String]
+    public let kind: String
+    public let required: Bool
+    public let defaultValue: PluginJSONValueDTO?
+    public let placeholder: String?
+    public let min: Double?
+    public let max: Double?
+    public let options: [LocalizedOptionDTO]
+    public let dynamicSource: String?
+
+    enum CodingKeys: String, CodingKey {
+        case key, label, labels, kind, required, placeholder, min, max, options
+        case defaultValue = "default_value"
+        case dynamicSource = "dynamic_source"
+    }
+
+    public func localizedLabel(for locale: String) -> String {
+        resolveLocalizedManifestText(default: label, labels: labels, locale: locale)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.key = try c.decode(String.self, forKey: .key)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.labels = try c.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
+        self.kind = try c.decode(String.self, forKey: .kind)
+        self.required = try c.decodeIfPresent(Bool.self, forKey: .required) ?? false
+        self.defaultValue = try c.decodeIfPresent(PluginJSONValueDTO.self, forKey: .defaultValue)
+        self.placeholder = try c.decodeIfPresent(String.self, forKey: .placeholder)
+        self.min = try c.decodeIfPresent(Double.self, forKey: .min)
+        self.max = try c.decodeIfPresent(Double.self, forKey: .max)
+        self.options = try c.decodeIfPresent([LocalizedOptionDTO].self, forKey: .options) ?? []
+        self.dynamicSource = try c.decodeIfPresent(String.self, forKey: .dynamicSource)
+    }
+}
+
+/// Typed automation action exported by a plugin manifest for `kuranne/automation` (ABI v4).
+public struct AutomationActionContributionDTO: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let action: String
+    public let label: String
+    public let labels: [String: String]
+    public let systemImage: String
+    public let params: [AutomationParamSpecDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case id, action, label, labels, params
+        case systemImage = "system_image"
+    }
+
+    public func localizedLabel(for locale: String) -> String {
+        resolveLocalizedManifestText(default: label, labels: labels, locale: locale)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.action = try c.decode(String.self, forKey: .action)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.labels = try c.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
+        self.systemImage = try c.decodeIfPresent(String.self, forKey: .systemImage) ?? ""
+        self.params = try c.decodeIfPresent([AutomationParamSpecDTO].self, forKey: .params) ?? []
+    }
+}
+
 /// Metadata declared inside `<plugin>.maitilsplugin/Contents/Resources/manifest.toml` (or root `manifest.toml`).
 public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let id: String
@@ -896,6 +966,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let triggers: [TriggerContributionDTO]
     public let conditions: [ConditionContributionDTO]
     public let urlActions: [UrlActionContributionDTO]
+    public let automationActions: [AutomationActionContributionDTO]
     public let workspaceOverrides: [WorkspaceOverrideContributionDTO]
     public let services: [ServiceContributionDTO]
 
@@ -917,6 +988,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         case triggers
         case conditions
         case urlActions = "url_actions"
+        case automationActions = "automation_actions"
         case workspaceOverrides = "workspace_overrides"
         case services
     }
@@ -956,6 +1028,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         self.triggers = try container.decodeIfPresent([TriggerContributionDTO].self, forKey: .triggers) ?? []
         self.conditions = try container.decodeIfPresent([ConditionContributionDTO].self, forKey: .conditions) ?? []
         self.urlActions = try container.decodeIfPresent([UrlActionContributionDTO].self, forKey: .urlActions) ?? []
+        self.automationActions = try container.decodeIfPresent([AutomationActionContributionDTO].self, forKey: .automationActions) ?? []
         self.workspaceOverrides = try container.decodeIfPresent([WorkspaceOverrideContributionDTO].self, forKey: .workspaceOverrides) ?? []
         self.services = try container.decodeIfPresent([ServiceContributionDTO].self, forKey: .services) ?? []
     }
@@ -1297,8 +1370,8 @@ public struct PluginUiToastDTO: Codable, Equatable, Sendable {
     }
 }
 
-/// Single condition predicate inside a `URL Hook` rule mirroring `maitils_core::url_hook::UrlHookCondition`.
-public struct UrlHookConditionDTO: Codable, Equatable, Sendable, Identifiable {
+/// Single condition predicate inside an `Automation` rule mirroring `maitils_core::automation::AutomationCondition`.
+public struct AutomationConditionDTO: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var kind: String
     public var value: String
@@ -1329,10 +1402,142 @@ public struct UrlHookConditionDTO: Codable, Equatable, Sendable, Identifiable {
         try c.encode(value, forKey: .value)
         try c.encode(negate, forKey: .negate)
     }
+
+    public func semanticallyEquals(_ other: AutomationConditionDTO) -> Bool {
+        kind == other.kind && value == other.value && negate == other.negate
+    }
 }
 
-/// One `WHEN` → `IF` → `THEN / ELSE` rule mirroring `maitils_core::url_hook::UrlHookRule`.
-public struct UrlHookRuleDTO: Codable, Equatable, Sendable, Identifiable {
+/// One sequential step inside an `Automation` rule mirroring tagged `maitils_core::automation::AutomationStep`.
+public struct AutomationStepDTO: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var kind: String
+    public var url: String
+    public var pluginID: String
+    public var action: String
+    public var params: [String: PluginJSONValueDTO]
+    public var target: String
+    public var path: String
+    public var name: String
+    public var input: String
+    public var title: String
+    public var subtitle: String
+    public var position: String
+    public var sound: String
+    public var seconds: Double
+    public var command: String
+
+    enum CodingKeys: String, CodingKey {
+        case kind, url, action, params, target, path, name, input, title, subtitle, position, sound, seconds, command
+        case pluginID = "plugin_id"
+    }
+
+    public init(
+        id: String = UUID().uuidString,
+        kind: String,
+        url: String = "",
+        pluginID: String = "",
+        action: String = "",
+        params: [String: PluginJSONValueDTO] = [:],
+        target: String = "",
+        path: String = "",
+        name: String = "",
+        input: String = "",
+        title: String = "",
+        subtitle: String = "",
+        position: String = "dock",
+        sound: String = "",
+        seconds: Double = 1.0,
+        command: String = ""
+    ) {
+        self.id = id
+        self.kind = kind
+        self.url = url
+        self.pluginID = pluginID
+        self.action = action
+        self.params = params
+        self.target = target
+        self.path = path
+        self.name = name
+        self.input = input
+        self.title = title
+        self.subtitle = subtitle
+        self.position = position
+        self.sound = sound
+        self.seconds = seconds
+        self.command = command
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = UUID().uuidString
+        let k = try c.decodeIfPresent(String.self, forKey: .kind) ?? "open_url"
+        self.kind = k
+        self.url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        self.pluginID = try c.decodeIfPresent(String.self, forKey: .pluginID) ?? ""
+        self.action = try c.decodeIfPresent(String.self, forKey: .action) ?? ""
+        self.params = try c.decodeIfPresent([String: PluginJSONValueDTO].self, forKey: .params) ?? [:]
+        self.target = try c.decodeIfPresent(String.self, forKey: .target) ?? ""
+        self.path = try c.decodeIfPresent(String.self, forKey: .path) ?? ""
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        self.input = try c.decodeIfPresent(String.self, forKey: .input) ?? ""
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
+        self.position = try c.decodeIfPresent(String.self, forKey: .position) ?? "dock"
+        self.sound = try c.decodeIfPresent(String.self, forKey: .sound) ?? ""
+        self.seconds = try c.decodeIfPresent(Double.self, forKey: .seconds) ?? 0.0
+        self.command = try c.decodeIfPresent(String.self, forKey: .command) ?? ""
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(kind, forKey: .kind)
+        switch kind {
+        case "open_url":
+            try c.encode(url, forKey: .url)
+        case "plugin_action":
+            try c.encode(pluginID, forKey: .pluginID)
+            try c.encode(action, forKey: .action)
+            try c.encode(params, forKey: .params)
+        case "open_app", "quit_app":
+            try c.encode(target, forKey: .target)
+        case "open_path":
+            try c.encode(path, forKey: .path)
+        case "run_shortcut":
+            try c.encode(name, forKey: .name)
+            try c.encode(input, forKey: .input)
+        case "notify":
+            try c.encode(title, forKey: .title)
+            try c.encode(subtitle, forKey: .subtitle)
+            try c.encode(position, forKey: .position)
+            try c.encode(sound, forKey: .sound)
+        case "wait":
+            try c.encode(seconds, forKey: .seconds)
+        case "shell":
+            try c.encode(command, forKey: .command)
+        default:
+            break
+        }
+    }
+
+    public func semanticallyEquals(_ other: AutomationStepDTO) -> Bool {
+        guard kind == other.kind else { return false }
+        switch kind {
+        case "open_url": return url == other.url
+        case "plugin_action": return pluginID == other.pluginID && action == other.action && params == other.params
+        case "open_app", "quit_app": return target == other.target
+        case "open_path": return path == other.path
+        case "run_shortcut": return name == other.name && input == other.input
+        case "notify": return title == other.title && subtitle == other.subtitle && position == other.position && sound == other.sound
+        case "wait": return seconds == other.seconds
+        case "shell": return command == other.command
+        default: return true
+        }
+    }
+}
+
+/// One `WHEN` → `IF` → `THEN / ELSE` rule mirroring `maitils_core::automation::AutomationRule`.
+public struct AutomationRuleDTO: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var name: String
     public var enabled: Bool
@@ -1340,18 +1545,19 @@ public struct UrlHookRuleDTO: Codable, Equatable, Sendable, Identifiable {
     public var triggerTarget: String
     public var matchMode: String
     public var conditionExpr: String
-    public var conditions: [UrlHookConditionDTO]
-    public var delay: Double
-    public var thenLinks: [HookLinkDTO]
-    public var elseLinks: [HookLinkDTO]
+    public var conditions: [AutomationConditionDTO]
+    public var stopOnError: Bool
+    public var thenActions: [AutomationStepDTO]
+    public var elseActions: [AutomationStepDTO]
 
     enum CodingKeys: String, CodingKey {
-        case id, name, enabled, trigger, conditions, delay
+        case id, name, enabled, trigger, conditions
         case triggerTarget = "trigger_target"
         case matchMode = "match_mode"
         case conditionExpr = "condition_expr"
-        case thenLinks = "then_links"
-        case elseLinks = "else_links"
+        case stopOnError = "stop_on_error"
+        case thenActions = "then_actions"
+        case elseActions = "else_actions"
     }
 
     public init(
@@ -1362,10 +1568,10 @@ public struct UrlHookRuleDTO: Codable, Equatable, Sendable, Identifiable {
         triggerTarget: String = "",
         matchMode: String = "all",
         conditionExpr: String = "",
-        conditions: [UrlHookConditionDTO] = [],
-        delay: Double = 0.0,
-        thenLinks: [HookLinkDTO] = [],
-        elseLinks: [HookLinkDTO] = []
+        conditions: [AutomationConditionDTO] = [],
+        stopOnError: Bool = false,
+        thenActions: [AutomationStepDTO] = [],
+        elseActions: [AutomationStepDTO] = []
     ) {
         self.id = id
         self.name = name
@@ -1375,9 +1581,9 @@ public struct UrlHookRuleDTO: Codable, Equatable, Sendable, Identifiable {
         self.matchMode = matchMode
         self.conditionExpr = conditionExpr
         self.conditions = conditions
-        self.delay = delay
-        self.thenLinks = thenLinks
-        self.elseLinks = elseLinks
+        self.stopOnError = stopOnError
+        self.thenActions = thenActions
+        self.elseActions = elseActions
     }
 
     public init(from decoder: Decoder) throws {
@@ -1389,43 +1595,55 @@ public struct UrlHookRuleDTO: Codable, Equatable, Sendable, Identifiable {
         self.triggerTarget = try c.decodeIfPresent(String.self, forKey: .triggerTarget) ?? ""
         self.matchMode = try c.decodeIfPresent(String.self, forKey: .matchMode) ?? "all"
         self.conditionExpr = try c.decodeIfPresent(String.self, forKey: .conditionExpr) ?? ""
-        self.conditions = try c.decodeIfPresent([UrlHookConditionDTO].self, forKey: .conditions) ?? []
-        self.delay = try c.decodeIfPresent(Double.self, forKey: .delay) ?? 0.0
-        self.thenLinks = try c.decodeIfPresent([HookLinkDTO].self, forKey: .thenLinks) ?? []
-        self.elseLinks = try c.decodeIfPresent([HookLinkDTO].self, forKey: .elseLinks) ?? []
+        self.conditions = try c.decodeIfPresent([AutomationConditionDTO].self, forKey: .conditions) ?? []
+        self.stopOnError = try c.decodeIfPresent(Bool.self, forKey: .stopOnError) ?? false
+        self.thenActions = try c.decodeIfPresent([AutomationStepDTO].self, forKey: .thenActions) ?? []
+        self.elseActions = try c.decodeIfPresent([AutomationStepDTO].self, forKey: .elseActions) ?? []
     }
 }
 
-/// Top-level `URL Hook` configuration mirroring `maitils_core::url_hook::UrlHookConfig`.
-public struct UrlHookConfigDTO: Codable, Equatable, Sendable {
+/// Top-level `Automation` configuration mirroring `maitils_core::automation::AutomationConfig`.
+public struct AutomationConfigDTO: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var cooldownMs: Int
     public var maxLoopDepth: Int
+    public var allowShellCommands: Bool
+    public var allowUrlTriggers: Bool
     public var adapterScript: String
     public var adapterFramework: String
-    public var rules: [UrlHookRuleDTO]
+    public var ruleHotkeys: [String: HotkeyBindingDTO]
+    public var rules: [AutomationRuleDTO]
 
     enum CodingKeys: String, CodingKey {
         case enabled, rules
         case cooldownMs = "cooldown_ms"
         case maxLoopDepth = "max_loop_depth"
+        case allowShellCommands = "allow_shell_commands"
+        case allowUrlTriggers = "allow_url_triggers"
         case adapterScript = "adapter_script"
         case adapterFramework = "adapter_framework"
+        case ruleHotkeys = "rule_hotkeys"
     }
 
     public init(
         enabled: Bool = true,
         cooldownMs: Int = 400,
         maxLoopDepth: Int = 2,
+        allowShellCommands: Bool = false,
+        allowUrlTriggers: Bool = false,
         adapterScript: String = "/Applications/WallpaperMachine.app/Contents/Resources/mediaremote-adapter.pl",
         adapterFramework: String = "/Applications/WallpaperMachine.app/Contents/Frameworks/MediaRemoteAdapter.framework",
-        rules: [UrlHookRuleDTO] = []
+        ruleHotkeys: [String: HotkeyBindingDTO] = [:],
+        rules: [AutomationRuleDTO] = []
     ) {
         self.enabled = enabled
         self.cooldownMs = cooldownMs
         self.maxLoopDepth = maxLoopDepth
+        self.allowShellCommands = allowShellCommands
+        self.allowUrlTriggers = allowUrlTriggers
         self.adapterScript = adapterScript
         self.adapterFramework = adapterFramework
+        self.ruleHotkeys = ruleHotkeys
         self.rules = rules
     }
 
@@ -1434,20 +1652,26 @@ public struct UrlHookConfigDTO: Codable, Equatable, Sendable {
         self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         self.cooldownMs = try c.decodeIfPresent(Int.self, forKey: .cooldownMs) ?? 400
         self.maxLoopDepth = try c.decodeIfPresent(Int.self, forKey: .maxLoopDepth) ?? 2
+        self.allowShellCommands = try c.decodeIfPresent(Bool.self, forKey: .allowShellCommands) ?? false
+        self.allowUrlTriggers = try c.decodeIfPresent(Bool.self, forKey: .allowUrlTriggers) ?? false
         self.adapterScript = try c.decodeIfPresent(String.self, forKey: .adapterScript)
             ?? "/Applications/WallpaperMachine.app/Contents/Resources/mediaremote-adapter.pl"
         self.adapterFramework = try c.decodeIfPresent(String.self, forKey: .adapterFramework)
             ?? "/Applications/WallpaperMachine.app/Contents/Frameworks/MediaRemoteAdapter.framework"
-        self.rules = try c.decodeIfPresent([UrlHookRuleDTO].self, forKey: .rules) ?? []
+        self.ruleHotkeys = try c.decodeIfPresent([String: HotkeyBindingDTO].self, forKey: .ruleHotkeys) ?? [:]
+        self.rules = try c.decodeIfPresent([AutomationRuleDTO].self, forKey: .rules) ?? []
     }
 
-    /// Compares two configs ignoring ephemeral `UrlHookConditionDTO.id` UUIDs generated during decoding.
-    public func semanticallyEquals(_ other: UrlHookConfigDTO) -> Bool {
+    /// Compares two configs ignoring ephemeral condition and step UUIDs generated during decoding.
+    public func semanticallyEquals(_ other: AutomationConfigDTO) -> Bool {
         guard enabled == other.enabled,
               cooldownMs == other.cooldownMs,
               maxLoopDepth == other.maxLoopDepth,
+              allowShellCommands == other.allowShellCommands,
+              allowUrlTriggers == other.allowUrlTriggers,
               adapterScript == other.adapterScript,
               adapterFramework == other.adapterFramework,
+              ruleHotkeys == other.ruleHotkeys,
               rules.count == other.rules.count else {
             return false
         }
@@ -1459,23 +1683,27 @@ public struct UrlHookConfigDTO: Codable, Equatable, Sendable {
                   lhs.triggerTarget == rhs.triggerTarget,
                   lhs.matchMode == rhs.matchMode,
                   lhs.conditionExpr == rhs.conditionExpr,
-                  lhs.delay == rhs.delay,
-                  lhs.thenLinks == rhs.thenLinks,
-                  lhs.elseLinks == rhs.elseLinks,
-                  lhs.conditions.count == rhs.conditions.count else {
+                  lhs.stopOnError == rhs.stopOnError,
+                  lhs.conditions.count == rhs.conditions.count,
+                  lhs.thenActions.count == rhs.thenActions.count,
+                  lhs.elseActions.count == rhs.elseActions.count else {
                 return false
             }
-            for (lc, rc) in zip(lhs.conditions, rhs.conditions) {
-                guard lc.kind == rc.kind, lc.value == rc.value, lc.negate == rc.negate else {
-                    return false
-                }
+            for (lc, rc) in zip(lhs.conditions, rhs.conditions) where !lc.semanticallyEquals(rc) {
+                return false
+            }
+            for (ls, rs) in zip(lhs.thenActions, rhs.thenActions) where !ls.semanticallyEquals(rs) {
+                return false
+            }
+            for (ls, rs) in zip(lhs.elseActions, rhs.elseActions) where !ls.semanticallyEquals(rs) {
+                return false
             }
         }
         return true
     }
 
-    /// Returns a copy preserving matching `UrlHookConditionDTO.id` UUIDs from `previous` so SwiftUI rows stay stable.
-    public func reconcilingConditionIDs(from previous: UrlHookConfigDTO) -> UrlHookConfigDTO {
+    /// Returns a copy preserving matching condition and step UUIDs from `previous` so SwiftUI rows stay stable.
+    public func reconcilingIDs(from previous: AutomationConfigDTO) -> AutomationConfigDTO {
         var copy = self
         let prevRules = Dictionary(previous.rules.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for rIdx in copy.rules.indices {
@@ -1483,128 +1711,34 @@ public struct UrlHookConfigDTO: Codable, Equatable, Sendable {
             for cIdx in copy.rules[rIdx].conditions.indices where prevRule.conditions.indices.contains(cIdx) {
                 copy.rules[rIdx].conditions[cIdx].id = prevRule.conditions[cIdx].id
             }
+            for sIdx in copy.rules[rIdx].thenActions.indices where prevRule.thenActions.indices.contains(sIdx) {
+                copy.rules[rIdx].thenActions[sIdx].id = prevRule.thenActions[sIdx].id
+            }
+            for sIdx in copy.rules[rIdx].elseActions.indices where prevRule.elseActions.indices.contains(sIdx) {
+                copy.rules[rIdx].elseActions[sIdx].id = prevRule.elseActions[sIdx].id
+            }
         }
         return copy
     }
 }
 
 extension RustRuntime {
-    private enum ConditionExprToken: Equatable {
-        case index(Int)
-        case lparen
-        case rparen
-        case and
-        case or
-        case not
-    }
-
-    /// Validates a grouped boolean condition expression (e.g. `"1 & (2 | 3)"`) matching Rust's parser.
+    /// Validates a grouped boolean condition expression (e.g. `"1 & (2 | 3)"`) using `maitils-core`.
     /// Returns `nil` when valid, or a concise human-readable error message.
-    public static func validateUrlHookConditionExpr(_ expr: String, conditionCount: Int) -> String? {
-        let trimmed = expr.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "Expression cannot be empty" }
-        guard conditionCount > 0 else { return "Add at least one condition before using a group expression" }
-
-        let chars = Array(trimmed)
-        var tokens: [ConditionExprToken] = []
-        var i = 0
-        while i < chars.count {
-            let ch = chars[i]
-            if ch.isWhitespace {
-                i += 1
-                continue
+    public static func validateAutomationConditionExpr(_ expr: String, conditionCount: Int) -> String? {
+        expr.withCString { exprPtr in
+            guard let resPtr = maitils_automation_validate_expr(exprPtr, UInt32(max(0, conditionCount))) else {
+                return "Validation failed"
             }
-            switch ch {
-            case "(":
-                tokens.append(.lparen)
-                i += 1
-            case ")":
-                tokens.append(.rparen)
-                i += 1
-            case "&":
-                i += (i + 1 < chars.count && chars[i + 1] == "&") ? 2 : 1
-                tokens.append(.and)
-            case "|":
-                i += (i + 1 < chars.count && chars[i + 1] == "|") ? 2 : 1
-                tokens.append(.or)
-            case "!":
-                tokens.append(.not)
-                i += 1
-            case _ where ch.isASCII && ch.isNumber:
-                let start = i
-                while i < chars.count && chars[i].isASCII && chars[i].isNumber { i += 1 }
-                let raw = String(chars[start..<i])
-                guard let idx = Int(raw) else { return "Invalid condition index '\(raw)'" }
-                tokens.append(.index(idx))
-            case _ where ch.isASCII && ch.isLetter:
-                let start = i
-                while i < chars.count && chars[i].isASCII && chars[i].isLetter { i += 1 }
-                let word = String(chars[start..<i]).lowercased()
-                switch word {
-                case "and": tokens.append(.and)
-                case "or": tokens.append(.or)
-                case "not": tokens.append(.not)
-                default: return "Unexpected keyword '\(word)' in expression"
-                }
-            default:
-                return "Unexpected character '\(ch)' in expression"
-            }
+            defer { maitils_string_free(resPtr) }
+            let message = String(cString: resPtr)
+            return message.isEmpty ? nil : message
         }
-
-        var pos = 0
-        func parsePrimary() -> String? {
-            guard pos < tokens.count else { return "Unexpected end of expression" }
-            switch tokens[pos] {
-            case .index(let idx):
-                pos += 1
-                guard idx >= 1 && idx <= conditionCount else {
-                    return "Condition #\(idx) is out of range (1...\(conditionCount))"
-                }
-                return nil
-            case .lparen:
-                pos += 1
-                if let err = parseOr() { return err }
-                guard pos < tokens.count, tokens[pos] == .rparen else {
-                    return "Unclosed '(' in expression"
-                }
-                pos += 1
-                return nil
-            default:
-                return "Unexpected token in expression"
-            }
-        }
-        func parseNot() -> String? {
-            if pos < tokens.count, tokens[pos] == .not {
-                pos += 1
-                return parseNot()
-            }
-            return parsePrimary()
-        }
-        func parseAnd() -> String? {
-            if let err = parseNot() { return err }
-            while pos < tokens.count, tokens[pos] == .and {
-                pos += 1
-                if let err = parseNot() { return err }
-            }
-            return nil
-        }
-        func parseOr() -> String? {
-            if let err = parseAnd() { return err }
-            while pos < tokens.count, tokens[pos] == .or {
-                pos += 1
-                if let err = parseAnd() { return err }
-            }
-            return nil
-        }
-
-        if let err = parseOr() { return err }
-        if pos != tokens.count { return "Unexpected trailing token in expression" }
-        return nil
     }
 }
 
-/// Event input passed into `RustRuntime.evaluateUrlHook`.
-public struct UrlHookEventDTO: Codable, Equatable, Sendable {
+/// Event input passed into `RustRuntime.evaluateAutomation`.
+public struct AutomationEventDTO: Codable, Equatable, Sendable {
     public var trigger: String
     public var target: String
     public var targetNames: [String]
@@ -1621,8 +1755,8 @@ public struct UrlHookEventDTO: Codable, Equatable, Sendable {
     }
 }
 
-/// Live system context snapshot passed into `RustRuntime.evaluateUrlHook`.
-public struct UrlHookContextDTO: Codable, Equatable, Sendable {
+/// Live system context snapshot passed into `RustRuntime.evaluateAutomation`.
+public struct AutomationContextDTO: Codable, Equatable, Sendable {
     public var runningApps: [String]
     public var frontmostApp: String
     public var frontmostNames: [String]
@@ -1671,17 +1805,19 @@ public struct UrlHookContextDTO: Codable, Equatable, Sendable {
     }
 }
 
-/// Evaluated action returned by `RustRuntime.evaluateUrlHook`.
-public struct UrlHookActionDTO: Decodable, Equatable, Sendable {
+/// Evaluated sequential execution plan returned by `RustRuntime.evaluateAutomation`.
+public struct AutomationPlanDTO: Decodable, Equatable, Sendable {
     public let ruleID: String
     public let ruleName: String
     public let branch: String
-    public let links: [ScheduledHookLinkDTO]
+    public let stopOnError: Bool
+    public let steps: [AutomationStepDTO]
 
     enum CodingKeys: String, CodingKey {
-        case branch, links
+        case branch, steps
         case ruleID = "rule_id"
         case ruleName = "rule_name"
+        case stopOnError = "stop_on_error"
     }
 }
 
@@ -3017,12 +3153,12 @@ public final class RustRuntime: @unchecked Sendable {
         }
     }
 
-    /// Evaluates `UrlHookConfigDTO` against one event and context snapshot inside `maitils-core`.
-    public static func evaluateUrlHook(
-        config: UrlHookConfigDTO,
-        event: UrlHookEventDTO,
-        context: UrlHookContextDTO
-    ) -> [UrlHookActionDTO] {
+    /// Evaluates `AutomationConfigDTO` against one event and context snapshot inside `maitils-core`.
+    public static func evaluateAutomation(
+        config: AutomationConfigDTO,
+        event: AutomationEventDTO,
+        context: AutomationContextDTO
+    ) -> [AutomationPlanDTO] {
         let enc = JSONEncoder()
         let dec = JSONDecoder()
         guard let cfgData = try? enc.encode(config),
@@ -3036,24 +3172,24 @@ public final class RustRuntime: @unchecked Sendable {
         return cfgStr.withCString { cfgPtr in
             evStr.withCString { evPtr in
                 ctxStr.withCString { ctxPtr in
-                    guard let resPtr = maitils_url_hook_evaluate_json(cfgPtr, evPtr, ctxPtr) else {
+                    guard let resPtr = maitils_automation_evaluate_json(cfgPtr, evPtr, ctxPtr) else {
                         return []
                     }
                     defer { maitils_string_free(resPtr) }
                     guard let data = String(cString: resPtr).data(using: .utf8) else {
                         return []
                     }
-                    return (try? dec.decode([UrlHookActionDTO].self, from: data)) ?? []
+                    return (try? dec.decode([AutomationPlanDTO].self, from: data)) ?? []
                 }
             }
         }
     }
 
-    /// Reads legacy `music-hook.toml` / `music-action.toml` / `muactln.toml` without deleting them
-    /// and returns a migrated `UrlHookConfigDTO` if one exists.
-    public static func migrateLegacyMusicHookRules(configDir: String) -> UrlHookConfigDTO? {
+    /// Reads legacy `url-hook.toml` / `music-hook.toml` / `music-action.toml` / `muactln.toml` without deleting them
+    /// and returns a migrated `AutomationConfigDTO` if one exists.
+    public static func migrateLegacyAutomationConfig(configDir: String) -> AutomationConfigDTO? {
         configDir.withCString { dirPtr in
-            guard let resPtr = maitils_url_hook_migrate_legacy_json(dirPtr) else {
+            guard let resPtr = maitils_automation_migrate_legacy_json(dirPtr) else {
                 return nil
             }
             defer { maitils_string_free(resPtr) }
@@ -3061,7 +3197,7 @@ public final class RustRuntime: @unchecked Sendable {
             guard !raw.isEmpty, let data = raw.data(using: .utf8) else {
                 return nil
             }
-            return try? JSONDecoder().decode(UrlHookConfigDTO.self, from: data)
+            return try? JSONDecoder().decode(AutomationConfigDTO.self, from: data)
         }
     }
 

@@ -35,7 +35,7 @@ BUNDLE_RESOURCES_DIR="$CONTENTS_DIR/Resources"
 PLUGINS_DIST_DIR="$ROOT_DIR/dist/plugins"
 ICON_BUNDLE="$MACOS_DIR/Resources/AppIcon.icon"
 APP_VERSION="$(plutil -extract CFBundleShortVersionString raw "$MACOS_DIR/Resources/Info.plist")"
-PLUGIN_API_VERSION="3"
+PLUGIN_API_VERSION="4"
 RELEASE_BASE_URL="${RELEASE_BASE_URL:-}"
 ARCH="$(uname -m)"
 
@@ -59,7 +59,7 @@ SIGN_IDENTITY="$(resolve_sign_identity)"
 echo "Using code-signing identity: $SIGN_IDENTITY"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi -p maitils-plugin-url-hook -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-workspace-flow
+cargo build --release -p maitils-ffi -p maitils-plugin-automation -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-workspace-flow
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
 
@@ -416,7 +416,7 @@ print(json.dumps(record))
 }
 
 PLUGIN_RECORDS=()
-package_rust_plugin "url-hook"        "maitils_plugin_url_hook"
+package_rust_plugin "automation"      "maitils_plugin_automation"
 package_rust_plugin "music-spotlight" "maitils_plugin_music_spotlight"
 package_rust_plugin "superkey"        "maitils_plugin_superkey"
 package_rust_plugin "clipboard"       "maitils_plugin_clipboard"

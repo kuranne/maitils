@@ -14,13 +14,13 @@ utils/
 │   └── maitils-ffi/            # Panic-safe C ABI (staticlib/cdylib) + include/maitils.h
 ├── plugins/                    # 9 standalone pure-Rust cdylib plugins (independent SemVer)
 │   ├── agent-noti/
+│   ├── automation/
 │   ├── clipboard/
 │   ├── keep-awake/
 │   ├── layout-fixer/
 │   ├── music-spotlight/
 │   ├── quicklook/
 │   ├── superkey/
-│   ├── url-hook/
 │   └── workspace-flow/
 ├── platforms/
 │   └── macos/                  # Native SwiftUI/AppKit shell, MaitilsBridgeKit, Maitils.xcodeproj
@@ -35,17 +35,18 @@ utils/
 - **Windows (planned)**: C# .NET shell linking `maitils_ffi.dll`.
 - **Linux (planned)**: Native Rust shell using `maitils-core` directly.
 
-## Plugin Architecture (ABI v3)
+## Plugin Architecture (ABI v4)
 
-Each plugin compiles to a standalone pure-Rust `cdylib` identified by a scoped ID (`<author>/<plugin>`, e.g. `kuranne/url-hook`) and packaged as `<author>--<plugin>-<version>-macos-<arch>.tar.gz` containing `<plugin>.maitilsplugin`.
+Each plugin compiles to a standalone pure-Rust `cdylib` identified by a scoped ID (`<author>/<plugin>`, e.g. `kuranne/automation`) and packaged as `<author>--<plugin>-<version>-macos-<arch>.tar.gz` containing `<plugin>.maitilsplugin`.
 
-- **Single Source of Truth**: Every plugin exports `maitils_plugin_manifest_json()` returning its full `PluginManifest` JSON (validated against ABI v3 and contribution ID ownership on load). `build-app.sh` extracts `manifest.toml` and `catalog.json` directly from the compiled `.dylib`s.
-- **True Plugin-to-Plugin Bus (`PluginBus`)**: Plugins never import or hardcode each other's IDs. Instead, manifests declare 5 generic contribution types consumed dynamically by the host router and peer plugins (`URL Hook`, `Workspace Flow`, `Clipboard`, `Agent Noti`):
+- **Single Source of Truth**: Every plugin exports `maitils_plugin_manifest_json()` returning its full `PluginManifest` JSON (validated against ABI v4 and contribution ID ownership on load). `build-app.sh` extracts `manifest.toml` and `catalog.json` directly from the compiled `.dylib`s.
+- **True Plugin-to-Plugin Bus (`PluginBus`)**: Plugins never import or hardcode each other's IDs. Instead, manifests declare 6 generic contribution types consumed dynamically by the host router and peer plugins (`Automation`, `Workspace Flow`, `Clipboard`, `Agent Noti`):
   1. `triggers` — Event IDs (`<author>/<plugin>.<key>`) pushed lazily via `PluginBus.emitTrigger` only when subscribed.
   2. `conditions` — Read-only predicate IDs (`bool` or `string`) evaluated lazily when a triggered rule inspects them.
   3. `url_actions` — Canonical `maitils://<author>/<plugin>/<action>[/<arg>]` routes (`maitils-dev://` on Dev) powering generic **"Insert Plugin Action…"** menus.
-  4. `workspace_overrides` — Per-workspace settings (`temporary` in-memory or `snapshot_stack` bounded 3-slot restore) discovered automatically by `Workspace Flow`.
-  5. `services` — Generic capability `provider`/`consumer` bindings (e.g. `power.keep_awake`, `text.transform`).
+  4. `automation_actions` — Typed sequential actions with parameter specs (`text`, `int`, `double`, `bool`, `select`, `dynamic_select`) discovered dynamically by `kuranne/automation`.
+  5. `workspace_overrides` — Per-workspace settings (`temporary` in-memory or `snapshot_stack` bounded 3-slot restore) discovered automatically by `Workspace Flow`.
+  6. `services` — Generic capability `provider`/`consumer` bindings (e.g. `power.keep_awake`, `text.transform`).
 - **Declarative Native UI**: Plugins implement `maitils_plugin_sdk::MaitilsPlugin` and emit JSON UI trees (`UiPage`, `UiSection`, `UiRow`, `UiOverlayList`, `UiFloatingRing`). User actions return `UiEvent` values and receive `HostEffect` commands executed by the native shell.
 - **Stateless manifest localization**: Contribution descriptors carry an EN `label` default plus optional `labels` map (e.g. `{"th": "..."}`) resolved at render time without re-querying plugins.
 - **Optional native OS UI + fallback**: Plugins may expose a per-OS C-ABI native view controller (`NSViewController` on macOS) with automatic fallback to `DeclarativePluginView`.
@@ -70,7 +71,7 @@ Per-module configs live under `$XDG_CONFIG_HOME/maitils` (default `~/.config/mai
 ├── general.toml                # Registries, plugin toggle hotkeys, keep_dock_icon_when_closed
 ├── modules/
 │   └── <author>/
-│       └── <plugin>.toml       # e.g. modules/kuranne/url-hook.toml
+│       └── <plugin>.toml       # e.g. modules/kuranne/automation.toml
 ├── dock-profiles/
 │   ├── original.plist          # Automatic backup before first switch
 │   └── <profile-id>.plist
@@ -86,4 +87,4 @@ Persistent data lives under `$XDG_DATA_HOME/maitils/`:
 ### Live Reload & Migrations
 
 - `ConfigFileWatcher` monitors `modules/<author>/` directories with `DispatchSource` (zero polling, atomic-rename safe); edits from either the UI or disk take effect immediately.
-- Legacy single-level configs remain untouched on disk during the ABI v3 scoped layout transition.
+- Legacy single-level configs and `modules/kuranne/url-hook.toml` remain untouched on disk during non-destructive auto-migration to `modules/kuranne/automation.toml`.

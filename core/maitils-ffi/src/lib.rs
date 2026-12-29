@@ -1645,9 +1645,9 @@ pub extern "C" fn maitils_workspace_serialize_toml_json(
     into_c_string(to_json(&result))
 }
 
-/// Evaluates `UrlHookConfig` JSON against an incoming `UrlHookEvent` and `UrlHookContext` JSON.
+/// Evaluates `AutomationConfig` JSON against an incoming `AutomationEvent` and `AutomationContext` JSON.
 #[no_mangle]
-pub extern "C" fn maitils_url_hook_evaluate_json(
+pub extern "C" fn maitils_automation_evaluate_json(
     config_json: *const c_char,
     event_json: *const c_char,
     context_json: *const c_char,
@@ -1656,34 +1656,52 @@ pub extern "C" fn maitils_url_hook_evaluate_json(
         let cfg_raw = read_optional_str(config_json).unwrap_or_default();
         let ev_raw = read_optional_str(event_json).unwrap_or_default();
         let ctx_raw = read_optional_str(context_json).unwrap_or_default();
-        let cfg: maitils_core::url_hook::UrlHookConfig =
+        let cfg: maitils_core::automation::AutomationConfig =
             match serde_json::from_str(&cfg_raw) {
                 Ok(parsed) => parsed,
                 Err(_) => return "[]".to_string(),
             };
-        let ev: maitils_core::url_hook::UrlHookEvent =
-            match serde_json::from_str(&ev_raw) {
-                Ok(parsed) => parsed,
-                Err(_) => return "[]".to_string(),
-            };
-        let ctx: maitils_core::url_hook::UrlHookContext =
+        let ev: maitils_core::automation::AutomationEvent = match serde_json::from_str(&ev_raw) {
+            Ok(parsed) => parsed,
+            Err(_) => return "[]".to_string(),
+        };
+        let ctx: maitils_core::automation::AutomationContext =
             serde_json::from_str(&ctx_raw).unwrap_or_default();
-        let actions = maitils_core::url_hook::evaluate_event(&cfg.sanitized(), &ev, &ctx);
-        to_json(&actions)
+        let plans = maitils_core::automation::evaluate_event(&cfg.sanitized(), &ev, &ctx);
+        to_json(&plans)
     })
     .unwrap_or_else(|_| "[]".to_string());
     into_c_string(result)
 }
 
-/// Reads legacy `music-hook.toml`/`music-action.toml`/`muactln.toml` without deleting them and
-/// returns migrated `UrlHookConfig` JSON (or empty string when no legacy file exists).
+/// Validates a grouped boolean condition expression against `condition_count`.
+/// Returns an empty string when valid, or an error message string when invalid.
 #[no_mangle]
-pub extern "C" fn maitils_url_hook_migrate_legacy_json(config_dir: *const c_char) -> *mut c_char {
+pub extern "C" fn maitils_automation_validate_expr(
+    expr: *const c_char,
+    condition_count: u32,
+) -> *mut c_char {
+    let result = std::panic::catch_unwind(|| {
+        let raw = read_optional_str(expr).unwrap_or_default();
+        match maitils_core::automation::validate_condition_expr(&raw, condition_count as usize) {
+            Ok(()) => String::new(),
+            Err(err) => err,
+        }
+    })
+    .unwrap_or_else(|_| "Invalid expression".to_string());
+    into_c_string(result)
+}
+
+/// Reads legacy `modules/kuranne/url-hook.toml` (falling back to `music-hook.toml`/`music-action.toml`/`muactln.toml`)
+/// without deleting them and returns migrated `AutomationConfig` JSON (or empty string when none exist).
+#[no_mangle]
+pub extern "C" fn maitils_automation_migrate_legacy_json(config_dir: *const c_char) -> *mut c_char {
     let result = std::panic::catch_unwind(|| {
         let Some(dir) = read_optional_str(config_dir) else {
             return String::new();
         };
-        match maitils_core::url_hook::migrate_legacy_music_hook_toml(PathBuf::from(&dir).as_path()) {
+        match maitils_core::automation::migrate_legacy_automation_toml(PathBuf::from(&dir).as_path())
+        {
             Some(cfg) => to_json(&cfg),
             None => String::new(),
         }

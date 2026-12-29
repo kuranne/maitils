@@ -978,8 +978,8 @@ public final class PluginHostManager: ObservableObject {
 
         let capability: any HostPluginCapability
         switch info.id {
-        case "kuranne/url-hook":
-            capability = UrlHookCapability(runtime: runtime)
+        case "kuranne/automation":
+            capability = AutomationCapability(runtime: runtime)
         case "kuranne/music-spotlight":
             capability = MusicSpotlightCapability(
                 runtime: runtime,
