@@ -9,7 +9,7 @@ struct GeneralSettingsView: View {
     @ObservedObject var plugins: PluginHostManager
 
     private var versionString: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.7.1"
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.8.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         let isDev = Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
         return isDev ? "\(short)-dev (\(build))" : "\(short) (\(build))"
