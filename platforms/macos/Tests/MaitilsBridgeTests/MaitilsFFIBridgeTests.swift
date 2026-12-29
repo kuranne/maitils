@@ -1,3 +1,4 @@
+import Compression
 import Foundation
 import XCTest
 import MaitilsBridge
@@ -694,5 +695,60 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertTrue(thaiResult.preview.hasSuffix("…"))
         XCTAssertGreaterThanOrEqual(thaiResult.preview.count, 90)
         XCTAssertLessThanOrEqual(thaiResult.preview.count, 97)
+    }
+
+    /// Verifies Zen/Gecko browser recognition, host extraction, and `mozLz40\0` sessionstore decoding.
+    func testBrowserSupportZenAndGeckoMozLz4Decoding() throws {
+        XCTAssertTrue(BrowserSupport.isSupportedBrowser("app.zen-browser.zen"))
+        XCTAssertTrue(BrowserSupport.isSupportedBrowser("org.mozilla.firefox"))
+        XCTAssertTrue(BrowserSupport.isSupportedBrowser("com.apple.Safari"))
+        XCTAssertFalse(BrowserSupport.isSupportedBrowser("com.apple.finder"))
+
+        XCTAssertEqual(BrowserSupport.extractHost(from: "https://www.youtube.com/watch?v=abc"), "www.youtube.com")
+        XCTAssertEqual(BrowserSupport.extractHost(from: "youtube.com/watch?v=abc"), "youtube.com")
+        XCTAssertEqual(BrowserSupport.extractHost(from: "localhost:3000/dashboard"), "localhost")
+        XCTAssertNil(BrowserSupport.extractHost(from: "not a url"))
+        XCTAssertNil(BrowserSupport.extractHost(from: "about:config"))
+
+        let sessionObj: [String: Any] = [
+            "selectedWindow": 1,
+            "windows": [
+                [
+                    "selected": 2,
+                    "tabs": [
+                        ["index": 1, "entries": [["url": "https://example.com/first"]]],
+                        ["index": 2, "entries": [["url": "https://example.com/old"], ["url": "https://www.youtube.com/watch?v=zen"]]],
+                    ],
+                ]
+            ],
+        ]
+        let rawJSON = try JSONSerialization.data(withJSONObject: sessionObj)
+        let dstCapacity = rawJSON.count + 256
+        var compressed = Data(count: dstCapacity)
+        let compressedSize = compressed.withUnsafeMutableBytes { dstPtr in
+            rawJSON.withUnsafeBytes { srcPtr in
+                compression_encode_buffer(
+                    dstPtr.bindMemory(to: UInt8.self).baseAddress!,
+                    dstCapacity,
+                    srcPtr.bindMemory(to: UInt8.self).baseAddress!,
+                    rawJSON.count,
+                    nil,
+                    COMPRESSION_LZ4_RAW
+                )
+            }
+        }
+        XCTAssertGreaterThan(compressedSize, 0)
+        compressed.count = compressedSize
+
+        var mozLz4 = Data("mozLz40\0".utf8)
+        var sizeLE = UInt32(rawJSON.count).littleEndian
+        withUnsafeBytes(of: &sizeLE) { mozLz4.append(contentsOf: $0) }
+        mozLz4.append(compressed)
+
+        XCTAssertEqual(
+            BrowserSupport.decodeMozLz4SessionURL(from: mozLz4),
+            "https://www.youtube.com/watch?v=zen"
+        )
+        XCTAssertNil(BrowserSupport.decodeMozLz4SessionURL(from: Data("invalid".utf8)))
     }
 }

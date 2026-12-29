@@ -103,6 +103,7 @@ struct AutomationSettingsView: View {
         let label = Label(isTH ? "ตั้งค่า" : "Settings", systemImage: showingSettings ? "gearshape.fill" : "gearshape")
         if showingSettings {
             Button {
+                NSApp.keyWindow?.makeFirstResponder(nil)
                 showingSettings.toggle()
             } label: {
                 label
@@ -111,6 +112,7 @@ struct AutomationSettingsView: View {
             .buttonStyle(.borderedProminent)
         } else {
             Button {
+                NSApp.keyWindow?.makeFirstResponder(nil)
                 showingSettings.toggle()
             } label: {
                 label
@@ -143,6 +145,7 @@ struct AutomationSettingsView: View {
                             let isHovered = (!isSelected && hoveredRuleID == rule.id)
                             let isRunning = capability.runningRuleIDs.contains(rule.id)
                             Button {
+                                NSApp.keyWindow?.makeFirstResponder(nil)
                                 showingSettings = false
                                 selectedRuleID = rule.id
                             } label: {
@@ -287,6 +290,7 @@ struct AutomationSettingsView: View {
                 settingsDetailView
             } else if let id = selectedRuleID, let rule = rules.first(where: { $0.id == id }) {
                 ruleDetailView(rule: rule)
+                    .id(rule.id)
             } else {
                 ContentUnavailableView(
                     isTH ? "ยังไม่ได้เลือกกฎ" : "No Rule Selected",

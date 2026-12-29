@@ -1318,6 +1318,7 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     }
 
     func pickAppBundleID() -> String? {
+        NSApp.keyWindow?.makeFirstResponder(nil)
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = false

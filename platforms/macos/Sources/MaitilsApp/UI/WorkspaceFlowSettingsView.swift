@@ -132,6 +132,7 @@ struct WorkspaceFlowSettingsView: View {
         let label = Label(isTH ? "ตั้งค่า" : "Settings", systemImage: showingSettings ? "gearshape.fill" : "gearshape")
         if showingSettings {
             Button {
+                NSApp.keyWindow?.makeFirstResponder(nil)
                 showingSettings.toggle()
             } label: {
                 label
@@ -140,6 +141,7 @@ struct WorkspaceFlowSettingsView: View {
             .buttonStyle(.borderedProminent)
         } else {
             Button {
+                NSApp.keyWindow?.makeFirstResponder(nil)
                 showingSettings.toggle()
             } label: {
                 label
@@ -173,6 +175,7 @@ struct WorkspaceFlowSettingsView: View {
                                 isActive: isActive,
                                 isSelected: isSelected
                             ) {
+                                NSApp.keyWindow?.makeFirstResponder(nil)
                                 showingSettings = false
                                 selection = .workspace(ws.id)
                             }
@@ -200,6 +203,7 @@ struct WorkspaceFlowSettingsView: View {
                                 isActive: isActive,
                                 isSelected: isSelected
                             ) {
+                                NSApp.keyWindow?.makeFirstResponder(nil)
                                 showingSettings = false
                                 selection = .dock(profileID)
                             }
@@ -403,8 +407,10 @@ struct WorkspaceFlowSettingsView: View {
             } else if case .workspace(let wsID) = selection,
                       let ws = workspaces.first(where: { $0.id == wsID }) ?? capability.loadWorkspace(id: wsID) {
                 workspaceDetailView(ws: ws, dockProfiles: dockProfiles)
+                    .id(ws.id)
             } else if case .dock(let dockID) = selection {
                 dockDetailView(dockID: dockID)
+                    .id(dockID)
             } else {
                 ContentUnavailableView(
                     isTH ? "ยังไม่ได้เลือกรายการ" : "No Selection",
