@@ -1,0 +1,48 @@
+name: Feature Request
+description: Suggest an improvement to the Maitils host app or an existing official plugin
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Target Area / Plugin
+      options:
+        - Host App (UI / Store / Shortcuts / General)
+        - Rust Core / PluginBus / ABI
+        - Automation (kuranne/automation)
+        - Workspace Flow (kuranne/workspace-flow)
+        - Quick Look (kuranne/quicklook)
+        - Menu Action (kuranne/menu-action)
+        - Menu Bar (kuranne/menu-bar)
+        - Clipboard (kuranne/clipboard)
+        - Super Key (kuranne/superkey)
+        - Layout Typo Fixer (kuranne/layout-fixer)
+        - Keep Awake (kuranne/keep-awake)
+        - Music Spotlight (kuranne/music-spotlight)
+        - Agent Noti (kuranne/agent-noti)
+        - Cross-Platform (Windows / Linux)
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: Describe the workflow gap or friction you are trying to solve.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe how you envision this feature working (UX, config, triggers, or PluginBus hooks).
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Mention any workarounds or alternative designs you considered.
