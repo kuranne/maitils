@@ -8,8 +8,55 @@ public enum MenuBarScrollIntent: Equatable, Sendable {
     case hide
 }
 
+/// Computed spacer widths sized to fit macOS 27 `MenuBarAgent` without being discarded.
+public struct MenuBarConcealPlan: Equatable, Sendable {
+    /// Width applied to `dividerItem` (right of notch or full bar on non-notched displays).
+    public let primaryLength: CGFloat
+    /// Optional width for a hidden-only spacer placed immediately left of `dividerItem`
+    /// to seal the left-of-notch overflow area on notched MacBook displays.
+    public let overflowSpacerLength: CGFloat?
+
+    public init(primaryLength: CGFloat, overflowSpacerLength: CGFloat?) {
+        self.primaryLength = primaryLength
+        self.overflowSpacerLength = overflowSpacerLength
+    }
+}
+
 /// Pure, testable geometry and gesture helpers for the `Menu Bar` plugin (`kuranne/menu-bar`).
 public enum MenuBarGestureMath {
+    /// Computes concealing spacer lengths guaranteed to fit inside the available menu bar regions
+    /// on macOS 27 (`MenuBarAgent` discards oversized items like `10_000pt` instead of overflowing).
+    public static func concealPlan(
+        boundaryRightX: CGFloat,
+        screenFrame: CGRect,
+        leftAuxArea: CGRect?,
+        rightAuxArea: CGRect?,
+        appMenusMaxX: CGFloat?
+    ) -> MenuBarConcealPlan {
+        let minLen: CGFloat = 24.0
+        let rightEdgeMargin: CGFloat = 6.0
+        let leftEdgeMargin: CGFloat = 18.0
+        let menusMaxX = max(screenFrame.minX, appMenusMaxX ?? (screenFrame.minX + 340.0))
+
+        guard let leftArea = leftAuxArea, let rightArea = rightAuxArea else {
+            let len = max(minLen, boundaryRightX - menusMaxX - leftEdgeMargin)
+            return MenuBarConcealPlan(primaryLength: len, overflowSpacerLength: nil)
+        }
+
+        let notchMinX = leftArea.maxX
+        let notchMaxX = rightArea.minX
+        if boundaryRightX <= notchMinX {
+            let len = max(minLen, boundaryRightX - menusMaxX - leftEdgeMargin)
+            return MenuBarConcealPlan(primaryLength: len, overflowSpacerLength: nil)
+        }
+
+        let rightGap = max(0, boundaryRightX - notchMaxX)
+        let leftSegment = max(0, notchMinX - menusMaxX - leftEdgeMargin)
+        let primary = max(minLen, rightGap - rightEdgeMargin)
+        let overflow = leftSegment >= minLen ? leftSegment : nil
+        return MenuBarConcealPlan(primaryLength: primary, overflowSpacerLength: overflow)
+    }
+
     /// Converts a scroll wheel delta into a physical Show (swipe down) or Hide (swipe up) intent.
     ///
     /// Ignores inertial momentum and normalizes macOS Natural Scrolling so swiping down always

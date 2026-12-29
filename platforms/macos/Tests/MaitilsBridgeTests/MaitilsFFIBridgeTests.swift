@@ -897,6 +897,39 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertTrue(MenuBarGestureMath.isDividerOrderValid(dividerMinX: 1100, toggleMinX: 1120))
         XCTAssertFalse(MenuBarGestureMath.isDividerOrderValid(dividerMinX: 1150, toggleMinX: 1120))
 
+        // macOS 27 concealPlan sizing: notched 14" MBP, non-notched display, and divider left of notch.
+        let notchedLeft = CGRect(x: 0, y: 950, width: 663.5, height: 32)
+        let notchedRight = CGRect(x: 848.5, y: 950, width: 663.5, height: 32)
+        let notchedPlan = MenuBarGestureMath.concealPlan(
+            boundaryRightX: 1280,
+            screenFrame: screen,
+            leftAuxArea: notchedLeft,
+            rightAuxArea: notchedRight,
+            appMenusMaxX: 360
+        )
+        XCTAssertEqual(notchedPlan.primaryLength, 425.5, accuracy: 0.01)
+        XCTAssertEqual(notchedPlan.overflowSpacerLength ?? 0, 285.5, accuracy: 0.01)
+
+        let flatPlan = MenuBarGestureMath.concealPlan(
+            boundaryRightX: 1280,
+            screenFrame: screen,
+            leftAuxArea: nil,
+            rightAuxArea: nil,
+            appMenusMaxX: 360
+        )
+        XCTAssertEqual(flatPlan.primaryLength, 902.0, accuracy: 0.01)
+        XCTAssertNil(flatPlan.overflowSpacerLength)
+
+        let leftOfNotchPlan = MenuBarGestureMath.concealPlan(
+            boundaryRightX: 600,
+            screenFrame: screen,
+            leftAuxArea: notchedLeft,
+            rightAuxArea: notchedRight,
+            appMenusMaxX: 360
+        )
+        XCTAssertEqual(leftOfNotchPlan.primaryLength, 222.0, accuracy: 0.01)
+        XCTAssertNil(leftOfNotchPlan.overflowSpacerLength)
+
         // Automation rule checking `kuranne/menu-bar.state.hidden` and invoking `show`/`hide`.
         let rule = AutomationRuleDTO(
             id: "reveal-menu-bar",

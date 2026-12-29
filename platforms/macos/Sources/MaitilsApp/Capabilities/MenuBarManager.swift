@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Foundation
 import MaitilsBridge
 
@@ -16,20 +17,30 @@ struct MenuBarSettings: Equatable, Sendable {
 
 /// Manages an Ice-style two-section (`Visible | Hidden`) collapsible macOS menu bar.
 ///
-/// Creates its two `NSStatusItem`s only while enabled and removes them immediately on `stop()`.
-/// Requires zero Accessibility or Screen Recording permissions.
+/// On macOS 27 (`MenuBarAgent`), any `NSStatusItem` wider than the available region is discarded
+/// instead of overflowing neighbors. This manager dynamically computes exact concealing spacer
+/// lengths for both sides of a notched display (and falls back to `10_000pt` on older macOS).
+///
+/// Creates its `NSStatusItem`s only while enabled and removes them immediately on `stop()`.
+/// Requires zero Accessibility or Screen Recording permissions (uses AX opportunistically if granted
+/// solely to measure the frontmost app's menu bar width for tighter spacer sizing).
 @MainActor
 final class MenuBarManager: NSObject {
     private static let toggleAutosaveName = "MaitilsMenuBarToggle"
     private static let dividerAutosaveName = "MaitilsMenuBarDivider"
+    private static let overflowAutosaveName = "MaitilsMenuBarOverflowSpacer"
     private static let toggleLength: CGFloat = 22.0
     private static let dividerShownLength: CGFloat = 18.0
-    private static let dividerHiddenLength: CGFloat = 10_000.0
+    private static let dividerHiddenLegacyLength: CGFloat = 10_000.0
     private static let scrollCooldownSecs: TimeInterval = 0.35
     private static let outsideClickGraceSecs: TimeInterval = 0.35
 
     private var toggleItem: NSStatusItem?
     private var dividerItem: NSStatusItem?
+    private var overflowSpacerItem: NSStatusItem?
+    private var cachedBoundaryRightX: CGFloat?
+    private var currentPrimaryHiddenLength: CGFloat = 32.0
+    private var currentOverflowHiddenLength: CGFloat?
     private var settings = MenuBarSettings()
     private var workspaceOverride: String = "keep"
     private var isStarted = false
@@ -46,9 +57,11 @@ final class MenuBarManager: NSObject {
     private var globalClickMonitor: Any?
     private var localClickMonitor: Any?
     private var appActivateObserver: NSObjectProtocol?
+    private var screenObserver: NSObjectProtocol?
 
     private var hoverTask: Task<Void, Never>?
     private var rehideTask: Task<Void, Never>?
+    private var adaptiveShrinkTask: Task<Void, Never>?
     private var lastScrollFlipDate: Date = .distantPast
     private var lastShownDate: Date = .distantPast
     private var interactingWithMenuItem = false
@@ -68,7 +81,10 @@ final class MenuBarManager: NSObject {
         }
         isStarted = true
 
-        // Create toggle item FIRST so macOS places dividerItem immediately to its left.
+        // Seed initial positions only if unset so divider always sorts strictly left of toggle.
+        Self.seedPreferredPositionIfUnset(0.0, for: Self.toggleAutosaveName)
+        Self.seedPreferredPositionIfUnset(1.0, for: Self.dividerAutosaveName)
+
         let toggle = NSStatusBar.system.statusItem(withLength: Self.toggleLength)
         toggle.autosaveName = Self.toggleAutosaveName
         if let button = toggle.button {
@@ -95,7 +111,7 @@ final class MenuBarManager: NSObject {
     }
 
     func stop() {
-        guard isStarted || toggleItem != nil || dividerItem != nil else { return }
+        guard isStarted || toggleItem != nil || dividerItem != nil || overflowSpacerItem != nil else { return }
         isStarted = false
         cancelTimers()
         removeMonitors()
@@ -103,16 +119,13 @@ final class MenuBarManager: NSObject {
         dividerOutOfOrder = false
         isArrangeMode = false
         isHidden = false
+        cachedBoundaryRightX = nil
+        currentOverflowHiddenLength = nil
         workspaceOverride = "keep"
 
-        if let dividerItem {
-            NSStatusBar.system.removeStatusItem(dividerItem)
-            self.dividerItem = nil
-        }
-        if let toggleItem {
-            NSStatusBar.system.removeStatusItem(toggleItem)
-            self.toggleItem = nil
-        }
+        removePreservingPosition(&overflowSpacerItem, autosaveName: Self.overflowAutosaveName)
+        removePreservingPosition(&dividerItem, autosaveName: Self.dividerAutosaveName)
+        removePreservingPosition(&toggleItem, autosaveName: Self.toggleAutosaveName)
         lastAction = "Stopped"
         onStateChanged()
     }
@@ -153,10 +166,7 @@ final class MenuBarManager: NSObject {
     func setArrangeMode(_ enabled: Bool) {
         isArrangeMode = enabled
         if enabled {
-            rehideTask?.cancel()
-            rehideTask = nil
-            hoverTask?.cancel()
-            hoverTask = nil
+            cancelTimers()
             if isStarted && isHidden {
                 show(reason: "Arrange Mode")
                 return
@@ -183,15 +193,15 @@ final class MenuBarManager: NSObject {
 
     func show(reason: String = "Manual") {
         guard isStarted else { return }
-        hoverTask?.cancel()
-        hoverTask = nil
-        rehideTask?.cancel()
-        rehideTask = nil
+        cancelTimers()
 
         isHidden = false
         dividerOutOfOrder = false
         interactingWithMenuItem = false
+        currentOverflowHiddenLength = nil
         lastShownDate = Date()
+
+        withdrawOverflowSpacer()
         updateVisuals()
         lastAction = "Shown (\(reason))"
         onStateChanged()
@@ -199,30 +209,215 @@ final class MenuBarManager: NSObject {
 
     func hide(reason: String = "Manual") {
         guard isStarted else { return }
-        hoverTask?.cancel()
-        hoverTask = nil
-        rehideTask?.cancel()
-        rehideTask = nil
+        cancelTimers()
         interactingWithMenuItem = false
 
+        let divFrame = itemScreenFrame(dividerItem)
+        let togFrame = itemScreenFrame(toggleItem)
+
         // Safety guard: never expand the divider if the user accidentally dragged it right of toggle.
-        if let divFrame = itemScreenFrame(dividerItem),
-           let togFrame = itemScreenFrame(toggleItem),
+        if let divFrame, let togFrame,
            divFrame.width > 0, togFrame.width > 0,
            !MenuBarGestureMath.isDividerOrderValid(dividerMinX: divFrame.minX, toggleMinX: togFrame.minX) {
             dividerOutOfOrder = true
             isHidden = false
+            withdrawOverflowSpacer()
             updateVisuals()
             lastAction = "Skipped hide: ⌘-drag '|' left of toggle"
             onStateChanged()
             return
         }
 
+        // Capture right edge of the divider while it is still at its compact visible width.
+        let screen = dividerItem?.button?.window?.screen
+            ?? toggleItem?.button?.window?.screen
+            ?? screenContaining(NSEvent.mouseLocation)
+        if !isHidden, let divFrame, divFrame.width > 0 {
+            cachedBoundaryRightX = divFrame.maxX
+        } else if cachedBoundaryRightX == nil {
+            cachedBoundaryRightX = togFrame?.minX ?? (screen.map { $0.frame.maxX - 180.0 } ?? 1200.0)
+        }
+
         dividerOutOfOrder = false
         isHidden = true
-        updateVisuals()
+        recomputeAndApplyConcealPlan(on: screen)
         lastAction = "Hidden (\(reason))"
         onStateChanged()
+    }
+
+    // MARK: - macOS 27 Conceal Plan & Adaptive Shrink
+
+    private func recomputeAndApplyConcealPlan(on targetScreen: NSScreen?) {
+        guard isStarted, isHidden else { return }
+        guard #available(macOS 27.0, *), let screen = targetScreen ?? NSScreen.main else {
+            currentPrimaryHiddenLength = Self.dividerHiddenLegacyLength
+            currentOverflowHiddenLength = nil
+            withdrawOverflowSpacer()
+            updateVisuals()
+            return
+        }
+
+        let boundaryX = cachedBoundaryRightX
+            ?? itemScreenFrame(toggleItem)?.minX
+            ?? (screen.frame.maxX - 180.0)
+        let menusMaxX = detectFrontmostAppMenusMaxX(on: screen)
+        let plan = MenuBarGestureMath.concealPlan(
+            boundaryRightX: boundaryX,
+            screenFrame: screen.frame,
+            leftAuxArea: screen.auxiliaryTopLeftArea,
+            rightAuxArea: screen.auxiliaryTopRightArea,
+            appMenusMaxX: menusMaxX
+        )
+
+        currentPrimaryHiddenLength = plan.primaryLength
+        currentOverflowHiddenLength = plan.overflowSpacerLength
+        applyOverflowSpacer(length: plan.overflowSpacerLength)
+        updateVisuals()
+        verifyConcealmentFit(on: screen, attempt: 0)
+    }
+
+    private func ensureOverflowSpacer() -> NSStatusItem {
+        if let existing = overflowSpacerItem {
+            return existing
+        }
+        // Strictly left of dividerItem (higher preferred position = further left).
+        let dividerPos = Self.preferredPosition(for: Self.dividerAutosaveName) ?? 1.0
+        let overflowKey = Self.preferredPositionKey(for: Self.overflowAutosaveName)
+        let desired = dividerPos + 0.5
+        if UserDefaults.standard.object(forKey: overflowKey) == nil {
+            UserDefaults.standard.set(desired, forKey: overflowKey)
+        }
+        let item = NSStatusBar.system.statusItem(withLength: 24.0)
+        item.autosaveName = Self.overflowAutosaveName
+        if let button = item.button {
+            button.title = ""
+            button.image = nil
+            button.isEnabled = false
+        }
+        overflowSpacerItem = item
+        return item
+    }
+
+    private func applyOverflowSpacer(length: CGFloat?) {
+        guard let length, length >= 1.0 else {
+            withdrawOverflowSpacer()
+            return
+        }
+        let spacer = ensureOverflowSpacer()
+        if let button = spacer.button {
+            button.image = nil
+            button.title = ""
+            button.isEnabled = false
+        }
+        if abs(spacer.length - length) > 0.5 {
+            spacer.length = length
+        }
+        if !spacer.isVisible {
+            spacer.isVisible = true
+        }
+    }
+
+    private func withdrawOverflowSpacer() {
+        guard let spacer = overflowSpacerItem, spacer.isVisible else { return }
+        let key = Self.preferredPositionKey(for: Self.overflowAutosaveName)
+        let cached = UserDefaults.standard.object(forKey: key)
+        spacer.isVisible = false
+        if let cached {
+            UserDefaults.standard.set(cached, forKey: key)
+        }
+    }
+
+    /// Detects apps with unusually wide menu bars that pushed our spacer off-screen on macOS 27
+    /// and shrinks the spacer in `64pt` steps until `MenuBarAgent` keeps it on-screen.
+    private func verifyConcealmentFit(on screen: NSScreen, attempt: Int) {
+        guard attempt < 4 else { return }
+        adaptiveShrinkTask?.cancel()
+        adaptiveShrinkTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            guard !Task.isCancelled, let self, self.isStarted, self.isHidden else { return }
+            guard #available(macOS 27.0, *) else { return }
+
+            var shrank = false
+            if let overflow = self.overflowSpacerItem,
+               overflow.isVisible,
+               let len = self.currentOverflowHiddenLength,
+               len > 32.0,
+               !self.isItemRenderedOnScreen(overflow, on: screen) {
+                let next = max(32.0, len - 64.0)
+                self.currentOverflowHiddenLength = next
+                overflow.length = next
+                shrank = true
+            }
+
+            if let divider = self.dividerItem,
+               self.currentPrimaryHiddenLength > 32.0,
+               !self.isItemRenderedOnScreen(divider, on: screen) {
+                let next = max(32.0, self.currentPrimaryHiddenLength - 64.0)
+                self.currentPrimaryHiddenLength = next
+                divider.length = next
+                shrank = true
+            }
+
+            if shrank {
+                self.verifyConcealmentFit(on: screen, attempt: attempt + 1)
+            }
+        }
+    }
+
+    private func isItemRenderedOnScreen(_ item: NSStatusItem, on screen: NSScreen) -> Bool {
+        guard let frame = itemScreenFrame(item) else { return false }
+        return frame.width >= 10.0 && screen.frame.intersects(frame)
+    }
+
+    /// Opportunistically reads the frontmost app's rightmost AXMenuBarItem X when Accessibility
+    /// is already granted (never prompts for permission).
+    private func detectFrontmostAppMenusMaxX(on screen: NSScreen) -> CGFloat? {
+        guard AXIsProcessTrusted(),
+              let front = NSWorkspace.shared.frontmostApplication else {
+            return nil
+        }
+        let appElement = AXUIElementCreateApplication(front.processIdentifier)
+        AXUIElementSetMessagingTimeout(appElement, 0.1)
+
+        var menuBarRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appElement, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
+              let menuBarRef,
+              CFGetTypeID(menuBarRef) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        let menuBar = unsafeDowncast(menuBarRef, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(menuBar, 0.1)
+
+        var childrenRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(menuBar, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+              let children = childrenRef as? [AXUIElement],
+              !children.isEmpty else {
+            return nil
+        }
+
+        let maxAllowedX = screen.auxiliaryTopLeftArea?.maxX ?? screen.frame.midX
+        var rightmost = screen.frame.minX
+        for child in children {
+            var posRef: CFTypeRef?
+            var sizeRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(child, kAXPositionAttribute as CFString, &posRef) == .success,
+                  AXUIElementCopyAttributeValue(child, kAXSizeAttribute as CFString, &sizeRef) == .success,
+                  let posVal = posRef, CFGetTypeID(posVal) == AXValueGetTypeID(),
+                  let sizeVal = sizeRef, CFGetTypeID(sizeVal) == AXValueGetTypeID() else {
+                continue
+            }
+            var point = CGPoint.zero
+            var size = CGSize.zero
+            guard AXValueGetValue(unsafeDowncast(posVal, to: AXValue.self), .cgPoint, &point),
+                  AXValueGetValue(unsafeDowncast(sizeVal, to: AXValue.self), .cgSize, &size) else {
+                continue
+            }
+            let maxX = point.x + size.width
+            if point.x >= screen.frame.minX && maxX <= maxAllowedX && maxX > rightmost {
+                rightmost = maxX
+            }
+        }
+        return rightmost > screen.frame.minX ? rightmost : nil
     }
 
     // MARK: - Actions & Context Menu
@@ -297,7 +492,7 @@ final class MenuBarManager: NSObject {
 
         if let dividerItem {
             if isHidden {
-                dividerItem.length = Self.dividerHiddenLength
+                dividerItem.length = currentPrimaryHiddenLength
                 if let button = dividerItem.button {
                     button.image = nil
                     button.isEnabled = false
@@ -401,11 +596,28 @@ final class MenuBarManager: NSObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.isStarted, self.interactingWithMenuItem else { return }
-                self.interactingWithMenuItem = false
-                if !self.isHidden {
-                    self.scheduleRehideIfEligible()
+                guard let self, self.isStarted else { return }
+                if self.interactingWithMenuItem {
+                    self.interactingWithMenuItem = false
+                    if !self.isHidden {
+                        self.scheduleRehideIfEligible()
+                    }
+                } else if self.isHidden {
+                    let screen = self.toggleItem?.button?.window?.screen ?? NSScreen.main
+                    self.recomputeAndApplyConcealPlan(on: screen)
                 }
+            }
+        }
+
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isStarted, self.isHidden else { return }
+                let screen = self.toggleItem?.button?.window?.screen ?? NSScreen.main
+                self.recomputeAndApplyConcealPlan(on: screen)
             }
         }
     }
@@ -421,6 +633,10 @@ final class MenuBarManager: NSObject {
             NSWorkspace.shared.notificationCenter.removeObserver(appActivateObserver)
             self.appActivateObserver = nil
         }
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+            self.screenObserver = nil
+        }
     }
 
     private func cancelTimers() {
@@ -428,6 +644,8 @@ final class MenuBarManager: NSObject {
         hoverTask = nil
         rehideTask?.cancel()
         rehideTask = nil
+        adaptiveShrinkTask?.cancel()
+        adaptiveShrinkTask = nil
     }
 
     private func handleMouseMoved() {
@@ -521,7 +739,6 @@ final class MenuBarManager: NSObject {
             extraBottomPadding: 2.0
         )
         if inMenuBar {
-            // User clicked inside the menu bar (likely opening a revealed status item's menu).
             interactingWithMenuItem = true
             rehideTask?.cancel()
             rehideTask = nil
@@ -590,5 +807,34 @@ final class MenuBarManager: NSObject {
     private func itemScreenFrame(_ item: NSStatusItem?) -> CGRect? {
         guard let window = item?.button?.window else { return nil }
         return window.frame
+    }
+
+    // MARK: - Preferred Position Persistence
+
+    private static func preferredPositionKey(for autosaveName: String) -> String {
+        "NSStatusItem Preferred Position \(autosaveName)"
+    }
+
+    private static func preferredPosition(for autosaveName: String) -> Double? {
+        let key = preferredPositionKey(for: autosaveName)
+        return UserDefaults.standard.object(forKey: key) as? Double
+    }
+
+    private static func seedPreferredPositionIfUnset(_ value: Double, for autosaveName: String) {
+        let key = preferredPositionKey(for: autosaveName)
+        if UserDefaults.standard.object(forKey: key) == nil {
+            UserDefaults.standard.set(value, forKey: key)
+        }
+    }
+
+    private func removePreservingPosition(_ item: inout NSStatusItem?, autosaveName: String) {
+        guard let current = item else { return }
+        let key = Self.preferredPositionKey(for: autosaveName)
+        let cached = UserDefaults.standard.object(forKey: key)
+        NSStatusBar.system.removeStatusItem(current)
+        if let cached {
+            UserDefaults.standard.set(cached, forKey: key)
+        }
+        item = nil
     }
 }
