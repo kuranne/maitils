@@ -324,7 +324,9 @@ final class ClipboardPopupController: ObservableObject {
         }
 
         let rootView = ClipboardPopupView(popup: self, clipboard: clipboard)
-        created.contentView = NSHostingView(rootView: rootView)
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.sizingOptions = []
+        created.contentView = hosting
         panel = created
         return created
     }
@@ -614,6 +616,7 @@ private struct ClipboardPopupView: View {
                             proxy.scrollTo(popup.items[newIndex].id, anchor: .center)
                         }
                     }
+                    .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
                 }
             }
 
@@ -744,7 +747,7 @@ private struct ClipboardPopupRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            ConcentricRectangle(corners: .concentric(minimum: .fixed(7)), isUniform: true)
                 .fill(isDragging
                       ? Color.accentColor.opacity(0.3)
                       : (isSelected
@@ -752,7 +755,7 @@ private struct ClipboardPopupRow: View {
                          : (isHovered ? Color.primary.opacity(0.06) : Color.clear)))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            ConcentricRectangle(corners: .concentric(minimum: .fixed(7)), isUniform: true)
                 .stroke(
                     isRecentlyTransformed
                         ? Color.green.opacity(0.85)

@@ -7,6 +7,7 @@ struct PluginStoreView: View {
     @ObservedObject var router: SettingsRouter
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var isSearchFocused: Bool
     @State private var searchText: String = ""
     @State private var selectedCategory: String? = nil
@@ -94,6 +95,7 @@ struct PluginStoreView: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .animation(.snappy(duration: 0.18), value: selectedCategory)
         }
         .background(SettingsCanvasBackground().ignoresSafeArea())
@@ -259,7 +261,14 @@ struct PluginStoreView: View {
                 .padding(.vertical, 4)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(isSelected ? Color.accentColor : Color.primary.opacity(0.06))
+                        .fill(isSelected ? Color.accentColor : Color.primary.opacity(reduceTransparency ? 0.14 : 0.06))
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .stroke(
+                            !isSelected && reduceTransparency ? Color.primary.opacity(0.24) : Color.clear,
+                            lineWidth: 0.7
+                        )
                 )
         }
         .buttonStyle(.plain)
@@ -424,6 +433,7 @@ private struct StorePluginDetailSheet: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
 
             Divider()
 
@@ -518,6 +528,7 @@ private struct PluginPermissionConsentSheet: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
 
             Divider()
 

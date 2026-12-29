@@ -84,7 +84,11 @@ struct MainWindowView: View {
 
                 ToolbarItemGroup(placement: .primaryAction) {
                     ToolbarPluginActionsView(plugins: plugins)
+                }
 
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+
+                ToolbarItem(placement: .primaryAction) {
                     Button {
                         appModel.reloadAllConfigs()
                     } label: {

@@ -206,6 +206,7 @@ struct WorkspaceFlowSettingsView: View {
                 }
                 .padding(6)
             }
+            .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
 
             Divider()
 
@@ -490,6 +491,7 @@ struct WorkspaceFlowSettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func workspaceDetailView(ws: WorkspaceProfileDTO, dockProfiles: [String]) -> some View {
@@ -596,6 +598,7 @@ struct WorkspaceFlowSettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func workspaceEnvironmentTab(ws: WorkspaceProfileDTO) -> some View {
@@ -712,11 +715,12 @@ struct WorkspaceFlowSettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func workspaceAppsAndHooksTab(ws: WorkspaceProfileDTO) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        Form {
+            Section {
                 editableListCard(
                     title: isTH ? "เปิดแอพ (open_apps)" : "Open Apps",
                     items: ws.openApps,
@@ -770,7 +774,11 @@ struct WorkspaceFlowSettingsView: View {
                         capability.updateWorkspace(id: ws.id) { $0.quitApps.removeAll { $0 == item } }
                     }
                 )
+            } header: {
+                Text(isTH ? "แอปพลิเคชัน" : "Applications")
+            }
 
+            Section {
                 editableListCard(
                     title: isTH ? "เปิด URLs (open_urls)" : "Open URLs",
                     items: ws.openURLs,
@@ -808,7 +816,11 @@ struct WorkspaceFlowSettingsView: View {
                         capability.updateWorkspace(id: ws.id) { $0.openPaths.removeAll { $0 == item } }
                     }
                 )
+            } header: {
+                Text(isTH ? "เปิดลิงก์และไฟล์" : "Open Targets")
+            }
 
+            Section {
                 editableListCard(
                     title: isTH ? "URL ตอนเข้า (on_enter_urls)" : "On Enter URLs",
                     items: ws.onEnterURLs,
@@ -848,59 +860,65 @@ struct WorkspaceFlowSettingsView: View {
                         capability.updateWorkspace(id: ws.id) { $0.onExitURLs.removeAll { $0 == item } }
                     }
                 )
+            } header: {
+                Text("URL Hooks")
+            }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    if !capability.allowShellHooks {
-                        Text(
-                            isTH
-                                ? "หมายเหตุ: Shell Hooks ถูกปิดอยู่ใน Settings (จะยังไม่รันจนกว่าจะเปิด)"
-                                : "Note: Shell Hooks are disabled in Settings and will not execute until enabled."
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+            Section {
+                editableListCard(
+                    title: isTH ? "คำสั่งตอนเข้า (on_enter_shell)" : "On Enter Shell",
+                    items: ws.onEnterShell,
+                    empty: isTH ? "ไม่มีคำสั่ง shell" : "No enter shell commands",
+                    icon: "terminal",
+                    prompt: "echo enter",
+                    onAdd: { item in
+                        capability.updateWorkspace(id: ws.id) {
+                            if !$0.onEnterShell.contains(item) { $0.onEnterShell.append(item) }
+                        }
+                    },
+                    onEdit: { old, new in
+                        capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onEnterShell, old: old, new: new) }
+                    },
+                    onRemove: { item in
+                        capability.updateWorkspace(id: ws.id) { $0.onEnterShell.removeAll { $0 == item } }
                     }
+                )
 
-                    editableListCard(
-                        title: isTH ? "คำสั่งตอนเข้า (on_enter_shell)" : "On Enter Shell",
-                        items: ws.onEnterShell,
-                        empty: isTH ? "ไม่มีคำสั่ง shell" : "No enter shell commands",
-                        icon: "terminal",
-                        prompt: "echo enter",
-                        onAdd: { item in
-                            capability.updateWorkspace(id: ws.id) {
-                                if !$0.onEnterShell.contains(item) { $0.onEnterShell.append(item) }
-                            }
-                        },
-                        onEdit: { old, new in
-                            capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onEnterShell, old: old, new: new) }
-                        },
-                        onRemove: { item in
-                            capability.updateWorkspace(id: ws.id) { $0.onEnterShell.removeAll { $0 == item } }
+                editableListCard(
+                    title: isTH ? "คำสั่งตอนออก (on_exit_shell)" : "On Exit Shell",
+                    items: ws.onExitShell,
+                    empty: isTH ? "ไม่มีคำสั่ง shell" : "No exit shell commands",
+                    icon: "terminal",
+                    prompt: "echo exit",
+                    onAdd: { item in
+                        capability.updateWorkspace(id: ws.id) {
+                            if !$0.onExitShell.contains(item) { $0.onExitShell.append(item) }
                         }
+                    },
+                    onEdit: { old, new in
+                        capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onExitShell, old: old, new: new) }
+                    },
+                    onRemove: { item in
+                        capability.updateWorkspace(id: ws.id) { $0.onExitShell.removeAll { $0 == item } }
+                    }
+                )
+            } header: {
+                Text(isTH ? "คำสั่ง Shell" : "Shell Hooks")
+            } footer: {
+                if !capability.allowShellHooks {
+                    Text(
+                        isTH
+                            ? "หมายเหตุ: Shell Hooks ถูกปิดอยู่ใน Settings (จะยังไม่รันจนกว่าจะเปิด)"
+                            : "Note: Shell Hooks are disabled in Settings and will not execute until enabled."
                     )
-
-                    editableListCard(
-                        title: isTH ? "คำสั่งตอนออก (on_exit_shell)" : "On Exit Shell",
-                        items: ws.onExitShell,
-                        empty: isTH ? "ไม่มีคำสั่ง shell" : "No exit shell commands",
-                        icon: "terminal",
-                        prompt: "echo exit",
-                        onAdd: { item in
-                            capability.updateWorkspace(id: ws.id) {
-                                if !$0.onExitShell.contains(item) { $0.onExitShell.append(item) }
-                            }
-                        },
-                        onEdit: { old, new in
-                            capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onExitShell, old: old, new: new) }
-                        },
-                        onRemove: { item in
-                            capability.updateWorkspace(id: ws.id) { $0.onExitShell.removeAll { $0 == item } }
-                        }
-                    )
+                    .font(.caption)
+                    .foregroundStyle(.orange)
                 }
             }
-            .padding(16)
         }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func replaceItem(in list: inout [String], old: String, new: String) {
@@ -1065,6 +1083,7 @@ struct WorkspaceFlowSettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func metadataStat(_ label: String, value: String) -> some View {

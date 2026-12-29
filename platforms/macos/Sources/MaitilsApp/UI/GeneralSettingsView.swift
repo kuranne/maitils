@@ -33,6 +33,7 @@ struct GeneralSettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .background(SettingsCanvasBackground().ignoresSafeArea())
     }
 

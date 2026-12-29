@@ -66,6 +66,7 @@ struct KeyboardShortcutsView: View {
             .padding(10)
         }
         .frame(width: 204)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
         .background(
             colorScheme == .dark
                 ? Color.white.opacity(0.03)
@@ -145,6 +146,7 @@ struct KeyboardShortcutsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .background(SettingsCanvasBackground())
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

@@ -208,7 +208,9 @@ final class FloatingRingController: ObservableObject {
         created.hasShadow = true
         created.isMovableByWindowBackground = true
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
-        created.contentView = NSHostingView(rootView: FloatingRingView(controller: self))
+        let hosting = NSHostingView(rootView: FloatingRingView(controller: self))
+        hosting.sizingOptions = []
+        created.contentView = hosting
 
         removeMoveObserver()
         moveObserver = NotificationCenter.default.addObserver(
@@ -319,14 +321,6 @@ private struct CircularRingView: View {
         let clamped = min(1.0, max(0.0, ring.progress))
         ZStack {
             Circle()
-                .fill(.ultraThinMaterial)
-            Circle()
-                .stroke(
-                    colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08),
-                    lineWidth: 0.75
-                )
-
-            Circle()
                 .stroke(tint.opacity(0.22), lineWidth: 5.5)
                 .padding(8)
 
@@ -350,6 +344,11 @@ private struct CircularRingView: View {
                 .animation(.snappy(duration: 0.2), value: ring.centerText)
         }
         .frame(width: 72, height: 72)
+        .background {
+            Circle()
+                .fill(.clear)
+                .glassEffect(.regular.interactive(), in: Circle())
+        }
         .scaleEffect(controller.isAppearing ? 1.0 : 0.84)
         .help(ring.detailText ?? "")
     }
@@ -451,7 +450,7 @@ private struct NotchBoxView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, controller.isExpanded ? 10 : 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
         .scaleEffect(controller.isAppearing ? 1.0 : 0.92)
         .onHover { hovering in
             controller.setHovering(hovering)

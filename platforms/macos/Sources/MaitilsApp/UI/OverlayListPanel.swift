@@ -48,7 +48,9 @@ final class OverlayListController: ObservableObject {
             created.hasShadow = true
             created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
             created.isMovableByWindowBackground = true
-            created.contentView = NSHostingView(rootView: OverlayListPopupView(controller: self))
+            let hosting = NSHostingView(rootView: OverlayListPopupView(controller: self))
+            hosting.sizingOptions = []
+            created.contentView = hosting
             self.panel = created
         }
 
@@ -221,7 +223,7 @@ private struct OverlayListPopupView: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 7)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        ConcentricRectangle(corners: .concentric(minimum: .fixed(8)), isUniform: true)
                                             .fill(isSelected ? Color.accentColor : Color.clear)
                                     )
                                     .contentShape(Rectangle())
@@ -242,6 +244,7 @@ private struct OverlayListPopupView: View {
                             proxy.scrollTo(items[newIdx].id, anchor: .center)
                         }
                     }
+                    .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
                 }
             }
 

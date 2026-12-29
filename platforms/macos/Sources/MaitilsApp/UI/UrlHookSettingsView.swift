@@ -190,6 +190,7 @@ struct UrlHookSettingsView: View {
                 }
                 .padding(6)
             }
+            .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
 
             Divider()
 
@@ -367,6 +368,7 @@ struct UrlHookSettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func ruleDetailView(rule: UrlHookRuleDTO) -> some View {
@@ -565,6 +567,7 @@ struct UrlHookSettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func conditionRow(rule: UrlHookRuleDTO, index: Int, cond: UrlHookConditionDTO) -> some View {
@@ -772,6 +775,7 @@ struct UrlHookSettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func footerBar(ruleCount: Int) -> some View {

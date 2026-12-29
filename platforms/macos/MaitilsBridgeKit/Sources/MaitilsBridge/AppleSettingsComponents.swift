@@ -40,6 +40,7 @@ public struct SettingsIconBadge: View {
     public var isSelected: Bool
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     public init(systemImage: String, tint: Color, size: CGFloat = 28, isSelected: Bool = false) {
         self.systemImage = systemImage
@@ -53,18 +54,24 @@ public struct SettingsIconBadge: View {
         ZStack {
             if colorScheme == .dark {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Color.black.opacity(isSelected ? 0.42 : 0.55))
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.14),
-                                Color.white.opacity(0.02),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+                        reduceTransparency
+                            ? Color(nsColor: .controlBackgroundColor)
+                            : Color.black.opacity(isSelected ? 0.42 : 0.55)
                     )
+                if !reduceTransparency {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.14),
+                                    Color.white.opacity(0.02),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                }
             } else {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(
@@ -97,7 +104,7 @@ public struct SettingsIconBadge: View {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .stroke(
                     colorScheme == .dark
-                        ? Color.white.opacity(isSelected ? 0.35 : 0.14)
+                        ? Color.white.opacity(reduceTransparency ? (isSelected ? 0.45 : 0.24) : (isSelected ? 0.35 : 0.14))
                         : (isSelected ? Color.white.opacity(0.75) : Color.black.opacity(0.10)),
                     lineWidth: (colorScheme == .light && isSelected) ? 1.0 : 0.6
                 )
@@ -140,19 +147,22 @@ public struct SettingsInspectButton: View {
 
 private struct SettingsPaneCardModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         content
             .background(
-                colorScheme == .dark
-                    ? Color.white.opacity(0.045)
-                    : Color(nsColor: .controlBackgroundColor)
+                reduceTransparency || colorScheme == .light
+                    ? Color(nsColor: .controlBackgroundColor)
+                    : Color.white.opacity(0.045)
             )
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(
-                        colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.08),
+                        colorScheme == .dark
+                            ? Color.white.opacity(reduceTransparency ? 0.18 : 0.09)
+                            : Color.black.opacity(reduceTransparency ? 0.16 : 0.08),
                         lineWidth: 0.6
                     )
             )
@@ -791,6 +801,7 @@ public struct SettingsSheetContainer<Content: View>: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
 
             Divider()
 
@@ -993,6 +1004,7 @@ public struct SettingsEditableListBox: View {
     public let onRemove: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var selection: String?
     @State private var isAdding = false
     @State private var draft = ""
@@ -1060,11 +1072,11 @@ public struct SettingsEditableListBox: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    ConcentricRectangle(corners: .concentric(minimum: .fixed(4)), isUniform: true)
                                         .fill(Color(nsColor: .textBackgroundColor))
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    ConcentricRectangle(corners: .concentric(minimum: .fixed(4)), isUniform: true)
                                         .stroke(Color.accentColor, lineWidth: 1.5)
                                 )
                             } else {
@@ -1136,11 +1148,11 @@ public struct SettingsEditableListBox: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                ConcentricRectangle(corners: .concentric(minimum: .fixed(4)), isUniform: true)
                                     .fill(Color(nsColor: .textBackgroundColor))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                ConcentricRectangle(corners: .concentric(minimum: .fixed(4)), isUniform: true)
                                     .stroke(Color.accentColor, lineWidth: 1.5)
                             )
                         }
@@ -1213,7 +1225,7 @@ public struct SettingsEditableListBox: View {
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+                .stroke(Color.primary.opacity(reduceTransparency ? 0.22 : 0.10), lineWidth: 1)
         )
         .onChange(of: focusedEditIndex) { _, newFocus in
             if editingIndex != nil && newFocus == nil {
