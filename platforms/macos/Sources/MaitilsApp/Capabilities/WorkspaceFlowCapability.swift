@@ -1556,8 +1556,9 @@ private struct WorkspaceFlowShortcutsSection: View {
                         .padding(.vertical, 4)
                 }
 
-                ForEach(workspaces, id: \.self) { wsID in
-                    let key = "workspace:\(wsID)"
+                ForEach(workspaces.map { (key: "workspace:\($0)", id: $0) }, id: \.key) { entry in
+                    let wsID = entry.id
+                    let key = entry.key
                     ShortcutRecorderRow(
                         title: "Workspace · \(wsID)",
                         infoText: loc == "th"
@@ -1573,8 +1574,9 @@ private struct WorkspaceFlowShortcutsSection: View {
                     )
                 }
 
-                ForEach(dockProfiles, id: \.self) { dockID in
-                    let key = "dock:\(dockID)"
+                ForEach(dockProfiles.map { (key: "dock:\($0)", id: $0) }, id: \.key) { entry in
+                    let dockID = entry.id
+                    let key = entry.key
                     ShortcutRecorderRow(
                         title: "Dock · \(dockID)",
                         infoText: loc == "th"
