@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "flate2",
  "libloading",
@@ -309,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-ffi"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "maitils-core",
  "serde",
@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-sdk"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
