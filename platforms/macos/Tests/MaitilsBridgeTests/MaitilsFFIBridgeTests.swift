@@ -616,4 +616,36 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         let reconciled = decoded.reconcilingConditionIDs(from: cfg)
         XCTAssertEqual(reconciled.rules[0].conditions.map(\.id), ["c1", "c2", "c3"])
     }
+
+    /// Verifies `SettingsDescriptionFormatter` inline truncation and `Learn More…` detection across EN/TH text.
+    func testSettingsDescriptionFormatterTruncation() {
+        let short = "Short helper text."
+        let shortResult = SettingsDescriptionFormatter.preview(for: short, maxLength: 96)
+        XCTAssertEqual(shortResult.preview, short)
+        XCTAssertFalse(shortResult.isTruncated)
+
+        let multiline = "First line summary.\nSecond line detail that stays in popover."
+        let multilineResult = SettingsDescriptionFormatter.preview(for: multiline, maxLength: 96)
+        XCTAssertEqual(multilineResult.preview, "First line summary.")
+        XCTAssertTrue(multilineResult.isTruncated)
+
+        let englishSentence = "Opens the non-activating clipboard popup for quick pasting. Hold Command inside the popup to drag and reorder items."
+        let sentenceResult = SettingsDescriptionFormatter.preview(for: englishSentence, maxLength: 96)
+        XCTAssertEqual(sentenceResult.preview, "Opens the non-activating clipboard popup for quick pasting.")
+        XCTAssertTrue(sentenceResult.isTruncated)
+
+        let englishNoEarlyPeriod = "Configure background scheduling and automatic workspace synchronization behavior across all active monitors without restarting"
+        let wordResult = SettingsDescriptionFormatter.preview(for: englishNoEarlyPeriod, maxLength: 96)
+        XCTAssertTrue(wordResult.isTruncated)
+        XCTAssertTrue(wordResult.preview.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(wordResult.preview.count, 97)
+        XCTAssertFalse(wordResult.preview.contains("restar…"))
+
+        let thaiLong = "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้การทำงานของปลั๊กอินได้โดยตรงผ่านระบบลิงก์ภายในเครื่องและปิดไว้เป็นค่าเริ่มต้นเพื่อความปลอดภัยสูงสุด"
+        let thaiResult = SettingsDescriptionFormatter.preview(for: thaiLong, maxLength: 96)
+        XCTAssertTrue(thaiResult.isTruncated)
+        XCTAssertTrue(thaiResult.preview.hasSuffix("…"))
+        XCTAssertGreaterThanOrEqual(thaiResult.preview.count, 90)
+        XCTAssertLessThanOrEqual(thaiResult.preview.count, 97)
+    }
 }

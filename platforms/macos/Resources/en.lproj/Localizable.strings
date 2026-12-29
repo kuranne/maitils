@@ -24,7 +24,8 @@
 "No plugins found" = "No plugins found";
 "No matching plugins" = "No matching plugins";
 "Refresh Catalog" = "Refresh Catalog";
-"Click the magnifying glass to inspect details, or Install to review permissions and add a plugin." = "Click the magnifying glass to inspect details, or Install to review permissions and add a plugin.";
+"Click ⓘ to inspect details, or Install to review permissions and add a plugin." = "Click ⓘ to inspect details, or Install to review permissions and add a plugin.";
+"Learn More…" = "Learn More…";
 "Install" = "Install";
 "Open" = "Open";
 "Not on macOS" = "Not on macOS";

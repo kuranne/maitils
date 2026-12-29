@@ -67,8 +67,8 @@ struct KeyboardShortcutsView: View {
         .frame(width: 204)
         .background(
             colorScheme == .dark
-                ? Color.black.opacity(0.16)
-                : Color.black.opacity(0.03)
+                ? Color.white.opacity(0.03)
+                : Color.black.opacity(0.025)
         )
     }
 
@@ -88,11 +88,12 @@ struct KeyboardShortcutsView: View {
             HStack(spacing: 9) {
                 SettingsIconBadge(
                     systemImage: systemImage,
-                    tint: isSelected ? .white : tint,
-                    size: 22
+                    tint: tint,
+                    size: 22,
+                    isSelected: isSelected
                 )
                 Text(title)
-                    .font(.body)
+                    .font(.body.weight(isSelected ? .bold : .regular))
                     .foregroundStyle(isSelected ? .white : .primary)
                     .lineLimit(1)
                 Spacer(minLength: 0)

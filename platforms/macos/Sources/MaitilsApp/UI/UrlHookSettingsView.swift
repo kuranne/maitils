@@ -136,7 +136,7 @@ struct UrlHookSettingsView: View {
 
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(rule.name)
-                                            .font(.callout.weight(rule.enabled ? .regular : .light))
+                                            .font(.callout.weight(isSelected ? .bold : (rule.enabled ? .regular : .light)))
                                             .foregroundStyle(isSelected ? .white : (rule.enabled ? .primary : .secondary))
                                             .lineLimit(1)
                                         Text(triggerLabel(rule.trigger))
@@ -357,13 +357,15 @@ struct UrlHookSettingsView: View {
 
     private func ruleDetailView(rule: UrlHookRuleDTO) -> some View {
         VStack(spacing: 0) {
-            Picker("Tab", selection: $ruleTab) {
-                Text(isTH ? "เงื่อนไข" : "Trigger & Conditions").tag(RuleSubTab.triggerAndConditions)
-                Text("\(isTH ? "Then" : "Then Links") (\(rule.thenLinks.count))").tag(RuleSubTab.thenLinks)
-                Text("\(isTH ? "Else" : "Else Links") (\(rule.elseLinks.count))").tag(RuleSubTab.elseLinks)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            SettingsSegmentedControl(
+                selection: $ruleTab,
+                options: [
+                    SettingsSegmentedOption(value: RuleSubTab.triggerAndConditions, label: isTH ? "เงื่อนไข" : "Trigger & Conditions"),
+                    SettingsSegmentedOption(value: RuleSubTab.thenLinks, label: "\(isTH ? "Then" : "Then Links") (\(rule.thenLinks.count))"),
+                    SettingsSegmentedOption(value: RuleSubTab.elseLinks, label: "\(isTH ? "Else" : "Else Links") (\(rule.elseLinks.count))"),
+                ],
+                style: .standard
+            )
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 8)
@@ -468,8 +470,7 @@ struct UrlHookSettingsView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Picker(
-                            "Match",
+                        SettingsSegmentedControl(
                             selection: Binding(
                                 get: { rule.matchMode },
                                 set: { next in
@@ -485,15 +486,14 @@ struct UrlHookSettingsView: View {
                                         }
                                     }
                                 }
-                            )
-                        ) {
-                            Text(isTH ? "ทั้งหมด" : "All").tag("all")
-                            Text(isTH ? "บางข้อ" : "Any").tag("any")
-                            Text(isTH ? "กลุ่ม" : "Group").tag("expr")
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 190)
+                            ),
+                            options: [
+                                SettingsSegmentedOption(value: "all", label: isTH ? "ทั้งหมด" : "All"),
+                                SettingsSegmentedOption(value: "any", label: isTH ? "บางข้อ" : "Any"),
+                                SettingsSegmentedOption(value: "expr", label: isTH ? "กลุ่ม" : "Group"),
+                            ],
+                            style: .compact
+                        )
                     }
 
                     if rule.matchMode == "expr" {
@@ -502,17 +502,10 @@ struct UrlHookSettingsView: View {
                             conditionCount: rule.conditions.count
                         )
                         VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 8) {
                                 Text(isTH ? "Expression" : "Expression")
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.secondary)
-                                HoverInfoButton(
-                                    text: isTH
-                                        ? "ใช้หมายเลขเงื่อนไข (1, 2, 3, …) ร่วมกับ & (and), | (or), ! (not) และวงเล็บ ( ) เช่น 1 & (2 | 3) หรือ (1 | 2) & !3"
-                                        : "Combine condition numbers (1, 2, 3, …) with & (and), | (or), ! (not), and parentheses ( ). Examples: 1 & (2 | 3) or (1 | 2) & !3.",
-                                    arrowEdge: .trailing,
-                                    iconSize: 13
-                                )
                                 SettingsCommitTextField(
                                     "1 & (2 | 3)",
                                     value: rule.conditionExpr,
@@ -522,6 +515,12 @@ struct UrlHookSettingsView: View {
                                     }
                                 )
                             }
+
+                            SettingsInlineDescription(
+                                text: isTH
+                                    ? "ใช้หมายเลขเงื่อนไข (1, 2, 3, …) ร่วมกับ & (and), | (or), ! (not) และวงเล็บ ( ) เช่น 1 & (2 | 3) หรือ (1 | 2) & !3"
+                                    : "Combine condition numbers (1, 2, 3, …) with & (and), | (or), ! (not), and parentheses ( ). Examples: 1 & (2 | 3) or (1 | 2) & !3."
+                            )
 
                             if let exprError {
                                 Text(exprError)
@@ -755,7 +754,7 @@ struct UrlHookSettingsView: View {
 
     private func footerBar(ruleCount: Int) -> some View {
         HStack(spacing: 10) {
-            HoverInfoButton(
+            SettingsHelpButton(
                 text: {
                     let extras = maitilsLinkExamples
                     if extras.isEmpty {
@@ -768,7 +767,6 @@ struct UrlHookSettingsView: View {
                         ? "สร้างกฎแบบ WHEN → IF → THEN / ELSE โดยรองรับทั้งลิงก์ภายนอก (https://, shortcuts://) และลิงก์ภายใน (\(joined))"
                         : "Create WHEN → IF → THEN / ELSE rules launching external URLs (https://, shortcuts://) or in-process Maitils actions (\(joined))."
                 }(),
-                systemImage: "questionmark.circle",
                 arrowEdge: .top,
                 iconSize: 17
             )

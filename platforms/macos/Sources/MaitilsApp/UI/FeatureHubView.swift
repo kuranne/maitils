@@ -12,24 +12,33 @@ struct FeatureHubView: View {
             InstalledPluginsListView(plugins: plugins, router: router)
                 .navigationDestination(for: String.self) { pluginID in
                     VStack(spacing: 0) {
-                        HStack(spacing: 8) {
-                            Button {
-                                router.popInstalledPlugin(pluginID)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "chevron.left")
-                                        .font(.system(size: 12, weight: .semibold))
-                                    Text(L10n.tr("Installed"))
-                                        .font(.callout.weight(.medium))
-                                }
-                                .foregroundStyle(.secondary)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .keyboardShortcut("[", modifiers: .command)
-                            .help("Back to Installed (⌘[)")
+                        let pluginName = plugins.installedInfo[pluginID]?.manifest.name
+                            ?? plugins.catalogEntry(for: pluginID)?.name
+                            ?? pluginID
+                        ZStack {
+                            Text(pluginName)
+                                .font(.headline)
+                                .lineLimit(1)
 
-                            Spacer()
+                            HStack(spacing: 8) {
+                                Button {
+                                    router.popInstalledPlugin(pluginID)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "chevron.left")
+                                            .font(.system(size: 12, weight: .semibold))
+                                        Text(L10n.tr("Installed"))
+                                            .font(.callout.weight(.medium))
+                                    }
+                                    .foregroundStyle(.secondary)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .keyboardShortcut("[", modifiers: .command)
+                                .help("Back to Installed (⌘[)")
+
+                                Spacer()
+                            }
                         }
                         .padding(.horizontal, 20)
                         .padding(.top, 10)

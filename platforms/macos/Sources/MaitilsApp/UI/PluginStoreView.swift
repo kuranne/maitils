@@ -84,7 +84,7 @@ struct PluginStoreView: View {
                             storeRow(for: entry)
                         }
                     } footer: {
-                        Text(L10n.tr("Click the magnifying glass to inspect details, or Install to review permissions and add a plugin."))
+                        Text(L10n.tr("Click ⓘ to inspect details, or Install to review permissions and add a plugin."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -243,7 +243,7 @@ struct PluginStoreView: View {
             }
         } label: {
             Text(title)
-                .font(.caption.weight(isSelected ? .semibold : .regular))
+                .font(.caption.weight(isSelected ? .bold : .regular))
                 .foregroundStyle(isSelected ? Color.white : Color.secondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
@@ -299,11 +299,11 @@ struct PluginStoreView: View {
             Button {
                 inspectedEntry = entry
             } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13, weight: .medium))
+                Image(systemName: "info.circle")
+                    .font(.system(size: 16, weight: .regular))
                     .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
+                    .frame(width: 26, height: 26)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .help("Inspect \(entry.name)")
@@ -348,7 +348,7 @@ struct PluginStoreView: View {
     }
 }
 
-/// Modal Apple-style preview sheet opened via the Store row's magnifying glass button.
+/// Modal Apple-style preview sheet opened via the Store row's `ⓘ` button.
 private struct StorePluginDetailSheet: View {
     let entry: PluginCatalogEntryDTO
     let isInstalled: Bool

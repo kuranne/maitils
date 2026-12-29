@@ -228,7 +228,7 @@ struct WorkspaceFlowSettingsView: View {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.callout.weight(isActive ? .semibold : .regular))
+                        .font(.callout.weight(isSelected ? .bold : (isActive ? .semibold : .regular)))
                         .foregroundStyle(isSelected ? .white : .primary)
                         .lineLimit(1)
                     if let subtitle {
@@ -408,28 +408,26 @@ struct WorkspaceFlowSettingsView: View {
                     isOn: $capability.showSwitchHud
                 )
 
-                HStack {
-                    Text(isTH ? "อนุญาตการสั่งงานผ่านลิงก์ URL" : "Allow URL Scheme Triggers")
-                    HoverInfoButton(
-                        text: isTH
-                            ? "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้ maitils://kuranne/workspace-flow/enter|toggle|dock|switcher ได้ (ปิดไว้เป็นค่าเริ่มต้น และไม่รัน shell hooks จาก URL)"
-                            : "Allows external apps and links to trigger maitils://kuranne/workspace-flow/enter|toggle|dock|switcher. Disabled by default; shell hooks never run from URL triggers."
-                    )
-                    Spacer()
-                    Toggle("Allow URL Triggers", isOn: $capability.allowUrlTriggers)
-                        .labelsHidden()
+                Toggle(isOn: $capability.allowUrlTriggers) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isTH ? "อนุญาตการสั่งงานผ่านลิงก์ URL" : "Allow URL Scheme Triggers")
+                        SettingsInlineDescription(
+                            text: isTH
+                                ? "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้ maitils://kuranne/workspace-flow/enter|toggle|dock|switcher ได้ (ปิดไว้เป็นค่าเริ่มต้น และไม่รัน shell hooks จาก URL)"
+                                : "Allows external apps and links to trigger maitils://kuranne/workspace-flow/enter|toggle|dock|switcher. Disabled by default; shell hooks never run from URL triggers."
+                        )
+                    }
                 }
 
-                HStack {
-                    Text(isTH ? "อนุญาตการรัน Shell Hooks" : "Allow Shell Hooks")
-                    HoverInfoButton(
-                        text: isTH
-                            ? "เมื่อเปิดไว้ คำสั่ง on_enter_shell และ on_exit_shell ในไฟล์ TOML ของ Workspace จะทำงานผ่าน /bin/zsh -lc"
-                            : "When enabled, on_enter_shell and on_exit_shell commands in workspace TOML files run via /bin/zsh -lc."
-                    )
-                    Spacer()
-                    Toggle("Allow Shell Hooks", isOn: $capability.allowShellHooks)
-                        .labelsHidden()
+                Toggle(isOn: $capability.allowShellHooks) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isTH ? "อนุญาตการรัน Shell Hooks" : "Allow Shell Hooks")
+                        SettingsInlineDescription(
+                            text: isTH
+                                ? "เมื่อเปิดไว้ คำสั่ง on_enter_shell และ on_exit_shell ในไฟล์ TOML ของ Workspace จะทำงานผ่าน /bin/zsh -lc"
+                                : "When enabled, on_enter_shell and on_exit_shell commands in workspace TOML files run via /bin/zsh -lc."
+                        )
+                    }
                 }
             } header: {
                 Text(isTH ? "การตั้งค่าทั่วไป" : "Workspace Flow Settings")
@@ -479,13 +477,15 @@ struct WorkspaceFlowSettingsView: View {
 
     private func workspaceDetailView(ws: WorkspaceProfileDTO, dockProfiles: [String]) -> some View {
         VStack(spacing: 0) {
-            Picker("Tab", selection: $workspaceTab) {
-                Text(isTH ? "ทั่วไป" : "General").tag(WorkspaceSubTab.general)
-                Text(isTH ? "สภาพแวดล้อม" : "Environment").tag(WorkspaceSubTab.environment)
-                Text(isTH ? "แอพ & Hooks" : "Apps & Hooks").tag(WorkspaceSubTab.appsAndHooks)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            SettingsSegmentedControl(
+                selection: $workspaceTab,
+                options: [
+                    SettingsSegmentedOption(value: WorkspaceSubTab.general, label: isTH ? "ทั่วไป" : "General"),
+                    SettingsSegmentedOption(value: WorkspaceSubTab.environment, label: isTH ? "สภาพแวดล้อม" : "Environment"),
+                    SettingsSegmentedOption(value: WorkspaceSubTab.appsAndHooks, label: isTH ? "แอพ & Hooks" : "Apps & Hooks"),
+                ],
+                style: .standard
+            )
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 8)
@@ -562,22 +562,20 @@ struct WorkspaceFlowSettingsView: View {
                     }
                 }
 
-                HStack {
-                    Text(isTH ? "โหมดสลับ (Toggle Mode)" : "Toggle Mode")
-                    HoverInfoButton(
-                        text: isTH
-                            ? "เมื่อเปิดไว้ การเรียก Workspace ที่กำลังใช้งานซ้ำจะปิดแอพใน open_apps ที่เปิดโดย Workspace นี้ รัน exit hooks และคืนค่าก่อนหน้า"
-                            : "Re-triggering the active workspace gently quits apps it launched, runs exit hooks, and restores the previous Dock, Menu Bar, and Keep Awake state."
+                Toggle(
+                    isOn: Binding(
+                        get: { ws.toggleMode },
+                        set: { next in capability.updateWorkspace(id: ws.id) { $0.toggleMode = next } }
                     )
-                    Spacer()
-                    Toggle(
-                        "Toggle Mode",
-                        isOn: Binding(
-                            get: { ws.toggleMode },
-                            set: { next in capability.updateWorkspace(id: ws.id) { $0.toggleMode = next } }
+                ) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isTH ? "โหมดสลับ (Toggle Mode)" : "Toggle Mode")
+                        SettingsInlineDescription(
+                            text: isTH
+                                ? "เมื่อเปิดไว้ การเรียก Workspace ที่กำลังใช้งานซ้ำจะปิดแอพใน open_apps ที่เปิดโดย Workspace นี้ รัน exit hooks และคืนค่าก่อนหน้า"
+                                : "Re-triggering the active workspace gently quits apps it launched, runs exit hooks, and restores the previous Dock, Menu Bar, and Keep Awake state."
                         )
-                    )
-                    .labelsHidden()
+                    }
                 }
             }
         }
@@ -588,44 +586,50 @@ struct WorkspaceFlowSettingsView: View {
     private func workspaceEnvironmentTab(ws: WorkspaceProfileDTO) -> some View {
         Form {
             Section {
-                Picker(
-                    isTH ? "ธีมสีระบบ" : "Appearance",
-                    selection: Binding(
-                        get: { ws.environment.darkMode },
-                        set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.darkMode = next } }
+                LabeledContent(isTH ? "ธีมสีระบบ" : "Appearance") {
+                    SettingsSegmentedControl(
+                        selection: Binding(
+                            get: { ws.environment.darkMode },
+                            set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.darkMode = next } }
+                        ),
+                        options: [
+                            SettingsSegmentedOption(value: "keep", label: isTH ? "คงเดิม" : "Keep"),
+                            SettingsSegmentedOption(value: "light", label: isTH ? "สว่าง" : "Light"),
+                            SettingsSegmentedOption(value: "dark", label: isTH ? "มืด" : "Dark"),
+                        ],
+                        style: .compact
                     )
-                ) {
-                    Text(isTH ? "คงเดิม" : "Keep").tag("keep")
-                    Text(isTH ? "สว่าง" : "Light").tag("light")
-                    Text(isTH ? "มืด" : "Dark").tag("dark")
                 }
-                .pickerStyle(.segmented)
 
-                Picker(
-                    isTH ? "ไอคอน Desktop" : "Desktop Icons",
-                    selection: Binding(
-                        get: { ws.environment.hideDesktopIcons },
-                        set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.hideDesktopIcons = next } }
+                LabeledContent(isTH ? "ไอคอน Desktop" : "Desktop Icons") {
+                    SettingsSegmentedControl(
+                        selection: Binding(
+                            get: { ws.environment.hideDesktopIcons },
+                            set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.hideDesktopIcons = next } }
+                        ),
+                        options: [
+                            SettingsSegmentedOption(value: "keep", label: isTH ? "คงเดิม" : "Keep"),
+                            SettingsSegmentedOption(value: "show", label: isTH ? "แสดง" : "Show"),
+                            SettingsSegmentedOption(value: "hide", label: isTH ? "ซ่อน" : "Hide"),
+                        ],
+                        style: .compact
                     )
-                ) {
-                    Text(isTH ? "คงเดิม" : "Keep").tag("keep")
-                    Text(isTH ? "แสดง" : "Show").tag("show")
-                    Text(isTH ? "ซ่อน" : "Hide").tag("hide")
                 }
-                .pickerStyle(.segmented)
 
-                Picker(
-                    isTH ? "ซ่อน Dock อัตโนมัติ" : "Dock Autohide",
-                    selection: Binding(
-                        get: { ws.environment.dockAutohide },
-                        set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.dockAutohide = next } }
+                LabeledContent(isTH ? "ซ่อน Dock อัตโนมัติ" : "Dock Autohide") {
+                    SettingsSegmentedControl(
+                        selection: Binding(
+                            get: { ws.environment.dockAutohide },
+                            set: { next in capability.updateWorkspace(id: ws.id) { $0.environment.dockAutohide = next } }
+                        ),
+                        options: [
+                            SettingsSegmentedOption(value: "keep", label: isTH ? "คงเดิม" : "Keep"),
+                            SettingsSegmentedOption(value: "on", label: isTH ? "เปิด" : "On"),
+                            SettingsSegmentedOption(value: "off", label: isTH ? "ปิด" : "Off"),
+                        ],
+                        style: .compact
                     )
-                ) {
-                    Text(isTH ? "คงเดิม" : "Keep").tag("keep")
-                    Text(isTH ? "เปิด" : "On").tag("on")
-                    Text(isTH ? "ปิด" : "Off").tag("off")
                 }
-                .pickerStyle(.segmented)
             } header: {
                 Text(isTH ? "หน้าจอและ Dock" : "Display & Dock")
             }
@@ -668,12 +672,15 @@ struct WorkspaceFlowSettingsView: View {
                             }
                         )
                         if spec.options.count <= 3 {
-                            Picker(spec.localizedLabel(for: locale), selection: binding) {
-                                ForEach(spec.options) { opt in
-                                    Text(opt.localizedLabel(for: locale)).tag(opt.value)
-                                }
+                            LabeledContent(spec.localizedLabel(for: locale)) {
+                                SettingsSegmentedControl(
+                                    selection: binding,
+                                    options: spec.options.map { opt in
+                                        SettingsSegmentedOption(value: opt.value, label: opt.localizedLabel(for: locale))
+                                    },
+                                    style: .compact
+                                )
                             }
-                            .pickerStyle(.segmented)
                         } else {
                             Picker(spec.localizedLabel(for: locale), selection: binding) {
                                 ForEach(spec.options) { opt in
@@ -1090,11 +1097,10 @@ struct WorkspaceFlowSettingsView: View {
 
     private var footerBar: some View {
         HStack(spacing: 10) {
-            HoverInfoButton(
+            SettingsHelpButton(
                 text: isTH
                     ? "จัดการ Workspace (Bunch-style TOML) และ Dock Profiles ในหน้าเดียว เลือกรายการทางซ้ายเพื่อแก้ไข หรือกด + เพื่อสร้างใหม่"
                     : "Manage Bunch-style TOML Workspaces and Dock Profiles in one place. Select an item on the left to inspect or edit, or click + to create a new one.",
-                systemImage: "questionmark.circle",
                 arrowEdge: .top,
                 iconSize: 17
             )

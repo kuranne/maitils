@@ -68,8 +68,7 @@ struct MainWindowView: View {
                 .sharedBackgroundVisibility(.hidden)
 
                 ToolbarItem(placement: .principal) {
-                    Picker(
-                        "Section",
+                    SettingsSegmentedControl(
                         selection: Binding(
                             get: { router.selection },
                             set: { newTab in
@@ -80,15 +79,15 @@ struct MainWindowView: View {
                                     router.selection = newTab
                                 }
                             }
-                        )
-                    ) {
-                        Text(L10n.tr("Installed")).tag(SidebarDestination.installed)
-                        Text(L10n.tr("Store")).tag(SidebarDestination.store)
-                        Text(L10n.tr("Shortcuts")).tag(SidebarDestination.shortcuts)
-                        Text(L10n.tr("General")).tag(SidebarDestination.general)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                        ),
+                        options: [
+                            SettingsSegmentedOption(value: SidebarDestination.installed, label: L10n.tr("Installed")),
+                            SettingsSegmentedOption(value: SidebarDestination.store, label: L10n.tr("Store")),
+                            SettingsSegmentedOption(value: SidebarDestination.shortcuts, label: L10n.tr("Shortcuts")),
+                            SettingsSegmentedOption(value: SidebarDestination.general, label: L10n.tr("General")),
+                        ],
+                        style: .toolbar
+                    )
                     .fixedSize()
                 }
 

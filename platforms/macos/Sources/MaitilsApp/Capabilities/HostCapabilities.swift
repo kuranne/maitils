@@ -1598,10 +1598,9 @@ private struct ClipboardShortcutsSection: View {
                 .controlSize(.small)
             }
         } header: {
-            SettingsSectionHeader(
-                title: "Clipboard",
-                infoText: "Click any keycap and press a new key combination. Press Esc to cancel."
-            )
+            Text("Clipboard").textCase(nil)
+        } footer: {
+            SettingsInlineDescription(text: "Click any keycap and press a new key combination. Press Esc to cancel.")
         }
     }
 }
