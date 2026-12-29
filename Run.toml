@@ -46,3 +46,15 @@ description = "Build and verify dist/Maitils.app"
 [tasks.check]
 cmd = "plutil -lint platforms/macos/Resources/Info.plist && bash -n platforms/macos/scripts/build-app.sh && cargo test && cargo build --release -p maitils-ffi && swift test --package-path platforms/macos && ./platforms/macos/scripts/build-app.sh release && codesign --verify --deep --strict dist/Maitils.app"
 description = "Run lint, tests, release build, and bundle verification"
+
+[tasks.rebuild]
+cmd = "sh -c 'killall Maitils 2>/dev/null || true; sleep 0.3' && ./platforms/macos/scripts/build-app.sh release && codesign --verify --deep --strict dist/Maitils.app"
+description = "Stop running Maitils instances, rebuild release dist/Maitils.app, and verify signature"
+
+[tasks.rebuild-dev]
+cmd = "sh -c 'pkill -f \"Maitils Dev.app/Contents/MacOS/Maitils\" 2>/dev/null || true; sleep 0.3' && ./platforms/macos/scripts/build-app.sh release dev && codesign --verify --deep --strict \"dist/Maitils Dev.app\" && open \"dist/Maitils Dev.app\""
+description = "Stop Maitils Dev, rebuild release dist/Maitils Dev.app, verify signature, and relaunch"
+
+[tasks.install-local]
+cmd = "sh -c 'pkill -f \"/Applications/Maitils.app/Contents/MacOS/Maitils\" 2>/dev/null || true; sleep 0.3' && ./platforms/macos/scripts/build-app.sh release && rm -rf /Applications/Maitils.app && ditto dist/Maitils.app /Applications/Maitils.app && codesign --verify --deep --strict /Applications/Maitils.app && open /Applications/Maitils.app"
+description = "Stop installed Maitils, rebuild release bundle, replace /Applications/Maitils.app, verify, and launch"

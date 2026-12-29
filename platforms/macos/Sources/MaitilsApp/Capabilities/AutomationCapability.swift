@@ -501,7 +501,10 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
         let event = AutomationEventDTO(trigger: rule.trigger, target: rule.id)
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let ctx = await self.buildContext(for: singleConfig.rules)
+            let ctx = await self.buildContext(
+                for: singleConfig.rules,
+                preferredBrowserBundleID: BrowserSupport.isSupportedBrowser(rule.triggerTarget) ? rule.triggerTarget : ""
+            )
             let plans = RustRuntime.evaluateAutomation(config: singleConfig, event: event, context: ctx)
             guard !plans.isEmpty else {
                 self.statusIsWarning = true
@@ -516,6 +519,7 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
     }
 
     func pickAppBundleID() -> String? {
+        NSApp.keyWindow?.makeFirstResponder(nil)
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = false
@@ -526,6 +530,7 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
     }
 
     func pickFileOrFolderPath() -> String? {
+        NSApp.keyWindow?.makeFirstResponder(nil)
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseFiles = true
@@ -925,7 +930,10 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let ctx = await self.buildContext(for: candidateRules)
+            let ctx = await self.buildContext(
+                for: candidateRules,
+                preferredBrowserBundleID: event.target
+            )
             let plans = RustRuntime.evaluateAutomation(config: self.config, event: event, context: ctx)
             for plan in plans {
                 self.executePlan(plan, ignoreCooldown: false, isExternalURL: isExternalURL)
@@ -933,7 +941,10 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
         }
     }
 
-    private func buildContext(for candidateRules: [AutomationRuleDTO]) async -> AutomationContextDTO {
+    private func buildContext(
+        for candidateRules: [AutomationRuleDTO],
+        preferredBrowserBundleID: String = ""
+    ) async -> AutomationContextDTO {
         var runningApps: [String] = []
         for app in NSWorkspace.shared.runningApplications {
             if let bid = app.bundleIdentifier, !bid.isEmpty {
@@ -952,18 +963,25 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
             rule.conditions.contains { $0.kind == AutomationSystemIDs.browserDomain }
         }
         if needsBrowser {
-            let candidates: [String]
-            if BrowserSupport.safariApps[frontBundle] != nil || BrowserSupport.chromiumApps[frontBundle] != nil {
-                candidates = [frontBundle]
-            } else {
-                candidates = NSWorkspace.shared.runningApplications.compactMap { app in
-                    guard let bid = app.bundleIdentifier else { return nil }
-                    return (BrowserSupport.safariApps[bid] != nil || BrowserSupport.chromiumApps[bid] != nil) ? bid : nil
+            var candidates: [String] = []
+            func appendIfSupported(_ bid: String) {
+                guard !bid.isEmpty,
+                      BrowserSupport.isSupportedBrowser(bid),
+                      !candidates.contains(bid) else {
+                    return
+                }
+                candidates.append(bid)
+            }
+            appendIfSupported(preferredBrowserBundleID)
+            appendIfSupported(frontBundle)
+            for app in NSWorkspace.shared.runningApplications {
+                if let bid = app.bundleIdentifier {
+                    appendIfSupported(bid)
                 }
             }
             for bid in candidates {
                 if let urlStr = await browserProvider.activeTabURL(for: bid),
-                   let host = URL(string: urlStr)?.host,
+                   let host = BrowserSupport.extractHost(from: urlStr),
                    !host.isEmpty {
                     browserDomain = host
                     break
