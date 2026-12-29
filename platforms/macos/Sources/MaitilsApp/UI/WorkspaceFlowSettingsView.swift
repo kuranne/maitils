@@ -47,8 +47,8 @@ struct WorkspaceFlowSettingsView: View {
         (urlActionExamples + ["https://…"]).joined(separator: ", ")
     }
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var selection: SidebarSelection?
+    @State private var hoveredSidebarItem: SidebarSelection?
     @State private var showingSettings: Bool = false
     @State private var workspaceTab: WorkspaceSubTab = .general
     @State private var createModalMode: CreateModalMode?
@@ -117,14 +117,7 @@ struct WorkspaceFlowSettingsView: View {
             }
             .controlSize(.small)
 
-            Button {
-                showingSettings.toggle()
-            } label: {
-                Label(isTH ? "ตั้งค่า" : "Settings", systemImage: showingSettings ? "gearshape.fill" : "gearshape")
-            }
-            .controlSize(.small)
-            .tint(showingSettings ? .accentColor : nil)
-            .buttonStyle(.bordered)
+            settingsToolbarButton
 
             Toggle("Enable Workspace Flow", isOn: $capability.isEnabled)
                 .labelsHidden()
@@ -132,6 +125,28 @@ struct WorkspaceFlowSettingsView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+    }
+
+    @ViewBuilder
+    private var settingsToolbarButton: some View {
+        let label = Label(isTH ? "ตั้งค่า" : "Settings", systemImage: showingSettings ? "gearshape.fill" : "gearshape")
+        if showingSettings {
+            Button {
+                showingSettings.toggle()
+            } label: {
+                label
+            }
+            .controlSize(.small)
+            .buttonStyle(.borderedProminent)
+        } else {
+            Button {
+                showingSettings.toggle()
+            } label: {
+                label
+            }
+            .controlSize(.small)
+            .buttonStyle(.bordered)
+        }
     }
 
     private func sidebar(workspaces: [WorkspaceProfileDTO], dockProfiles: [String]) -> some View {
@@ -150,6 +165,7 @@ struct WorkspaceFlowSettingsView: View {
                             let isActive = (ws.id == capability.activeWorkspaceID)
                             let isSelected = (!showingSettings && selection == .workspace(ws.id))
                             sidebarRow(
+                                item: .workspace(ws.id),
                                 title: ws.name,
                                 subtitle: isActive ? (isTH ? "กำลังใช้งาน" : "Active") : (ws.dockProfile.isEmpty ? nil : ws.dockProfile),
                                 systemImage: "rectangle.3.group",
@@ -175,6 +191,7 @@ struct WorkspaceFlowSettingsView: View {
                             let isActive = (profileID == capability.activeDockProfile)
                             let isSelected = (!showingSettings && selection == .dock(profileID))
                             sidebarRow(
+                                item: .dock(profileID),
                                 title: profileID,
                                 subtitle: isActive ? (isTH ? "กำลังใช้งาน" : "Active") : nil,
                                 systemImage: "dock.rectangle",
@@ -189,17 +206,13 @@ struct WorkspaceFlowSettingsView: View {
                 }
                 .padding(6)
             }
+            .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
 
             Divider()
 
             sidebarBottomBar
         }
-        .background(paneSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(paneBorder, lineWidth: 1)
-        )
+        .settingsPaneCard()
     }
 
     private func sidebarSectionHeader(_ title: String) -> some View {
@@ -212,6 +225,7 @@ struct WorkspaceFlowSettingsView: View {
     }
 
     private func sidebarRow(
+        item: SidebarSelection,
         title: String,
         subtitle: String?,
         systemImage: String,
@@ -219,7 +233,8 @@ struct WorkspaceFlowSettingsView: View {
         isSelected: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let isHovered = (!isSelected && hoveredSidebarItem == item)
+        return Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: systemImage)
                     .font(.system(size: 13, weight: .medium))
@@ -228,7 +243,7 @@ struct WorkspaceFlowSettingsView: View {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.callout.weight(isActive ? .semibold : .regular))
+                        .font(.callout.weight(isSelected ? .bold : (isActive ? .semibold : .regular)))
                         .foregroundStyle(isSelected ? .white : .primary)
                         .lineLimit(1)
                     if let subtitle {
@@ -251,11 +266,18 @@ struct WorkspaceFlowSettingsView: View {
             .padding(.vertical, 6)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isSelected ? Color.accentColor : Color.clear)
+                    .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.06) : Color.clear))
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                hoveredSidebarItem = item
+            } else if hoveredSidebarItem == item {
+                hoveredSidebarItem = nil
+            }
+        }
     }
 
     private var sidebarBottomBar: some View {
@@ -288,6 +310,7 @@ struct WorkspaceFlowSettingsView: View {
             }
             .buttonStyle(.plain)
             .disabled(selection == nil)
+            .opacity(selection == nil ? 0.35 : 1)
             .help(isTH ? "ลบรายการที่เลือก" : "Delete selected item")
 
             Menu {
@@ -392,12 +415,7 @@ struct WorkspaceFlowSettingsView: View {
                 )
             }
         }
-        .background(paneSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(paneBorder, lineWidth: 1)
-        )
+        .settingsPaneCard()
     }
 
     private var settingsDetailView: some View {
@@ -408,28 +426,26 @@ struct WorkspaceFlowSettingsView: View {
                     isOn: $capability.showSwitchHud
                 )
 
-                HStack {
-                    Text(isTH ? "อนุญาตการสั่งงานผ่านลิงก์ URL" : "Allow URL Scheme Triggers")
-                    HoverInfoButton(
-                        text: isTH
-                            ? "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้ maitils://kuranne/workspace-flow/enter|toggle|dock|switcher ได้ (ปิดไว้เป็นค่าเริ่มต้น และไม่รัน shell hooks จาก URL)"
-                            : "Allows external apps and links to trigger maitils://kuranne/workspace-flow/enter|toggle|dock|switcher. Disabled by default; shell hooks never run from URL triggers."
-                    )
-                    Spacer()
-                    Toggle("Allow URL Triggers", isOn: $capability.allowUrlTriggers)
-                        .labelsHidden()
+                Toggle(isOn: $capability.allowUrlTriggers) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isTH ? "อนุญาตการสั่งงานผ่านลิงก์ URL" : "Allow URL Scheme Triggers")
+                        SettingsInlineDescription(
+                            text: isTH
+                                ? "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้ maitils://kuranne/workspace-flow/enter|toggle|dock|switcher ได้ (ปิดไว้เป็นค่าเริ่มต้น และไม่รัน shell hooks จาก URL)"
+                                : "Allows external apps and links to trigger maitils://kuranne/workspace-flow/enter|toggle|dock|switcher. Disabled by default; shell hooks never run from URL triggers."
+                        )
+                    }
                 }
 
-                HStack {
-                    Text(isTH ? "อนุญาตการรัน Shell Hooks" : "Allow Shell Hooks")
-                    HoverInfoButton(
-                        text: isTH
-                            ? "เมื่อเปิดไว้ คำสั่ง on_enter_shell และ on_exit_shell ในไฟล์ TOML ของ Workspace จะทำงานผ่าน /bin/zsh -lc"
-                            : "When enabled, on_enter_shell and on_exit_shell commands in workspace TOML files run via /bin/zsh -lc."
-                    )
-                    Spacer()
-                    Toggle("Allow Shell Hooks", isOn: $capability.allowShellHooks)
-                        .labelsHidden()
+                Toggle(isOn: $capability.allowShellHooks) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isTH ? "อนุญาตการรัน Shell Hooks" : "Allow Shell Hooks")
+                        SettingsInlineDescription(
+                            text: isTH
+                                ? "เมื่อเปิดไว้ คำสั่ง on_enter_shell และ on_exit_shell ในไฟล์ TOML ของ Workspace จะทำงานผ่าน /bin/zsh -lc"
+                                : "When enabled, on_enter_shell and on_exit_shell commands in workspace TOML files run via /bin/zsh -lc."
+                        )
+                    }
                 }
             } header: {
                 Text(isTH ? "การตั้งค่าทั่วไป" : "Workspace Flow Settings")
@@ -475,6 +491,7 @@ struct WorkspaceFlowSettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func workspaceDetailView(ws: WorkspaceProfileDTO, dockProfiles: [String]) -> some View {
@@ -562,27 +579,26 @@ struct WorkspaceFlowSettingsView: View {
                     }
                 }
 
-                HStack {
-                    Text(isTH ? "โหมดสลับ (Toggle Mode)" : "Toggle Mode")
-                    HoverInfoButton(
-                        text: isTH
-                            ? "เมื่อเปิดไว้ การเรียก Workspace ที่กำลังใช้งานซ้ำจะปิดแอพใน open_apps ที่เปิดโดย Workspace นี้ รัน exit hooks และคืนค่าก่อนหน้า"
-                            : "Re-triggering the active workspace gently quits apps it launched, runs exit hooks, and restores the previous Dock, Menu Bar, and Keep Awake state."
+                Toggle(
+                    isOn: Binding(
+                        get: { ws.toggleMode },
+                        set: { next in capability.updateWorkspace(id: ws.id) { $0.toggleMode = next } }
                     )
-                    Spacer()
-                    Toggle(
-                        "Toggle Mode",
-                        isOn: Binding(
-                            get: { ws.toggleMode },
-                            set: { next in capability.updateWorkspace(id: ws.id) { $0.toggleMode = next } }
+                ) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isTH ? "โหมดสลับ (Toggle Mode)" : "Toggle Mode")
+                        SettingsInlineDescription(
+                            text: isTH
+                                ? "เมื่อเปิดไว้ การเรียก Workspace ที่กำลังใช้งานซ้ำจะปิดแอพใน open_apps ที่เปิดโดย Workspace นี้ รัน exit hooks และคืนค่าก่อนหน้า"
+                                : "Re-triggering the active workspace gently quits apps it launched, runs exit hooks, and restores the previous Dock, Menu Bar, and Keep Awake state."
                         )
-                    )
-                    .labelsHidden()
+                    }
                 }
             }
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func workspaceEnvironmentTab(ws: WorkspaceProfileDTO) -> some View {
@@ -699,11 +715,12 @@ struct WorkspaceFlowSettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func workspaceAppsAndHooksTab(ws: WorkspaceProfileDTO) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        Form {
+            Section {
                 editableListCard(
                     title: isTH ? "เปิดแอพ (open_apps)" : "Open Apps",
                     items: ws.openApps,
@@ -757,7 +774,11 @@ struct WorkspaceFlowSettingsView: View {
                         capability.updateWorkspace(id: ws.id) { $0.quitApps.removeAll { $0 == item } }
                     }
                 )
+            } header: {
+                Text(isTH ? "แอปพลิเคชัน" : "Applications")
+            }
 
+            Section {
                 editableListCard(
                     title: isTH ? "เปิด URLs (open_urls)" : "Open URLs",
                     items: ws.openURLs,
@@ -795,7 +816,11 @@ struct WorkspaceFlowSettingsView: View {
                         capability.updateWorkspace(id: ws.id) { $0.openPaths.removeAll { $0 == item } }
                     }
                 )
+            } header: {
+                Text(isTH ? "เปิดลิงก์และไฟล์" : "Open Targets")
+            }
 
+            Section {
                 editableListCard(
                     title: isTH ? "URL ตอนเข้า (on_enter_urls)" : "On Enter URLs",
                     items: ws.onEnterURLs,
@@ -835,59 +860,65 @@ struct WorkspaceFlowSettingsView: View {
                         capability.updateWorkspace(id: ws.id) { $0.onExitURLs.removeAll { $0 == item } }
                     }
                 )
+            } header: {
+                Text("URL Hooks")
+            }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    if !capability.allowShellHooks {
-                        Text(
-                            isTH
-                                ? "หมายเหตุ: Shell Hooks ถูกปิดอยู่ใน Settings (จะยังไม่รันจนกว่าจะเปิด)"
-                                : "Note: Shell Hooks are disabled in Settings and will not execute until enabled."
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+            Section {
+                editableListCard(
+                    title: isTH ? "คำสั่งตอนเข้า (on_enter_shell)" : "On Enter Shell",
+                    items: ws.onEnterShell,
+                    empty: isTH ? "ไม่มีคำสั่ง shell" : "No enter shell commands",
+                    icon: "terminal",
+                    prompt: "echo enter",
+                    onAdd: { item in
+                        capability.updateWorkspace(id: ws.id) {
+                            if !$0.onEnterShell.contains(item) { $0.onEnterShell.append(item) }
+                        }
+                    },
+                    onEdit: { old, new in
+                        capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onEnterShell, old: old, new: new) }
+                    },
+                    onRemove: { item in
+                        capability.updateWorkspace(id: ws.id) { $0.onEnterShell.removeAll { $0 == item } }
                     }
+                )
 
-                    editableListCard(
-                        title: isTH ? "คำสั่งตอนเข้า (on_enter_shell)" : "On Enter Shell",
-                        items: ws.onEnterShell,
-                        empty: isTH ? "ไม่มีคำสั่ง shell" : "No enter shell commands",
-                        icon: "terminal",
-                        prompt: "echo enter",
-                        onAdd: { item in
-                            capability.updateWorkspace(id: ws.id) {
-                                if !$0.onEnterShell.contains(item) { $0.onEnterShell.append(item) }
-                            }
-                        },
-                        onEdit: { old, new in
-                            capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onEnterShell, old: old, new: new) }
-                        },
-                        onRemove: { item in
-                            capability.updateWorkspace(id: ws.id) { $0.onEnterShell.removeAll { $0 == item } }
+                editableListCard(
+                    title: isTH ? "คำสั่งตอนออก (on_exit_shell)" : "On Exit Shell",
+                    items: ws.onExitShell,
+                    empty: isTH ? "ไม่มีคำสั่ง shell" : "No exit shell commands",
+                    icon: "terminal",
+                    prompt: "echo exit",
+                    onAdd: { item in
+                        capability.updateWorkspace(id: ws.id) {
+                            if !$0.onExitShell.contains(item) { $0.onExitShell.append(item) }
                         }
+                    },
+                    onEdit: { old, new in
+                        capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onExitShell, old: old, new: new) }
+                    },
+                    onRemove: { item in
+                        capability.updateWorkspace(id: ws.id) { $0.onExitShell.removeAll { $0 == item } }
+                    }
+                )
+            } header: {
+                Text(isTH ? "คำสั่ง Shell" : "Shell Hooks")
+            } footer: {
+                if !capability.allowShellHooks {
+                    Text(
+                        isTH
+                            ? "หมายเหตุ: Shell Hooks ถูกปิดอยู่ใน Settings (จะยังไม่รันจนกว่าจะเปิด)"
+                            : "Note: Shell Hooks are disabled in Settings and will not execute until enabled."
                     )
-
-                    editableListCard(
-                        title: isTH ? "คำสั่งตอนออก (on_exit_shell)" : "On Exit Shell",
-                        items: ws.onExitShell,
-                        empty: isTH ? "ไม่มีคำสั่ง shell" : "No exit shell commands",
-                        icon: "terminal",
-                        prompt: "echo exit",
-                        onAdd: { item in
-                            capability.updateWorkspace(id: ws.id) {
-                                if !$0.onExitShell.contains(item) { $0.onExitShell.append(item) }
-                            }
-                        },
-                        onEdit: { old, new in
-                            capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onExitShell, old: old, new: new) }
-                        },
-                        onRemove: { item in
-                            capability.updateWorkspace(id: ws.id) { $0.onExitShell.removeAll { $0 == item } }
-                        }
-                    )
+                    .font(.caption)
+                    .foregroundStyle(.orange)
                 }
             }
-            .padding(16)
         }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func replaceItem(in list: inout [String], old: String, new: String) {
@@ -939,8 +970,8 @@ struct WorkspaceFlowSettingsView: View {
         let summary = capability.dockProfileSummary(id: dockID)
         let isActive = (dockID == capability.activeDockProfile)
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+        return Form {
+            Section {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(dockID)
@@ -987,95 +1018,72 @@ struct WorkspaceFlowSettingsView: View {
                     }
                     .controlSize(.small)
                 }
+            }
 
-                if let summary {
-                    Divider()
-
-                    HStack(spacing: 16) {
+            if let summary {
+                Section {
+                    HStack(spacing: 20) {
                         metadataStat(isTH ? "Autohide" : "Autohide", value: summary.autohide.map { $0 ? (isTH ? "เปิด" : "On") : (isTH ? "ปิด" : "Off") } ?? "—")
                         metadataStat(isTH ? "ขนาดไอคอน" : "Tile Size", value: summary.tileSize.map { "\($0) px" } ?? "—")
                         metadataStat(isTH ? "ตำแหน่ง" : "Position", value: summary.orientation?.capitalized ?? "—")
                         metadataStat(isTH ? "ตัวคั่น" : "Spacers", value: "\(summary.spacerCount)")
                         Spacer()
                     }
+                    .padding(.vertical, 2)
+                } header: {
+                    Text(isTH ? "ค่าตั้งค่า Dock" : "Dock Settings")
+                }
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("\(isTH ? "แอพใน Dock" : "Apps") (\(summary.appNames.count))")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-
-                        if summary.appNames.isEmpty {
-                            Text(isTH ? "ไม่มีแอพในโปรไฟล์นี้" : "No pinned apps in this profile.")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                        } else {
-                            VStack(spacing: 0) {
-                                ForEach(Array(summary.appNames.enumerated()), id: \.offset) { idx, name in
-                                    HStack(spacing: 8) {
-                                        Image(systemName: "app.fill")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 16)
-                                        Text(name)
-                                            .font(.callout)
-                                        Spacer()
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    if idx < summary.appNames.count - 1 {
-                                        Divider().padding(.leading, 34)
-                                    }
-                                }
+                Section {
+                    if summary.appNames.isEmpty {
+                        Text(isTH ? "ไม่มีแอพในโปรไฟล์นี้" : "No pinned apps in this profile.")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    } else {
+                        ForEach(Array(summary.appNames.enumerated()), id: \.offset) { _, name in
+                            HStack(spacing: 8) {
+                                Image(systemName: "app.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 16)
+                                Text(name)
+                                    .font(.callout)
+                                Spacer()
                             }
-                            .background(Color(nsColor: .textBackgroundColor).opacity(0.4))
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .stroke(paneBorder, lineWidth: 1)
-                            )
                         }
                     }
+                } header: {
+                    Text("\(isTH ? "แอพใน Dock" : "Apps") (\(summary.appNames.count))")
+                }
 
-                    if !summary.otherNames.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("\(isTH ? "โฟลเดอร์และอื่นๆ" : "Folders & Others") (\(summary.otherNames.count))")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-
-                            VStack(spacing: 0) {
-                                ForEach(Array(summary.otherNames.enumerated()), id: \.offset) { idx, name in
-                                    HStack(spacing: 8) {
-                                        Image(systemName: "folder.fill")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 16)
-                                        Text(name)
-                                            .font(.callout)
-                                        Spacer()
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    if idx < summary.otherNames.count - 1 {
-                                        Divider().padding(.leading, 34)
-                                    }
-                                }
+                if !summary.otherNames.isEmpty {
+                    Section {
+                        ForEach(Array(summary.otherNames.enumerated()), id: \.offset) { _, name in
+                            HStack(spacing: 8) {
+                                Image(systemName: "folder.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 16)
+                                Text(name)
+                                    .font(.callout)
+                                Spacer()
                             }
-                            .background(Color(nsColor: .textBackgroundColor).opacity(0.4))
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .stroke(paneBorder, lineWidth: 1)
-                            )
                         }
+                    } header: {
+                        Text("\(isTH ? "โฟลเดอร์และอื่นๆ" : "Folders & Others") (\(summary.otherNames.count))")
                     }
-                } else {
+                }
+            } else {
+                Section {
                     Text(isTH ? "ไม่สามารถอ่านไฟล์โปรไฟล์ได้" : "Could not read profile plist.")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
             }
-            .padding(16)
         }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func metadataStat(_ label: String, value: String) -> some View {
@@ -1090,11 +1098,10 @@ struct WorkspaceFlowSettingsView: View {
 
     private var footerBar: some View {
         HStack(spacing: 10) {
-            HoverInfoButton(
+            SettingsHelpButton(
                 text: isTH
                     ? "จัดการ Workspace (Bunch-style TOML) และ Dock Profiles ในหน้าเดียว เลือกรายการทางซ้ายเพื่อแก้ไข หรือกด + เพื่อสร้างใหม่"
                     : "Manage Bunch-style TOML Workspaces and Dock Profiles in one place. Select an item on the left to inspect or edit, or click + to create a new one.",
-                systemImage: "questionmark.circle",
                 arrowEdge: .top,
                 iconSize: 17
             )
@@ -1125,24 +1132,29 @@ struct WorkspaceFlowSettingsView: View {
     }
 
     private func createSheet(mode: CreateModalMode) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(
-                mode == .workspace
-                    ? (isTH ? "สร้าง Workspace ใหม่" : "New Workspace")
-                    : (isTH ? "บันทึก Dock ปัจจุบัน" : "Capture Current Dock")
-            )
-            .font(.headline)
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(
+                    mode == .workspace
+                        ? (isTH ? "สร้าง Workspace ใหม่" : "New Workspace")
+                        : (isTH ? "บันทึก Dock ปัจจุบัน" : "Capture Current Dock")
+                )
+                .font(.headline)
 
-            TextField(
-                mode == .workspace
-                    ? (isTH ? "เช่น Coding, Meeting" : "e.g. Coding, Meeting")
-                    : (isTH ? "เช่น dev, default" : "e.g. dev, default"),
-                text: $createDraftName
-            )
-            .textFieldStyle(.roundedBorder)
-            .onSubmit {
-                commitCreate(mode: mode)
+                TextField(
+                    mode == .workspace
+                        ? (isTH ? "เช่น Coding, Meeting" : "e.g. Coding, Meeting")
+                        : (isTH ? "เช่น dev, default" : "e.g. dev, default"),
+                    text: $createDraftName
+                )
+                .textFieldStyle(.roundedBorder)
+                .onSubmit {
+                    commitCreate(mode: mode)
+                }
             }
+            .padding(20)
+
+            Divider()
 
             HStack {
                 Spacer()
@@ -1158,9 +1170,11 @@ struct WorkspaceFlowSettingsView: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(createDraftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
-        .padding(18)
-        .frame(width: 320)
+        .frame(width: 340)
+        .background(SettingsCanvasBackground())
     }
 
     private func commitCreate(mode: CreateModalMode) {
@@ -1212,17 +1226,5 @@ struct WorkspaceFlowSettingsView: View {
         } else {
             selection = nil
         }
-    }
-
-    private var paneSurface: Color {
-        colorScheme == .dark
-            ? Color(nsColor: .controlBackgroundColor).opacity(0.45)
-            : Color(nsColor: .controlBackgroundColor).opacity(0.8)
-    }
-
-    private var paneBorder: Color {
-        colorScheme == .dark
-            ? Color.white.opacity(0.10)
-            : Color.black.opacity(0.08)
     }
 }

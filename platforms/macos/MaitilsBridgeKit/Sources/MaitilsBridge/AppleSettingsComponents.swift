@@ -32,18 +32,21 @@ public struct SettingsCanvasBackground: View {
     }
 }
 
-/// Dark-glass squircle icon badge matching Apple System Settings (macOS Tahoe / Sequoia style).
+/// Native macOS System Settings squircle icon badge (vibrant gradient in Light mode, Tahoe dark-glass in Dark mode).
 public struct SettingsIconBadge: View {
     public let systemImage: String
     public let tint: Color
     public var size: CGFloat
+    public var isSelected: Bool
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    public init(systemImage: String, tint: Color, size: CGFloat = 28) {
+    public init(systemImage: String, tint: Color, size: CGFloat = 28, isSelected: Bool = false) {
         self.systemImage = systemImage
         self.tint = tint
         self.size = size
+        self.isSelected = isSelected
     }
 
     public var body: some View {
@@ -51,37 +54,130 @@ public struct SettingsIconBadge: View {
         ZStack {
             if colorScheme == .dark {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Color.black.opacity(0.55))
+                    .fill(
+                        reduceTransparency
+                            ? Color(nsColor: .controlBackgroundColor)
+                            : Color.black.opacity(isSelected ? 0.42 : 0.55)
+                    )
+                if !reduceTransparency {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.14),
+                                    Color.white.opacity(0.02),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                }
+            } else {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.14),
-                                Color.white.opacity(0.02),
-                            ],
+                            colors: [tint.opacity(0.86), tint],
                             startPoint: .top,
                             endPoint: .bottom
                         )
                     )
-            } else {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Color.white)
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(tint.opacity(0.12))
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.24), Color.clear],
+                            startPoint: .top,
+                            endPoint: .center
+                        )
+                    )
             }
             Image(systemName: systemImage)
                 .font(.system(size: size * 0.50, weight: .semibold))
-                .foregroundStyle(tint)
-                .shadow(color: colorScheme == .dark ? tint.opacity(0.28) : .clear, radius: 2, y: 0.5)
+                .foregroundStyle(colorScheme == .dark ? tint : Color.white)
+                .shadow(
+                    color: colorScheme == .dark ? tint.opacity(0.28) : Color.black.opacity(0.16),
+                    radius: colorScheme == .dark ? 2 : 1,
+                    y: 0.5
+                )
         }
         .frame(width: size, height: size)
         .overlay(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .stroke(
-                    colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08),
-                    lineWidth: 0.6
+                    colorScheme == .dark
+                        ? Color.white.opacity(reduceTransparency ? (isSelected ? 0.45 : 0.24) : (isSelected ? 0.35 : 0.14))
+                        : (isSelected ? Color.white.opacity(0.75) : Color.black.opacity(0.10)),
+                    lineWidth: (colorScheme == .light && isSelected) ? 1.0 : 0.6
                 )
         )
+    }
+}
+
+/// Tactile circular `ⓘ` inspect button matching Apple System Settings (e.g. Bluetooth device info).
+public struct SettingsInspectButton: View {
+    public let helpText: String
+    public let action: () -> Void
+
+    @State private var isHovered = false
+
+    public init(helpText: String, action: @escaping () -> Void) {
+        self.helpText = helpText
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            Image(systemName: "info.circle")
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .frame(width: 26, height: 26)
+                .background(
+                    Circle()
+                        .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .accessibilityLabel(helpText)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
+private struct SettingsPaneCardModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                reduceTransparency || colorScheme == .light
+                    ? Color(nsColor: .controlBackgroundColor)
+                    : Color.white.opacity(0.045)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(
+                        colorScheme == .dark
+                            ? Color.white.opacity(reduceTransparency ? 0.18 : 0.09)
+                            : Color.black.opacity(reduceTransparency ? 0.16 : 0.08),
+                        lineWidth: 0.6
+                    )
+            )
+            .shadow(
+                color: colorScheme == .dark ? .clear : Color.black.opacity(0.04),
+                radius: 2,
+                y: 1
+            )
+    }
+}
+
+public extension View {
+    /// Applies a native macOS System Settings card surface with subtle border and Light-mode shadow.
+    func settingsPaneCard() -> some View {
+        modifier(SettingsPaneCardModifier())
     }
 }
 
@@ -180,83 +276,160 @@ public struct HoverPathButton: View {
     }
 }
 
-/// Compact circular `i` / `?` icon that shows an accurately sized native `NSPopover` on hover or click.
-public struct HoverInfoButton: View {
+/// Splits long settings descriptions into a compact inline preview plus a `Learn More…` flag.
+public enum SettingsDescriptionFormatter {
+    /// Returns a compact preview string and whether full text should be exposed via `Learn More…`.
+    public static func preview(for text: String, maxLength: Int = 96) -> (preview: String, isTruncated: Bool) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return ("", false) }
+
+        if trimmed.contains("\n") {
+            let firstLine = trimmed
+                .split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .first { !$0.isEmpty } ?? trimmed
+            if firstLine.count <= maxLength {
+                return (firstLine, true)
+            }
+            return (truncateSingleLine(firstLine, maxLength: maxLength), true)
+        }
+
+        if trimmed.count <= maxLength {
+            return (trimmed, false)
+        }
+        return (truncateSingleLine(trimmed, maxLength: maxLength), true)
+    }
+
+    private static func truncateSingleLine(_ line: String, maxLength: Int) -> String {
+        let limit = max(maxLength, 35)
+        let chars = Array(line)
+
+        // Prefer stopping cleanly at an early sentence boundary (". ", "? ", "! ") inside 35...limit.
+        if chars.count > limit {
+            let searchUpper = min(limit, chars.count - 1)
+            for idx in 34..<searchUpper {
+                let ch = chars[idx]
+                if (ch == "." || ch == "?" || ch == "!") && chars[idx + 1] == " " {
+                    return String(chars[...idx])
+                }
+            }
+        }
+
+        var cut = min(limit, chars.count)
+        let windowStart = max(30, cut - 22)
+        if cut < chars.count, windowStart < cut {
+            for idx in stride(from: cut - 1, through: windowStart, by: -1) {
+                if chars[idx].isWhitespace {
+                    cut = idx
+                    break
+                }
+            }
+        }
+
+        let trailingTrim = CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",;:-—"))
+        let head = String(chars[..<cut]).trimmingCharacters(in: trailingTrim)
+        return head + "…"
+    }
+}
+
+private func nsRectEdge(for edge: Edge) -> NSRectEdge {
+    switch edge {
+    case .leading: return .minX
+    case .trailing: return .maxX
+    case .top: return .maxY
+    case .bottom: return .minY
+    }
+}
+
+/// Inline macOS System Settings description with automatic `Learn More…` AppKit popover when truncated.
+public struct SettingsInlineDescription: View {
     public let text: String
-    public var systemImage: String
+    public var maxInlineLength: Int
+    public var arrowEdge: Edge
+
+    @State private var isExpanded = false
+
+    public init(text: String, maxInlineLength: Int = 96, arrowEdge: Edge = .bottom) {
+        self.text = text
+        self.maxInlineLength = maxInlineLength
+        self.arrowEdge = arrowEdge
+    }
+
+    public var body: some View {
+        let result = SettingsDescriptionFormatter.preview(for: text, maxLength: maxInlineLength)
+        if !result.preview.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(result.preview)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if result.isTruncated {
+                    Button {
+                        isExpanded.toggle()
+                    } label: {
+                        Text(Bundle.main.localizedString(forKey: "Learn More…", value: "Learn More…", table: nil))
+                            .font(.caption)
+                            .foregroundStyle(Color.accentColor)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Learn More")
+                    .background(
+                        InfoPopoverAnchor(
+                            isPresented: $isExpanded,
+                            text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                            preferredEdge: nsRectEdge(for: arrowEdge)
+                        )
+                    )
+                }
+            }
+            .onDisappear {
+                isExpanded = false
+            }
+        }
+    }
+}
+
+/// Click-only circular `?` help button for sheet and page footers matching macOS System Settings.
+public struct SettingsHelpButton: View {
+    public let text: String
     public var arrowEdge: Edge
     public var iconSize: CGFloat
 
     @State private var isPresented = false
     @State private var isHoveringIcon = false
-    @State private var dismissTask: Task<Void, Never>?
 
-    public init(
-        text: String,
-        systemImage: String = "info.circle",
-        arrowEdge: Edge = .trailing,
-        iconSize: CGFloat = 14
-    ) {
+    public init(text: String, arrowEdge: Edge = .top, iconSize: CGFloat = 17) {
         self.text = text
-        self.systemImage = systemImage
         self.arrowEdge = arrowEdge
         self.iconSize = iconSize
     }
 
-    private var preferredNSRectEdge: NSRectEdge {
-        switch arrowEdge {
-        case .leading: return .minX
-        case .trailing: return .maxX
-        case .top: return .maxY
-        case .bottom: return .minY
-        }
-    }
-
     public var body: some View {
         Button {
-            dismissTask?.cancel()
             isPresented.toggle()
         } label: {
-            Image(systemName: systemImage)
+            Image(systemName: "questionmark.circle")
                 .font(.system(size: iconSize, weight: .regular))
                 .foregroundStyle(isPresented || isHoveringIcon ? Color.primary : Color.secondary)
-                .frame(width: max(20, iconSize + 6), height: max(20, iconSize + 6))
+                .frame(width: 24, height: 24)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("More information")
+        .accessibilityLabel("Help")
         .background(
             InfoPopoverAnchor(
                 isPresented: $isPresented,
                 text: text,
-                preferredEdge: preferredNSRectEdge
+                preferredEdge: nsRectEdge(for: arrowEdge)
             )
         )
         .onHover { hovering in
             isHoveringIcon = hovering
-            if hovering {
-                dismissTask?.cancel()
-                isPresented = true
-            } else {
-                scheduleDismiss()
-            }
         }
         .onDisappear {
-            dismissTask?.cancel()
-            dismissTask = nil
             isPresented = false
-        }
-    }
-
-    /// Delays dismissal slightly when leaving the icon so hovering feels steady.
-    private func scheduleDismiss() {
-        dismissTask?.cancel()
-        dismissTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 180_000_000)
-            guard !Task.isCancelled else { return }
-            if !isHoveringIcon {
-                isPresented = false
-            }
         }
     }
 }
@@ -310,7 +483,7 @@ private struct InfoPopoverAnchor: NSViewRepresentable {
             label.font = NSFont.systemFont(ofSize: 12)
             label.textColor = .labelColor
             label.alignment = .left
-            label.preferredMaxLayoutWidth = 248
+            label.preferredMaxLayoutWidth = 288
             label.translatesAutoresizingMaskIntoConstraints = false
 
             let container = NSView()
@@ -321,7 +494,7 @@ private struct InfoPopoverAnchor: NSViewRepresentable {
                 label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
                 label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
                 label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
-                label.widthAnchor.constraint(lessThanOrEqualToConstant: 248),
+                label.widthAnchor.constraint(lessThanOrEqualToConstant: 288),
             ])
             container.layoutSubtreeIfNeeded()
             let fit = container.fittingSize
@@ -472,7 +645,7 @@ public struct SettingsFeatureRow: View {
     }
 }
 
-/// Uninstalled plugin row displaying hover description and an `Install` button.
+/// Uninstalled plugin row displaying an inline description and an `Install` button.
 public struct SettingsInstallableFeatureRow: View {
     public let title: String
     public let systemImage: String
@@ -501,11 +674,14 @@ public struct SettingsInstallableFeatureRow: View {
         HStack(spacing: 12) {
             SettingsIconBadge(systemImage: systemImage, tint: tint.opacity(0.65), size: 28)
 
-            Text(title)
-                .font(.body)
-                .foregroundStyle(.secondary)
-
-            HoverInfoButton(text: summary, arrowEdge: .trailing, iconSize: 13)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                if !summary.isEmpty {
+                    SettingsInlineDescription(text: summary)
+                }
+            }
 
             Spacer()
 
@@ -522,7 +698,7 @@ public struct SettingsInstallableFeatureRow: View {
     }
 }
 
-/// Section header pairing a concise title with an optional hover `ⓘ` popover.
+/// Section header pairing a concise title with an optional inline description.
 public struct SettingsSectionHeader: View {
     public let title: String
     public var infoText: String?
@@ -533,10 +709,10 @@ public struct SettingsSectionHeader: View {
     }
 
     public var body: some View {
-        HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(title)
-            if let infoText {
-                HoverInfoButton(text: infoText, arrowEdge: .top, iconSize: 12)
+            if let infoText, !infoText.isEmpty {
+                SettingsInlineDescription(text: infoText)
             }
         }
         .textCase(nil)
@@ -625,13 +801,13 @@ public struct SettingsSheetContainer<Content: View>: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
 
             Divider()
 
             HStack(spacing: 10) {
-                HoverInfoButton(
+                SettingsHelpButton(
                     text: helpText,
-                    systemImage: "questionmark.circle",
                     arrowEdge: .top,
                     iconSize: 17
                 )
@@ -770,7 +946,9 @@ public struct SettingsCommitTextField: View {
     }
 
     public var body: some View {
-        TextField(placeholder, text: $draft)
+        TextField("", text: $draft, prompt: Text(placeholder))
+            .labelsHidden()
+            .multilineTextAlignment(.leading)
             .textFieldStyle(.roundedBorder)
             .font(isMonospaced ? .system(.callout, design: .monospaced) : .body)
             .focused($isFocused)
@@ -828,13 +1006,15 @@ public struct SettingsEditableListBox: View {
     public let onRemove: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var selection: String?
-    @State private var showAddPopover = false
+    @State private var isAdding = false
     @State private var draft = ""
     @State private var editingIndex: Int?
     @State private var editingOriginal = ""
     @State private var editingDraft = ""
     @FocusState private var focusedEditIndex: Int?
+    @FocusState private var isAddFieldFocused: Bool
 
     public init(
         items: [String],
@@ -860,7 +1040,7 @@ public struct SettingsEditableListBox: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            if items.isEmpty {
+            if items.isEmpty && !isAdding {
                 VStack {
                     Spacer()
                     Text(emptyPlaceholder)
@@ -894,11 +1074,11 @@ public struct SettingsEditableListBox: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    ConcentricRectangle(corners: .concentric(minimum: .fixed(4)), isUniform: true)
                                         .fill(Color(nsColor: .textBackgroundColor))
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    ConcentricRectangle(corners: .concentric(minimum: .fixed(4)), isUniform: true)
                                         .stroke(Color.accentColor, lineWidth: 1.5)
                                 )
                             } else {
@@ -908,7 +1088,7 @@ public struct SettingsEditableListBox: View {
                                         .foregroundStyle(isSelected ? .white : .secondary)
                                         .frame(width: 14)
                                     Text(item)
-                                        .font(.system(.callout, design: .monospaced))
+                                        .font(.system(.callout, design: .monospaced).weight(isSelected ? .semibold : .regular))
                                         .foregroundStyle(isSelected ? .white : .primary)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
@@ -944,6 +1124,39 @@ public struct SettingsEditableListBox: View {
                                     }
                                 }
                             }
+
+                            if !isEditing && !isSelected && (idx < items.count - 1 || isAdding) {
+                                Divider()
+                                    .opacity(0.45)
+                                    .padding(.leading, 32)
+                            }
+                        }
+
+                        if isAdding {
+                            HStack(spacing: 8) {
+                                Image(systemName: iconName)
+                                    .font(.caption)
+                                    .foregroundStyle(Color.accentColor)
+                                    .frame(width: 14)
+                                TextField("", text: $draft, prompt: Text(addPrompt))
+                                    .labelsHidden()
+                                    .textFieldStyle(.plain)
+                                    .font(.system(.callout, design: .monospaced))
+                                    .foregroundStyle(.primary)
+                                    .focused($isAddFieldFocused)
+                                    .onSubmit(commitAdd)
+                                    .onExitCommand(perform: cancelAdd)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                ConcentricRectangle(corners: .concentric(minimum: .fixed(4)), isUniform: true)
+                                    .fill(Color(nsColor: .textBackgroundColor))
+                            )
+                            .overlay(
+                                ConcentricRectangle(corners: .concentric(minimum: .fixed(4)), isUniform: true)
+                                    .stroke(Color.accentColor, lineWidth: 1.5)
+                            )
                         }
                     }
                 }
@@ -954,8 +1167,7 @@ public struct SettingsEditableListBox: View {
 
             HStack(spacing: 0) {
                 Button {
-                    draft = ""
-                    showAddPopover = true
+                    startAdding()
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 11, weight: .semibold))
@@ -964,27 +1176,6 @@ public struct SettingsEditableListBox: View {
                 }
                 .buttonStyle(.plain)
                 .help("Add item")
-                .popover(isPresented: $showAddPopover, arrowEdge: .bottom) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        TextField("", text: $draft, prompt: Text(addPrompt))
-                            .labelsHidden()
-                            .font(.system(.body, design: .monospaced))
-                            .frame(width: 260)
-                            .onSubmit(commitAdd)
-                        HStack {
-                            Spacer()
-                            Button("Cancel") {
-                                showAddPopover = false
-                            }
-                            .controlSize(.small)
-                            Button("Add", action: commitAdd)
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                    }
-                    .padding(12)
-                }
 
                 Divider()
                     .frame(height: 14)
@@ -1003,11 +1194,22 @@ public struct SettingsEditableListBox: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(selection == nil)
+                .opacity(selection == nil ? 0.35 : 1)
                 .help("Remove selected item")
 
                 Spacer()
 
-                if let extraButtonTitle, let onExtraAction {
+                if isAdding {
+                    HStack(spacing: 6) {
+                        Button(Bundle.main.localizedString(forKey: "Cancel", value: "Cancel", table: nil), action: cancelAdd)
+                            .controlSize(.mini)
+                        Button(Bundle.main.localizedString(forKey: "Add", value: "Add", table: nil), action: commitAdd)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.mini)
+                            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    .padding(.trailing, 6)
+                } else if let extraButtonTitle, let onExtraAction {
                     Button(extraButtonTitle, action: onExtraAction)
                         .controlSize(.small)
                         .buttonStyle(.borderless)
@@ -1025,7 +1227,7 @@ public struct SettingsEditableListBox: View {
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+                .stroke(Color.primary.opacity(reduceTransparency ? 0.22 : 0.10), lineWidth: 1)
         )
         .onChange(of: focusedEditIndex) { _, newFocus in
             if editingIndex != nil && newFocus == nil {
@@ -1044,8 +1246,30 @@ public struct SettingsEditableListBox: View {
         }
     }
 
+    /// Starts inline adding at the bottom of the list box, committing any active edit first.
+    private func startAdding() {
+        if editingIndex != nil {
+            commitEdit()
+        }
+        draft = ""
+        isAdding = true
+        Task { @MainActor in
+            isAddFieldFocused = true
+        }
+    }
+
+    /// Cancels inline adding without mutating the list.
+    private func cancelAdd() {
+        isAdding = false
+        draft = ""
+        isAddFieldFocused = false
+    }
+
     /// Begins inline editing for the row at `index`, committing any other active edit first.
     private func startEditing(index: Int, item: String) {
+        if isAdding {
+            cancelAdd()
+        }
         if editingIndex != nil && editingIndex != index {
             commitEdit()
         }
@@ -1090,18 +1314,21 @@ public struct SettingsEditableListBox: View {
         guard !trimmed.isEmpty else { return }
         onAdd(trimmed)
         draft = ""
-        showAddPopover = false
+        isAdding = false
+        isAddFieldFocused = false
     }
 }
 
-/// Interactive row matching Apple System Settings → Keyboard Shortcuts (`checkbox + title + ⓘ + keycap pill`).
+/// Interactive row matching Apple System Settings → Keyboard Shortcuts (`checkbox + title/description + keycap pill`).
 public struct ShortcutRecorderRow: View {
     public let title: String
     public var infoText: String?
     @Binding public var binding: HotkeyBindingDTO
     public var onClear: (() -> Void)?
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isRecording = false
+    @State private var isKeycapHovered = false
     @State private var monitor: Any?
 
     public init(
@@ -1121,27 +1348,30 @@ public struct ShortcutRecorderRow: View {
     }
 
     public var body: some View {
-        HStack(spacing: 8) {
-            Toggle(
-                title,
-                isOn: Binding(
-                    get: { hasBinding && binding.enabled },
-                    set: { newValue in
-                        guard hasBinding else { return }
-                        var updated = binding
-                        updated.enabled = newValue
-                        binding = updated
-                    }
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle(
+                    title,
+                    isOn: Binding(
+                        get: { hasBinding && binding.enabled },
+                        set: { newValue in
+                            guard hasBinding else { return }
+                            var updated = binding
+                            updated.enabled = newValue
+                            binding = updated
+                        }
+                    )
                 )
-            )
-            .toggleStyle(.checkbox)
-            .disabled(!hasBinding)
+                .toggleStyle(.checkbox)
+                .disabled(!hasBinding)
 
-            if let infoText {
-                HoverInfoButton(text: infoText, arrowEdge: .trailing, iconSize: 13)
+                if let infoText, !infoText.isEmpty {
+                    SettingsInlineDescription(text: infoText)
+                        .padding(.leading, 22)
+                }
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
             HStack(spacing: 6) {
                 if hasBinding && !isRecording, let onClear {
@@ -1170,29 +1400,54 @@ public struct ShortcutRecorderRow: View {
                         .foregroundStyle(
                             isRecording
                                 ? Color.accentColor
-                                : (hasBinding ? (binding.enabled ? Color.primary : Color.secondary) : Color.secondary.opacity(0.55))
+                                : (hasBinding ? (binding.enabled ? Color.primary : Color.secondary) : (isKeycapHovered ? Color.secondary : Color.secondary.opacity(0.55)))
                         )
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isRecording ? Color.accentColor.opacity(0.14) : (hasBinding ? Color.primary.opacity(0.07) : Color.clear))
+                                .fill(keycapFill)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(
-                                    isRecording ? Color.accentColor : (hasBinding ? Color.primary.opacity(0.14) : Color.clear),
-                                    lineWidth: 1
-                                )
+                                .stroke(keycapStroke, lineWidth: isRecording ? 1.5 : 0.8)
+                        )
+                        .shadow(
+                            color: (!isRecording && hasBinding && colorScheme == .light) ? Color.black.opacity(0.08) : .clear,
+                            radius: 0.8,
+                            y: 0.6
                         )
                 }
                 .buttonStyle(.plain)
+                .onHover { hovering in
+                    isKeycapHovered = hovering
+                }
                 .help("Click and press a key combination. Press Esc to cancel.")
             }
         }
         .onDisappear {
             stopRecording()
         }
+    }
+
+    private var keycapFill: Color {
+        if isRecording {
+            return Color.accentColor.opacity(0.14)
+        }
+        if hasBinding {
+            return colorScheme == .dark ? Color.white.opacity(0.10) : Color(nsColor: .controlBackgroundColor)
+        }
+        return isKeycapHovered ? Color.primary.opacity(0.05) : Color.clear
+    }
+
+    private var keycapStroke: Color {
+        if isRecording {
+            return Color.accentColor
+        }
+        if hasBinding {
+            return colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.16)
+        }
+        return isKeycapHovered ? Color.primary.opacity(0.12) : Color.clear
     }
 
     private func startRecording() {
@@ -1279,43 +1534,46 @@ public struct ShortcutDisclosureGroup<Content: View>: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Button {
-                    withAnimation(.snappy(duration: 0.22)) {
-                        isExpanded.toggle()
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Button {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            isExpanded.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                            .frame(width: 14, height: 14)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: 14, height: 14)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                    .buttonStyle(.plain)
 
-                if let groupToggle {
-                    Toggle("", isOn: groupToggle)
-                        .labelsHidden()
-                        .toggleStyle(.checkbox)
-                }
-
-                Button {
-                    withAnimation(.snappy(duration: 0.22)) {
-                        isExpanded.toggle()
+                    if let groupToggle {
+                        Toggle("", isOn: groupToggle)
+                            .labelsHidden()
+                            .toggleStyle(.checkbox)
                     }
-                } label: {
-                    Text(title)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                }
-                .buttonStyle(.plain)
 
-                if let infoText {
-                    HoverInfoButton(text: infoText, arrowEdge: .trailing, iconSize: 12)
+                    Button {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            isExpanded.toggle()
+                        }
+                    } label: {
+                        Text(title)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.primary)
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
                 }
 
-                Spacer()
+                if let infoText, !infoText.isEmpty {
+                    SettingsInlineDescription(text: infoText)
+                        .padding(.leading, groupToggle != nil ? 42 : 20)
+                }
             }
             .padding(.vertical, 3)
 

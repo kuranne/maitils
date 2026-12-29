@@ -11,7 +11,8 @@ struct GeneralSettingsView: View {
     private var versionString: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        return "\(short) (\(build))"
+        let isDev = Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
+        return isDev ? "\(short)-dev (\(build))" : "\(short) (\(build))"
     }
 
     private var hasAccessibility: Bool {
@@ -32,6 +33,7 @@ struct GeneralSettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .background(SettingsCanvasBackground().ignoresSafeArea())
     }
 
@@ -46,21 +48,20 @@ struct GeneralSettingsView: View {
             )
 
             Toggle(
-                t("Keep Dock Icon When Closed"),
                 isOn: Binding(
                     get: { appModel.keepDockIconWhenClosed },
                     set: { appModel.setKeepDockIconWhenClosed($0) }
                 )
-            )
-
-            Text(
-                appModel.keepDockIconWhenClosed
-                    ? t("Closing the window keeps the Maitils icon in the Dock so you can right-click it anytime for Workspace & Dock menus while still releasing window memory.")
-                    : t("Closing the window hides Maitils from the Dock while keeping it running in the background. Reopen Maitils from Spotlight or Applications, or press ⌘Q to quit.")
-            )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            ) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t("Keep Dock Icon When Closed"))
+                    SettingsInlineDescription(
+                        text: appModel.keepDockIconWhenClosed
+                            ? t("Closing the window keeps the Maitils icon in the Dock so you can right-click it anytime for Workspace & Dock menus while still releasing window memory.")
+                            : t("Closing the window hides Maitils from the Dock while keeping it running in the background. Reopen Maitils from Spotlight or Applications, or press ⌘Q to quit.")
+                    )
+                }
+            }
 
             if let error = appModel.launchAtLoginError {
                 Text(error)
@@ -73,14 +74,14 @@ struct GeneralSettingsView: View {
 
     private var permissionsSection: some View {
         Section(t("Permissions")) {
-            HStack(spacing: 8) {
-                Text(t("Accessibility"))
-                HoverInfoButton(
-                    text: t("Required for Super Key, Clipboard auto-paste (⌘V), and Layout Typo Fixer."),
-                    arrowEdge: .trailing,
-                    iconSize: 13
-                )
-                Spacer()
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t("Accessibility"))
+                    SettingsInlineDescription(
+                        text: t("Required for Super Key, Clipboard auto-paste (⌘V), and Layout Typo Fixer.")
+                    )
+                }
+                Spacer(minLength: 8)
                 if hasAccessibility {
                     SettingsStatusText(text: t("Granted"))
                 } else {

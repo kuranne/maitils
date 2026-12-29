@@ -83,13 +83,33 @@ struct DeclarativePluginView: View {
 
     @ViewBuilder
     private func sectionView(_ section: PluginUiSectionDTO) -> some View {
-        if let title = section.title {
+        let info = section.infoText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasInfo = info.map { !$0.isEmpty } ?? false
+        if let title = section.title, hasInfo, let info {
             Section {
                 ForEach(Array(section.rows.enumerated()), id: \.offset) { _, row in
                     rowView(row)
                 }
             } header: {
-                SettingsSectionHeader(title: title, infoText: section.infoText)
+                Text(title).textCase(nil)
+            } footer: {
+                SettingsInlineDescription(text: info)
+            }
+        } else if let title = section.title {
+            Section {
+                ForEach(Array(section.rows.enumerated()), id: \.offset) { _, row in
+                    rowView(row)
+                }
+            } header: {
+                Text(title).textCase(nil)
+            }
+        } else if hasInfo, let info {
+            Section {
+                ForEach(Array(section.rows.enumerated()), id: \.offset) { _, row in
+                    rowView(row)
+                }
+            } footer: {
+                SettingsInlineDescription(text: info)
             }
         } else {
             Section {
@@ -140,13 +160,15 @@ struct DeclarativePluginView: View {
             let hasPath = pathPreview.map { !$0.isEmpty } ?? false
             if hasInfo || hasPath {
                 Toggle(isOn: binding) {
-                    HStack(spacing: 5) {
-                        Text(label)
-                        if let pathPreview, !pathPreview.isEmpty {
-                            HoverPathButton(path: pathPreview)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(label)
+                            if let pathPreview, !pathPreview.isEmpty {
+                                HoverPathButton(path: pathPreview)
+                            }
                         }
                         if let infoText, !infoText.isEmpty {
-                            HoverInfoButton(text: infoText)
+                            SettingsInlineDescription(text: infoText)
                         }
                     }
                 }
@@ -185,28 +207,30 @@ struct DeclarativePluginView: View {
             }
 
         case .picker(let id, let label, let value, let segmented, let options):
-            let picker = Picker(
-                label,
-                selection: Binding(
-                    get: { value },
-                    set: { plugin.dispatch(.setString(id: id, value: $0)) }
-                )
-            ) {
-                ForEach(options) { option in
-                    if segmented, let symbol = option.systemImage, !symbol.isEmpty {
-                        Image(systemName: symbol)
-                            .help(option.label)
-                            .accessibilityLabel(option.label)
-                            .tag(option.value)
-                    } else {
+            let selectionBinding = Binding(
+                get: { value },
+                set: { plugin.dispatch(.setString(id: id, value: $0)) }
+            )
+            if segmented {
+                Picker(label, selection: selectionBinding) {
+                    ForEach(options) { option in
+                        if let symbol = option.systemImage, !symbol.isEmpty {
+                            Image(systemName: symbol)
+                                .help(option.label)
+                                .accessibilityLabel(option.label)
+                                .tag(option.value)
+                        } else {
+                            Text(option.label).tag(option.value)
+                        }
+                    }
+                }
+                .pickerStyle(.segmented)
+            } else {
+                Picker(label, selection: selectionBinding) {
+                    ForEach(options) { option in
                         Text(option.label).tag(option.value)
                     }
                 }
-            }
-            if segmented {
-                picker.pickerStyle(.segmented)
-            } else {
-                picker
             }
 
         case .editableList(let id, let emptyPlaceholder, let icon, let addPrompt, let extraID, let extraLabel, let items):

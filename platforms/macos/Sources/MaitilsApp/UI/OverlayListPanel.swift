@@ -48,7 +48,9 @@ final class OverlayListController: ObservableObject {
             created.hasShadow = true
             created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
             created.isMovableByWindowBackground = true
-            created.contentView = NSHostingView(rootView: OverlayListPopupView(controller: self))
+            let hosting = NSHostingView(rootView: OverlayListPopupView(controller: self))
+            hosting.sizingOptions = []
+            created.contentView = hosting
             self.panel = created
         }
 
@@ -202,7 +204,7 @@ private struct OverlayListPopupView: View {
                                         }
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(item.title)
-                                                .font(.body)
+                                                .font(.body.weight(isSelected ? .semibold : .regular))
                                                 .foregroundStyle(isSelected ? .white : .primary)
                                             if let subtitle = item.subtitle, !subtitle.isEmpty {
                                                 Text(subtitle)
@@ -221,12 +223,17 @@ private struct OverlayListPopupView: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 7)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        ConcentricRectangle(corners: .concentric(minimum: .fixed(8)), isUniform: true)
                                             .fill(isSelected ? Color.accentColor : Color.clear)
                                     )
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .onHover { hovering in
+                                    if hovering {
+                                        controller.selectedIndex = idx
+                                    }
+                                }
                                 .id(item.id)
                             }
                         }
@@ -237,6 +244,7 @@ private struct OverlayListPopupView: View {
                             proxy.scrollTo(items[newIdx].id, anchor: .center)
                         }
                     }
+                    .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
                 }
             }
 
@@ -252,7 +260,13 @@ private struct OverlayListPopupView: View {
             .padding(.vertical, 6)
         }
         .frame(width: 460, height: 340)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background {
+            // Keep Liquid Glass on a static backdrop layer so list scrolling does not re-render it.
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(.clear)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onAppear {
             isSearchFocused = true
         }

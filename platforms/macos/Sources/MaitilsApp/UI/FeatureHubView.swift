@@ -11,33 +11,7 @@ struct FeatureHubView: View {
         NavigationStack(path: $router.installedPath) {
             InstalledPluginsListView(plugins: plugins, router: router)
                 .navigationDestination(for: String.self) { pluginID in
-                    VStack(spacing: 0) {
-                        HStack(spacing: 8) {
-                            Button {
-                                router.popInstalledPlugin(pluginID)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "chevron.left")
-                                        .font(.system(size: 12, weight: .semibold))
-                                    Text(L10n.tr("Installed"))
-                                        .font(.callout.weight(.medium))
-                                }
-                                .foregroundStyle(.secondary)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .keyboardShortcut("[", modifiers: .command)
-                            .help("Back to Installed (⌘[)")
-
-                            Spacer()
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 10)
-                        .padding(.bottom, 6)
-                        .background(SettingsCanvasBackground())
-
-                        Divider()
-
+                    Group {
                         if let plugin = plugins.loadedPlugins[pluginID] {
                             plugin.makeSettingsSheetView {
                                 plugins.uninstall(pluginID: pluginID)
@@ -207,6 +181,7 @@ private struct InstalledPluginsListView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .background(SettingsCanvasBackground().ignoresSafeArea())
     }
 }

@@ -27,8 +27,8 @@ struct UrlHookSettingsView: View {
         return pluginBus.ownerPluginID(for: trigger) ?? trigger
     }
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var selectedRuleID: String?
+    @State private var hoveredRuleID: String?
     @State private var showingSettings: Bool = false
     @State private var ruleTab: RuleSubTab = .triggerAndConditions
     @State private var showCreateSheet: Bool = false
@@ -87,14 +87,7 @@ struct UrlHookSettingsView: View {
 
             Spacer(minLength: 8)
 
-            Button {
-                showingSettings.toggle()
-            } label: {
-                Label(isTH ? "ตั้งค่า" : "Settings", systemImage: showingSettings ? "gearshape.fill" : "gearshape")
-            }
-            .controlSize(.small)
-            .tint(showingSettings ? .accentColor : nil)
-            .buttonStyle(.bordered)
+            settingsToolbarButton
 
             Toggle("Enable URL Hook", isOn: $capability.isEnabled)
                 .labelsHidden()
@@ -102,6 +95,28 @@ struct UrlHookSettingsView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+    }
+
+    @ViewBuilder
+    private var settingsToolbarButton: some View {
+        let label = Label(isTH ? "ตั้งค่า" : "Settings", systemImage: showingSettings ? "gearshape.fill" : "gearshape")
+        if showingSettings {
+            Button {
+                showingSettings.toggle()
+            } label: {
+                label
+            }
+            .controlSize(.small)
+            .buttonStyle(.borderedProminent)
+        } else {
+            Button {
+                showingSettings.toggle()
+            } label: {
+                label
+            }
+            .controlSize(.small)
+            .buttonStyle(.bordered)
+        }
     }
 
     private func sidebar(rules: [UrlHookRuleDTO]) -> some View {
@@ -124,6 +139,7 @@ struct UrlHookSettingsView: View {
                     } else {
                         ForEach(rules) { rule in
                             let isSelected = (!showingSettings && selectedRuleID == rule.id)
+                            let isHovered = (!isSelected && hoveredRuleID == rule.id)
                             Button {
                                 showingSettings = false
                                 selectedRuleID = rule.id
@@ -136,7 +152,7 @@ struct UrlHookSettingsView: View {
 
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(rule.name)
-                                            .font(.callout.weight(rule.enabled ? .regular : .light))
+                                            .font(.callout.weight(isSelected ? .bold : (rule.enabled ? .regular : .light)))
                                             .foregroundStyle(isSelected ? .white : (rule.enabled ? .primary : .secondary))
                                             .lineLimit(1)
                                         Text(triggerLabel(rule.trigger))
@@ -157,16 +173,24 @@ struct UrlHookSettingsView: View {
                                 .padding(.vertical, 6)
                                 .background(
                                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(isSelected ? Color.accentColor : Color.clear)
+                                        .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.06) : Color.clear))
                                 )
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .onHover { hovering in
+                                if hovering {
+                                    hoveredRuleID = rule.id
+                                } else if hoveredRuleID == rule.id {
+                                    hoveredRuleID = nil
+                                }
+                            }
                         }
                     }
                 }
                 .padding(6)
             }
+            .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
 
             Divider()
 
@@ -198,6 +222,7 @@ struct UrlHookSettingsView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(selectedRuleID == nil)
+                .opacity(selectedRuleID == nil ? 0.35 : 1)
                 .help(isTH ? "ลบกฎที่เลือก" : "Delete selected rule")
 
                 Menu {
@@ -238,12 +263,7 @@ struct UrlHookSettingsView: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 5)
         }
-        .background(paneSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(paneBorder, lineWidth: 1)
-        )
+        .settingsPaneCard()
     }
 
     @ViewBuilder
@@ -265,12 +285,7 @@ struct UrlHookSettingsView: View {
                 )
             }
         }
-        .background(paneSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(paneBorder, lineWidth: 1)
-        )
+        .settingsPaneCard()
     }
 
     private var settingsDetailView: some View {
@@ -353,6 +368,7 @@ struct UrlHookSettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func ruleDetailView(rule: UrlHookRuleDTO) -> some View {
@@ -382,9 +398,10 @@ struct UrlHookSettingsView: View {
     }
 
     private func triggerAndConditionsTab(rule: UrlHookRuleDTO) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
+        let locale = AppLocale.effectiveLanguageCode()
+        return Form {
+            Section {
+                LabeledContent(isTH ? "ชื่อกฎ" : "Rule Name") {
                     SettingsCommitTextField(
                         isTH ? "ชื่อกฎ" : "Rule name",
                         value: rule.name,
@@ -392,165 +409,166 @@ struct UrlHookSettingsView: View {
                             capability.updateRule(id: rule.id, debouncePersist: true) { $0.name = next }
                         }
                     )
+                    .frame(maxWidth: 260)
+                }
 
-                    Toggle(
-                        isTH ? "เปิดใช้งาน" : "Enabled",
-                        isOn: Binding(
-                            get: { rule.enabled },
-                            set: { next in capability.updateRule(id: rule.id) { $0.enabled = next } }
-                        )
+                Toggle(
+                    isTH ? "เปิดใช้งาน" : "Enabled",
+                    isOn: Binding(
+                        get: { rule.enabled },
+                        set: { next in capability.updateRule(id: rule.id) { $0.enabled = next } }
                     )
-                    .toggleStyle(.switch)
-                }
+                )
+                .toggleStyle(.switch)
+            }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(isTH ? "WHEN — เหตุการณ์" : "WHEN — Trigger")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-
-                    HStack(spacing: 8) {
-                        let locale = AppLocale.effectiveLanguageCode()
-                        Picker(
-                            "Trigger",
-                            selection: Binding(
-                                get: { rule.trigger },
-                                set: { next in capability.updateRule(id: rule.id) { $0.trigger = next } }
-                            )
-                        ) {
-                            triggerPickerOptions(locale: locale)
-                            if let missingID = missingTriggerPluginID(rule.trigger) {
-                                Section(missingID) {
-                                    Text("\(rule.trigger) (\(isTH ? "ไม่ได้ติดตั้ง" : "Not Installed"))")
-                                        .tag(rule.trigger)
-                                }
-                            }
-                        }
-                        .labelsHidden()
-                    }
-
+            Section {
+                Picker(
+                    isTH ? "เหตุการณ์" : "Trigger",
+                    selection: Binding(
+                        get: { rule.trigger },
+                        set: { next in capability.updateRule(id: rule.id) { $0.trigger = next } }
+                    )
+                ) {
+                    triggerPickerOptions(locale: locale)
                     if let missingID = missingTriggerPluginID(rule.trigger) {
-                        Text(
-                            isTH
-                                ? "ต้องติดตั้งปลั๊กอิน \(missingID) เพื่อให้กฎนี้ทำงาน"
-                                : "Requires plugin '\(missingID)' to trigger."
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                    }
-
-                    if triggerSupportsTarget(rule.trigger) {
-                        HStack(spacing: 8) {
-                            SettingsCommitTextField(
-                                triggerTargetPlaceholder(rule.trigger),
-                                value: rule.triggerTarget,
-                                onCommit: { next in
-                                    capability.updateRule(id: rule.id, debouncePersist: true) { $0.triggerTarget = next }
-                                }
-                            )
-
-                            if rule.trigger.hasPrefix("system.app.") {
-                                Button(isTH ? "เลือกแอพ…" : "Pick App…") {
-                                    if let picked = capability.pickAppBundleID() {
-                                        capability.updateRule(id: rule.id) { $0.triggerTarget = picked }
-                                    }
-                                }
-                                .controlSize(.small)
-                            }
+                        Section(missingID) {
+                            Text("\(rule.trigger) (\(isTH ? "ไม่ได้ติดตั้ง" : "Not Installed"))")
+                                .tag(rule.trigger)
                         }
                     }
                 }
 
-                Divider()
+                if let missingID = missingTriggerPluginID(rule.trigger) {
+                    Text(
+                        isTH
+                            ? "ต้องติดตั้งปลั๊กอิน \(missingID) เพื่อให้กฎนี้ทำงาน"
+                            : "Requires plugin '\(missingID)' to trigger."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(isTH ? "IF — เงื่อนไข (ว่าง = ทำงานฝั่ง THEN เสมอ)" : "IF — Conditions (empty = always run THEN)")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Picker(
-                            "Match",
-                            selection: Binding(
-                                get: { rule.matchMode },
-                                set: { next in
-                                    capability.updateRule(id: rule.id) {
-                                        $0.matchMode = next
-                                        if next == "expr" && $0.conditionExpr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                            let count = $0.conditions.count
-                                            if count == 3 {
-                                                $0.conditionExpr = "1 & (2 | 3)"
-                                            } else if count > 0 {
-                                                $0.conditionExpr = (1...count).map(String.init).joined(separator: " & ")
-                                            }
+                if triggerSupportsTarget(rule.trigger) {
+                    HStack(spacing: 8) {
+                        SettingsCommitTextField(
+                            triggerTargetPlaceholder(rule.trigger),
+                            value: rule.triggerTarget,
+                            onCommit: { next in
+                                capability.updateRule(id: rule.id, debouncePersist: true) { $0.triggerTarget = next }
+                            }
+                        )
+
+                        if rule.trigger.hasPrefix("system.app.") {
+                            Button(isTH ? "เลือกแอพ…" : "Pick App…") {
+                                if let picked = capability.pickAppBundleID() {
+                                    capability.updateRule(id: rule.id) { $0.triggerTarget = picked }
+                                }
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            } header: {
+                Text(isTH ? "WHEN — เหตุการณ์" : "WHEN — Trigger")
+            }
+
+            Section {
+                if rule.matchMode == "expr" {
+                    let exprError = RustRuntime.validateUrlHookConditionExpr(
+                        rule.conditionExpr,
+                        conditionCount: rule.conditions.count
+                    )
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text(isTH ? "Expression" : "Expression")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            SettingsCommitTextField(
+                                "1 & (2 | 3)",
+                                value: rule.conditionExpr,
+                                isMonospaced: true,
+                                onCommit: { next in
+                                    capability.updateRule(id: rule.id, debouncePersist: true) { $0.conditionExpr = next }
+                                }
+                            )
+                        }
+
+                        SettingsInlineDescription(
+                            text: isTH
+                                ? "ใช้หมายเลขเงื่อนไข (1, 2, 3, …) ร่วมกับ & (and), | (or), ! (not) และวงเล็บ ( ) เช่น 1 & (2 | 3) หรือ (1 | 2) & !3"
+                                : "Combine condition numbers (1, 2, 3, …) with & (and), | (or), ! (not), and parentheses ( ). Examples: 1 & (2 | 3) or (1 | 2) & !3."
+                        )
+
+                        if let exprError {
+                            Text(exprError)
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                        } else {
+                            Text(isTH ? "นิพจน์ถูกต้อง" : "Valid expression")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                ForEach(Array(rule.conditions.enumerated()), id: \.element.id) { idx, cond in
+                    conditionRow(rule: rule, index: idx, cond: cond)
+                }
+
+                Button {
+                    capability.updateRule(id: rule.id) {
+                        $0.conditions.append(UrlHookConditionDTO(kind: UrlHookSystemIDs.appRunning, value: "", negate: false))
+                    }
+                } label: {
+                    Label(isTH ? "เพิ่มเงื่อนไข" : "Add Condition", systemImage: "plus.circle")
+                }
+                .controlSize(.small)
+            } header: {
+                HStack {
+                    Text(isTH ? "IF — เงื่อนไข" : "IF — Conditions")
+                    Spacer()
+                    Picker(
+                        "Match",
+                        selection: Binding(
+                            get: { rule.matchMode },
+                            set: { next in
+                                capability.updateRule(id: rule.id) {
+                                    $0.matchMode = next
+                                    if next == "expr" && $0.conditionExpr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        let count = $0.conditions.count
+                                        if count == 3 {
+                                            $0.conditionExpr = "1 & (2 | 3)"
+                                        } else if count > 0 {
+                                            $0.conditionExpr = (1...count).map(String.init).joined(separator: " & ")
                                         }
                                     }
                                 }
-                            )
-                        ) {
-                            Text(isTH ? "ทั้งหมด" : "All").tag("all")
-                            Text(isTH ? "บางข้อ" : "Any").tag("any")
-                            Text(isTH ? "กลุ่ม" : "Group").tag("expr")
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 190)
-                    }
-
-                    if rule.matchMode == "expr" {
-                        let exprError = RustRuntime.validateUrlHookConditionExpr(
-                            rule.conditionExpr,
-                            conditionCount: rule.conditions.count
+                            }
                         )
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Text(isTH ? "Expression" : "Expression")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                HoverInfoButton(
-                                    text: isTH
-                                        ? "ใช้หมายเลขเงื่อนไข (1, 2, 3, …) ร่วมกับ & (and), | (or), ! (not) และวงเล็บ ( ) เช่น 1 & (2 | 3) หรือ (1 | 2) & !3"
-                                        : "Combine condition numbers (1, 2, 3, …) with & (and), | (or), ! (not), and parentheses ( ). Examples: 1 & (2 | 3) or (1 | 2) & !3.",
-                                    arrowEdge: .trailing,
-                                    iconSize: 13
-                                )
-                                SettingsCommitTextField(
-                                    "1 & (2 | 3)",
-                                    value: rule.conditionExpr,
-                                    isMonospaced: true,
-                                    onCommit: { next in
-                                        capability.updateRule(id: rule.id, debouncePersist: true) { $0.conditionExpr = next }
-                                    }
-                                )
-                            }
-
-                            if let exprError {
-                                Text(exprError)
-                                    .font(.caption2)
-                                    .foregroundStyle(.orange)
-                            } else {
-                                Text(isTH ? "นิพจน์ถูกต้อง" : "Valid expression")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                    ) {
+                        Text(isTH ? "ทั้งหมด" : "All").tag("all")
+                        Text(isTH ? "บางข้อ" : "Any").tag("any")
+                        Text(isTH ? "กลุ่ม" : "Group").tag("expr")
                     }
-
-                    ForEach(Array(rule.conditions.enumerated()), id: \.element.id) { idx, cond in
-                        conditionRow(rule: rule, index: idx, cond: cond)
-                    }
-
-                    Button {
-                        capability.updateRule(id: rule.id) {
-                            $0.conditions.append(UrlHookConditionDTO(kind: UrlHookSystemIDs.appRunning, value: "", negate: false))
-                        }
-                    } label: {
-                        Label(isTH ? "เพิ่มเงื่อนไข" : "Add Condition", systemImage: "plus.circle")
-                    }
-                    .controlSize(.small)
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 190)
                 }
+                .textCase(nil)
+            } footer: {
+                Text(
+                    isTH
+                        ? "เว้นว่างไว้เพื่อให้ทำงานฝั่ง THEN เสมอ"
+                        : "Leave empty to always run THEN links."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
-            .padding(16)
         }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func conditionRow(rule: UrlHookRuleDTO, index: Int, cond: UrlHookConditionDTO) -> some View {
@@ -592,7 +610,7 @@ struct UrlHookSettingsView: View {
                 }
             }
             .labelsHidden()
-            .frame(width: 160)
+            .frame(width: 148)
 
             Picker(
                 "Negate",
@@ -610,7 +628,7 @@ struct UrlHookSettingsView: View {
                 Text(isTH ? "ไม่ใช่" : "is not").tag(true)
             }
             .labelsHidden()
-            .frame(width: 72)
+            .frame(width: 68)
 
             if conditionNeedsValue(cond.kind) {
                 SettingsCommitTextField(
@@ -623,6 +641,7 @@ struct UrlHookSettingsView: View {
                         }
                     }
                 )
+                .frame(maxWidth: .infinity)
 
                 if cond.kind == UrlHookSystemIDs.appRunning || cond.kind == UrlHookSystemIDs.appFrontmost {
                     Button {
@@ -661,9 +680,9 @@ struct UrlHookSettingsView: View {
     private func linksTab(rule: UrlHookRuleDTO, isElse: Bool) -> some View {
         let links = isElse ? rule.elseLinks : rule.thenLinks
         let formatted = links.map(\.formattedEntry)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if !isElse {
+        return Form {
+            if !isElse {
+                Section {
                     LabeledContent(isTH ? "ดีเลย์ฐานก่อนยิงทุกลิงก์ (วินาที)" : "Base Delay (seconds)") {
                         SettingsDoubleField(
                             value: Binding(
@@ -676,32 +695,10 @@ struct UrlHookSettingsView: View {
                         )
                         .frame(width: 90)
                     }
-                } else {
-                    Text(
-                        isTH
-                            ? "ลิงก์ฝั่งนี้จะทำงานเมื่อเงื่อนไขในแท็บ Trigger & Conditions เป็นเท็จ"
-                            : "These links run when the rule's IF conditions evaluate to false."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 }
+            }
 
-                if !pluginBus.allUrlActions.isEmpty {
-                    HStack {
-                        Spacer()
-                        PluginActionPickerMenu { exampleURL in
-                            let link = HookLinkDTO(url: exampleURL, delay: 0.0)
-                            capability.updateRule(id: rule.id) {
-                                if isElse {
-                                    $0.elseLinks.append(link)
-                                } else {
-                                    $0.thenLinks.append(link)
-                                }
-                            }
-                        }
-                    }
-                }
-
+            Section {
                 SettingsEditableListBox(
                     items: formatted,
                     emptyPlaceholder: isElse
@@ -748,14 +745,44 @@ struct UrlHookSettingsView: View {
                         }
                     }
                 )
+            } header: {
+                HStack {
+                    Text(isElse ? (isTH ? "ลิงก์ฝั่ง ELSE" : "ELSE Links") : (isTH ? "ลิงก์ฝั่ง THEN" : "THEN Links"))
+                    Spacer()
+                    if !pluginBus.allUrlActions.isEmpty {
+                        PluginActionPickerMenu { exampleURL in
+                            let link = HookLinkDTO(url: exampleURL, delay: 0.0)
+                            capability.updateRule(id: rule.id) {
+                                if isElse {
+                                    $0.elseLinks.append(link)
+                                } else {
+                                    $0.thenLinks.append(link)
+                                }
+                            }
+                        }
+                    }
+                }
+                .textCase(nil)
+            } footer: {
+                if isElse {
+                    Text(
+                        isTH
+                            ? "ลิงก์ฝั่งนี้จะทำงานเมื่อเงื่อนไขในแท็บ Trigger & Conditions เป็นเท็จ"
+                            : "These links run when the rule's IF conditions evaluate to false."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
             }
-            .padding(16)
         }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     private func footerBar(ruleCount: Int) -> some View {
         HStack(spacing: 10) {
-            HoverInfoButton(
+            SettingsHelpButton(
                 text: {
                     let extras = maitilsLinkExamples
                     if extras.isEmpty {
@@ -768,7 +795,6 @@ struct UrlHookSettingsView: View {
                         ? "สร้างกฎแบบ WHEN → IF → THEN / ELSE โดยรองรับทั้งลิงก์ภายนอก (https://, shortcuts://) และลิงก์ภายใน (\(joined))"
                         : "Create WHEN → IF → THEN / ELSE rules launching external URLs (https://, shortcuts://) or in-process Maitils actions (\(joined))."
                 }(),
-                systemImage: "questionmark.circle",
                 arrowEdge: .top,
                 iconSize: 17
             )
@@ -794,18 +820,23 @@ struct UrlHookSettingsView: View {
     }
 
     private var createRuleSheet: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(isTH ? "สร้างกฎใหม่" : "New URL Hook Rule")
-                .font(.headline)
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(isTH ? "สร้างกฎใหม่" : "New URL Hook Rule")
+                    .font(.headline)
 
-            TextField(isTH ? "เช่น Coding Music, Meeting Focus" : "e.g. Coding Music, Meeting Focus", text: $draftRuleName)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { commitCreateRule() }
+                TextField(isTH ? "เช่น Coding Music, Meeting Focus" : "e.g. Coding Music, Meeting Focus", text: $draftRuleName)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { commitCreateRule() }
 
-            let locale = AppLocale.effectiveLanguageCode()
-            Picker(isTH ? "เหตุการณ์เริ่มต้น" : "Trigger", selection: $draftRuleTrigger) {
-                triggerPickerOptions(locale: locale)
+                let locale = AppLocale.effectiveLanguageCode()
+                Picker(isTH ? "เหตุการณ์เริ่มต้น" : "Trigger", selection: $draftRuleTrigger) {
+                    triggerPickerOptions(locale: locale)
+                }
             }
+            .padding(20)
+
+            Divider()
 
             HStack {
                 Spacer()
@@ -821,9 +852,11 @@ struct UrlHookSettingsView: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(draftRuleName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
-        .padding(18)
-        .frame(width: 340)
+        .frame(width: 360)
+        .background(SettingsCanvasBackground())
     }
 
     @ViewBuilder
@@ -944,17 +977,5 @@ struct UrlHookSettingsView: View {
             }
             return "value"
         }
-    }
-
-    private var paneSurface: Color {
-        colorScheme == .dark
-            ? Color(nsColor: .controlBackgroundColor).opacity(0.45)
-            : Color(nsColor: .controlBackgroundColor).opacity(0.8)
-    }
-
-    private var paneBorder: Color {
-        colorScheme == .dark
-            ? Color.white.opacity(0.10)
-            : Color.black.opacity(0.08)
     }
 }
