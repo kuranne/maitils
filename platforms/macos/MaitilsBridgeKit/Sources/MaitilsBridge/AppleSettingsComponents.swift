@@ -119,6 +119,8 @@ public struct HoverPathButton: View {
             Image(systemName: "magnifyingglass.circle")
                 .font(.system(size: iconSize, weight: .regular))
                 .foregroundStyle(isPresented || isHoveringIcon ? Color.primary : Color.secondary)
+                .frame(width: max(20, iconSize + 6), height: max(20, iconSize + 6))
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Show \(path) in Finder")
@@ -218,6 +220,8 @@ public struct HoverInfoButton: View {
             Image(systemName: systemImage)
                 .font(.system(size: iconSize, weight: .regular))
                 .foregroundStyle(isPresented || isHoveringIcon ? Color.primary : Color.secondary)
+                .frame(width: max(20, iconSize + 6), height: max(20, iconSize + 6))
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("More information")
@@ -736,6 +740,81 @@ public struct SettingsCompactDetailRows: View {
     }
 }
 
+/// Focus-stable `TextField` that keeps typing state local, debounces disk/model commits,
+/// flushes immediately on Return or blur, and ignores external refreshes while focused.
+public struct SettingsCommitTextField: View {
+    public let placeholder: String
+    public let value: String
+    public var debounceNanoseconds: UInt64
+    public var isMonospaced: Bool
+    public let onCommit: (String) -> Void
+
+    @State private var draft: String
+    @State private var debounceTask: Task<Void, Never>?
+    @FocusState private var isFocused: Bool
+
+    /// Creates a focus-stable text field bound to an external string value and commit handler.
+    public init(
+        _ placeholder: String,
+        value: String,
+        debounceNanoseconds: UInt64 = 350_000_000,
+        isMonospaced: Bool = false,
+        onCommit: @escaping (String) -> Void
+    ) {
+        self.placeholder = placeholder
+        self.value = value
+        self.debounceNanoseconds = debounceNanoseconds
+        self.isMonospaced = isMonospaced
+        self.onCommit = onCommit
+        self._draft = State(initialValue: value)
+    }
+
+    public var body: some View {
+        TextField(placeholder, text: $draft)
+            .textFieldStyle(.roundedBorder)
+            .font(isMonospaced ? .system(.callout, design: .monospaced) : .body)
+            .focused($isFocused)
+            .onSubmit {
+                flushCommit()
+            }
+            .onChange(of: draft) { _, next in
+                guard isFocused, next != value else { return }
+                debounceTask?.cancel()
+                let delay = debounceNanoseconds
+                debounceTask = Task { @MainActor in
+                    if delay > 0 {
+                        try? await Task.sleep(nanoseconds: delay)
+                    }
+                    guard !Task.isCancelled else { return }
+                    if draft != value {
+                        onCommit(draft)
+                    }
+                }
+            }
+            .onChange(of: isFocused) { _, focused in
+                if !focused {
+                    flushCommit()
+                }
+            }
+            .onChange(of: value) { _, newValue in
+                if !isFocused && draft != newValue {
+                    draft = newValue
+                }
+            }
+            .onDisappear {
+                flushCommit()
+            }
+    }
+
+    private func flushCommit() {
+        debounceTask?.cancel()
+        debounceTask = nil
+        if draft != value {
+            onCommit(draft)
+        }
+    }
+}
+
 /// Bordered editable list box with inline double-click rename and a bottom `+ | −` action bar matching Apple System Settings.
 public struct SettingsEditableListBox: View {
     public let items: [String]
@@ -845,7 +924,7 @@ public struct SettingsEditableListBox: View {
                                     }
                                     selection = item
                                 }
-                                .highPriorityGesture(
+                                .simultaneousGesture(
                                     TapGesture(count: 2).onEnded {
                                         startEditing(index: idx, item: item)
                                     }
@@ -1070,6 +1149,8 @@ public struct ShortcutRecorderRow: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 13))
                             .foregroundStyle(.tertiary)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help("Clear shortcut")

@@ -62,6 +62,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     private var lastRuleFireMs: [String: UInt64] = [:]
     private var activeDispatchDepth: Int = 0
     private var triggerCancellable: AnyCancellable?
+    private var persistTask: Task<Void, Never>?
 
     var isEnabled: Bool {
         get { config.enabled }
@@ -219,7 +220,10 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         if let loaded = runtime.readPluginConfig(id: id) {
             configPath = loaded.path
             if let decoded = decodeConfig(from: loaded.config) {
-                config = decoded
+                if config.semanticallyEquals(decoded) {
+                    return
+                }
+                config = decoded.reconcilingConditionIDs(from: config)
                 reconfigureListeners()
                 statusIsWarning = false
                 lastActionNote = "Reloaded url-hook.toml"
@@ -233,6 +237,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
     }
 
     func shutdown() {
+        flushPendingPersist()
         isShuttingDown = true
         triggerCancellable?.cancel()
         triggerCancellable = nil
@@ -298,10 +303,14 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         notifyChanged()
     }
 
-    func updateRule(id ruleID: String, mutate: (inout UrlHookRuleDTO) -> Void) {
+    func updateRule(id ruleID: String, debouncePersist: Bool = false, mutate: (inout UrlHookRuleDTO) -> Void) {
         guard let idx = config.rules.firstIndex(where: { $0.id == ruleID }) else { return }
         mutate(&config.rules[idx])
-        persistConfig()
+        if debouncePersist {
+            persistConfigDebounced()
+        } else {
+            persistConfig()
+        }
         reconfigureListeners()
         notifyChanged()
     }
@@ -333,6 +342,13 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
 
     func testRule(id ruleID: String) {
         guard let rule = config.rules.first(where: { $0.id == ruleID }) else { return }
+        if rule.matchMode == "expr",
+           let err = RustRuntime.validateUrlHookConditionExpr(rule.conditionExpr, conditionCount: rule.conditions.count) {
+            statusIsWarning = true
+            lastActionNote = "Test '\(rule.name)': \(err)"
+            notifyChanged()
+            return
+        }
         let singleConfig = UrlHookConfigDTO(
             enabled: true,
             cooldownMs: 0,
@@ -346,6 +362,7 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
                 trigger: rule.trigger,
                 triggerTarget: "",
                 matchMode: rule.matchMode,
+                conditionExpr: rule.conditionExpr,
                 conditions: rule.conditions,
                 delay: rule.delay,
                 thenLinks: rule.thenLinks,
@@ -415,7 +432,27 @@ final class UrlHookCapability: HostPluginCapability, ObservableObject {
         return try? JSONDecoder().decode(UrlHookConfigDTO.self, from: data)
     }
 
+    private func persistConfigDebounced() {
+        persistTask?.cancel()
+        persistTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.persistTask = nil
+            self.persistConfig()
+        }
+    }
+
+    private func flushPendingPersist() {
+        if persistTask != nil {
+            persistTask?.cancel()
+            persistTask = nil
+            persistConfig()
+        }
+    }
+
     private func persistConfig() {
+        persistTask?.cancel()
+        persistTask = nil
         guard let data = try? JSONEncoder().encode(config),
               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             return

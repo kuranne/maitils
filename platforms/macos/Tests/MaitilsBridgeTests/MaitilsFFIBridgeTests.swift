@@ -558,4 +558,62 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         let onBattery = RustRuntime.evaluateUrlHook(config: cfg, event: ev, context: UrlHookContextDTO(onAcPower: false))
         XCTAssertEqual(onBattery.first?.branch, "else")
     }
+
+    /// Verifies grouped boolean condition expressions (`1 & (2 | 3)`), validation, and condition ID reconciliation.
+    func testUrlHookGroupedConditionExprAndReconciliation() throws {
+        let rule = UrlHookRuleDTO(
+            id: "group",
+            name: "Group",
+            enabled: true,
+            trigger: "system.media.play",
+            matchMode: "expr",
+            conditionExpr: "1 & (2 | 3)",
+            conditions: [
+                UrlHookConditionDTO(id: "c1", kind: "system.app.running", value: "app.one"),
+                UrlHookConditionDTO(id: "c2", kind: "system.app.running", value: "app.two"),
+                UrlHookConditionDTO(id: "c3", kind: "system.app.running", value: "app.three"),
+            ],
+            thenLinks: [HookLinkDTO(url: "https://example.com/then")],
+            elseLinks: [HookLinkDTO(url: "https://example.com/else")]
+        )
+        var cfg = UrlHookConfigDTO(enabled: true, rules: [rule])
+        let ev = UrlHookEventDTO(trigger: "system.media.play")
+
+        XCTAssertEqual(
+            RustRuntime.evaluateUrlHook(config: cfg, event: ev, context: UrlHookContextDTO(runningApps: ["app.one", "app.two"])).first?.branch,
+            "then"
+        )
+        XCTAssertEqual(
+            RustRuntime.evaluateUrlHook(config: cfg, event: ev, context: UrlHookContextDTO(runningApps: ["app.one", "app.three"])).first?.branch,
+            "then"
+        )
+        XCTAssertEqual(
+            RustRuntime.evaluateUrlHook(config: cfg, event: ev, context: UrlHookContextDTO(runningApps: ["app.one"])).first?.branch,
+            "else"
+        )
+        XCTAssertEqual(
+            RustRuntime.evaluateUrlHook(config: cfg, event: ev, context: UrlHookContextDTO(runningApps: ["app.two", "app.three"])).first?.branch,
+            "else"
+        )
+
+        XCTAssertNil(RustRuntime.validateUrlHookConditionExpr("1 & (2 | 3)", conditionCount: 3))
+        XCTAssertNil(RustRuntime.validateUrlHookConditionExpr("(1 or 2) and not 3", conditionCount: 3))
+        XCTAssertNotNil(RustRuntime.validateUrlHookConditionExpr("0", conditionCount: 3))
+        XCTAssertNotNil(RustRuntime.validateUrlHookConditionExpr("4", conditionCount: 3))
+        XCTAssertNotNil(RustRuntime.validateUrlHookConditionExpr("1 & (2 | 3", conditionCount: 3))
+
+        cfg.rules[0].conditionExpr = "1 & (2 | 3"
+        XCTAssertTrue(
+            RustRuntime.evaluateUrlHook(config: cfg, event: ev, context: UrlHookContextDTO(runningApps: ["app.one", "app.two"])).isEmpty
+        )
+        cfg.rules[0].conditionExpr = "1 & (2 | 3)"
+
+        // Simulate reload decoding fresh condition UUIDs
+        let encoded = try JSONEncoder().encode(cfg)
+        let decoded = try JSONDecoder().decode(UrlHookConfigDTO.self, from: encoded)
+        XCTAssertNotEqual(decoded.rules[0].conditions[0].id, "c1")
+        XCTAssertTrue(cfg.semanticallyEquals(decoded))
+        let reconciled = decoded.reconcilingConditionIDs(from: cfg)
+        XCTAssertEqual(reconciled.rules[0].conditions.map(\.id), ["c1", "c2", "c3"])
+    }
 }

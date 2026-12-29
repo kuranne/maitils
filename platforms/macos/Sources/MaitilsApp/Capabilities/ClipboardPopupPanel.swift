@@ -519,6 +519,7 @@ private struct ClipboardPopupView: View {
                                 .background(Color.secondary.opacity(0.16))
                                 .foregroundStyle(.secondary)
                                 .clipShape(Circle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .help("Clear \(clipboard.sequentialModeLabel) queue")
