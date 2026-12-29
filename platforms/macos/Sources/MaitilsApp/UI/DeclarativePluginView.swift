@@ -212,19 +212,19 @@ struct DeclarativePluginView: View {
                 set: { plugin.dispatch(.setString(id: id, value: $0)) }
             )
             if segmented {
-                LabeledContent(label) {
-                    SettingsSegmentedControl(
-                        selection: selectionBinding,
-                        options: options.map { option in
-                            SettingsSegmentedOption(
-                                value: option.value,
-                                label: option.label,
-                                systemImage: option.systemImage
-                            )
-                        },
-                        style: .compact
-                    )
+                Picker(label, selection: selectionBinding) {
+                    ForEach(options) { option in
+                        if let symbol = option.systemImage, !symbol.isEmpty {
+                            Image(systemName: symbol)
+                                .help(option.label)
+                                .accessibilityLabel(option.label)
+                                .tag(option.value)
+                        } else {
+                            Text(option.label).tag(option.value)
+                        }
+                    }
                 }
+                .pickerStyle(.segmented)
             } else {
                 Picker(label, selection: selectionBinding) {
                     ForEach(options) { option in

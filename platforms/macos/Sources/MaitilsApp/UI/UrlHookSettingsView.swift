@@ -371,15 +371,13 @@ struct UrlHookSettingsView: View {
 
     private func ruleDetailView(rule: UrlHookRuleDTO) -> some View {
         VStack(spacing: 0) {
-            SettingsSegmentedControl(
-                selection: $ruleTab,
-                options: [
-                    SettingsSegmentedOption(value: RuleSubTab.triggerAndConditions, label: isTH ? "เงื่อนไข" : "Trigger & Conditions"),
-                    SettingsSegmentedOption(value: RuleSubTab.thenLinks, label: "\(isTH ? "Then" : "Then Links") (\(rule.thenLinks.count))"),
-                    SettingsSegmentedOption(value: RuleSubTab.elseLinks, label: "\(isTH ? "Else" : "Else Links") (\(rule.elseLinks.count))"),
-                ],
-                style: .standard
-            )
+            Picker("Tab", selection: $ruleTab) {
+                Text(isTH ? "เงื่อนไข" : "Trigger & Conditions").tag(RuleSubTab.triggerAndConditions)
+                Text("\(isTH ? "Then" : "Then Links") (\(rule.thenLinks.count))").tag(RuleSubTab.thenLinks)
+                Text("\(isTH ? "Else" : "Else Links") (\(rule.elseLinks.count))").tag(RuleSubTab.elseLinks)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 8)
@@ -527,7 +525,8 @@ struct UrlHookSettingsView: View {
                 HStack {
                     Text(isTH ? "IF — เงื่อนไข" : "IF — Conditions")
                     Spacer()
-                    SettingsSegmentedControl(
+                    Picker(
+                        "Match",
                         selection: Binding(
                             get: { rule.matchMode },
                             set: { next in
@@ -543,14 +542,15 @@ struct UrlHookSettingsView: View {
                                     }
                                 }
                             }
-                        ),
-                        options: [
-                            SettingsSegmentedOption(value: "all", label: isTH ? "ทั้งหมด" : "All"),
-                            SettingsSegmentedOption(value: "any", label: isTH ? "บางข้อ" : "Any"),
-                            SettingsSegmentedOption(value: "expr", label: isTH ? "กลุ่ม" : "Group"),
-                        ],
-                        style: .compact
-                    )
+                        )
+                    ) {
+                        Text(isTH ? "ทั้งหมด" : "All").tag("all")
+                        Text(isTH ? "บางข้อ" : "Any").tag("any")
+                        Text(isTH ? "กลุ่ม" : "Group").tag("expr")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 190)
                 }
                 .textCase(nil)
             } footer: {
