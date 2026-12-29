@@ -41,7 +41,7 @@ General-purpose, sequential **`WHEN / IF / THEN-ELSE`** automation engine (`modu
 
 - **Categories**: `Automation`, `Media`, `Productivity`
 - **Built-in OS & Manual Triggers (zero idle overhead)**:
-  - **Manual**: `system.manual` (per-rule global hotkey in **Shortcuts**, Run button, and opt-in `maitils://kuranne/automation/run/<id>`).
+  - **Manual**: `system.manual` (per-rule global hotkey in **Shortcuts**, Run button, Apple Shortcuts / Spotlight **`Run Automation Rule`** manual trigger, and opt-in `maitils://kuranne/automation/run/<id>`).
   - **Media**: `system.media.play`, `system.media.pause` (starts `MediaRemoteAdapter` **only** when an enabled rule uses Media triggers/conditions).
   - **App Lifecycle**: `system.app.launch`, `system.app.quit`, `system.app.focus` (`NSWorkspace` notifications).
   - **Power**: `system.power.ac`, `system.power.battery`, `system.power.wake` (`IOKit.ps` run-loop source started lazily).

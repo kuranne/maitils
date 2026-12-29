@@ -6,6 +6,15 @@ import MaitilsBridge
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Weak global handle allowing `AppIntents` to reach the live `AutomationCapability`.
+@MainActor
+final class AutomationRegistry {
+    static let shared = AutomationRegistry()
+    weak var active: AutomationCapability?
+
+    private init() {}
+}
+
 /// Built-in OS trigger and condition identifiers matching `maitils_core::automation`.
 enum AutomationSystemIDs {
     static let mediaPlay = "system.media.play"
@@ -156,6 +165,7 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
     init(runtime: RustRuntime) {
         self.runtime = runtime
         self.lastPowerOnAC = Self.readOnACPower()
+        AutomationRegistry.shared.active = self
         loadInitialConfig()
         triggerCancellable = PluginBus.shared.triggerPublisher
             .sink { [weak self] event in
@@ -256,6 +266,9 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
     }
 
     func shutdown() {
+        if AutomationRegistry.shared.active === self {
+            AutomationRegistry.shared.active = nil
+        }
         flushPendingPersist()
         isShuttingDown = true
         hotkeyManager.unregisterAll()
@@ -271,6 +284,27 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
     }
 
     // MARK: - PluginBus Hooks (ABI v4)
+
+    /// Returns saved automation rules for Apple Shortcuts / Spotlight entity pickers,
+    /// prioritizing `system.manual` rules first, then enabled rules, then name order.
+    func shortcutAutomationEntities() -> [AutomationRuleEntity] {
+        config.rules
+            .sorted { lhs, rhs in
+                let lhsManual = lhs.trigger == AutomationSystemIDs.manual
+                let rhsManual = rhs.trigger == AutomationSystemIDs.manual
+                if lhsManual != rhsManual { return lhsManual }
+                if lhs.enabled != rhs.enabled { return lhs.enabled }
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
+            .map { rule in
+                AutomationRuleEntity(
+                    id: rule.id,
+                    name: rule.name,
+                    isManualTrigger: rule.trigger == AutomationSystemIDs.manual,
+                    isEnabled: rule.enabled
+                )
+            }
+    }
 
     func dynamicOptions(for sourceKey: String) -> [LocalizedOptionDTO] {
         guard sourceKey == "kuranne/automation.rules" else { return [] }
