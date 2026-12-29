@@ -2,6 +2,9 @@
 name = "maitils-plugin-quicklook"
 version = "0.3.0"
 edition = "2021"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 
 [lib]
 name = "maitils_plugin_quicklook"
