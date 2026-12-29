@@ -807,4 +807,124 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         )
         XCTAssertEqual(elsePlans.first?.branch, "else")
     }
+
+    /// Verifies `MenuBarGestureMath` scroll/hover/divider guards and `kuranne/menu-bar` Automation round-trip.
+    func testMenuBarGestureMathAndAutomationIntegration() throws {
+        // Natural scrolling ON (isDirectionInvertedFromDevice = true): positive deltaY is physical swipe DOWN -> show.
+        XCTAssertEqual(
+            MenuBarGestureMath.scrollIntent(
+                deltaY: 10,
+                isDirectionInvertedFromDevice: true,
+                hasPreciseDeltas: true,
+                isMomentum: false,
+                invertUserDirection: false
+            ),
+            .show
+        )
+        XCTAssertEqual(
+            MenuBarGestureMath.scrollIntent(
+                deltaY: -10,
+                isDirectionInvertedFromDevice: true,
+                hasPreciseDeltas: true,
+                isMomentum: false,
+                invertUserDirection: false
+            ),
+            .hide
+        )
+        // Natural scrolling OFF: negative deltaY is physical swipe DOWN -> show.
+        XCTAssertEqual(
+            MenuBarGestureMath.scrollIntent(
+                deltaY: -8,
+                isDirectionInvertedFromDevice: false,
+                hasPreciseDeltas: true,
+                isMomentum: false,
+                invertUserDirection: false
+            ),
+            .show
+        )
+        // User invert flips direction.
+        XCTAssertEqual(
+            MenuBarGestureMath.scrollIntent(
+                deltaY: 10,
+                isDirectionInvertedFromDevice: true,
+                hasPreciseDeltas: true,
+                isMomentum: false,
+                invertUserDirection: true
+            ),
+            .hide
+        )
+        // Momentum events and small trackpad jitters are ignored.
+        XCTAssertEqual(
+            MenuBarGestureMath.scrollIntent(
+                deltaY: 20,
+                isDirectionInvertedFromDevice: true,
+                hasPreciseDeltas: true,
+                isMomentum: true,
+                invertUserDirection: false
+            ),
+            .none
+        )
+        XCTAssertEqual(
+            MenuBarGestureMath.scrollIntent(
+                deltaY: 3,
+                isDirectionInvertedFromDevice: true,
+                hasPreciseDeltas: true,
+                isMomentum: false,
+                invertUserDirection: false
+            ),
+            .none
+        )
+        // Notched mouse wheel uses threshold 1.0.
+        XCTAssertEqual(
+            MenuBarGestureMath.scrollIntent(
+                deltaY: 1.0,
+                isDirectionInvertedFromDevice: true,
+                hasPreciseDeltas: false,
+                isMomentum: false,
+                invertUserDirection: false
+            ),
+            .show
+        )
+
+        // Menu bar strip hit-testing (standard + auto-hidden fallback when visibleFrame == screenFrame).
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let visible = CGRect(x: 0, y: 0, width: 1512, height: 944)
+        XCTAssertTrue(MenuBarGestureMath.isPointInMenuBar(point: CGPoint(x: 1200, y: 965), screenFrame: screen, visibleFrame: visible))
+        XCTAssertFalse(MenuBarGestureMath.isPointInMenuBar(point: CGPoint(x: 1200, y: 900), screenFrame: screen, visibleFrame: visible))
+        XCTAssertTrue(MenuBarGestureMath.isPointInMenuBar(point: CGPoint(x: 1200, y: 960), screenFrame: screen, visibleFrame: screen))
+
+        // Safety guard prevents expanding divider when dragged right of toggle item.
+        XCTAssertTrue(MenuBarGestureMath.isDividerOrderValid(dividerMinX: 1100, toggleMinX: 1120))
+        XCTAssertFalse(MenuBarGestureMath.isDividerOrderValid(dividerMinX: 1150, toggleMinX: 1120))
+
+        // Automation rule checking `kuranne/menu-bar.state.hidden` and invoking `show`/`hide`.
+        let rule = AutomationRuleDTO(
+            id: "reveal-menu-bar",
+            name: "Reveal Menu Bar",
+            enabled: true,
+            trigger: "system.manual",
+            matchMode: "all",
+            conditions: [AutomationConditionDTO(kind: "kuranne/menu-bar.state.hidden", value: "", negate: false)],
+            thenActions: [AutomationStepDTO(kind: "plugin_action", pluginID: "kuranne/menu-bar", action: "show")],
+            elseActions: [AutomationStepDTO(kind: "plugin_action", pluginID: "kuranne/menu-bar", action: "hide")]
+        )
+        let cfg = AutomationConfigDTO(enabled: true, rules: [rule])
+        let ev = AutomationEventDTO(trigger: "system.manual", target: "reveal-menu-bar")
+
+        let whenHidden = RustRuntime.evaluateAutomation(
+            config: cfg,
+            event: ev,
+            context: AutomationContextDTO(pluginConditions: ["kuranne/menu-bar.state.hidden": .bool(true)])
+        )
+        XCTAssertEqual(whenHidden.first?.branch, "then")
+        XCTAssertEqual(whenHidden.first?.steps.first?.action, "show")
+
+        let whenVisible = RustRuntime.evaluateAutomation(
+            config: cfg,
+            event: ev,
+            context: AutomationContextDTO(pluginConditions: ["kuranne/menu-bar.state.hidden": .bool(false)])
+        )
+        XCTAssertEqual(whenVisible.first?.branch, "else")
+        XCTAssertEqual(whenVisible.first?.steps.first?.action, "hide")
+    }
 }

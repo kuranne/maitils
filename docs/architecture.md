@@ -12,13 +12,14 @@ utils/
 │   ├── maitils-plugin-sdk/     # Pure-Rust plugin trait, UI schema & C-ABI export macros
 │   ├── maitils-core/           # XDG TOML config store, migrations, registry, core engines
 │   └── maitils-ffi/            # Panic-safe C ABI (staticlib/cdylib) + include/maitils.h
-├── plugins/                    # 10 standalone pure-Rust cdylib plugins (independent SemVer)
+├── plugins/                    # 11 standalone pure-Rust cdylib plugins (independent SemVer)
 │   ├── agent-noti/
 │   ├── automation/
 │   ├── clipboard/
 │   ├── keep-awake/
 │   ├── layout-fixer/
 │   ├── menu-action/
+│   ├── menu-bar/
 │   ├── music-spotlight/
 │   ├── quicklook/
 │   ├── superkey/
