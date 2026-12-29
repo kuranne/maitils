@@ -507,6 +507,10 @@ final class MusicSpotlightCapability: HostPluginCapability {
     func makeToolbarActionView() -> AnyView? { nil }
 
     func applyExternalReload(_ result: OperationResultDTO) {
+        if let loaded = runtime.readPluginConfig(id: id)?.config,
+           NSDictionary(dictionary: loaded).isEqual(to: config) {
+            return
+        }
         loadConfig()
         if isEnabled {
             stopObserver()
@@ -606,6 +610,63 @@ final class MusicSpotlightCapability: HostPluginCapability {
 
     func openTargetPlayer() async {
         await SpotifyBridge.shared.openApp(bundleID: targetBundleID, appName: targetAppName)
+    }
+
+    func invokeAutomationAction(
+        action: String,
+        params: [String: PluginJSONValueDTO]
+    ) -> Result<String?, PluginBridgeError> {
+        guard isEnabled else {
+            return .failure(PluginBridgeError("Music Spotlight is disabled"))
+        }
+        let bundleID = targetBundleID
+        let appName = targetAppName
+
+        let operation: (@Sendable () async -> Bool)?
+        let summary: String
+        switch action {
+        case "play":
+            operation = { await SpotifyBridge.shared.play(bundleID: bundleID, appName: appName) }
+            summary = "Music play"
+        case "pause":
+            operation = { await SpotifyBridge.shared.pause(bundleID: bundleID, appName: appName) }
+            summary = "Music pause"
+        case "toggle":
+            operation = { await SpotifyBridge.shared.playPause(bundleID: bundleID, appName: appName) }
+            summary = "Music toggle"
+        case "next":
+            operation = { await SpotifyBridge.shared.nextTrack(bundleID: bundleID, appName: appName) }
+            summary = "Next track"
+        case "previous":
+            operation = { await SpotifyBridge.shared.previousTrack(bundleID: bundleID, appName: appName) }
+            summary = "Previous track"
+        case "set_volume":
+            let rawLevel: Int
+            if case .int(let v) = params["volume"] {
+                rawLevel = v
+            } else if case .double(let d) = params["volume"] {
+                rawLevel = Int(d)
+            } else {
+                return .failure(PluginBridgeError("Missing integer parameter 'volume'"))
+            }
+            let clamped = max(0, min(100, rawLevel))
+            operation = { await SpotifyBridge.shared.setVolume(clamped, bundleID: bundleID, appName: appName) }
+            summary = "Music volume \(clamped)%"
+        default:
+            return .failure(PluginBridgeError("Unsupported Music Spotlight action '\(action)'"))
+        }
+
+        guard let operation else {
+            return .failure(PluginBridgeError("Unsupported action"))
+        }
+        Task { @MainActor [weak self] in
+            let ok = await operation()
+            if ok {
+                try? await Task.sleep(for: .milliseconds(250))
+                self?.refreshNowPlaying()
+            }
+        }
+        return .success(summary)
     }
 
     /// Handles `maitils://kuranne/music-spotlight/<action>[/<arg>]` via `PluginBus`.

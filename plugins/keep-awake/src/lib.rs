@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use maitils_plugin_sdk::{
-    export_maitils_plugin, platform_library_filename, resolve_locale, t, HostEffect,
+    export_maitils_plugin, platform_library_filename, resolve_locale, t,
+    AutomationActionContribution, AutomationParamKind, AutomationParamSpec, HostEffect,
     LocalizedOption, MaitilsPlugin, OverrideRestoreMode, PluginActionResponse, PluginManifest,
     PluginPermission, ServiceContribution, ServiceRole, UiActionButton, UiEvent, UiOverlayItem,
     UiOverlayList, UiPage, UiPickerOption, UiRow, UiSection, UrlActionContribution,
@@ -212,6 +213,43 @@ impl MaitilsPlugin for KeepAwakePlugin {
                     labels: BTreeMap::from([("th".into(), "เปิด Keep Awake + โหมดปิดฝา".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/keep-awake/closed-lid".into(),
+                },
+            ],
+            automation_actions: vec![
+                AutomationActionContribution {
+                    id: "kuranne/keep-awake.set_mode".into(),
+                    action: "set_mode".into(),
+                    label: "Set Keep Awake Mode".into(),
+                    labels: BTreeMap::from([("th".into(), "ตั้งค่าโหมด Keep Awake".into())]),
+                    system_image: "cup.and.saucer.fill".into(),
+                    params: vec![AutomationParamSpec {
+                        key: "mode".into(),
+                        label: "Mode".into(),
+                        labels: BTreeMap::from([("th".into(), "โหมด".into())]),
+                        kind: AutomationParamKind::Select,
+                        required: true,
+                        default_value: Some(json!("indefinite")),
+                        placeholder: None,
+                        min: None,
+                        max: None,
+                        options: vec![
+                            LocalizedOption::with_th("indefinite", "Indefinite", "ไม่จำกัดเวลา"),
+                            LocalizedOption::with_th("closed_lid", "Closed-Lid", "โหมดปิดฝา"),
+                            LocalizedOption::with_th("15m", "15 Minutes", "15 นาที"),
+                            LocalizedOption::with_th("30m", "30 Minutes", "30 นาที"),
+                            LocalizedOption::with_th("1h", "1 Hour", "1 ชั่วโมง"),
+                            LocalizedOption::with_th("2h", "2 Hours", "2 ชั่วโมง"),
+                        ],
+                        dynamic_source: None,
+                    }],
+                },
+                AutomationActionContribution {
+                    id: "kuranne/keep-awake.off".into(),
+                    action: "off".into(),
+                    label: "Turn Keep Awake Off".into(),
+                    labels: BTreeMap::from([("th".into(), "ปิด Keep Awake".into())]),
+                    system_image: "cup.and.saucer".into(),
+                    params: Vec::new(),
                 },
             ],
             workspace_overrides: vec![WorkspaceOverrideContribution {

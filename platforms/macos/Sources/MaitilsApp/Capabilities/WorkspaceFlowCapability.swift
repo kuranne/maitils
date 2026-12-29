@@ -449,6 +449,10 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     func makeToolbarActionView() -> AnyView? { nil }
 
     func applyExternalReload(_ result: OperationResultDTO) {
+        if let loaded = runtime.readPluginConfig(id: id)?.config,
+           NSDictionary(dictionary: loaded).isEqual(to: config) {
+            return
+        }
         loadConfig()
         loadHotkeys()
         syncSelections()
@@ -484,6 +488,56 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     }
 
     /// Handles canonical `maitils://kuranne/workspace-flow/<action>[/<arg>]` URL actions.
+    func dynamicOptions(for sourceKey: String) -> [LocalizedOptionDTO] {
+        switch sourceKey {
+        case "kuranne/workspace-flow.workspaces":
+            return workspaceStore.listIDs().map { id in
+                let name = workspaceStore.load(id: id)?.name ?? id
+                return LocalizedOptionDTO(value: id, label: name)
+            }
+        case "kuranne/workspace-flow.dock_profiles":
+            return dockManager.listProfiles().map { id in
+                LocalizedOptionDTO(value: id, label: id)
+            }
+        default:
+            return []
+        }
+    }
+
+    func invokeAutomationAction(
+        action: String,
+        params: [String: PluginJSONValueDTO]
+    ) -> Result<String?, PluginBridgeError> {
+        guard isEnabled else {
+            return .failure(PluginBridgeError("Workspace Flow is disabled"))
+        }
+        switch action {
+        case "enter_workspace":
+            guard case .string(let wsID) = params["workspace_id"], !wsID.isEmpty else {
+                return .failure(PluginBridgeError("Missing 'workspace_id' parameter"))
+            }
+            activateWorkspace(id: wsID, toggleIfActive: false, allowShellHooksOverride: false)
+            return .success("Entered workspace '\(wsID)'")
+        case "toggle_workspace":
+            guard case .string(let wsID) = params["workspace_id"], !wsID.isEmpty else {
+                return .failure(PluginBridgeError("Missing 'workspace_id' parameter"))
+            }
+            activateWorkspace(id: wsID, toggleIfActive: true, allowShellHooksOverride: false)
+            return .success("Toggled workspace '\(wsID)'")
+        case "apply_dock":
+            guard case .string(let dockID) = params["dock_profile"], !dockID.isEmpty else {
+                return .failure(PluginBridgeError("Missing 'dock_profile' parameter"))
+            }
+            applyDockProfile(id: dockID)
+            return .success("Applied Dock profile '\(dockID)'")
+        case "restore_dock":
+            restoreOriginalDock()
+            return .success("Restored original Dock")
+        default:
+            return .failure(PluginBridgeError("Unsupported Workspace Flow action '\(action)'"))
+        }
+    }
+
     func handleUrlAction(
         action: String,
         args: [String],

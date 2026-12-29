@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "flate2",
  "libloading",
@@ -309,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-ffi"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "maitils-core",
  "serde",
@@ -319,6 +319,14 @@ dependencies = [
 [[package]]
 name = "maitils-plugin-agent-noti"
 version = "0.7.0"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
+name = "maitils-plugin-automation"
+version = "0.4.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",
@@ -377,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "maitils-plugin-sdk"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -386,14 +394,6 @@ dependencies = [
 [[package]]
 name = "maitils-plugin-superkey"
 version = "0.4.0"
-dependencies = [
- "maitils-plugin-sdk",
- "serde_json",
-]
-
-[[package]]
-name = "maitils-plugin-url-hook"
-version = "0.3.0"
 dependencies = [
  "maitils-plugin-sdk",
  "serde_json",

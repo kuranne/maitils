@@ -7,6 +7,7 @@ struct KeyboardShortcutsView: View {
     @ObservedObject var router: SettingsRouter
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveredPluginID: String?
 
     private var installedEntries: [PluginCatalogEntryDTO] {
         plugins.installedEntries()
@@ -65,10 +66,11 @@ struct KeyboardShortcutsView: View {
             .padding(10)
         }
         .frame(width: 204)
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
         .background(
             colorScheme == .dark
-                ? Color.black.opacity(0.16)
-                : Color.black.opacity(0.03)
+                ? Color.white.opacity(0.03)
+                : Color.black.opacity(0.025)
         )
     }
 
@@ -79,20 +81,22 @@ struct KeyboardShortcutsView: View {
         tint: Color
     ) -> some View {
         let isSelected = selectedPluginEntry?.id == id
+        let isHovered = (!isSelected && hoveredPluginID == id)
 
         return Button {
             withAnimation(.snappy(duration: 0.18)) {
-                router.selectedShortcutScope = id
+                router.selectShortcutScope(id)
             }
         } label: {
             HStack(spacing: 9) {
                 SettingsIconBadge(
                     systemImage: systemImage,
-                    tint: isSelected ? .white : tint,
-                    size: 22
+                    tint: tint,
+                    size: 22,
+                    isSelected: isSelected
                 )
                 Text(title)
-                    .font(.body)
+                    .font(.body.weight(isSelected ? .bold : .regular))
                     .foregroundStyle(isSelected ? .white : .primary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -101,28 +105,48 @@ struct KeyboardShortcutsView: View {
             .padding(.vertical, 5)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isSelected ? Color.accentColor : Color.clear)
+                    .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.06) : Color.clear))
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                hoveredPluginID = id
+            } else if hoveredPluginID == id {
+                hoveredPluginID = nil
+            }
+        }
     }
 
     private var detailPane: some View {
         Form {
-            Section {
-                Text(L10n.tr("To change a shortcut, click the key combination, and then type the new keys. Press Esc to cancel."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
             if let entry = selectedPluginEntry {
+                Section {
+                    HStack(alignment: .center, spacing: 12) {
+                        SettingsIconBadge(
+                            systemImage: entry.systemImage,
+                            tint: settingsTintColor(for: entry.tint),
+                            size: 28
+                        )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.name)
+                                .font(.headline)
+                            Text(L10n.tr("To change a shortcut, click the key combination, and then type the new keys. Press Esc to cancel."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+
                 pluginDetailSections(for: entry)
             }
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .background(SettingsCanvasBackground())
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

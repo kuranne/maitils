@@ -1,9 +1,12 @@
 //! Pure-Rust `Super Key` plugin declaring its native settings UI and event handlers.
 
+use std::collections::BTreeMap;
+
 use maitils_plugin_sdk::{
-    export_maitils_plugin, platform_library_filename, HostEffect, MaitilsPlugin,
-    PluginActionResponse, PluginManifest, PluginPermission, UiActionButton, UiEvent, UiPage,
-    UiPickerOption, UiRow, UiSection, PLUGIN_API_VERSION,
+    export_maitils_plugin, platform_library_filename, AutomationActionContribution,
+    AutomationParamKind, AutomationParamSpec, HostEffect, MaitilsPlugin, PluginActionResponse,
+    PluginManifest, PluginPermission, UiActionButton, UiEvent, UiPage, UiPickerOption, UiRow,
+    UiSection, PLUGIN_API_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -49,6 +52,26 @@ impl MaitilsPlugin for SuperKeyPlugin {
             triggers: Vec::new(),
             conditions: Vec::new(),
             url_actions: Vec::new(),
+            automation_actions: vec![AutomationActionContribution {
+                id: "kuranne/superkey.set_enabled".into(),
+                action: "set_enabled".into(),
+                label: "Enable / Disable Super Key".into(),
+                labels: BTreeMap::from([("th".into(), "เปิด/ปิด Super Key".into())]),
+                system_image: "command".into(),
+                params: vec![AutomationParamSpec {
+                    key: "enabled".into(),
+                    label: "Enabled".into(),
+                    labels: BTreeMap::from([("th".into(), "เปิดใช้งาน".into())]),
+                    kind: AutomationParamKind::Bool,
+                    required: true,
+                    default_value: Some(json!(true)),
+                    placeholder: None,
+                    min: None,
+                    max: None,
+                    options: Vec::new(),
+                    dynamic_source: None,
+                }],
+            }],
             workspace_overrides: Vec::new(),
             services: Vec::new(),
         }

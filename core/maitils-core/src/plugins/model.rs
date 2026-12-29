@@ -14,7 +14,7 @@ pub fn parse_manifest_toml(input: &str) -> Result<PluginManifest, toml::de::Erro
 }
 
 /// Summary of an installed `.maitilsplugin` bundle discovered on disk.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InstalledPluginInfo {
     /// Stable lowercase plugin identifier.
     pub id: String,

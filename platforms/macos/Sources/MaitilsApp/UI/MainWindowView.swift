@@ -12,23 +12,6 @@ struct MainWindowView: View {
     @State private var transitionDirection: CGFloat = 1
     @State private var lastTabIndex: Int = 0
 
-    private static let toolbarAppIcon: NSImage = {
-        let size = NSSize(width: 20, height: 20)
-        let image = NSImage(size: size)
-        image.lockFocus()
-        NSApp.applicationIconImage?.draw(in: NSRect(origin: .zero, size: size))
-        image.unlockFocus()
-        return image
-    }()
-
-    private static let appVersion: String = {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.0"
-    }()
-
-    private static let isDevChannel: Bool = {
-        Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
-    }()
-
     var body: some View {
         ZStack {
             detailView
@@ -51,21 +34,29 @@ struct MainWindowView: View {
         .background(SettingsCanvasBackground().ignoresSafeArea())
         .navigationTitle("")
             .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    HStack(spacing: 6) {
-                        Image(nsImage: Self.toolbarAppIcon)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 20, height: 20)
-                        Text("Maitils")
-                            .font(.headline)
-                        Text(Self.isDevChannel ? "\(Self.appVersion)-dev" : Self.appVersion)
-                            .font(Self.isDevChannel ? .caption.weight(.medium) : .caption)
-                            .foregroundStyle(Self.isDevChannel ? Color.orange : Color.secondary)
+                ToolbarItemGroup(placement: .navigation) {
+                    Button {
+                        withAnimation(.spring(duration: 0.24, bounce: 0.0)) {
+                            router.goBack()
+                        }
+                    } label: {
+                        Label(L10n.tr("Back"), systemImage: "chevron.left")
                     }
-                    .fixedSize()
+                    .disabled(!router.canGoBack)
+                    .keyboardShortcut("[", modifiers: .command)
+                    .help("\(L10n.tr("Back")) (⌘[)")
+
+                    Button {
+                        withAnimation(.spring(duration: 0.24, bounce: 0.0)) {
+                            router.goForward()
+                        }
+                    } label: {
+                        Label(L10n.tr("Forward"), systemImage: "chevron.right")
+                    }
+                    .disabled(!router.canGoForward)
+                    .keyboardShortcut("]", modifiers: .command)
+                    .help("\(L10n.tr("Forward")) (⌘])")
                 }
-                .sharedBackgroundVisibility(.hidden)
 
                 ToolbarItem(placement: .principal) {
                     Picker(
@@ -76,8 +67,7 @@ struct MainWindowView: View {
                                 transitionDirection = newTab.tabIndex >= lastTabIndex ? 1 : -1
                                 lastTabIndex = newTab.tabIndex
                                 withAnimation(.spring(duration: 0.24, bounce: 0.0)) {
-                                    router.installedPath.removeAll()
-                                    router.selection = newTab
+                                    router.navigate(to: newTab)
                                 }
                             }
                         )
@@ -94,7 +84,11 @@ struct MainWindowView: View {
 
                 ToolbarItemGroup(placement: .primaryAction) {
                     ToolbarPluginActionsView(plugins: plugins)
+                }
 
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+
+                ToolbarItem(placement: .primaryAction) {
                     Button {
                         appModel.reloadAllConfigs()
                     } label: {

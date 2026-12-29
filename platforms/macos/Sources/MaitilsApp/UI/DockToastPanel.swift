@@ -303,7 +303,7 @@ private struct DockToastView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
             .frame(maxWidth: 380)
-            .glassEffect(.regular, in: Capsule())
+            .glassEffect(isClickable ? .regular.interactive() : .regular, in: Capsule())
             .overlay {
                 if isClickable && isHovered {
                     Capsule()

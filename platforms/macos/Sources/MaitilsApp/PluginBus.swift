@@ -19,6 +19,15 @@ struct RegisteredUrlAction: Identifiable, Sendable {
     var id: String { "\(pluginID)/\(spec.action)" }
 }
 
+/// Typed automation action enriched with owning plugin metadata for `Automation` menus.
+struct RegisteredAutomationAction: Identifiable, Sendable {
+    let pluginID: String
+    let pluginName: String
+    let spec: AutomationActionContributionDTO
+
+    var id: String { spec.id }
+}
+
 extension HostPluginCapability {
     func onTriggerInterestChanged(activeTriggers: Set<String>) {}
     func evaluateCondition(id: String) -> PluginJSONValueDTO? { nil }
@@ -32,13 +41,20 @@ extension HostPluginCapability {
     func applyOverride(id: String, value: String) -> String? { nil }
     func handleServiceCall(capability: String, action: String, payload: [String: Any]) -> Any? { nil }
     func onBusTopologyChanged() {}
+    func dynamicOptions(for sourceKey: String) -> [LocalizedOptionDTO] { [] }
+    func invokeAutomationAction(
+        action: String,
+        params: [String: PluginJSONValueDTO]
+    ) -> Result<String?, PluginBridgeError> {
+        .failure(PluginBridgeError("Unsupported automation action '\(action)'"))
+    }
 }
 
-/// Unified Host router enabling true manifest-driven Plugin-to-Plugin integration (ABI v3).
+/// Unified Host router enabling true manifest-driven Plugin-to-Plugin integration (ABI v4).
 ///
 /// Plugins never import or reference another plugin's ID; they declare `triggers`, `conditions`,
-/// `url_actions`, `workspace_overrides`, and `services` in `PluginManifest` and communicate
-/// exclusively through `PluginBus.shared`.
+/// `url_actions`, `automation_actions`, `workspace_overrides`, and `services` in `PluginManifest`
+/// and communicate exclusively through `PluginBus.shared`.
 @MainActor
 final class PluginBus: ObservableObject {
     static let shared = PluginBus()
@@ -82,6 +98,17 @@ final class PluginBus: ObservableObject {
             .flatMap { manifest in
                 manifest.urlActions.map { spec in
                     RegisteredUrlAction(pluginID: manifest.id, pluginName: manifest.name, spec: spec)
+                }
+            }
+    }
+
+    /// All manifest-declared typed automation actions grouped cleanly by plugin name.
+    var allAutomationActions: [RegisteredAutomationAction] {
+        manifests.values
+            .sorted { $0.name < $1.name }
+            .flatMap { manifest in
+                manifest.automationActions.map { spec in
+                    RegisteredAutomationAction(pluginID: manifest.id, pluginName: manifest.name, spec: spec)
                 }
             }
     }
@@ -190,6 +217,31 @@ final class PluginBus: ObservableObject {
             query: parsed.query,
             bypassExternalGate: bypassExternalGate
         )
+    }
+
+    // MARK: - Typed Automation Actions (`kuranne/automation`, ABI v4)
+
+    /// Queries dynamic picker options from the owning plugin for a `<author>/<plugin>.<source>` key.
+    func dynamicOptions(for sourceKey: String) -> [LocalizedOptionDTO] {
+        guard let owner = ownerPluginID(for: sourceKey),
+              let cap = capabilities[owner]?.value else {
+            return []
+        }
+        return cap.dynamicOptions(for: sourceKey)
+    }
+
+    /// Invokes a typed manifest-declared automation action on `pluginID`.
+    func invokeAutomationAction(
+        pluginID: String,
+        action: String,
+        params: [String: PluginJSONValueDTO]
+    ) -> Result<String?, PluginBridgeError> {
+        guard let cap = capabilities[pluginID]?.value else {
+            return .failure(PluginBridgeError("Plugin '\(pluginID)' is not installed"))
+        }
+        let result = cap.invokeAutomationAction(action: action, params: params)
+        refreshHandlers[pluginID]?()
+        return result
     }
 
     // MARK: - Workspace Overrides

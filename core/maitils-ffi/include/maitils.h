@@ -257,15 +257,18 @@ char *maitils_workspace_parse_toml_json(const char *toml_text, const char *fallb
 /** Serializes a JSON `WorkspaceProfile` into formatted TOML using `maitils-core`. */
 char *maitils_workspace_serialize_toml_json(const char *profile_json);
 
-/** Evaluates `UrlHookConfig` JSON against an event and context JSON, returning `UrlHookAction[]` JSON. */
-char *maitils_url_hook_evaluate_json(
+/** Evaluates `AutomationConfig` JSON against an event and context JSON, returning `EvaluatedAutomationPlan[]` JSON. */
+char *maitils_automation_evaluate_json(
     const char *config_json,
     const char *event_json,
     const char *context_json
 );
 
-/** Migrates legacy `music-hook.toml`/`music-action.toml`/`muactln.toml` into `UrlHookConfig` JSON without deleting legacy files. */
-char *maitils_url_hook_migrate_legacy_json(const char *config_dir);
+/** Validates a grouped boolean condition expression against `condition_count`. Empty string = valid. */
+char *maitils_automation_validate_expr(const char *expr, uint32_t condition_count);
+
+/** Migrates legacy `url-hook.toml`/`music-hook.toml`/`music-action.toml`/`muactln.toml` into `AutomationConfig` JSON without deleting legacy files. */
+char *maitils_automation_migrate_legacy_json(const char *config_dir);
 
 #ifdef __cplusplus
 }

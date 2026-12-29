@@ -1,6 +1,6 @@
 # Plugin Guide
 
-All 9 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v3) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
+All 9 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v4) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
 
 ## Workspace Flow (`kuranne/workspace-flow`, `v0.5.0`)
 
@@ -32,21 +32,23 @@ Non-OAuth Spotify playback controls and Now Playing snippet directly inside macO
 
 - **Categories**: `Media`, `Spotlight`
 - **Actions**: `Now Playing` (`ShowsSnippetView` with bordered controls), `Play / Pause`, `Next Track`, `Previous Track`, `Toggle Shuffle`, `Toggle Repeat`, `Set Volume` (inline parameter summary), `Copy Track Link`, `Open Music Player`.
-- **URL Scheme**: `maitils://kuranne/music-spotlight/play`, `pause`, `toggle`, `next`, `previous`, and `volume/<0-100>` (`maitils-dev://` on Dev). Always works in-process from `Workspace Flow` and `URL Hook`; external calls require opting into **Allow External URL Scheme Triggers** (off by default).
+- **URL Scheme**: `maitils://kuranne/music-spotlight/play`, `pause`, `toggle`, `next`, `previous`, and `volume/<0-100>` (`maitils-dev://` on Dev). Always works in-process from `Workspace Flow` and `Automation`; external calls require opting into **Allow External URL Scheme Triggers** (off by default).
 - **Permissions**: Automation (Apple Events) only — no OAuth, API keys, or background polling.
 
-## URL Hook (`kuranne/url-hook`, `v0.3.0`)
+## Automation (`kuranne/automation`, `v0.4.0`)
 
-General-purpose, event-driven **`WHEN / IF / THEN-ELSE`** URL automation engine (`modules/kuranne/url-hook.toml`) managed through an Apple Terminal Profiles-style master-detail UI.
+General-purpose, sequential **`WHEN / IF / THEN-ELSE`** automation engine (`modules/kuranne/automation.toml`) managed through an Apple Terminal Profiles-style master-detail UI with ordered Action Cards.
 
 - **Categories**: `Automation`, `Media`, `Productivity`
-- **Built-in OS Triggers (zero idle overhead)**:
+- **Built-in OS & Manual Triggers (zero idle overhead)**:
+  - **Manual**: `system.manual` (per-rule global hotkey in **Shortcuts**, Run button, and opt-in `maitils://kuranne/automation/run/<id>`).
   - **Media**: `system.media.play`, `system.media.pause` (starts `MediaRemoteAdapter` **only** when an enabled rule uses Media triggers/conditions).
   - **App Lifecycle**: `system.app.launch`, `system.app.quit`, `system.app.focus` (`NSWorkspace` notifications).
   - **Power**: `system.power.ac`, `system.power.battery`, `system.power.wake` (`IOKit.ps` run-loop source started lazily).
 - **Plugin Triggers & Conditions**: Discovered dynamically from every installed plugin's manifest via `PluginBus` (`<author>/<plugin>.*`). Interest sets are pushed lazily so idle plugins never spin up watchers unless referenced by an enabled rule.
-- **Built-in OS Conditions (`match_mode`: `all` | `any`, supports `is` / `is not`)**: `system.app.running`, `system.app.frontmost`, `system.media.playing`, `system.browser.domain` (queried lazily via AppleScript), `system.power.ac`.
-- **Actions & Safety**: Separate `then_links` and `else_links` with staggered per-link delays (`url | 1.5s`), generic **Insert Plugin Action…** menu built from installed plugins' `url_actions`, and in-process `maitils://<author>/<plugin>/<action>` dispatch via `PluginBus` guarded by `max_loop_depth` (default `2`) and per-rule `cooldown_ms` (default `400`).
+- **Built-in OS Conditions (`match_mode`: `all` | `any` | `expr`, supports `is` / `is not`)**: `system.app.running`, `system.app.frontmost`, `system.media.playing`, `system.browser.domain` (queried lazily via AppleScript), `system.power.on_ac`, and grouped expressions such as `1 & (2 | 3)`.
+- **9 Sequential Step Kinds (`then_actions` / `else_actions`)**: `open_url`, `plugin_action` (typed ABI v4 params discovered from installed plugins via `PluginBus`), `open_app`, `quit_app`, `open_path`, `run_shortcut` (`/usr/bin/shortcuts run`), `notify` (`DockToastController` on Dock or Notch + sound), `wait` (seconds), and `shell` (`/bin/zsh -lc`, opt-in).
+- **Execution & Safety**: Sequential async per-rule runner where re-triggering cancels any previous in-flight run. Defaults to continue-with-warning (`stop_on_error = false`). `allow_shell_commands` and `allow_url_triggers` both default to `false`, and `shell` steps are **unconditionally blocked** when triggered from an external URL. Non-destructively migrates legacy `url-hook.toml` (falling back to `music-hook.toml` / `music-action.toml` / `muactln.toml`) without deleting old files.
 
 ## Clipboard (`kuranne/clipboard`, `v0.5.0`)
 

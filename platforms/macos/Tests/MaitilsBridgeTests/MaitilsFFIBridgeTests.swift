@@ -432,58 +432,102 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         }
     }
 
-    /// Verifies `URL Hook` WHEN/IF/THEN-ELSE rule evaluation and non-destructive legacy migration across the C ABI.
-    func testUrlHookEvaluateAndLegacyMigration() throws {
-        let rule = UrlHookRuleDTO(
+    /// Verifies `Automation` WHEN/IF/THEN-ELSE sequential evaluation and non-destructive legacy migration across the C ABI.
+    func testAutomationEvaluateAndLegacyMigration() throws {
+        let rule = AutomationRuleDTO(
             id: "music-focus",
             name: "Music Focus",
             enabled: true,
             trigger: "system.media.play",
             matchMode: "all",
-            conditions: [UrlHookConditionDTO(kind: "system.app.running", value: "com.microsoft.VSCode", negate: false)],
-            delay: 0.5,
-            thenLinks: [
-                HookLinkDTO(url: "https://example.com/1", delay: 0.0),
-                HookLinkDTO(url: "maitils://kuranne/workspace-flow/enter/coding", delay: 1.0),
+            conditions: [AutomationConditionDTO(kind: "system.app.running", value: "com.microsoft.VSCode", negate: false)],
+            stopOnError: true,
+            thenActions: [
+                AutomationStepDTO(kind: "notify", title: "Coding", position: "notch"),
+                AutomationStepDTO(kind: "wait", seconds: 0.5),
+                AutomationStepDTO(kind: "open_url", url: "https://example.com/1"),
+                AutomationStepDTO(
+                    kind: "plugin_action",
+                    pluginID: "kuranne/keep-awake",
+                    action: "set_mode",
+                    params: ["mode": .string("1h")]
+                ),
             ],
-            elseLinks: [HookLinkDTO(url: "https://example.com/4", delay: 0.25)]
+            elseActions: [
+                AutomationStepDTO(kind: "shell", command: "echo fallback"),
+            ]
         )
-        let cfg = UrlHookConfigDTO(enabled: true, rules: [rule])
-        let ev = UrlHookEventDTO(trigger: "system.media.play", target: "com.spotify.client")
+        let cfg = AutomationConfigDTO(enabled: true, rules: [rule])
+        let ev = AutomationEventDTO(trigger: "system.media.play", target: "com.spotify.client")
 
-        let thenActions = RustRuntime.evaluateUrlHook(
+        let thenPlans = RustRuntime.evaluateAutomation(
             config: cfg,
             event: ev,
-            context: UrlHookContextDTO(runningApps: ["com.microsoft.VSCode"], mediaPlaying: true)
+            context: AutomationContextDTO(runningApps: ["com.microsoft.VSCode"], mediaPlaying: true)
         )
-        XCTAssertEqual(thenActions.count, 1)
-        XCTAssertEqual(thenActions[0].branch, "then")
-        XCTAssertEqual(thenActions[0].links.map(\.delayMs), [500, 1500])
+        XCTAssertEqual(thenPlans.count, 1)
+        XCTAssertEqual(thenPlans[0].branch, "then")
+        XCTAssertTrue(thenPlans[0].stopOnError)
+        XCTAssertEqual(thenPlans[0].steps.map(\.kind), ["notify", "wait", "open_url", "plugin_action"])
+        XCTAssertEqual(thenPlans[0].steps[3].params["mode"], .string("1h"))
 
-        let elseActions = RustRuntime.evaluateUrlHook(
+        let elsePlans = RustRuntime.evaluateAutomation(
             config: cfg,
             event: ev,
-            context: UrlHookContextDTO(runningApps: [], mediaPlaying: true)
+            context: AutomationContextDTO(runningApps: [], mediaPlaying: true)
         )
-        XCTAssertEqual(elseActions.count, 1)
-        XCTAssertEqual(elseActions[0].branch, "else")
-        XCTAssertEqual(elseActions[0].links.first?.url, "https://example.com/4")
+        XCTAssertEqual(elsePlans.count, 1)
+        XCTAssertEqual(elsePlans[0].branch, "else")
+        XCTAssertEqual(elsePlans[0].steps.first?.kind, "shell")
+        XCTAssertEqual(elsePlans[0].steps.first?.command, "echo fallback")
 
+        // Non-destructive migration from legacy `modules/kuranne/url-hook.toml`
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("maitils-url-hook-mig-\(UUID().uuidString)", isDirectory: true)
-        let modulesDir = tempDir.appendingPathComponent("modules", isDirectory: true)
+            .appendingPathComponent("maitils-auto-urlhook-mig-\(UUID().uuidString)", isDirectory: true)
+        let kuranneDir = tempDir.appendingPathComponent("modules/kuranne", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
-        try FileManager.default.createDirectory(at: modulesDir, withIntermediateDirectories: true)
-        let legacyURL = modulesDir.appendingPathComponent("music-hook.toml")
-        try "enabled = true\nplay_url = \"https://example.com/play\"\n".write(to: legacyURL, atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(at: kuranneDir, withIntermediateDirectories: true)
+        let legacyUrlHookURL = kuranneDir.appendingPathComponent("url-hook.toml")
+        try """
+        enabled = true
+        cooldown_ms = 500
+        [[rules]]
+        id = "r1"
+        name = "Coding"
+        enabled = true
+        trigger = "system.media.play"
+        delay = 0.5
+        [[rules.then_links]]
+        url = "https://example.com/a"
+        delay = 0.0
+        [[rules.then_links]]
+        url = "https://example.com/b"
+        delay = 1.0
+        """.write(to: legacyUrlHookURL, atomically: true, encoding: .utf8)
 
-        let migrated = try XCTUnwrap(RustRuntime.migrateLegacyMusicHookRules(configDir: tempDir.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: legacyURL.path))
-        XCTAssertEqual(migrated.rules.count, 1)
-        XCTAssertEqual(migrated.rules[0].trigger, "system.media.play")
+        let migratedFromUrlHook = try XCTUnwrap(RustRuntime.migrateLegacyAutomationConfig(configDir: tempDir.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacyUrlHookURL.path))
+        XCTAssertFalse(migratedFromUrlHook.allowShellCommands)
+        XCTAssertFalse(migratedFromUrlHook.allowUrlTriggers)
+        XCTAssertEqual(migratedFromUrlHook.rules.count, 1)
+        XCTAssertEqual(migratedFromUrlHook.rules[0].thenActions.map(\.kind), ["wait", "open_url", "wait", "open_url"])
+
+        // Fallback non-destructive migration from legacy `modules/music-hook.toml`
+        let tempDir2 = FileManager.default.temporaryDirectory
+            .appendingPathComponent("maitils-auto-mh-mig-\(UUID().uuidString)", isDirectory: true)
+        let modulesDir2 = tempDir2.appendingPathComponent("modules", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir2) }
+        try FileManager.default.createDirectory(at: modulesDir2, withIntermediateDirectories: true)
+        let legacyMusicHookURL = modulesDir2.appendingPathComponent("music-hook.toml")
+        try "enabled = true\nplay_url = \"https://example.com/play\"\n".write(to: legacyMusicHookURL, atomically: true, encoding: .utf8)
+
+        let migratedFromMusicHook = try XCTUnwrap(RustRuntime.migrateLegacyAutomationConfig(configDir: tempDir2.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacyMusicHookURL.path))
+        XCTAssertEqual(migratedFromMusicHook.rules.count, 1)
+        XCTAssertEqual(migratedFromMusicHook.rules[0].trigger, "system.media.play")
 
         // Verify arbitrary third-party trigger + generic plugin_conditions round-trip through C ABI.
-        let pluginRule = UrlHookRuleDTO(
+        let pluginRule = AutomationRuleDTO(
             id: "pomodoro-done",
             name: "Pomodoro Done",
             enabled: true,
@@ -491,38 +535,38 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             triggerTarget: "deep-work",
             matchMode: "all",
             conditions: [
-                UrlHookConditionDTO(kind: "alice/pomodoro.state.running", value: "", negate: true),
-                UrlHookConditionDTO(kind: "kuranne/workspace-flow.active", value: "coding", negate: false),
+                AutomationConditionDTO(kind: "alice/pomodoro.state.running", value: "", negate: true),
+                AutomationConditionDTO(kind: "kuranne/workspace-flow.active", value: "coding", negate: false),
             ],
-            thenLinks: [HookLinkDTO(url: "maitils://kuranne/music-spotlight/pause", delay: 0.0)],
-            elseLinks: [HookLinkDTO(url: "https://example.com/still-busy", delay: 0.0)]
+            thenActions: [AutomationStepDTO(kind: "open_url", url: "maitils://kuranne/music-spotlight/pause")],
+            elseActions: [AutomationStepDTO(kind: "open_url", url: "https://example.com/still-busy")]
         )
-        let pluginCfg = UrlHookConfigDTO(enabled: true, rules: [pluginRule])
-        let pluginEv = UrlHookEventDTO(trigger: "alice/pomodoro.finished", target: "deep-work")
+        let pluginCfg = AutomationConfigDTO(enabled: true, rules: [pluginRule])
+        let pluginEv = AutomationEventDTO(trigger: "alice/pomodoro.finished", target: "deep-work")
 
-        let matchedActions = RustRuntime.evaluateUrlHook(
+        let matchedPlans = RustRuntime.evaluateAutomation(
             config: pluginCfg,
             event: pluginEv,
-            context: UrlHookContextDTO(pluginConditions: [
+            context: AutomationContextDTO(pluginConditions: [
                 "alice/pomodoro.state.running": .bool(false),
                 "kuranne/workspace-flow.active": .string("coding"),
             ])
         )
-        XCTAssertEqual(matchedActions.count, 1)
-        XCTAssertEqual(matchedActions[0].branch, "then")
-        XCTAssertEqual(matchedActions[0].links.first?.url, "maitils://kuranne/music-spotlight/pause")
+        XCTAssertEqual(matchedPlans.count, 1)
+        XCTAssertEqual(matchedPlans[0].branch, "then")
+        XCTAssertEqual(matchedPlans[0].steps.first?.url, "maitils://kuranne/music-spotlight/pause")
 
-        let busyActions = RustRuntime.evaluateUrlHook(
+        let busyPlans = RustRuntime.evaluateAutomation(
             config: pluginCfg,
             event: pluginEv,
-            context: UrlHookContextDTO(pluginConditions: [
+            context: AutomationContextDTO(pluginConditions: [
                 "alice/pomodoro.state.running": .bool(true),
                 "kuranne/workspace-flow.active": .string("coding"),
             ])
         )
-        XCTAssertEqual(busyActions.count, 1)
-        XCTAssertEqual(busyActions[0].branch, "else")
-        XCTAssertEqual(busyActions[0].links.first?.url, "https://example.com/still-busy")
+        XCTAssertEqual(busyPlans.count, 1)
+        XCTAssertEqual(busyPlans[0].branch, "else")
+        XCTAssertEqual(busyPlans[0].steps.first?.url, "https://example.com/still-busy")
     }
 
     /// Verifies canonical `maitils://<author>/<plugin>/<action>[/<arg>]` URL parsing and `system.power.on_ac` evaluation.
@@ -542,20 +586,113 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertNil(MaitilsPluginURL.parse(URL(string: "maitils://workspace/coding")!))
         XCTAssertNil(MaitilsPluginURL.parse(URL(string: "maitils://kuranne/workspace-flow")!))
 
-        let acRule = UrlHookRuleDTO(
+        let acRule = AutomationRuleDTO(
             id: "ac-check",
             name: "AC Check",
             enabled: true,
             trigger: "system.app.launch",
-            conditions: [UrlHookConditionDTO(kind: "system.power.on_ac", value: "", negate: false)],
-            thenLinks: [HookLinkDTO(url: "https://example.com/ac", delay: 0.0)],
-            elseLinks: [HookLinkDTO(url: "https://example.com/battery", delay: 0.0)]
+            conditions: [AutomationConditionDTO(kind: "system.power.on_ac", value: "", negate: false)],
+            thenActions: [AutomationStepDTO(kind: "open_url", url: "https://example.com/ac")],
+            elseActions: [AutomationStepDTO(kind: "open_url", url: "https://example.com/battery")]
         )
-        let cfg = UrlHookConfigDTO(enabled: true, rules: [acRule])
-        let ev = UrlHookEventDTO(trigger: "system.app.launch")
-        let onAC = RustRuntime.evaluateUrlHook(config: cfg, event: ev, context: UrlHookContextDTO(onAcPower: true))
+        let cfg = AutomationConfigDTO(enabled: true, rules: [acRule])
+        let ev = AutomationEventDTO(trigger: "system.app.launch")
+        let onAC = RustRuntime.evaluateAutomation(config: cfg, event: ev, context: AutomationContextDTO(onAcPower: true))
         XCTAssertEqual(onAC.first?.branch, "then")
-        let onBattery = RustRuntime.evaluateUrlHook(config: cfg, event: ev, context: UrlHookContextDTO(onAcPower: false))
+        let onBattery = RustRuntime.evaluateAutomation(config: cfg, event: ev, context: AutomationContextDTO(onAcPower: false))
         XCTAssertEqual(onBattery.first?.branch, "else")
+    }
+
+    /// Verifies grouped boolean condition expressions (`1 & (2 | 3)`), Rust FFI validation, and condition+step ID reconciliation.
+    func testAutomationGroupedConditionExprAndReconciliation() throws {
+        let rule = AutomationRuleDTO(
+            id: "group",
+            name: "Group",
+            enabled: true,
+            trigger: "system.media.play",
+            matchMode: "expr",
+            conditionExpr: "1 & (2 | 3)",
+            conditions: [
+                AutomationConditionDTO(id: "c1", kind: "system.app.running", value: "app.one"),
+                AutomationConditionDTO(id: "c2", kind: "system.app.running", value: "app.two"),
+                AutomationConditionDTO(id: "c3", kind: "system.app.running", value: "app.three"),
+            ],
+            thenActions: [AutomationStepDTO(id: "t1", kind: "open_url", url: "https://example.com/then")],
+            elseActions: [AutomationStepDTO(id: "e1", kind: "open_url", url: "https://example.com/else")]
+        )
+        var cfg = AutomationConfigDTO(enabled: true, rules: [rule])
+        let ev = AutomationEventDTO(trigger: "system.media.play")
+
+        XCTAssertEqual(
+            RustRuntime.evaluateAutomation(config: cfg, event: ev, context: AutomationContextDTO(runningApps: ["app.one", "app.two"])).first?.branch,
+            "then"
+        )
+        XCTAssertEqual(
+            RustRuntime.evaluateAutomation(config: cfg, event: ev, context: AutomationContextDTO(runningApps: ["app.one", "app.three"])).first?.branch,
+            "then"
+        )
+        XCTAssertEqual(
+            RustRuntime.evaluateAutomation(config: cfg, event: ev, context: AutomationContextDTO(runningApps: ["app.one"])).first?.branch,
+            "else"
+        )
+        XCTAssertEqual(
+            RustRuntime.evaluateAutomation(config: cfg, event: ev, context: AutomationContextDTO(runningApps: ["app.two", "app.three"])).first?.branch,
+            "else"
+        )
+
+        XCTAssertNil(RustRuntime.validateAutomationConditionExpr("1 & (2 | 3)", conditionCount: 3))
+        XCTAssertNil(RustRuntime.validateAutomationConditionExpr("(1 or 2) and not 3", conditionCount: 3))
+        XCTAssertNotNil(RustRuntime.validateAutomationConditionExpr("0", conditionCount: 3))
+        XCTAssertNotNil(RustRuntime.validateAutomationConditionExpr("4", conditionCount: 3))
+        XCTAssertNotNil(RustRuntime.validateAutomationConditionExpr("1 & (2 | 3", conditionCount: 3))
+
+        cfg.rules[0].conditionExpr = "1 & (2 | 3"
+        XCTAssertTrue(
+            RustRuntime.evaluateAutomation(config: cfg, event: ev, context: AutomationContextDTO(runningApps: ["app.one", "app.two"])).isEmpty
+        )
+        cfg.rules[0].conditionExpr = "1 & (2 | 3)"
+
+        // Simulate reload decoding fresh condition and step UUIDs
+        let encoded = try JSONEncoder().encode(cfg)
+        let decoded = try JSONDecoder().decode(AutomationConfigDTO.self, from: encoded)
+        XCTAssertNotEqual(decoded.rules[0].conditions[0].id, "c1")
+        XCTAssertNotEqual(decoded.rules[0].thenActions[0].id, "t1")
+        XCTAssertTrue(cfg.semanticallyEquals(decoded))
+        let reconciled = decoded.reconcilingIDs(from: cfg)
+        XCTAssertEqual(reconciled.rules[0].conditions.map(\.id), ["c1", "c2", "c3"])
+        XCTAssertEqual(reconciled.rules[0].thenActions.map(\.id), ["t1"])
+        XCTAssertEqual(reconciled.rules[0].elseActions.map(\.id), ["e1"])
+    }
+
+    /// Verifies `SettingsDescriptionFormatter` inline truncation and `Learn More…` detection across EN/TH text.
+    func testSettingsDescriptionFormatterTruncation() {
+        let short = "Short helper text."
+        let shortResult = SettingsDescriptionFormatter.preview(for: short, maxLength: 96)
+        XCTAssertEqual(shortResult.preview, short)
+        XCTAssertFalse(shortResult.isTruncated)
+
+        let multiline = "First line summary.\nSecond line detail that stays in popover."
+        let multilineResult = SettingsDescriptionFormatter.preview(for: multiline, maxLength: 96)
+        XCTAssertEqual(multilineResult.preview, "First line summary.")
+        XCTAssertTrue(multilineResult.isTruncated)
+
+        let englishSentence = "Opens the non-activating clipboard popup for quick pasting. Hold Command inside the popup to drag and reorder items."
+        let sentenceResult = SettingsDescriptionFormatter.preview(for: englishSentence, maxLength: 96)
+        XCTAssertEqual(sentenceResult.preview, "Opens the non-activating clipboard popup for quick pasting.")
+        XCTAssertTrue(sentenceResult.isTruncated)
+
+        let englishNoEarlyPeriod = "Configure background scheduling and automatic workspace synchronization behavior across all active monitors without restarting"
+        let wordResult = SettingsDescriptionFormatter.preview(for: englishNoEarlyPeriod, maxLength: 96)
+        XCTAssertTrue(wordResult.isTruncated)
+        XCTAssertTrue(wordResult.preview.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(wordResult.preview.count, 97)
+        XCTAssertFalse(wordResult.preview.contains("restar…"))
+
+        let thaiLong = "อนุญาตให้แอพหรือลิงก์ภายนอกเรียกใช้การทำงานของปลั๊กอินได้โดยตรงผ่านระบบลิงก์ภายในเครื่องและปิดไว้เป็นค่าเริ่มต้นเพื่อความปลอดภัยสูงสุด"
+        let thaiResult = SettingsDescriptionFormatter.preview(for: thaiLong, maxLength: 96)
+        XCTAssertTrue(thaiResult.isTruncated)
+        XCTAssertTrue(thaiResult.preview.hasSuffix("…"))
+        XCTAssertGreaterThanOrEqual(thaiResult.preview.count, 90)
+        XCTAssertLessThanOrEqual(thaiResult.preview.count, 97)
     }
 }

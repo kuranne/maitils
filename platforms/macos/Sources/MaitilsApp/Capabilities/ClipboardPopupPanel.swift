@@ -324,7 +324,9 @@ final class ClipboardPopupController: ObservableObject {
         }
 
         let rootView = ClipboardPopupView(popup: self, clipboard: clipboard)
-        created.contentView = NSHostingView(rootView: rootView)
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.sizingOptions = []
+        created.contentView = hosting
         panel = created
         return created
     }
@@ -519,6 +521,7 @@ private struct ClipboardPopupView: View {
                                 .background(Color.secondary.opacity(0.16))
                                 .foregroundStyle(.secondary)
                                 .clipShape(Circle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .help("Clear \(clipboard.sequentialModeLabel) queue")
@@ -613,6 +616,7 @@ private struct ClipboardPopupView: View {
                             proxy.scrollTo(popup.items[newIndex].id, anchor: .center)
                         }
                     }
+                    .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
                 }
             }
 
@@ -678,6 +682,8 @@ private struct ClipboardPopupRow: View {
     let onPin: () -> Void
     let onDelete: () -> Void
 
+    @State private var isHovered = false
+
     var body: some View {
         HStack(spacing: 8) {
             if isCommandHeld {
@@ -691,7 +697,7 @@ private struct ClipboardPopupRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.preview)
-                    .font(.callout)
+                    .font(.callout.weight(isSelected ? .semibold : .regular))
                     .lineLimit(1)
                     .foregroundStyle(.primary)
 
@@ -741,13 +747,15 @@ private struct ClipboardPopupRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            ConcentricRectangle(corners: .concentric(minimum: .fixed(7)), isUniform: true)
                 .fill(isDragging
                       ? Color.accentColor.opacity(0.3)
-                      : (isSelected ? Color.accentColor.opacity(0.22) : Color.clear))
+                      : (isSelected
+                         ? Color.accentColor.opacity(0.22)
+                         : (isHovered ? Color.primary.opacity(0.06) : Color.clear)))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            ConcentricRectangle(corners: .concentric(minimum: .fixed(7)), isUniform: true)
                 .stroke(
                     isRecentlyTransformed
                         ? Color.green.opacity(0.85)
@@ -756,6 +764,9 @@ private struct ClipboardPopupRow: View {
                 )
         )
         .contentShape(Rectangle())
+        .onHover { hovering in
+            isHovered = hovering
+        }
         .onTapGesture(perform: onTap)
         .contextMenu {
             if let onFixLayout {
