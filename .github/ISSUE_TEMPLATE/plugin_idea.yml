@@ -1,0 +1,58 @@
+name: Plugin Idea
+description: Propose a brand-new modular plugin for the Maitils ABI v4 ecosystem
+title: "[Plugin]: "
+labels: ["plugin-idea", "enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Maitils plugins are lightweight, event-driven pure-Rust `.maitilsplugin` bundles (ABI v4) that interoperate over `PluginBus`.
+
+  - type: input
+    id: plugin_name
+    attributes:
+      label: Proposed Plugin Name
+      placeholder: "e.g. Window Snap, Focus Timer, Audio Switcher"
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What Does It Do?
+      description: Describe the core utility and why it fits Maitils' minimal, zero-idle-overhead philosophy.
+    validations:
+      required: true
+
+  - type: textarea
+    id: pluginbus
+    attributes:
+      label: PluginBus Integrations (Optional)
+      description: What triggers, conditions, automation actions, URL actions, workspace overrides, or services could this plugin expose or consume?
+      placeholder: |
+        - Triggers: ...
+        - Conditions: ...
+        - Automation Actions: ...
+        - Workspace Overrides: ...
+
+  - type: checkboxes
+    id: permissions
+    attributes:
+      label: Expected OS Permissions
+      options:
+        - label: None required
+        - label: Accessibility
+        - label: Automation (Apple Events)
+        - label: Screen Recording / Input Monitoring
+        - label: Finder / Quick Look Extension
+
+  - type: dropdown
+    id: contribution
+    attributes:
+      label: Would you like to help implement this plugin?
+      options:
+        - Yes, I plan to submit a PR
+        - Maybe, with some guidance on ABI v4
+        - No, just sharing the idea
+    validations:
+      required: true

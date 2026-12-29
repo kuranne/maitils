@@ -1,0 +1,84 @@
+name: Bug Report
+description: Report a crash, unexpected behavior, or regression in Maitils or an official plugin
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please fill out the details below so we can reproduce and fix it quickly.
+        If this is a security vulnerability, please use [GitHub Security Advisories](https://github.com/kuranne/maitils/security/advisories/new) instead.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Area / Plugin
+      options:
+        - Host App (UI / Store / Shortcuts / General)
+        - Rust Core / FFI / PluginBus
+        - Automation (kuranne/automation)
+        - Workspace Flow (kuranne/workspace-flow)
+        - Quick Look (kuranne/quicklook)
+        - Menu Action (kuranne/menu-action)
+        - Menu Bar (kuranne/menu-bar)
+        - Clipboard (kuranne/clipboard)
+        - Super Key (kuranne/superkey)
+        - Layout Typo Fixer (kuranne/layout-fixer)
+        - Keep Awake (kuranne/keep-awake)
+        - Music Spotlight (kuranne/music-spotlight)
+        - Agent Noti (kuranne/agent-noti)
+        - Build / Packaging / CI
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Maitils & Plugin Version
+      description: Found in Maitils → General and on the plugin row.
+      placeholder: "e.g. Maitils v0.8.0, Automation v0.5.0 (or commit hash)"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: macOS Version & Hardware
+      placeholder: "e.g. macOS 27.3.1, Apple M4 (arm64)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened?
+      description: A clear and concise description of the bug.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Enable plugin '...'
+        2. Configure '...'
+        3. Trigger '...'
+        4. Observe '...'
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, Config Snippet, or Screenshots
+      description: Paste relevant sanitized TOML snippets (remove any personal URLs or secrets), console output, or drop screenshots/recordings.
+      render: text

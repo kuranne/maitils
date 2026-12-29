@@ -2,6 +2,9 @@
 name = "maitils-core"
 version = "0.8.0"
 edition = "2021"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 flate2 = "1.0"
