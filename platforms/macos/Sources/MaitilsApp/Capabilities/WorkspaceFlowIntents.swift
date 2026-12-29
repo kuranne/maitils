@@ -81,7 +81,11 @@ struct DockProfileEntityQuery: EntityQuery {
 /// Switches to a Workspace profile (ideal for Focus Mode automations in Shortcuts).
 struct SwitchWorkspaceIntent: AppIntent {
     static let title: LocalizedStringResource = "Switch Workspace"
-    static let description = IntentDescription("Switches to a saved Workspace Flow profile, updating the Dock, apps, environment, and hooks.")
+    static let description = IntentDescription(
+        "Switches to a saved Workspace Flow profile, updating the Dock, apps, environment, and hooks.",
+        categoryName: "Workspace Flow",
+        searchKeywords: ["workspace", "dock", "focus"]
+    )
     static let openAppWhenRun: Bool = false
 
     @Parameter(title: "Workspace")
@@ -106,7 +110,11 @@ struct SwitchWorkspaceIntent: AppIntent {
 /// Toggles a Workspace profile on/off (Bunch-style).
 struct ToggleWorkspaceIntent: AppIntent {
     static let title: LocalizedStringResource = "Toggle Workspace"
-    static let description = IntentDescription("Opens a workspace if inactive, or closes it and restores the previous Dock if already active.")
+    static let description = IntentDescription(
+        "Opens a workspace if inactive, or closes it and restores the previous Dock if already active.",
+        categoryName: "Workspace Flow",
+        searchKeywords: ["workspace", "dock", "focus", "toggle"]
+    )
     static let openAppWhenRun: Bool = false
 
     @Parameter(title: "Workspace")
@@ -131,7 +139,11 @@ struct ToggleWorkspaceIntent: AppIntent {
 /// Applies a saved native macOS Dock Profile.
 struct SwitchDockProfileIntent: AppIntent {
     static let title: LocalizedStringResource = "Switch Dock"
-    static let description = IntentDescription("Applies a saved macOS Dock Profile without launching or closing apps.")
+    static let description = IntentDescription(
+        "Applies a saved macOS Dock Profile without launching or closing apps.",
+        categoryName: "Workspace Flow",
+        searchKeywords: ["workspace", "dock", "focus"]
+    )
     static let openAppWhenRun: Bool = false
 
     @Parameter(title: "Dock Profile")
@@ -156,7 +168,11 @@ struct SwitchDockProfileIntent: AppIntent {
 /// Restores the automatically backed-up original macOS Dock layout.
 struct RestoreOriginalDockIntent: AppIntent {
     static let title: LocalizedStringResource = "Restore Original Dock"
-    static let description = IntentDescription("Restores your original macOS Dock layout backed up before the first profile switch.")
+    static let description = IntentDescription(
+        "Restores your original macOS Dock layout backed up before the first profile switch.",
+        categoryName: "Workspace Flow",
+        searchKeywords: ["workspace", "dock", "focus", "restore"]
+    )
     static let openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {

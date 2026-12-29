@@ -287,7 +287,11 @@ struct MusicSpotlightCardView: View {
 /// Spotlight action displaying the interactive Now Playing snippet card.
 struct MusicSpotlightNowPlayingIntent: AppIntent {
     static let title: LocalizedStringResource = "Now Playing"
-    static let description = IntentDescription("Shows the currently playing track with interactive playback controls in Spotlight.")
+    static let description = IntentDescription(
+        "Shows the currently playing track with interactive playback controls in Spotlight.",
+        categoryName: "Music Spotlight",
+        searchKeywords: ["music", "spotify", "now playing", "track"]
+    )
     static let openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetView {
@@ -314,6 +318,11 @@ struct MusicSpotlightNowPlayingIntent: AppIntent {
 /// Toggles Play / Pause in the configured music player.
 struct MusicSpotlightPlayPauseIntent: AppIntent {
     static let title: LocalizedStringResource = "Play / Pause"
+    static let description = IntentDescription(
+        "Toggles playback in your configured music player.",
+        categoryName: "Music Spotlight",
+        searchKeywords: ["music", "spotify", "play", "pause"]
+    )
     static let openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -331,6 +340,11 @@ struct MusicSpotlightPlayPauseIntent: AppIntent {
 /// Skips to the next track.
 struct MusicSpotlightNextTrackIntent: AppIntent {
     static let title: LocalizedStringResource = "Next Track"
+    static let description = IntentDescription(
+        "Skips to the next track in your configured music player.",
+        categoryName: "Music Spotlight",
+        searchKeywords: ["music", "spotify", "next", "skip"]
+    )
     static let openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -348,6 +362,11 @@ struct MusicSpotlightNextTrackIntent: AppIntent {
 /// Returns to the previous track.
 struct MusicSpotlightPreviousTrackIntent: AppIntent {
     static let title: LocalizedStringResource = "Previous Track"
+    static let description = IntentDescription(
+        "Returns to the previous track in your configured music player.",
+        categoryName: "Music Spotlight",
+        searchKeywords: ["music", "spotify", "previous", "back"]
+    )
     static let openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -365,6 +384,11 @@ struct MusicSpotlightPreviousTrackIntent: AppIntent {
 /// Toggles shuffle mode.
 struct MusicSpotlightToggleShuffleIntent: AppIntent {
     static let title: LocalizedStringResource = "Toggle Shuffle"
+    static let description = IntentDescription(
+        "Toggles shuffle mode in your configured music player.",
+        categoryName: "Music Spotlight",
+        searchKeywords: ["music", "spotify", "shuffle"]
+    )
     static let openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -382,6 +406,11 @@ struct MusicSpotlightToggleShuffleIntent: AppIntent {
 /// Toggles repeat mode.
 struct MusicSpotlightToggleRepeatIntent: AppIntent {
     static let title: LocalizedStringResource = "Toggle Repeat"
+    static let description = IntentDescription(
+        "Toggles repeat mode in your configured music player.",
+        categoryName: "Music Spotlight",
+        searchKeywords: ["music", "spotify", "repeat", "loop"]
+    )
     static let openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -399,6 +428,11 @@ struct MusicSpotlightToggleRepeatIntent: AppIntent {
 /// Sets the player volume (0-100).
 struct MusicSpotlightSetVolumeIntent: AppIntent {
     static let title: LocalizedStringResource = "Set Volume"
+    static let description = IntentDescription(
+        "Sets the playback volume (0–100) for your configured music player.",
+        categoryName: "Music Spotlight",
+        searchKeywords: ["music", "spotify", "volume", "sound"]
+    )
     static let openAppWhenRun: Bool = false
 
     @Parameter(title: "Volume", inclusiveRange: (0, 100), requestValueDialog: "Volume (0–100)")
@@ -421,6 +455,11 @@ struct MusicSpotlightSetVolumeIntent: AppIntent {
 /// Copies the current track's Spotify web link to the clipboard.
 struct MusicSpotlightCopyLinkIntent: AppIntent {
     static let title: LocalizedStringResource = "Copy Current Track Link"
+    static let description = IntentDescription(
+        "Copies the currently playing track's link to the clipboard.",
+        categoryName: "Music Spotlight",
+        searchKeywords: ["music", "spotify", "copy", "link", "url"]
+    )
     static let openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -437,6 +476,11 @@ struct MusicSpotlightCopyLinkIntent: AppIntent {
 /// Opens the configured music player application.
 struct MusicSpotlightOpenAppIntent: AppIntent {
     static let title: LocalizedStringResource = "Open Music Player"
+    static let description = IntentDescription(
+        "Opens your configured music player application.",
+        categoryName: "Music Spotlight",
+        searchKeywords: ["music", "spotify", "open", "player"]
+    )
     static let openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -510,12 +554,13 @@ struct MusicSpotlightShortcuts: AppShortcutsProvider {
             systemImageName: "speaker.wave.2.fill"
         )
         AppShortcut(
-            intent: MusicSpotlightCopyLinkIntent(),
+            intent: RunAutomationRuleIntent(),
             phrases: [
-                "Copy track link in \(.applicationName)"
+                "Run automation in \(.applicationName)",
+                "Trigger automation in \(.applicationName)"
             ],
-            shortTitle: "Copy Track Link",
-            systemImageName: "link"
+            shortTitle: "Run Automation",
+            systemImageName: "gearshape.2"
         )
         AppShortcut(
             intent: SwitchWorkspaceIntent(),
