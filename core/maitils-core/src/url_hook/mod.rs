@@ -43,6 +43,8 @@ pub enum UrlHookMatchMode {
     #[default]
     All,
     Any,
+    #[serde(rename = "expr", alias = "custom")]
+    Expr,
 }
 
 /// Single condition predicate supporting inversion (`negate = true` means `is not`).
@@ -77,6 +79,9 @@ pub struct UrlHookRule {
     /// Optional target filter (bundle ID/app name for app triggers, plugin-defined target otherwise).
     pub trigger_target: String,
     pub match_mode: UrlHookMatchMode,
+    /// Boolean expression referencing 1-based condition indices (e.g. `"1 & (2 | 3)"`) when `match_mode == Expr`.
+    #[serde(default)]
+    pub condition_expr: String,
     pub conditions: Vec<UrlHookCondition>,
     /// Base delay in seconds stacked before every link's own delay offset.
     pub delay: f64,
@@ -93,6 +98,7 @@ impl Default for UrlHookRule {
             trigger: TRIGGER_MEDIA_PLAY.into(),
             trigger_target: String::new(),
             match_mode: UrlHookMatchMode::All,
+            condition_expr: String::new(),
             conditions: Vec::new(),
             delay: 0.0,
             then_links: Vec::new(),
@@ -318,6 +324,209 @@ fn build_scheduled_links(base_delay: f64, links: &[HookLink]) -> Vec<ScheduledHo
         .collect()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ExprToken {
+    Index(usize),
+    LParen,
+    RParen,
+    And,
+    Or,
+    Not,
+}
+
+/// Tokenizes a boolean condition expression into 1-based indices, parentheses, and logical operators.
+fn tokenize_condition_expr(expr: &str) -> Result<Vec<ExprToken>, String> {
+    let bytes = expr.as_bytes();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        match b {
+            b'(' => {
+                tokens.push(ExprToken::LParen);
+                i += 1;
+            }
+            b')' => {
+                tokens.push(ExprToken::RParen);
+                i += 1;
+            }
+            b'&' => {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'&' {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                tokens.push(ExprToken::And);
+            }
+            b'|' => {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'|' {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                tokens.push(ExprToken::Or);
+            }
+            b'!' => {
+                tokens.push(ExprToken::Not);
+                i += 1;
+            }
+            b'0'..=b'9' => {
+                let start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let raw = &expr[start..i];
+                let idx = raw
+                    .parse::<usize>()
+                    .map_err(|_| format!("Invalid condition index '{raw}'"))?;
+                tokens.push(ExprToken::Index(idx));
+            }
+            b'a'..=b'z' | b'A'..=b'Z' => {
+                let start = i;
+                while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                    i += 1;
+                }
+                let word = expr[start..i].to_ascii_lowercase();
+                match word.as_str() {
+                    "and" => tokens.push(ExprToken::And),
+                    "or" => tokens.push(ExprToken::Or),
+                    "not" => tokens.push(ExprToken::Not),
+                    _ => return Err(format!("Unexpected keyword '{word}' in expression")),
+                }
+            }
+            _ => {
+                let ch = expr[i..].chars().next().unwrap_or('?');
+                return Err(format!("Unexpected character '{ch}' in expression"));
+            }
+        }
+    }
+    Ok(tokens)
+}
+
+struct ConditionExprParser<'a> {
+    tokens: &'a [ExprToken],
+    pos: usize,
+    condition_count: usize,
+    evaluator: Option<&'a dyn Fn(usize) -> bool>,
+}
+
+impl<'a> ConditionExprParser<'a> {
+    fn peek(&self) -> Option<&ExprToken> {
+        self.tokens.get(self.pos)
+    }
+
+    fn parse_or(&mut self) -> Result<bool, String> {
+        let mut lhs = self.parse_and()?;
+        while matches!(self.peek(), Some(ExprToken::Or)) {
+            self.pos += 1;
+            let rhs = self.parse_and()?;
+            lhs = lhs || rhs;
+        }
+        Ok(lhs)
+    }
+
+    fn parse_and(&mut self) -> Result<bool, String> {
+        let mut lhs = self.parse_not()?;
+        while matches!(self.peek(), Some(ExprToken::And)) {
+            self.pos += 1;
+            let rhs = self.parse_not()?;
+            lhs = lhs && rhs;
+        }
+        Ok(lhs)
+    }
+
+    fn parse_not(&mut self) -> Result<bool, String> {
+        if matches!(self.peek(), Some(ExprToken::Not)) {
+            self.pos += 1;
+            return Ok(!self.parse_not()?);
+        }
+        self.parse_primary()
+    }
+
+    fn parse_primary(&mut self) -> Result<bool, String> {
+        match self.peek() {
+            Some(ExprToken::Index(idx)) => {
+                let idx = *idx;
+                self.pos += 1;
+                if idx == 0 || idx > self.condition_count {
+                    return Err(format!(
+                        "Condition #{idx} is out of range (1..={})",
+                        self.condition_count
+                    ));
+                }
+                Ok(self.evaluator.map_or(false, |f| f(idx - 1)))
+            }
+            Some(ExprToken::LParen) => {
+                self.pos += 1;
+                let value = self.parse_or()?;
+                if !matches!(self.peek(), Some(ExprToken::RParen)) {
+                    return Err("Unclosed '(' in expression".into());
+                }
+                self.pos += 1;
+                Ok(value)
+            }
+            Some(tok) => Err(format!("Unexpected token {tok:?} in expression")),
+            None => Err("Unexpected end of expression".into()),
+        }
+    }
+}
+
+/// Validates a grouped boolean condition expression (e.g. `"1 & (2 | 3)"`) against `condition_count`.
+pub fn validate_condition_expr(expr: &str, condition_count: usize) -> Result<(), String> {
+    let trimmed = expr.trim();
+    if trimmed.is_empty() {
+        return Err("Expression cannot be empty".into());
+    }
+    if condition_count == 0 {
+        return Err("Add at least one condition before using a group expression".into());
+    }
+    let tokens = tokenize_condition_expr(trimmed)?;
+    let mut parser = ConditionExprParser {
+        tokens: &tokens,
+        pos: 0,
+        condition_count,
+        evaluator: None,
+    };
+    let _ = parser.parse_or()?;
+    if parser.pos != tokens.len() {
+        return Err("Unexpected trailing token in expression".into());
+    }
+    Ok(())
+}
+
+/// Evaluates a grouped boolean condition expression with lazy memoization of each referenced condition.
+fn evaluate_condition_expr(
+    expr: &str,
+    conditions: &[UrlHookCondition],
+    ctx: &UrlHookContext,
+) -> Result<bool, String> {
+    let tokens = tokenize_condition_expr(expr.trim())?;
+    if tokens.is_empty() {
+        return Err("Expression cannot be empty".into());
+    }
+    // Validate strictly before short-circuiting so malformed tails never fire silently.
+    validate_condition_expr(expr, conditions.len())?;
+
+    let mut cache: Vec<Option<bool>> = vec![None; conditions.len()];
+    for i in 0..conditions.len() {
+        if tokens.iter().any(|t| matches!(t, ExprToken::Index(idx) if *idx == i + 1)) {
+            cache[i] = Some(evaluate_condition(&conditions[i], ctx));
+        }
+    }
+    let eval_fn = |zero_idx: usize| cache[zero_idx].unwrap_or(false);
+    let mut parser = ConditionExprParser {
+        tokens: &tokens,
+        pos: 0,
+        condition_count: conditions.len(),
+        evaluator: Some(&eval_fn),
+    };
+    parser.parse_or()
+}
+
 /// Evaluates all enabled rules against `event` and `context`, returning concrete link batches.
 pub fn evaluate_event(
     config: &UrlHookConfig,
@@ -349,6 +558,18 @@ pub fn evaluate_event(
                     .conditions
                     .iter()
                     .any(|cond| evaluate_condition(cond, ctx)),
+                UrlHookMatchMode::Expr => {
+                    if rule.condition_expr.trim().is_empty() {
+                        rule.conditions
+                            .iter()
+                            .all(|cond| evaluate_condition(cond, ctx))
+                    } else {
+                        match evaluate_condition_expr(&rule.condition_expr, &rule.conditions, ctx) {
+                            Ok(val) => val,
+                            Err(_) => continue,
+                        }
+                    }
+                }
             }
         };
 
@@ -409,6 +630,7 @@ pub fn migrate_legacy_music_hook_toml(config_dir: &Path) -> Option<UrlHookConfig
             trigger: TRIGGER_MEDIA_PLAY.into(),
             trigger_target: String::new(),
             match_mode: UrlHookMatchMode::All,
+            condition_expr: String::new(),
             conditions: base_conditions.clone(),
             delay: legacy.play_delay,
             then_links: play_links,
@@ -425,6 +647,7 @@ pub fn migrate_legacy_music_hook_toml(config_dir: &Path) -> Option<UrlHookConfig
             trigger: TRIGGER_MEDIA_PAUSE.into(),
             trigger_target: String::new(),
             match_mode: UrlHookMatchMode::All,
+            condition_expr: String::new(),
             conditions: base_conditions,
             delay: legacy.pause_delay,
             then_links: pause_links,
@@ -461,6 +684,7 @@ mod tests {
                 trigger: TRIGGER_MEDIA_PLAY.into(),
                 trigger_target: String::new(),
                 match_mode: UrlHookMatchMode::All,
+                condition_expr: String::new(),
                 conditions: vec![UrlHookCondition {
                     kind: COND_APP_RUNNING.into(),
                     value: "com.microsoft.VSCode".into(),
@@ -524,6 +748,7 @@ mod tests {
                     trigger: "alice/pomodoro.finished".into(),
                     trigger_target: "deep-work".into(),
                     match_mode: UrlHookMatchMode::All,
+                    condition_expr: String::new(),
                     conditions: vec![
                         UrlHookCondition {
                             kind: "alice/pomodoro.state.running".into(),
@@ -618,5 +843,91 @@ required_running_apps = ["com.microsoft.VSCode"]
         assert_eq!(migrated.rules[1].trigger, TRIGGER_MEDIA_PAUSE);
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn evaluates_grouped_condition_expressions_and_validates_errors() {
+        let rule = UrlHookRule {
+            id: "group-rule".into(),
+            name: "Group Rule".into(),
+            enabled: true,
+            trigger: TRIGGER_MEDIA_PLAY.into(),
+            trigger_target: String::new(),
+            match_mode: UrlHookMatchMode::Expr,
+            condition_expr: "1 & (2 | 3)".into(),
+            conditions: vec![
+                UrlHookCondition {
+                    kind: COND_APP_RUNNING.into(),
+                    value: "app.one".into(),
+                    negate: false,
+                },
+                UrlHookCondition {
+                    kind: COND_APP_RUNNING.into(),
+                    value: "app.two".into(),
+                    negate: false,
+                },
+                UrlHookCondition {
+                    kind: COND_APP_RUNNING.into(),
+                    value: "app.three".into(),
+                    negate: false,
+                },
+            ],
+            delay: 0.0,
+            then_links: vec![HookLink {
+                url: "https://example.com/then".into(),
+                delay: 0.0,
+            }],
+            else_links: vec![HookLink {
+                url: "https://example.com/else".into(),
+                delay: 0.0,
+            }],
+        };
+        let mut cfg = UrlHookConfig {
+            enabled: true,
+            rules: vec![rule],
+            ..Default::default()
+        };
+        let event = UrlHookEvent {
+            trigger: TRIGGER_MEDIA_PLAY.into(),
+            ..Default::default()
+        };
+
+        let run = |cfg: &UrlHookConfig, apps: &[&str]| {
+            let ctx = UrlHookContext {
+                running_apps: apps.iter().map(|s| s.to_string()).collect(),
+                ..Default::default()
+            };
+            evaluate_event(cfg, &event, &ctx)
+        };
+
+        // 1 & (2 | 3) truth table
+        assert_eq!(run(&cfg, &["app.one", "app.two"])[0].branch, "then");
+        assert_eq!(run(&cfg, &["app.one", "app.three"])[0].branch, "then");
+        assert_eq!(run(&cfg, &["app.one"])[0].branch, "else");
+        assert_eq!(run(&cfg, &["app.two", "app.three"])[0].branch, "else");
+
+        // Keyword operators + negation: (1 or 2) and not 3
+        cfg.rules[0].condition_expr = "(1 or 2) and not 3".into();
+        assert_eq!(run(&cfg, &["app.two"])[0].branch, "then");
+        assert_eq!(run(&cfg, &["app.one", "app.three"])[0].branch, "else");
+
+        // Empty expression falls back to All
+        cfg.rules[0].condition_expr = "   ".into();
+        assert_eq!(run(&cfg, &["app.one", "app.two"])[0].branch, "else");
+        assert_eq!(run(&cfg, &["app.one", "app.two", "app.three"])[0].branch, "then");
+
+        // Invalid syntax / out-of-range indices fail safe (no branch fires)
+        for bad in ["0", "4", "1 & (2 | 3", "1 &", "1 2", "1 & foo"] {
+            assert!(validate_condition_expr(bad, 3).is_err(), "expected error for {bad}");
+            cfg.rules[0].condition_expr = bad.into();
+            assert!(run(&cfg, &["app.one", "app.two"]).is_empty(), "expected no action for {bad}");
+        }
+
+        // TOML round-trip
+        cfg.rules[0].condition_expr = "1 & (2 | 3)".into();
+        let toml_text = toml::to_string_pretty(&cfg).expect("serialize");
+        let parsed: UrlHookConfig = toml::from_str(&toml_text).expect("deserialize");
+        assert_eq!(parsed.rules[0].match_mode, UrlHookMatchMode::Expr);
+        assert_eq!(parsed.rules[0].condition_expr, "1 & (2 | 3)");
     }
 }

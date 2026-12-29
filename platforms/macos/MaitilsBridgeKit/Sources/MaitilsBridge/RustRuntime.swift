@@ -1339,6 +1339,7 @@ public struct UrlHookRuleDTO: Codable, Equatable, Sendable, Identifiable {
     public var trigger: String
     public var triggerTarget: String
     public var matchMode: String
+    public var conditionExpr: String
     public var conditions: [UrlHookConditionDTO]
     public var delay: Double
     public var thenLinks: [HookLinkDTO]
@@ -1348,6 +1349,7 @@ public struct UrlHookRuleDTO: Codable, Equatable, Sendable, Identifiable {
         case id, name, enabled, trigger, conditions, delay
         case triggerTarget = "trigger_target"
         case matchMode = "match_mode"
+        case conditionExpr = "condition_expr"
         case thenLinks = "then_links"
         case elseLinks = "else_links"
     }
@@ -1359,6 +1361,7 @@ public struct UrlHookRuleDTO: Codable, Equatable, Sendable, Identifiable {
         trigger: String = "system.media.play",
         triggerTarget: String = "",
         matchMode: String = "all",
+        conditionExpr: String = "",
         conditions: [UrlHookConditionDTO] = [],
         delay: Double = 0.0,
         thenLinks: [HookLinkDTO] = [],
@@ -1370,6 +1373,7 @@ public struct UrlHookRuleDTO: Codable, Equatable, Sendable, Identifiable {
         self.trigger = trigger
         self.triggerTarget = triggerTarget
         self.matchMode = matchMode
+        self.conditionExpr = conditionExpr
         self.conditions = conditions
         self.delay = delay
         self.thenLinks = thenLinks
@@ -1384,6 +1388,7 @@ public struct UrlHookRuleDTO: Codable, Equatable, Sendable, Identifiable {
         self.trigger = try c.decodeIfPresent(String.self, forKey: .trigger) ?? "system.media.play"
         self.triggerTarget = try c.decodeIfPresent(String.self, forKey: .triggerTarget) ?? ""
         self.matchMode = try c.decodeIfPresent(String.self, forKey: .matchMode) ?? "all"
+        self.conditionExpr = try c.decodeIfPresent(String.self, forKey: .conditionExpr) ?? ""
         self.conditions = try c.decodeIfPresent([UrlHookConditionDTO].self, forKey: .conditions) ?? []
         self.delay = try c.decodeIfPresent(Double.self, forKey: .delay) ?? 0.0
         self.thenLinks = try c.decodeIfPresent([HookLinkDTO].self, forKey: .thenLinks) ?? []
@@ -1434,6 +1439,167 @@ public struct UrlHookConfigDTO: Codable, Equatable, Sendable {
         self.adapterFramework = try c.decodeIfPresent(String.self, forKey: .adapterFramework)
             ?? "/Applications/WallpaperMachine.app/Contents/Frameworks/MediaRemoteAdapter.framework"
         self.rules = try c.decodeIfPresent([UrlHookRuleDTO].self, forKey: .rules) ?? []
+    }
+
+    /// Compares two configs ignoring ephemeral `UrlHookConditionDTO.id` UUIDs generated during decoding.
+    public func semanticallyEquals(_ other: UrlHookConfigDTO) -> Bool {
+        guard enabled == other.enabled,
+              cooldownMs == other.cooldownMs,
+              maxLoopDepth == other.maxLoopDepth,
+              adapterScript == other.adapterScript,
+              adapterFramework == other.adapterFramework,
+              rules.count == other.rules.count else {
+            return false
+        }
+        for (lhs, rhs) in zip(rules, other.rules) {
+            guard lhs.id == rhs.id,
+                  lhs.name == rhs.name,
+                  lhs.enabled == rhs.enabled,
+                  lhs.trigger == rhs.trigger,
+                  lhs.triggerTarget == rhs.triggerTarget,
+                  lhs.matchMode == rhs.matchMode,
+                  lhs.conditionExpr == rhs.conditionExpr,
+                  lhs.delay == rhs.delay,
+                  lhs.thenLinks == rhs.thenLinks,
+                  lhs.elseLinks == rhs.elseLinks,
+                  lhs.conditions.count == rhs.conditions.count else {
+                return false
+            }
+            for (lc, rc) in zip(lhs.conditions, rhs.conditions) {
+                guard lc.kind == rc.kind, lc.value == rc.value, lc.negate == rc.negate else {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    /// Returns a copy preserving matching `UrlHookConditionDTO.id` UUIDs from `previous` so SwiftUI rows stay stable.
+    public func reconcilingConditionIDs(from previous: UrlHookConfigDTO) -> UrlHookConfigDTO {
+        var copy = self
+        let prevRules = Dictionary(previous.rules.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for rIdx in copy.rules.indices {
+            guard let prevRule = prevRules[copy.rules[rIdx].id] else { continue }
+            for cIdx in copy.rules[rIdx].conditions.indices where prevRule.conditions.indices.contains(cIdx) {
+                copy.rules[rIdx].conditions[cIdx].id = prevRule.conditions[cIdx].id
+            }
+        }
+        return copy
+    }
+}
+
+extension RustRuntime {
+    private enum ConditionExprToken: Equatable {
+        case index(Int)
+        case lparen
+        case rparen
+        case and
+        case or
+        case not
+    }
+
+    /// Validates a grouped boolean condition expression (e.g. `"1 & (2 | 3)"`) matching Rust's parser.
+    /// Returns `nil` when valid, or a concise human-readable error message.
+    public static func validateUrlHookConditionExpr(_ expr: String, conditionCount: Int) -> String? {
+        let trimmed = expr.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "Expression cannot be empty" }
+        guard conditionCount > 0 else { return "Add at least one condition before using a group expression" }
+
+        let chars = Array(trimmed)
+        var tokens: [ConditionExprToken] = []
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if ch.isWhitespace {
+                i += 1
+                continue
+            }
+            switch ch {
+            case "(":
+                tokens.append(.lparen)
+                i += 1
+            case ")":
+                tokens.append(.rparen)
+                i += 1
+            case "&":
+                i += (i + 1 < chars.count && chars[i + 1] == "&") ? 2 : 1
+                tokens.append(.and)
+            case "|":
+                i += (i + 1 < chars.count && chars[i + 1] == "|") ? 2 : 1
+                tokens.append(.or)
+            case "!":
+                tokens.append(.not)
+                i += 1
+            case _ where ch.isASCII && ch.isNumber:
+                let start = i
+                while i < chars.count && chars[i].isASCII && chars[i].isNumber { i += 1 }
+                let raw = String(chars[start..<i])
+                guard let idx = Int(raw) else { return "Invalid condition index '\(raw)'" }
+                tokens.append(.index(idx))
+            case _ where ch.isASCII && ch.isLetter:
+                let start = i
+                while i < chars.count && chars[i].isASCII && chars[i].isLetter { i += 1 }
+                let word = String(chars[start..<i]).lowercased()
+                switch word {
+                case "and": tokens.append(.and)
+                case "or": tokens.append(.or)
+                case "not": tokens.append(.not)
+                default: return "Unexpected keyword '\(word)' in expression"
+                }
+            default:
+                return "Unexpected character '\(ch)' in expression"
+            }
+        }
+
+        var pos = 0
+        func parsePrimary() -> String? {
+            guard pos < tokens.count else { return "Unexpected end of expression" }
+            switch tokens[pos] {
+            case .index(let idx):
+                pos += 1
+                guard idx >= 1 && idx <= conditionCount else {
+                    return "Condition #\(idx) is out of range (1...\(conditionCount))"
+                }
+                return nil
+            case .lparen:
+                pos += 1
+                if let err = parseOr() { return err }
+                guard pos < tokens.count, tokens[pos] == .rparen else {
+                    return "Unclosed '(' in expression"
+                }
+                pos += 1
+                return nil
+            default:
+                return "Unexpected token in expression"
+            }
+        }
+        func parseNot() -> String? {
+            if pos < tokens.count, tokens[pos] == .not {
+                pos += 1
+                return parseNot()
+            }
+            return parsePrimary()
+        }
+        func parseAnd() -> String? {
+            if let err = parseNot() { return err }
+            while pos < tokens.count, tokens[pos] == .and {
+                pos += 1
+                if let err = parseNot() { return err }
+            }
+            return nil
+        }
+        func parseOr() -> String? {
+            if let err = parseAnd() { return err }
+            while pos < tokens.count, tokens[pos] == .or {
+                pos += 1
+                if let err = parseAnd() { return err }
+            }
+            return nil
+        }
+
+        if let err = parseOr() { return err }
+        if pos != tokens.count { return "Unexpected trailing token in expression" }
+        return nil
     }
 }
 
