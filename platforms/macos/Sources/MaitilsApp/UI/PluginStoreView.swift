@@ -6,6 +6,8 @@ struct PluginStoreView: View {
     @ObservedObject var plugins: PluginHostManager
     @ObservedObject var router: SettingsRouter
 
+    @Environment(\.colorScheme) private var colorScheme
+    @FocusState private var isSearchFocused: Bool
     @State private var searchText: String = ""
     @State private var selectedCategory: String? = nil
     @State private var hideIncompatible: Bool = false
@@ -140,6 +142,7 @@ struct PluginStoreView: View {
                         .foregroundStyle(.secondary)
                     TextField(L10n.tr("Search plugins…"), text: $searchText)
                         .textFieldStyle(.plain)
+                        .focused($isSearchFocused)
                     if !searchText.isEmpty {
                         Button {
                             searchText = ""
@@ -147,20 +150,27 @@ struct PluginStoreView: View {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)
                                 .frame(width: 20, height: 20)
-                                .contentShape(Rectangle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
+                    Capsule(style: .continuous)
+                        .fill(
+                            colorScheme == .dark
+                                ? Color.white.opacity(0.07)
+                                : Color(nsColor: .controlBackgroundColor)
+                        )
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(Color.primary.opacity(0.10), lineWidth: 0.7)
+                    Capsule(style: .continuous)
+                        .stroke(
+                            isSearchFocused ? Color.accentColor.opacity(0.75) : Color.primary.opacity(0.12),
+                            lineWidth: isSearchFocused ? 1.5 : 0.7
+                        )
                 )
 
                 if !categoryCounts.isEmpty {
@@ -296,18 +306,9 @@ struct PluginStoreView: View {
 
             Spacer(minLength: 10)
 
-            Button {
+            SettingsInspectButton(helpText: "Inspect \(entry.name)") {
                 inspectedEntry = entry
-            } label: {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 26, height: 26)
-                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
-            .help("Inspect \(entry.name)")
-            .accessibilityLabel("Inspect \(entry.name)")
 
             if isInstalling {
                 ProgressView()
@@ -387,9 +388,9 @@ private struct StorePluginDetailSheet: View {
                     .padding(.vertical, 4)
                 }
 
-                Section("Permissions") {
+                Section(L10n.tr("Permissions")) {
                     if entry.permissions.isEmpty {
-                        Text("No special permissions required.")
+                        Text(L10n.tr("No special permissions required."))
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(entry.permissions) { permission in
@@ -398,17 +399,17 @@ private struct StorePluginDetailSheet: View {
                     }
                 }
 
-                Section("Package") {
-                    LabeledContent("Identifier") {
+                Section(L10n.tr("Package")) {
+                    LabeledContent(L10n.tr("Identifier")) {
                         Text(entry.id)
                             .font(.system(.callout, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
-                    LabeledContent("Plugin API") {
+                    LabeledContent(L10n.tr("Plugin API")) {
                         Text("v\(entry.pluginAPIVersion)")
                             .foregroundStyle(.secondary)
                     }
-                    LabeledContent("Compatibility") {
+                    LabeledContent(L10n.tr("Compatibility")) {
                         Text(entry.platformCompatibilityLabel)
                             .foregroundStyle(.secondary)
                     }
@@ -438,13 +439,13 @@ private struct StorePluginDetailSheet: View {
 
                 Spacer()
 
-                Button("Close") {
+                Button(L10n.tr("Close")) {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
 
                 if isInstalled && isIncompatible && entry.isSupportedOnCurrentPlatform {
-                    Button(isInstalling ? "Updating…" : "Update") {
+                    Button(isInstalling ? "Updating…" : L10n.tr("Update")) {
                         dismiss()
                         onInstall()
                     }
@@ -452,18 +453,18 @@ private struct StorePluginDetailSheet: View {
                     .disabled(isInstalling)
                     .keyboardShortcut(.defaultAction)
                 } else if isInstalled {
-                    Button("Configure") {
+                    Button(L10n.tr("Configure")) {
                         dismiss()
                         onConfigure()
                     }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                 } else if !entry.isSupportedOnCurrentPlatform {
-                    Text("Not available on macOS")
+                    Text(L10n.tr("Not available on macOS"))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
-                    Button(isInstalling ? "Installing…" : "Install") {
+                    Button(isInstalling ? "Installing…" : L10n.tr("Install")) {
                         dismiss()
                         onInstall()
                     }
@@ -500,7 +501,7 @@ private struct PluginPermissionConsentSheet: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Allow \(entry.name) to access the following?")
                                 .font(.headline)
-                            Text("Review the permissions requested by this plugin before installing.")
+                            Text(L10n.tr("Review the permissions requested by this plugin before installing."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -509,7 +510,7 @@ private struct PluginPermissionConsentSheet: View {
                     .padding(.vertical, 2)
                 }
 
-                Section("Requested Permissions") {
+                Section(L10n.tr("Requested Permissions")) {
                     ForEach(entry.permissions) { permission in
                         PermissionDetailRow(permission: permission)
                     }
@@ -523,12 +524,12 @@ private struct PluginPermissionConsentSheet: View {
             HStack(spacing: 10) {
                 Spacer()
 
-                Button("Cancel") {
+                Button(L10n.tr("Cancel")) {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
 
-                Button("Allow & Install") {
+                Button(L10n.tr("Allow & Install")) {
                     dismiss()
                     onAllowAndInstall()
                 }

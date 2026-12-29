@@ -32,7 +32,7 @@ public struct SettingsCanvasBackground: View {
     }
 }
 
-/// Dark-glass squircle icon badge matching Apple System Settings (macOS Tahoe / Sequoia style).
+/// Native macOS System Settings squircle icon badge (vibrant gradient in Light mode, Tahoe dark-glass in Dark mode).
 public struct SettingsIconBadge: View {
     public let systemImage: String
     public let tint: Color
@@ -67,25 +67,107 @@ public struct SettingsIconBadge: View {
                     )
             } else {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Color.white)
+                    .fill(
+                        LinearGradient(
+                            colors: [tint.opacity(0.86), tint],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(tint.opacity(isSelected ? 0.10 : 0.12))
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.24), Color.clear],
+                            startPoint: .top,
+                            endPoint: .center
+                        )
+                    )
             }
             Image(systemName: systemImage)
                 .font(.system(size: size * 0.50, weight: .semibold))
-                .foregroundStyle(tint)
-                .shadow(color: colorScheme == .dark ? tint.opacity(0.28) : .clear, radius: 2, y: 0.5)
+                .foregroundStyle(colorScheme == .dark ? tint : Color.white)
+                .shadow(
+                    color: colorScheme == .dark ? tint.opacity(0.28) : Color.black.opacity(0.16),
+                    radius: colorScheme == .dark ? 2 : 1,
+                    y: 0.5
+                )
         }
         .frame(width: size, height: size)
         .overlay(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .stroke(
                     colorScheme == .dark
-                        ? Color.white.opacity(isSelected ? 0.32 : 0.14)
-                        : (isSelected ? Color.white.opacity(0.55) : Color.black.opacity(0.08)),
-                    lineWidth: 0.6
+                        ? Color.white.opacity(isSelected ? 0.35 : 0.14)
+                        : (isSelected ? Color.white.opacity(0.75) : Color.black.opacity(0.10)),
+                    lineWidth: (colorScheme == .light && isSelected) ? 1.0 : 0.6
                 )
         )
+    }
+}
+
+/// Tactile circular `ⓘ` inspect button matching Apple System Settings (e.g. Bluetooth device info).
+public struct SettingsInspectButton: View {
+    public let helpText: String
+    public let action: () -> Void
+
+    @State private var isHovered = false
+
+    public init(helpText: String, action: @escaping () -> Void) {
+        self.helpText = helpText
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            Image(systemName: "info.circle")
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .frame(width: 26, height: 26)
+                .background(
+                    Circle()
+                        .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .accessibilityLabel(helpText)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
+private struct SettingsPaneCardModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                colorScheme == .dark
+                    ? Color.white.opacity(0.045)
+                    : Color(nsColor: .controlBackgroundColor)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(
+                        colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.08),
+                        lineWidth: 0.6
+                    )
+            )
+            .shadow(
+                color: colorScheme == .dark ? .clear : Color.black.opacity(0.04),
+                radius: 2,
+                y: 1
+            )
+    }
+}
+
+public extension View {
+    /// Applies a native macOS System Settings card surface with subtle border and Light-mode shadow.
+    func settingsPaneCard() -> some View {
+        modifier(SettingsPaneCardModifier())
     }
 }
 
@@ -373,6 +455,7 @@ public struct SettingsSegmentedControl<Value: Hashable>: View {
 
     @Namespace private var thumbNamespace
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveredValue: Value?
 
     public init(
         selection: Binding<Value>,
@@ -411,7 +494,10 @@ public struct SettingsSegmentedControl<Value: Hashable>: View {
     }
 
     private var thumbColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.18) : Color.white
+        if style == .toolbar {
+            return colorScheme == .dark ? Color.white.opacity(0.20) : Color.white
+        }
+        return colorScheme == .dark ? Color.white.opacity(0.18) : Color.white
     }
 
     private var thumbShadowColor: Color {
@@ -424,15 +510,12 @@ public struct SettingsSegmentedControl<Value: Hashable>: View {
                 segmentButton(option)
             }
         }
-        .padding(style == .toolbar ? 2 : 2)
+        .padding(2)
         .animation(.snappy(duration: 0.2), value: selection)
 
         if style == .toolbar {
+            // macOS 27 Tahoe toolbar already wraps `.principal` in a Liquid Glass pill container.
             track
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
-                )
         } else {
             track
                 .background(
@@ -452,6 +535,7 @@ public struct SettingsSegmentedControl<Value: Hashable>: View {
     @ViewBuilder
     private func segmentButton(_ option: SettingsSegmentedOption<Value>) -> some View {
         let isSelected = (selection == option.value)
+        let isHovered = (!isSelected && hoveredValue == option.value)
         let btn = Button {
             if let onSelect {
                 onSelect(option.value)
@@ -469,7 +553,11 @@ public struct SettingsSegmentedControl<Value: Hashable>: View {
                         .lineLimit(1)
                 }
             }
-            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+            .foregroundStyle(
+                isSelected
+                    ? Color.primary
+                    : (isHovered ? Color.primary.opacity(0.85) : Color.secondary)
+            )
             .padding(.horizontal, horizontalPadding)
             .padding(.vertical, verticalPadding)
             .frame(maxWidth: style == .standard ? .infinity : nil)
@@ -486,11 +574,26 @@ public struct SettingsSegmentedControl<Value: Hashable>: View {
                             .shadow(color: thumbShadowColor, radius: 1.2, y: 0.5)
                             .matchedGeometryEffect(id: "thumb", in: thumbNamespace)
                     }
+                } else if isHovered {
+                    if style == .toolbar {
+                        Capsule(style: .continuous)
+                            .fill(Color.primary.opacity(0.06))
+                    } else {
+                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                            .fill(Color.primary.opacity(0.05))
+                    }
                 }
             }
             .contentShape(style == .toolbar ? AnyShape(Capsule(style: .continuous)) : AnyShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous)))
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                hoveredValue = option.value
+            } else if hoveredValue == option.value {
+                hoveredValue = nil
+            }
+        }
         .accessibilityLabel(option.label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
 
@@ -1072,12 +1175,13 @@ public struct SettingsEditableListBox: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var selection: String?
-    @State private var showAddPopover = false
+    @State private var isAdding = false
     @State private var draft = ""
     @State private var editingIndex: Int?
     @State private var editingOriginal = ""
     @State private var editingDraft = ""
     @FocusState private var focusedEditIndex: Int?
+    @FocusState private var isAddFieldFocused: Bool
 
     public init(
         items: [String],
@@ -1103,7 +1207,7 @@ public struct SettingsEditableListBox: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            if items.isEmpty {
+            if items.isEmpty && !isAdding {
                 VStack {
                     Spacer()
                     Text(emptyPlaceholder)
@@ -1151,7 +1255,7 @@ public struct SettingsEditableListBox: View {
                                         .foregroundStyle(isSelected ? .white : .secondary)
                                         .frame(width: 14)
                                     Text(item)
-                                        .font(.system(.callout, design: .monospaced))
+                                        .font(.system(.callout, design: .monospaced).weight(isSelected ? .semibold : .regular))
                                         .foregroundStyle(isSelected ? .white : .primary)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
@@ -1187,6 +1291,39 @@ public struct SettingsEditableListBox: View {
                                     }
                                 }
                             }
+
+                            if !isEditing && !isSelected && (idx < items.count - 1 || isAdding) {
+                                Divider()
+                                    .opacity(0.45)
+                                    .padding(.leading, 32)
+                            }
+                        }
+
+                        if isAdding {
+                            HStack(spacing: 8) {
+                                Image(systemName: iconName)
+                                    .font(.caption)
+                                    .foregroundStyle(Color.accentColor)
+                                    .frame(width: 14)
+                                TextField("", text: $draft, prompt: Text(addPrompt))
+                                    .labelsHidden()
+                                    .textFieldStyle(.plain)
+                                    .font(.system(.callout, design: .monospaced))
+                                    .foregroundStyle(.primary)
+                                    .focused($isAddFieldFocused)
+                                    .onSubmit(commitAdd)
+                                    .onExitCommand(perform: cancelAdd)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(Color(nsColor: .textBackgroundColor))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .stroke(Color.accentColor, lineWidth: 1.5)
+                            )
                         }
                     }
                 }
@@ -1197,8 +1334,7 @@ public struct SettingsEditableListBox: View {
 
             HStack(spacing: 0) {
                 Button {
-                    draft = ""
-                    showAddPopover = true
+                    startAdding()
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 11, weight: .semibold))
@@ -1207,27 +1343,6 @@ public struct SettingsEditableListBox: View {
                 }
                 .buttonStyle(.plain)
                 .help("Add item")
-                .popover(isPresented: $showAddPopover, arrowEdge: .bottom) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        TextField("", text: $draft, prompt: Text(addPrompt))
-                            .labelsHidden()
-                            .font(.system(.body, design: .monospaced))
-                            .frame(width: 260)
-                            .onSubmit(commitAdd)
-                        HStack {
-                            Spacer()
-                            Button("Cancel") {
-                                showAddPopover = false
-                            }
-                            .controlSize(.small)
-                            Button("Add", action: commitAdd)
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                    }
-                    .padding(12)
-                }
 
                 Divider()
                     .frame(height: 14)
@@ -1246,11 +1361,22 @@ public struct SettingsEditableListBox: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(selection == nil)
+                .opacity(selection == nil ? 0.35 : 1)
                 .help("Remove selected item")
 
                 Spacer()
 
-                if let extraButtonTitle, let onExtraAction {
+                if isAdding {
+                    HStack(spacing: 6) {
+                        Button(Bundle.main.localizedString(forKey: "Cancel", value: "Cancel", table: nil), action: cancelAdd)
+                            .controlSize(.mini)
+                        Button(Bundle.main.localizedString(forKey: "Add", value: "Add", table: nil), action: commitAdd)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.mini)
+                            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    .padding(.trailing, 6)
+                } else if let extraButtonTitle, let onExtraAction {
                     Button(extraButtonTitle, action: onExtraAction)
                         .controlSize(.small)
                         .buttonStyle(.borderless)
@@ -1287,8 +1413,30 @@ public struct SettingsEditableListBox: View {
         }
     }
 
+    /// Starts inline adding at the bottom of the list box, committing any active edit first.
+    private func startAdding() {
+        if editingIndex != nil {
+            commitEdit()
+        }
+        draft = ""
+        isAdding = true
+        Task { @MainActor in
+            isAddFieldFocused = true
+        }
+    }
+
+    /// Cancels inline adding without mutating the list.
+    private func cancelAdd() {
+        isAdding = false
+        draft = ""
+        isAddFieldFocused = false
+    }
+
     /// Begins inline editing for the row at `index`, committing any other active edit first.
     private func startEditing(index: Int, item: String) {
+        if isAdding {
+            cancelAdd()
+        }
         if editingIndex != nil && editingIndex != index {
             commitEdit()
         }
@@ -1333,7 +1481,8 @@ public struct SettingsEditableListBox: View {
         guard !trimmed.isEmpty else { return }
         onAdd(trimmed)
         draft = ""
-        showAddPopover = false
+        isAdding = false
+        isAddFieldFocused = false
     }
 }
 
@@ -1344,7 +1493,9 @@ public struct ShortcutRecorderRow: View {
     @Binding public var binding: HotkeyBindingDTO
     public var onClear: (() -> Void)?
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isRecording = false
+    @State private var isKeycapHovered = false
     @State private var monitor: Any?
 
     public init(
@@ -1416,29 +1567,54 @@ public struct ShortcutRecorderRow: View {
                         .foregroundStyle(
                             isRecording
                                 ? Color.accentColor
-                                : (hasBinding ? (binding.enabled ? Color.primary : Color.secondary) : Color.secondary.opacity(0.55))
+                                : (hasBinding ? (binding.enabled ? Color.primary : Color.secondary) : (isKeycapHovered ? Color.secondary : Color.secondary.opacity(0.55)))
                         )
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isRecording ? Color.accentColor.opacity(0.14) : (hasBinding ? Color.primary.opacity(0.07) : Color.clear))
+                                .fill(keycapFill)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(
-                                    isRecording ? Color.accentColor : (hasBinding ? Color.primary.opacity(0.14) : Color.clear),
-                                    lineWidth: 1
-                                )
+                                .stroke(keycapStroke, lineWidth: isRecording ? 1.5 : 0.8)
+                        )
+                        .shadow(
+                            color: (!isRecording && hasBinding && colorScheme == .light) ? Color.black.opacity(0.08) : .clear,
+                            radius: 0.8,
+                            y: 0.6
                         )
                 }
                 .buttonStyle(.plain)
+                .onHover { hovering in
+                    isKeycapHovered = hovering
+                }
                 .help("Click and press a key combination. Press Esc to cancel.")
             }
         }
         .onDisappear {
             stopRecording()
         }
+    }
+
+    private var keycapFill: Color {
+        if isRecording {
+            return Color.accentColor.opacity(0.14)
+        }
+        if hasBinding {
+            return colorScheme == .dark ? Color.white.opacity(0.10) : Color(nsColor: .controlBackgroundColor)
+        }
+        return isKeycapHovered ? Color.primary.opacity(0.05) : Color.clear
+    }
+
+    private var keycapStroke: Color {
+        if isRecording {
+            return Color.accentColor
+        }
+        if hasBinding {
+            return colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.16)
+        }
+        return isKeycapHovered ? Color.primary.opacity(0.12) : Color.clear
     }
 
     private func startRecording() {

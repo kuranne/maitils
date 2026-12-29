@@ -202,7 +202,7 @@ private struct OverlayListPopupView: View {
                                         }
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(item.title)
-                                                .font(.body)
+                                                .font(.body.weight(isSelected ? .semibold : .regular))
                                                 .foregroundStyle(isSelected ? .white : .primary)
                                             if let subtitle = item.subtitle, !subtitle.isEmpty {
                                                 Text(subtitle)
@@ -227,6 +227,11 @@ private struct OverlayListPopupView: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .onHover { hovering in
+                                    if hovering {
+                                        controller.selectedIndex = idx
+                                    }
+                                }
                                 .id(item.id)
                             }
                         }
@@ -252,7 +257,13 @@ private struct OverlayListPopupView: View {
             .padding(.vertical, 6)
         }
         .frame(width: 460, height: 340)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background {
+            // Keep Liquid Glass on a static backdrop layer so list scrolling does not re-render it.
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(.clear)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onAppear {
             isSearchFocused = true
         }

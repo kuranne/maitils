@@ -679,6 +679,8 @@ private struct ClipboardPopupRow: View {
     let onPin: () -> Void
     let onDelete: () -> Void
 
+    @State private var isHovered = false
+
     var body: some View {
         HStack(spacing: 8) {
             if isCommandHeld {
@@ -692,7 +694,7 @@ private struct ClipboardPopupRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.preview)
-                    .font(.callout)
+                    .font(.callout.weight(isSelected ? .semibold : .regular))
                     .lineLimit(1)
                     .foregroundStyle(.primary)
 
@@ -745,7 +747,9 @@ private struct ClipboardPopupRow: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(isDragging
                       ? Color.accentColor.opacity(0.3)
-                      : (isSelected ? Color.accentColor.opacity(0.22) : Color.clear))
+                      : (isSelected
+                         ? Color.accentColor.opacity(0.22)
+                         : (isHovered ? Color.primary.opacity(0.06) : Color.clear)))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -757,6 +761,9 @@ private struct ClipboardPopupRow: View {
                 )
         )
         .contentShape(Rectangle())
+        .onHover { hovering in
+            isHovered = hovering
+        }
         .onTapGesture(perform: onTap)
         .contextMenu {
             if let onFixLayout {
