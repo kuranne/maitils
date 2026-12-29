@@ -12,23 +12,6 @@ struct MainWindowView: View {
     @State private var transitionDirection: CGFloat = 1
     @State private var lastTabIndex: Int = 0
 
-    private static let toolbarAppIcon: NSImage = {
-        let size = NSSize(width: 20, height: 20)
-        let image = NSImage(size: size)
-        image.lockFocus()
-        NSApp.applicationIconImage?.draw(in: NSRect(origin: .zero, size: size))
-        image.unlockFocus()
-        return image
-    }()
-
-    private static let appVersion: String = {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.0"
-    }()
-
-    private static let isDevChannel: Bool = {
-        Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
-    }()
-
     var body: some View {
         ZStack {
             detailView
@@ -74,22 +57,6 @@ struct MainWindowView: View {
                     .keyboardShortcut("]", modifiers: .command)
                     .help("\(L10n.tr("Forward")) (⌘])")
                 }
-
-                ToolbarItem(placement: .navigation) {
-                    HStack(spacing: 6) {
-                        Image(nsImage: Self.toolbarAppIcon)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 20, height: 20)
-                        Text("Maitils")
-                            .font(.headline)
-                        Text(Self.isDevChannel ? "\(Self.appVersion)-dev" : Self.appVersion)
-                            .font(Self.isDevChannel ? .caption.weight(.medium) : .caption)
-                            .foregroundStyle(Self.isDevChannel ? Color.orange : Color.secondary)
-                    }
-                    .fixedSize()
-                }
-                .sharedBackgroundVisibility(.hidden)
 
                 ToolbarItem(placement: .principal) {
                     SettingsSegmentedControl(

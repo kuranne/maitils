@@ -11,7 +11,8 @@ struct GeneralSettingsView: View {
     private var versionString: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        return "\(short) (\(build))"
+        let isDev = Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
+        return isDev ? "\(short)-dev (\(build))" : "\(short) (\(build))"
     }
 
     private var hasAccessibility: Bool {
