@@ -27,6 +27,15 @@ public final class SettingsRouter: ObservableObject {
     /// `NavigationStack` path for drilled-down plugin settings pages inside `Installed`.
     @Published public var installedPath: [String] = []
 
+    /// History stack enabling forward (`>`) navigation after popping from `installedPath`.
+    @Published public var installedForwardStack: [String] = []
+
+    /// Whether the `<` back button can pop from `installedPath`.
+    public var canGoBackInstalled: Bool { !installedPath.isEmpty }
+
+    /// Whether the `>` forward button can re-open a recently popped plugin.
+    public var canGoForwardInstalled: Bool { !installedForwardStack.isEmpty }
+
     /// Active left-sidebar plugin ID selected in Shortcuts (empty auto-selects the first installed plugin).
     @Published public var selectedShortcutScope: String = ""
 
@@ -45,8 +54,21 @@ public final class SettingsRouter: ObservableObject {
     public func openFeatureSheet(_ moduleID: String) {
         selection = .installed
         if installedPath.last != moduleID {
+            installedForwardStack.removeAll()
             installedPath = [moduleID]
         }
+    }
+
+    /// Pops the current plugin from `installedPath` and records it on `installedForwardStack`.
+    public func goBackInstalled() {
+        guard let current = installedPath.popLast() else { return }
+        installedForwardStack.append(current)
+    }
+
+    /// Re-pushes the most recently backed-out plugin onto `installedPath`.
+    public func goForwardInstalled() {
+        guard let next = installedForwardStack.popLast() else { return }
+        installedPath.append(next)
     }
 
     /// Switches to `Shortcuts` and selects `pluginID` in the left sidebar.
@@ -55,8 +77,9 @@ public final class SettingsRouter: ObservableObject {
         selection = .shortcuts
     }
 
-    /// Removes `moduleID` from the navigation stack (for example, after uninstalling).
+    /// Removes `moduleID` from the navigation and forward stacks (for example, after uninstalling).
     public func popInstalledPlugin(_ moduleID: String) {
         installedPath.removeAll { $0 == moduleID }
+        installedForwardStack.removeAll { $0 == moduleID }
     }
 }

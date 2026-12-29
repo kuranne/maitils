@@ -138,6 +138,104 @@ public struct SettingsInspectButton: View {
     }
 }
 
+/// Liquid Glass back/forward history pill matching macOS 27 Tahoe System Settings (`< | >`).
+public struct SettingsNavigationPill: View {
+    private enum Side {
+        case back
+        case forward
+    }
+
+    public let canGoBack: Bool
+    public let canGoForward: Bool
+    public let onBack: () -> Void
+    public let onForward: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveredSide: Side?
+
+    public init(
+        canGoBack: Bool,
+        canGoForward: Bool,
+        onBack: @escaping () -> Void,
+        onForward: @escaping () -> Void
+    ) {
+        self.canGoBack = canGoBack
+        self.canGoForward = canGoForward
+        self.onBack = onBack
+        self.onForward = onForward
+    }
+
+    public var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onBack) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(canGoBack ? Color.primary : Color.secondary.opacity(0.45))
+                    .frame(width: 30, height: 26)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(canGoBack && hoveredSide == .back ? Color.primary.opacity(0.06) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canGoBack)
+            .keyboardShortcut("[", modifiers: .command)
+            .help("Back (⌘[)")
+            .accessibilityLabel("Back")
+            .onHover { hovering in
+                if hovering {
+                    hoveredSide = .back
+                } else if hoveredSide == .back {
+                    hoveredSide = nil
+                }
+            }
+
+            Rectangle()
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.20 : 0.16))
+                .frame(width: 1, height: 13)
+
+            Button(action: onForward) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(canGoForward ? Color.primary : Color.secondary.opacity(0.45))
+                    .frame(width: 30, height: 26)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(canGoForward && hoveredSide == .forward ? Color.primary.opacity(0.06) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canGoForward)
+            .keyboardShortcut("]", modifiers: .command)
+            .help("Forward (⌘])")
+            .accessibilityLabel("Forward")
+            .onHover { hovering in
+                if hovering {
+                    hoveredSide = .forward
+                } else if hoveredSide == .forward {
+                    hoveredSide = nil
+                }
+            }
+        }
+        .padding(.horizontal, 2)
+        .glassEffect(.regular, in: Capsule())
+        .overlay(
+            Capsule(style: .continuous)
+                .stroke(
+                    colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10),
+                    lineWidth: 0.7
+                )
+        )
+        .shadow(
+            color: colorScheme == .dark ? Color.black.opacity(0.22) : Color.black.opacity(0.07),
+            radius: 2,
+            y: 1
+        )
+    }
+}
+
 private struct SettingsPaneCardModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 

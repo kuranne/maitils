@@ -6,7 +6,6 @@ struct FeatureHubView: View {
     // Keep `plugins` unobserved here so `stateRevision` bumps never rebuild active `.navigationDestination` detail views.
     let plugins: PluginHostManager
     @ObservedObject var router: SettingsRouter
-    @State private var isBackHovered = false
 
     var body: some View {
         NavigationStack(path: $router.installedPath) {
@@ -16,35 +15,13 @@ struct FeatureHubView: View {
                         let pluginName = plugins.installedInfo[pluginID]?.manifest.name
                             ?? plugins.catalogEntry(for: pluginID)?.name
                             ?? pluginID
-                        HStack(spacing: 6) {
-                            Button {
-                                router.popInstalledPlugin(pluginID)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "chevron.left")
-                                        .font(.system(size: 12, weight: .semibold))
-                                    Text(L10n.tr("Installed"))
-                                        .font(.callout.weight(.medium))
-                                }
-                                .foregroundStyle(isBackHovered ? Color.primary : Color.secondary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(isBackHovered ? Color.primary.opacity(0.07) : Color.clear)
-                                )
-                                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                            .onHover { hovering in
-                                isBackHovered = hovering
-                            }
-                            .keyboardShortcut("[", modifiers: .command)
-                            .help("Back to Installed (⌘[)")
-
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.tertiary)
+                        HStack(spacing: 10) {
+                            SettingsNavigationPill(
+                                canGoBack: router.canGoBackInstalled,
+                                canGoForward: router.canGoForwardInstalled,
+                                onBack: { router.goBackInstalled() },
+                                onForward: { router.goForwardInstalled() }
+                            )
 
                             Text(pluginName)
                                 .font(.headline)
@@ -53,8 +30,7 @@ struct FeatureHubView: View {
                             Spacer()
                         }
                         .padding(.horizontal, 16)
-                        .padding(.top, 9)
-                        .padding(.bottom, 7)
+                        .padding(.vertical, 8)
                         .background(SettingsCanvasBackground())
 
                         Divider()
