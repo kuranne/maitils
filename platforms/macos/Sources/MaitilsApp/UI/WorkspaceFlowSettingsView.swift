@@ -161,7 +161,8 @@ struct WorkspaceFlowSettingsView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                     } else {
-                        ForEach(workspaces, id: \.id) { ws in
+                        ForEach(workspaces.map { (key: "workspace:\($0.id)", ws: $0) }, id: \.key) { entry in
+                            let ws = entry.ws
                             let isActive = (ws.id == capability.activeWorkspaceID)
                             let isSelected = (!showingSettings && selection == .workspace(ws.id))
                             sidebarRow(
@@ -187,7 +188,8 @@ struct WorkspaceFlowSettingsView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                     } else {
-                        ForEach(dockProfiles, id: \.self) { profileID in
+                        ForEach(dockProfiles.map { (key: "dock:\($0)", id: $0) }, id: \.key) { entry in
+                            let profileID = entry.id
                             let isActive = (profileID == capability.activeDockProfile)
                             let isSelected = (!showingSettings && selection == .dock(profileID))
                             sidebarRow(
