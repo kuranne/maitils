@@ -1,4 +1,4 @@
-//! Pure-Rust `Automation` plugin manifest & fallback metadata (`kuranne/automation`, `v0.4.0`).
+//! Pure-Rust `Automation` plugin manifest & fallback metadata (`kuranne/automation`, `v0.5.0`).
 //!
 //! Its native macOS master-detail UI is rendered by `AutomationSettingsView`,
 //! while sequential rule evaluation and non-destructive legacy migration execute in
@@ -26,7 +26,7 @@ impl MaitilsPlugin for AutomationPlugin {
             categories: vec!["Automation".into(), "Productivity".into(), "Media".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
-            summary: "Sequential WHEN/IF/THEN-ELSE automation combining OS actions, URLs, shortcuts, HUD alerts, shell commands, and typed plugin actions.".into(),
+            summary: "Sequential WHEN/IF/THEN-ELSE automation combining App Commands (sdef) & property conditions, OS actions, URLs, shortcuts, HUD alerts, shell commands, and typed plugin actions.".into(),
             system_image: "gearshape.2".into(),
             tint: "orange".into(),
             library: platform_library_filename("maitils_plugin_automation"),

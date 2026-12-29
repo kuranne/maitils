@@ -751,4 +751,60 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         )
         XCTAssertNil(BrowserSupport.decodeMozLz4SessionURL(from: Data("invalid".utf8)))
     }
+
+    /// Verifies `app_command` DTO round-trip, `system.app.property`, and parameterized `plugin_conditions`.
+    func testAutomationAppCommandAndParameterizedConditions() throws {
+        let step = AutomationStepDTO(
+            id: "s1",
+            kind: "app_command",
+            params: ["level": .int(50)],
+            name: "sound volume",
+            bundleID: "com.spotify.client",
+            operation: "set_property",
+            directValue: "50"
+        )
+        let rule = AutomationRuleDTO(
+            id: "app-cmd-rule",
+            name: "App Command Rule",
+            enabled: true,
+            trigger: "system.manual",
+            matchMode: "all",
+            conditions: [
+                AutomationConditionDTO(kind: "system.app.property", value: "com.spotify.client|player state|playing"),
+                AutomationConditionDTO(kind: "kuranne/menu-action.menu.checked", value: "File > Auto Save"),
+            ],
+            thenActions: [step],
+            elseActions: [AutomationStepDTO(kind: "notify", title: "Skipped")]
+        )
+        let cfg = AutomationConfigDTO(enabled: true, rules: [rule])
+        let encoded = try JSONEncoder().encode(cfg)
+        let decoded = try JSONDecoder().decode(AutomationConfigDTO.self, from: encoded)
+        XCTAssertTrue(cfg.semanticallyEquals(decoded))
+        XCTAssertEqual(decoded.rules[0].thenActions[0].bundleID, "com.spotify.client")
+        XCTAssertEqual(decoded.rules[0].thenActions[0].operation, "set_property")
+        XCTAssertEqual(decoded.rules[0].thenActions[0].directValue, "50")
+
+        let ev = AutomationEventDTO(trigger: "system.manual", target: "app-cmd-rule")
+        let thenPlans = RustRuntime.evaluateAutomation(
+            config: cfg,
+            event: ev,
+            context: AutomationContextDTO(
+                pluginConditions: ["kuranne/menu-action.menu.checked::File > Auto Save": .bool(true)],
+                appProperties: ["com.spotify.client|player state": "Playing"]
+            )
+        )
+        XCTAssertEqual(thenPlans.first?.branch, "then")
+        XCTAssertEqual(thenPlans.first?.steps.first?.kind, "app_command")
+        XCTAssertEqual(thenPlans.first?.steps.first?.operation, "set_property")
+
+        let elsePlans = RustRuntime.evaluateAutomation(
+            config: cfg,
+            event: ev,
+            context: AutomationContextDTO(
+                pluginConditions: ["kuranne/menu-action.menu.checked::File > Auto Save": .bool(true)],
+                appProperties: ["com.spotify.client|player state": "paused"]
+            )
+        )
+        XCTAssertEqual(elsePlans.first?.branch, "else")
+    }
 }

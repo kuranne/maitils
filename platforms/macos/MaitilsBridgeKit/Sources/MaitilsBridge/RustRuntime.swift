@@ -1426,10 +1426,15 @@ public struct AutomationStepDTO: Codable, Equatable, Sendable, Identifiable {
     public var sound: String
     public var seconds: Double
     public var command: String
+    public var bundleID: String
+    public var operation: String
+    public var directValue: String
 
     enum CodingKeys: String, CodingKey {
-        case kind, url, action, params, target, path, name, input, title, subtitle, position, sound, seconds, command
+        case kind, url, action, params, target, path, name, input, title, subtitle, position, sound, seconds, command, operation
         case pluginID = "plugin_id"
+        case bundleID = "bundle_id"
+        case directValue = "direct_value"
     }
 
     public init(
@@ -1448,7 +1453,10 @@ public struct AutomationStepDTO: Codable, Equatable, Sendable, Identifiable {
         position: String = "dock",
         sound: String = "",
         seconds: Double = 1.0,
-        command: String = ""
+        command: String = "",
+        bundleID: String = "",
+        operation: String = "command",
+        directValue: String = ""
     ) {
         self.id = id
         self.kind = kind
@@ -1466,6 +1474,9 @@ public struct AutomationStepDTO: Codable, Equatable, Sendable, Identifiable {
         self.sound = sound
         self.seconds = seconds
         self.command = command
+        self.bundleID = bundleID
+        self.operation = operation
+        self.directValue = directValue
     }
 
     public init(from decoder: Decoder) throws {
@@ -1487,6 +1498,9 @@ public struct AutomationStepDTO: Codable, Equatable, Sendable, Identifiable {
         self.sound = try c.decodeIfPresent(String.self, forKey: .sound) ?? ""
         self.seconds = try c.decodeIfPresent(Double.self, forKey: .seconds) ?? 0.0
         self.command = try c.decodeIfPresent(String.self, forKey: .command) ?? ""
+        self.bundleID = try c.decodeIfPresent(String.self, forKey: .bundleID) ?? ""
+        self.operation = try c.decodeIfPresent(String.self, forKey: .operation) ?? "command"
+        self.directValue = try c.decodeIfPresent(String.self, forKey: .directValue) ?? ""
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1515,6 +1529,12 @@ public struct AutomationStepDTO: Codable, Equatable, Sendable, Identifiable {
             try c.encode(seconds, forKey: .seconds)
         case "shell":
             try c.encode(command, forKey: .command)
+        case "app_command":
+            try c.encode(bundleID, forKey: .bundleID)
+            try c.encode(operation, forKey: .operation)
+            try c.encode(name, forKey: .name)
+            try c.encode(directValue, forKey: .directValue)
+            try c.encode(params, forKey: .params)
         default:
             break
         }
@@ -1531,6 +1551,12 @@ public struct AutomationStepDTO: Codable, Equatable, Sendable, Identifiable {
         case "notify": return title == other.title && subtitle == other.subtitle && position == other.position && sound == other.sound
         case "wait": return seconds == other.seconds
         case "shell": return command == other.command
+        case "app_command":
+            return bundleID == other.bundleID
+                && operation == other.operation
+                && name == other.name
+                && directValue == other.directValue
+                && params == other.params
         default: return true
         }
     }
@@ -1764,6 +1790,7 @@ public struct AutomationContextDTO: Codable, Equatable, Sendable {
     public var browserDomain: String
     public var onAcPower: Bool
     public var pluginConditions: [String: PluginJSONValueDTO]
+    public var appProperties: [String: String]
 
     enum CodingKeys: String, CodingKey {
         case runningApps = "running_apps"
@@ -1773,6 +1800,7 @@ public struct AutomationContextDTO: Codable, Equatable, Sendable {
         case browserDomain = "browser_domain"
         case onAcPower = "on_ac_power"
         case pluginConditions = "plugin_conditions"
+        case appProperties = "app_properties"
     }
 
     public init(
@@ -1782,7 +1810,8 @@ public struct AutomationContextDTO: Codable, Equatable, Sendable {
         mediaPlaying: Bool = false,
         browserDomain: String = "",
         onAcPower: Bool = true,
-        pluginConditions: [String: PluginJSONValueDTO] = [:]
+        pluginConditions: [String: PluginJSONValueDTO] = [:],
+        appProperties: [String: String] = [:]
     ) {
         self.runningApps = runningApps
         self.frontmostApp = frontmostApp
@@ -1791,6 +1820,7 @@ public struct AutomationContextDTO: Codable, Equatable, Sendable {
         self.browserDomain = browserDomain
         self.onAcPower = onAcPower
         self.pluginConditions = pluginConditions
+        self.appProperties = appProperties
     }
 
     public init(from decoder: Decoder) throws {
@@ -1802,6 +1832,7 @@ public struct AutomationContextDTO: Codable, Equatable, Sendable {
         self.browserDomain = try c.decodeIfPresent(String.self, forKey: .browserDomain) ?? ""
         self.onAcPower = try c.decodeIfPresent(Bool.self, forKey: .onAcPower) ?? true
         self.pluginConditions = try c.decodeIfPresent([String: PluginJSONValueDTO].self, forKey: .pluginConditions) ?? [:]
+        self.appProperties = try c.decodeIfPresent([String: String].self, forKey: .appProperties) ?? [:]
     }
 }
 
