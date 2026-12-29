@@ -103,6 +103,7 @@ struct AutomationSettingsView: View {
         let label = Label(isTH ? "ตั้งค่า" : "Settings", systemImage: showingSettings ? "gearshape.fill" : "gearshape")
         if showingSettings {
             Button {
+                NSApp.keyWindow?.makeFirstResponder(nil)
                 showingSettings.toggle()
             } label: {
                 label
@@ -111,6 +112,7 @@ struct AutomationSettingsView: View {
             .buttonStyle(.borderedProminent)
         } else {
             Button {
+                NSApp.keyWindow?.makeFirstResponder(nil)
                 showingSettings.toggle()
             } label: {
                 label
@@ -143,6 +145,7 @@ struct AutomationSettingsView: View {
                             let isHovered = (!isSelected && hoveredRuleID == rule.id)
                             let isRunning = capability.runningRuleIDs.contains(rule.id)
                             Button {
+                                NSApp.keyWindow?.makeFirstResponder(nil)
                                 showingSettings = false
                                 selectedRuleID = rule.id
                             } label: {
@@ -287,6 +290,7 @@ struct AutomationSettingsView: View {
                 settingsDetailView
             } else if let id = selectedRuleID, let rule = rules.first(where: { $0.id == id }) {
                 ruleDetailView(rule: rule)
+                    .id(rule.id)
             } else {
                 ContentUnavailableView(
                     isTH ? "ยังไม่ได้เลือกกฎ" : "No Rule Selected",
@@ -683,105 +687,125 @@ struct AutomationSettingsView: View {
         let locale = AppLocale.effectiveLanguageCode()
         let isKnownSystem = cond.kind.hasPrefix("system.")
         let isPluginInstalled = pluginBus.allConditions.contains { $0.id == cond.kind }
-        return HStack(spacing: 6) {
-            Text("\(index + 1)")
-                .font(.system(.caption2, design: .monospaced).weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 18, height: 18)
-                .background(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.primary.opacity(0.08))
-                )
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("\(index + 1)")
+                    .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(Color.primary.opacity(0.08))
+                    )
 
-            Picker(
-                "Kind",
-                selection: Binding(
-                    get: { cond.kind },
-                    set: { next in
-                        capability.updateRule(id: rule.id) {
-                            guard $0.conditions.indices.contains(index) else { return }
-                            $0.conditions[index].kind = next
-                        }
-                    }
-                )
-            ) {
-                Text(isTH ? "แอพเปิดอยู่" : "App Running").tag(AutomationSystemIDs.appRunning)
-                Text(isTH ? "แอพด้านหน้า" : "Frontmost App").tag(AutomationSystemIDs.appFrontmost)
-                Text(isTH ? "เพลงกำลังเล่น" : "Media Playing").tag(AutomationSystemIDs.mediaPlaying)
-                Text(isTH ? "โดเมนเบราว์เซอร์" : "Browser Domain").tag(AutomationSystemIDs.browserDomain)
-                Text(isTH ? "เสียบชาร์จ (AC)" : "On AC Power").tag(AutomationSystemIDs.onACPower)
-                ForEach(pluginBus.allConditions) { spec in
-                    Text(spec.localizedLabel(for: locale)).tag(spec.id)
-                }
-                if !isKnownSystem && !isPluginInstalled {
-                    Text("\(cond.kind) (\(isTH ? "ไม่ได้ติดตั้ง" : "Not Installed"))").tag(cond.kind)
-                }
-            }
-            .labelsHidden()
-            .frame(width: 148)
-
-            Picker(
-                "Negate",
-                selection: Binding(
-                    get: { cond.negate },
-                    set: { next in
-                        capability.updateRule(id: rule.id) {
-                            guard $0.conditions.indices.contains(index) else { return }
-                            $0.conditions[index].negate = next
-                        }
-                    }
-                )
-            ) {
-                Text(isTH ? "คือ" : "is").tag(false)
-                Text(isTH ? "ไม่ใช่" : "is not").tag(true)
-            }
-            .labelsHidden()
-            .frame(width: 68)
-
-            if conditionNeedsValue(cond.kind) {
-                SettingsCommitTextField(
-                    conditionPlaceholder(cond.kind),
-                    value: cond.value,
-                    onCommit: { next in
-                        capability.updateRule(id: rule.id, debouncePersist: true) {
-                            guard $0.conditions.indices.contains(index) else { return }
-                            $0.conditions[index].value = next
-                        }
-                    }
-                )
-                .frame(maxWidth: .infinity)
-
-                if cond.kind == AutomationSystemIDs.appRunning || cond.kind == AutomationSystemIDs.appFrontmost {
-                    Button {
-                        if let picked = capability.pickAppBundleID() {
+                Picker(
+                    "Kind",
+                    selection: Binding(
+                        get: { cond.kind },
+                        set: { next in
                             capability.updateRule(id: rule.id) {
                                 guard $0.conditions.indices.contains(index) else { return }
-                                $0.conditions[index].value = picked
+                                $0.conditions[index].kind = next
                             }
                         }
-                    } label: {
-                        Image(systemName: "folder")
+                    )
+                ) {
+                    Text(isTH ? "แอพเปิดอยู่" : "App Running").tag(AutomationSystemIDs.appRunning)
+                    Text(isTH ? "แอพด้านหน้า" : "Frontmost App").tag(AutomationSystemIDs.appFrontmost)
+                    Text(isTH ? "เพลงกำลังเล่น" : "Media Playing").tag(AutomationSystemIDs.mediaPlaying)
+                    Text(isTH ? "โดเมนเบราว์เซอร์" : "Browser Domain").tag(AutomationSystemIDs.browserDomain)
+                    Text(isTH ? "เสียบชาร์จ (AC)" : "On AC Power").tag(AutomationSystemIDs.onACPower)
+                    Text(isTH ? "คุณสมบัติแอพ (sdef)" : "App Property (sdef)").tag(AutomationSystemIDs.appProperty)
+                    ForEach(pluginBus.allConditions) { spec in
+                        Text(spec.localizedLabel(for: locale)).tag(spec.id)
                     }
-                    .controlSize(.small)
-                    .help(isTH ? "เลือกแอพ…" : "Pick App…")
+                    if !isKnownSystem && !isPluginInstalled {
+                        Text("\(cond.kind) (\(isTH ? "ไม่ได้ติดตั้ง" : "Not Installed"))").tag(cond.kind)
+                    }
                 }
-            } else {
-                Spacer()
+                .labelsHidden()
+                .frame(width: 164)
+
+                Picker(
+                    "Negate",
+                    selection: Binding(
+                        get: { cond.negate },
+                        set: { next in
+                            capability.updateRule(id: rule.id) {
+                                guard $0.conditions.indices.contains(index) else { return }
+                                $0.conditions[index].negate = next
+                            }
+                        }
+                    )
+                ) {
+                    Text(isTH ? "คือ" : "is").tag(false)
+                    Text(isTH ? "ไม่ใช่" : "is not").tag(true)
+                }
+                .labelsHidden()
+                .frame(width: 68)
+
+                if cond.kind == AutomationSystemIDs.appProperty {
+                    Spacer()
+                } else if conditionNeedsValue(cond.kind) {
+                    SettingsCommitTextField(
+                        conditionPlaceholder(cond.kind),
+                        value: cond.value,
+                        onCommit: { next in
+                            capability.updateRule(id: rule.id, debouncePersist: true) {
+                                guard $0.conditions.indices.contains(index) else { return }
+                                $0.conditions[index].value = next
+                            }
+                        }
+                    )
+                    .frame(maxWidth: .infinity)
+
+                    if cond.kind == AutomationSystemIDs.appRunning || cond.kind == AutomationSystemIDs.appFrontmost {
+                        Button {
+                            if let picked = capability.pickAppBundleID() {
+                                capability.updateRule(id: rule.id) {
+                                    guard $0.conditions.indices.contains(index) else { return }
+                                    $0.conditions[index].value = picked
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "folder")
+                        }
+                        .controlSize(.small)
+                        .help(isTH ? "เลือกแอพ…" : "Pick App…")
+                    }
+                } else {
+                    Spacer()
+                }
+
+                Button {
+                    capability.updateRule(id: rule.id) {
+                        guard $0.conditions.indices.contains(index) else { return }
+                        $0.conditions.remove(at: index)
+                    }
+                } label: {
+                    Image(systemName: "minus.circle")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(isTH ? "ลบเงื่อนไขนี้" : "Remove condition")
             }
 
-            Button {
-                capability.updateRule(id: rule.id) {
-                    guard $0.conditions.indices.contains(index) else { return }
-                    $0.conditions.remove(at: index)
-                }
-            } label: {
-                Image(systemName: "minus.circle")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
+            if cond.kind == AutomationSystemIDs.appProperty {
+                AppPropertyConditionEditor(
+                    rawValue: cond.value,
+                    isTH: isTH,
+                    onPickApp: { capability.pickAppBundleID() },
+                    onUpdate: { newValue, debounce in
+                        capability.updateRule(id: rule.id, debouncePersist: debounce) {
+                            guard $0.conditions.indices.contains(index) else { return }
+                            $0.conditions[index].value = newValue
+                        }
+                    }
+                )
+                .padding(.leading, 24)
             }
-            .buttonStyle(.plain)
-            .help(isTH ? "ลบเงื่อนไขนี้" : "Remove condition")
         }
     }
 
@@ -858,6 +882,11 @@ struct AutomationSettingsView: View {
                     appendStep(to: ruleID, isElse: isElse, step: AutomationStepDTO(kind: "quit_app"))
                 } label: {
                     Label(isTH ? "ปิดแอพ" : "Quit App", systemImage: "xmark.app")
+                }
+                Button {
+                    appendStep(to: ruleID, isElse: isElse, step: AutomationStepDTO(kind: "app_command", operation: "command"))
+                } label: {
+                    Label(isTH ? "คำสั่งแอพ (sdef)" : "App Command (sdef)", systemImage: "command.square")
                 }
                 Button {
                     appendStep(to: ruleID, isElse: isElse, step: AutomationStepDTO(kind: "open_path"))
@@ -1164,6 +1193,16 @@ struct AutomationSettingsView: View {
                 )
                 .frame(width: 90)
             }
+
+        case "app_command":
+            AppCommandStepEditor(
+                step: step,
+                isTH: isTH,
+                onPickApp: { capability.pickAppBundleID() },
+                onMutate: { debounce, mutate in
+                    mutateStep(ruleID: ruleID, isElse: isElse, at: index, debouncePersist: debounce, mutate: mutate)
+                }
+            )
 
         case "shell":
             VStack(alignment: .leading, spacing: 4) {
@@ -1568,6 +1607,7 @@ struct AutomationSettingsView: View {
         case "open_url": return "link"
         case "open_app": return "app.badge"
         case "quit_app": return "xmark.app"
+        case "app_command": return "command.square"
         case "open_path": return "folder"
         case "run_shortcut": return "bolt.horizontal"
         case "notify": return "bell.badge"
@@ -1589,6 +1629,12 @@ struct AutomationSettingsView: View {
         case "open_url": return isTH ? "เปิด URL" : "Open URL"
         case "open_app": return isTH ? "เปิดแอพ" : "Open App"
         case "quit_app": return isTH ? "ปิดแอพ" : "Quit App"
+        case "app_command":
+            if !step.name.isEmpty {
+                let verb = step.operation == "set_property" ? (isTH ? "ตั้งค่า" : "Set") : (isTH ? "คำสั่ง" : "App")
+                return "\(verb) · \(step.name)"
+            }
+            return isTH ? "คำสั่งแอพ (sdef)" : "App Command (sdef)"
         case "open_path": return isTH ? "เปิดไฟล์ / โฟลเดอร์" : "Open File / Folder"
         case "run_shortcut": return isTH ? "รัน Apple Shortcut" : "Run Apple Shortcut"
         case "notify": return isTH ? "แสดงการแจ้งเตือน" : "Show Notification"
@@ -1661,7 +1707,7 @@ struct AutomationSettingsView: View {
 
     private func conditionNeedsValue(_ kind: String) -> Bool {
         switch kind {
-        case AutomationSystemIDs.appRunning, AutomationSystemIDs.appFrontmost, AutomationSystemIDs.browserDomain:
+        case AutomationSystemIDs.appRunning, AutomationSystemIDs.appFrontmost, AutomationSystemIDs.browserDomain, AutomationSystemIDs.appProperty:
             return true
         case AutomationSystemIDs.mediaPlaying, AutomationSystemIDs.onACPower:
             return false
@@ -1677,6 +1723,7 @@ struct AutomationSettingsView: View {
         switch kind {
         case AutomationSystemIDs.browserDomain: return "youtube.com"
         case AutomationSystemIDs.appRunning, AutomationSystemIDs.appFrontmost: return "com.microsoft.VSCode"
+        case AutomationSystemIDs.appProperty: return "com.spotify.client|player state|playing"
         default:
             if let spec = pluginBus.allConditions.first(where: { $0.id == kind }),
                let placeholder = spec.valuePlaceholder,
@@ -1684,6 +1731,487 @@ struct AutomationSettingsView: View {
                 return placeholder
             }
             return "value"
+        }
+    }
+}
+
+/// Inline editor for `AutomationStepDTO(kind: "app_command")` backed by live `/usr/bin/sdef` inspection.
+private struct AppCommandStepEditor: View {
+    let step: AutomationStepDTO
+    let isTH: Bool
+    let onPickApp: () -> String?
+    let onMutate: (_ debounce: Bool, _ mutate: (inout AutomationStepDTO) -> Void) -> Void
+
+    @State private var scriptableApps: [ScriptableAppEntry] = []
+    @State private var dictionary: SdefAppDictionary?
+    @State private var isLoadingDictionary = false
+
+    private var selectionTag: String {
+        guard !step.name.isEmpty else { return "" }
+        return "\(step.operation == "set_property" ? "set_property" : "command"):\(step.name)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                SettingsCommitTextField(
+                    isTH ? "Bundle ID (เช่น com.spotify.client)" : "Bundle ID (e.g. com.spotify.client)",
+                    value: step.bundleID,
+                    onCommit: { next in
+                        onMutate(true) {
+                            let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if $0.bundleID != trimmed {
+                                $0.bundleID = trimmed
+                                $0.name = ""
+                                $0.directValue = ""
+                                $0.params = [:]
+                            }
+                        }
+                    }
+                )
+
+                if !scriptableApps.isEmpty {
+                    Menu(isTH ? "แอพที่มี…" : "Apps…") {
+                        ForEach(scriptableApps) { app in
+                            Button(app.name) {
+                                onMutate(false) {
+                                    $0.bundleID = app.bundleID
+                                    $0.name = ""
+                                    $0.directValue = ""
+                                    $0.params = [:]
+                                }
+                            }
+                        }
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+
+                Button(isTH ? "เลือกแอพ…" : "Pick App…") {
+                    if let picked = onPickApp() {
+                        onMutate(false) {
+                            $0.bundleID = picked
+                            $0.name = ""
+                            $0.directValue = ""
+                            $0.params = [:]
+                        }
+                    }
+                }
+                .controlSize(.small)
+            }
+
+            if isLoadingDictionary {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(isTH ? "กำลังอ่าน Scripting Dictionary (sdef)…" : "Loading Scripting Dictionary (sdef)…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if step.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(isTH ? "เลือกแอพเพื่อดูรายการคำสั่งและคุณสมบัติจาก sdef" : "Select an app to browse its sdef commands and writable properties.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let dictionary {
+                Picker(
+                    isTH ? "คำสั่ง" : "Action",
+                    selection: Binding(
+                        get: { selectionTag },
+                        set: { next in
+                            guard let colon = next.firstIndex(of: ":") else { return }
+                            let op = String(next[..<colon])
+                            let name = String(next[next.index(after: colon)...])
+                            onMutate(false) {
+                                $0.operation = op
+                                $0.name = name
+                                $0.directValue = Self.defaultValue(for: op, name: name, in: dictionary)
+                                $0.params = [:]
+                            }
+                        }
+                    )
+                ) {
+                    if selectionTag.isEmpty {
+                        Text(isTH ? "เลือกคำสั่งหรือคุณสมบัติ…" : "Choose command or property…").tag("")
+                    }
+                    if !dictionary.commands.isEmpty {
+                        Section(isTH ? "คำสั่ง (Commands)" : "Commands") {
+                            ForEach(dictionary.commands) { cmd in
+                                Text(cmd.name).tag("command:\(cmd.name)")
+                            }
+                        }
+                    }
+                    if !dictionary.writableProperties.isEmpty {
+                        Section(isTH ? "ตั้งค่าคุณสมบัติ (Set Property)" : "Set Property") {
+                            ForEach(dictionary.writableProperties) { prop in
+                                Text(prop.name).tag("set_property:\(prop.name)")
+                            }
+                        }
+                    }
+                    if !step.name.isEmpty
+                        && dictionary.command(named: step.name) == nil
+                        && dictionary.property(named: step.name) == nil {
+                        Text("\(step.name) (\(isTH ? "ไม่อยู่ใน sdef" : "Not in sdef"))").tag(selectionTag)
+                    }
+                }
+
+                if step.operation == "set_property", let prop = dictionary.property(named: step.name) {
+                    SdefValueInput(
+                        label: prop.name,
+                        valueType: prop.type,
+                        value: step.directValue,
+                        isTH: isTH,
+                        onUpdate: { newVal, debounce in
+                            onMutate(debounce) { $0.directValue = newVal }
+                        }
+                    )
+                } else if step.operation == "command", let cmd = dictionary.command(named: step.name) {
+                    if let direct = cmd.directParameter {
+                        SdefValueInput(
+                            label: direct.description.isEmpty ? (isTH ? "ค่า (Direct)" : "Value") : direct.name,
+                            valueType: direct.type,
+                            value: step.directValue,
+                            isTH: isTH,
+                            onUpdate: { newVal, debounce in
+                                onMutate(debounce) { $0.directValue = newVal }
+                            }
+                        )
+                    }
+                    ForEach(cmd.parameters) { param in
+                        let currentStr = Self.stringFromJSON(step.params[param.name])
+                        SdefValueInput(
+                            label: param.name,
+                            valueType: param.type,
+                            value: currentStr,
+                            isTH: isTH,
+                            onUpdate: { newVal, debounce in
+                                onMutate(debounce) {
+                                    $0.params[param.name] = Self.jsonValue(from: newVal, type: param.type)
+                                }
+                            }
+                        )
+                    }
+                    if !cmd.description.isEmpty {
+                        SettingsInlineDescription(text: cmd.description)
+                    }
+                }
+            } else {
+                Text(
+                    isTH
+                        ? "ไม่พบ Scripting Dictionary (sdef) สำหรับ '\(step.bundleID)'"
+                        : "No scripting dictionary (sdef) found for '\(step.bundleID)'."
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+            }
+        }
+        .task {
+            if scriptableApps.isEmpty {
+                scriptableApps = await SdefInspector.shared.discoverScriptableApps()
+            }
+        }
+        .task(id: step.bundleID) {
+            let trimmed = step.bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                dictionary = nil
+                isLoadingDictionary = false
+                return
+            }
+            isLoadingDictionary = true
+            dictionary = await SdefInspector.shared.dictionary(for: trimmed)
+            isLoadingDictionary = false
+        }
+    }
+
+    private static func defaultValue(for op: String, name: String, in dict: SdefAppDictionary) -> String {
+        let type: SdefValueType?
+        if op == "set_property" {
+            type = dict.property(named: name)?.type
+        } else {
+            type = dict.command(named: name)?.directParameter?.type
+        }
+        guard let type else { return "" }
+        switch type {
+        case .enumeration(let values): return values.first ?? ""
+        case .boolean: return "true"
+        default: return ""
+        }
+    }
+
+    private static func stringFromJSON(_ value: PluginJSONValueDTO?) -> String {
+        guard let value else { return "" }
+        switch value {
+        case .string(let s): return s
+        case .int(let i): return String(i)
+        case .double(let d): return String(d)
+        case .bool(let b): return b ? "true" : "false"
+        case .null: return ""
+        }
+    }
+
+    private static func jsonValue(from raw: String, type: SdefValueType) -> PluginJSONValueDTO {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch type {
+        case .integer:
+            return Int(trimmed).map(PluginJSONValueDTO.int) ?? .string(raw)
+        case .real:
+            return Double(trimmed).map(PluginJSONValueDTO.double) ?? .string(raw)
+        case .boolean:
+            return .bool(["true", "yes", "1"].contains(trimmed.lowercased()))
+        case .text, .enumeration:
+            return .string(raw)
+        }
+    }
+}
+
+/// Inline editor for `system.app.property` conditions encoding `"<bundleID>|<property>|<expected>"`.
+private struct AppPropertyConditionEditor: View {
+    let rawValue: String
+    let isTH: Bool
+    let onPickApp: () -> String?
+    let onUpdate: (_ newValue: String, _ debounce: Bool) -> Void
+
+    @State private var scriptableApps: [ScriptableAppEntry] = []
+    @State private var dictionary: SdefAppDictionary?
+    @State private var isLoading = false
+
+    private var parsed: (bundleID: String, property: String, expected: String) {
+        let parts = rawValue.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+        let bundleID = parts.indices.contains(0) ? String(parts[0]) : ""
+        let prop = parts.indices.contains(1) ? String(parts[1]) : ""
+        let expected = parts.indices.contains(2) ? String(parts[2]) : ""
+        return (bundleID, prop, expected)
+    }
+
+    private func encode(bundleID: String, property: String, expected: String) -> String {
+        "\(bundleID)|\(property)|\(expected)"
+    }
+
+    var body: some View {
+        let parts = parsed
+        let selectedSpec = dictionary?.property(named: parts.property)
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                SettingsCommitTextField(
+                    isTH ? "Bundle ID (เช่น com.spotify.client)" : "Bundle ID (e.g. com.spotify.client)",
+                    value: parts.bundleID,
+                    onCommit: { next in
+                        let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
+                        onUpdate(encode(bundleID: trimmed, property: "", expected: ""), true)
+                    }
+                )
+
+                if !scriptableApps.isEmpty {
+                    Menu(isTH ? "แอพที่มี…" : "Apps…") {
+                        ForEach(scriptableApps) { app in
+                            Button(app.name) {
+                                onUpdate(encode(bundleID: app.bundleID, property: "", expected: ""), false)
+                            }
+                        }
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+
+                Button(isTH ? "เลือกแอพ…" : "Pick App…") {
+                    if let picked = onPickApp() {
+                        onUpdate(encode(bundleID: picked, property: "", expected: ""), false)
+                    }
+                }
+                .controlSize(.small)
+            }
+
+            if isLoading {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(isTH ? "กำลังอ่าน sdef…" : "Loading sdef…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let dictionary, !dictionary.properties.isEmpty {
+                HStack(spacing: 8) {
+                    Picker(
+                        isTH ? "คุณสมบัติ" : "Property",
+                        selection: Binding(
+                            get: { parts.property },
+                            set: { next in
+                                let defExpected: String
+                                if let spec = dictionary.property(named: next) {
+                                    switch spec.type {
+                                    case .enumeration(let values): defExpected = values.first ?? ""
+                                    case .boolean: defExpected = "true"
+                                    default: defExpected = ""
+                                    }
+                                } else {
+                                    defExpected = ""
+                                }
+                                onUpdate(encode(bundleID: parts.bundleID, property: next, expected: defExpected), false)
+                            }
+                        )
+                    ) {
+                        if parts.property.isEmpty {
+                            Text(isTH ? "เลือกคุณสมบัติ…" : "Select property…").tag("")
+                        }
+                        ForEach(dictionary.properties) { prop in
+                            Text(prop.name).tag(prop.name)
+                        }
+                        if !parts.property.isEmpty && dictionary.property(named: parts.property) == nil {
+                            Text(parts.property).tag(parts.property)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 190)
+
+                    if let spec = selectedSpec {
+                        SdefValueInput(
+                            label: "",
+                            valueType: spec.type,
+                            value: parts.expected,
+                            isTH: isTH,
+                            onUpdate: { newExpected, debounce in
+                                onUpdate(encode(bundleID: parts.bundleID, property: parts.property, expected: newExpected), debounce)
+                            }
+                        )
+                    } else {
+                        SettingsCommitTextField(
+                            isTH ? "ค่าที่คาดหวัง" : "Expected value",
+                            value: parts.expected,
+                            onCommit: { newExpected in
+                                onUpdate(encode(bundleID: parts.bundleID, property: parts.property, expected: newExpected), true)
+                            }
+                        )
+                    }
+                }
+            } else if !parts.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(
+                    isTH
+                        ? "ไม่พบคุณสมบัติแบบ sdef สำหรับ '\(parts.bundleID)'"
+                        : "No scalar sdef properties found for '\(parts.bundleID)'."
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+            }
+        }
+        .task {
+            if scriptableApps.isEmpty {
+                scriptableApps = await SdefInspector.shared.discoverScriptableApps()
+            }
+        }
+        .task(id: parts.bundleID) {
+            let trimmed = parts.bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                dictionary = nil
+                isLoading = false
+                return
+            }
+            isLoading = true
+            dictionary = await SdefInspector.shared.dictionary(for: trimmed)
+            isLoading = false
+        }
+    }
+}
+
+/// Typed input control matching an `SdefValueType` (text, integer, real, boolean, or enum picker).
+private struct SdefValueInput: View {
+    let label: String
+    let valueType: SdefValueType
+    let value: String
+    let isTH: Bool
+    let onUpdate: (_ value: String, _ debounce: Bool) -> Void
+
+    var body: some View {
+        switch valueType {
+        case .enumeration(let allowed):
+            let picker = Picker(
+                label,
+                selection: Binding(
+                    get: { value },
+                    set: { onUpdate($0, false) }
+                )
+            ) {
+                if !value.isEmpty && !allowed.contains(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) {
+                    Text(value).tag(value)
+                }
+                ForEach(allowed, id: \.self) { option in
+                    Text(option).tag(option)
+                }
+            }
+            if label.isEmpty {
+                picker.labelsHidden()
+            } else {
+                picker
+            }
+
+        case .boolean:
+            let boolVal = ["true", "yes", "1"].contains(value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+            if label.isEmpty {
+                Picker(
+                    "Boolean",
+                    selection: Binding(
+                        get: { boolVal ? "true" : "false" },
+                        set: { onUpdate($0, false) }
+                    )
+                ) {
+                    Text("true").tag("true")
+                    Text("false").tag("false")
+                }
+                .labelsHidden()
+                .frame(width: 96)
+            } else {
+                Toggle(
+                    label,
+                    isOn: Binding(
+                        get: { boolVal },
+                        set: { onUpdate($0 ? "true" : "false", false) }
+                    )
+                )
+                .toggleStyle(.switch)
+            }
+
+        case .integer:
+            let field = SettingsIntField(
+                value: Binding(
+                    get: { Int(value) ?? 0 },
+                    set: { onUpdate(String($0), false) }
+                ),
+                defaultValue: 0,
+                range: -1_000_000...1_000_000,
+                onCommit: {}
+            )
+            .frame(width: 100)
+            if label.isEmpty {
+                field
+            } else {
+                LabeledContent(label) { field }
+            }
+
+        case .real:
+            let field = SettingsDoubleField(
+                value: Binding(
+                    get: { Double(value) ?? 0.0 },
+                    set: { onUpdate(String($0), false) }
+                ),
+                defaultValue: 0.0,
+                minimum: -1_000_000.0,
+                onCommit: {}
+            )
+            .frame(width: 100)
+            if label.isEmpty {
+                field
+            } else {
+                LabeledContent(label) { field }
+            }
+
+        case .text:
+            let field = SettingsCommitTextField(
+                label.isEmpty ? (isTH ? "ข้อความ" : "Value") : label,
+                value: value,
+                onCommit: { onUpdate($0, true) }
+            )
+            if label.isEmpty {
+                field
+            } else {
+                LabeledContent(label) { field }
+            }
         }
     }
 }

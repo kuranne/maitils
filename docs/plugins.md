@@ -1,6 +1,6 @@
 # Plugin Guide
 
-All 9 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v4) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
+All 11 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v4) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
 
 ## Workspace Flow (`kuranne/workspace-flow`, `v0.5.0`)
 
@@ -35,20 +35,50 @@ Non-OAuth Spotify playback controls and Now Playing snippet directly inside macO
 - **URL Scheme**: `maitils://kuranne/music-spotlight/play`, `pause`, `toggle`, `next`, `previous`, and `volume/<0-100>` (`maitils-dev://` on Dev). Always works in-process from `Workspace Flow` and `Automation`; external calls require opting into **Allow External URL Scheme Triggers** (off by default).
 - **Permissions**: Automation (Apple Events) only — no OAuth, API keys, or background polling.
 
-## Automation (`kuranne/automation`, `v0.4.0`)
+## Automation (`kuranne/automation`, `v0.5.0`)
 
 General-purpose, sequential **`WHEN / IF / THEN-ELSE`** automation engine (`modules/kuranne/automation.toml`) managed through an Apple Terminal Profiles-style master-detail UI with ordered Action Cards.
 
 - **Categories**: `Automation`, `Media`, `Productivity`
 - **Built-in OS & Manual Triggers (zero idle overhead)**:
-  - **Manual**: `system.manual` (per-rule global hotkey in **Shortcuts**, Run button, and opt-in `maitils://kuranne/automation/run/<id>`).
+  - **Manual**: `system.manual` (per-rule global hotkey in **Shortcuts**, Run button, Apple Shortcuts / Spotlight **`Run Automation Rule`** manual trigger, and opt-in `maitils://kuranne/automation/run/<id>`).
   - **Media**: `system.media.play`, `system.media.pause` (starts `MediaRemoteAdapter` **only** when an enabled rule uses Media triggers/conditions).
   - **App Lifecycle**: `system.app.launch`, `system.app.quit`, `system.app.focus` (`NSWorkspace` notifications).
   - **Power**: `system.power.ac`, `system.power.battery`, `system.power.wake` (`IOKit.ps` run-loop source started lazily).
-- **Plugin Triggers & Conditions**: Discovered dynamically from every installed plugin's manifest via `PluginBus` (`<author>/<plugin>.*`). Interest sets are pushed lazily so idle plugins never spin up watchers unless referenced by an enabled rule.
-- **Built-in OS Conditions (`match_mode`: `all` | `any` | `expr`, supports `is` / `is not`)**: `system.app.running`, `system.app.frontmost`, `system.media.playing`, `system.browser.domain` (queried lazily via AppleScript), `system.power.on_ac`, and grouped expressions such as `1 & (2 | 3)`.
-- **9 Sequential Step Kinds (`then_actions` / `else_actions`)**: `open_url`, `plugin_action` (typed ABI v4 params discovered from installed plugins via `PluginBus`), `open_app`, `quit_app`, `open_path`, `run_shortcut` (`/usr/bin/shortcuts run`), `notify` (`DockToastController` on Dock or Notch + sound), `wait` (seconds), and `shell` (`/bin/zsh -lc`, opt-in).
+- **Plugin Triggers & Conditions**: Discovered dynamically from every installed plugin's manifest via `PluginBus` (`<author>/<plugin>.*`). Supports parameterized conditions (`evaluateCondition(id:value:)`) and lazy interest sets so idle plugins never spin up watchers unless referenced by an enabled rule.
+- **Built-in OS Conditions (`match_mode`: `all` | `any` | `expr`, supports `is` / `is not`)**: `system.app.running`, `system.app.frontmost`, `system.media.playing`, `system.browser.domain` (queried lazily via AppleScript / Gecko AX & sessionstore), `system.power.on_ac`, `system.app.property` (dynamic `/usr/bin/sdef` readable application properties, e.g. `com.spotify.client|player state|playing`), and grouped expressions such as `1 & (2 | 3)`.
+- **10 Sequential Step Kinds (`then_actions` / `else_actions`)**: `open_url`, `plugin_action` (typed ABI v4 params discovered from installed plugins via `PluginBus`), `open_app`, `quit_app`, `app_command` (dynamic `/usr/bin/sdef` commands and writable application properties, allowlist-validated and never auto-launching closed apps), `open_path`, `run_shortcut` (`/usr/bin/shortcuts run`), `notify` (`DockToastController` on Dock or Notch + sound), `wait` (seconds), and `shell` (`/bin/zsh -lc`, opt-in).
 - **Execution & Safety**: Sequential async per-rule runner where re-triggering cancels any previous in-flight run. Defaults to continue-with-warning (`stop_on_error = false`). `allow_shell_commands` and `allow_url_triggers` both default to `false`, and `shell` steps are **unconditionally blocked** when triggered from an external URL. Non-destructively migrates legacy `url-hook.toml` (falling back to `music-hook.toml` / `music-action.toml` / `muactln.toml`) without deleting old files.
+
+## Menu Action (`kuranne/menu-action`, `v0.1.0`)
+
+Non-activating floating menu bar command search popup (`⌥M` by default) powered by macOS Accessibility (`AXUIElement`), plus `PluginBus` actions and parameterized conditions for `Automation`.
+
+- **Categories**: `Productivity`, `Navigation`, `Automation`
+- **Popup features**: Scans the active or last external app's `AXMenuBar` with bounded depth/node/timeout limits, displays title + `▸` breadcrumb + native shortcut badge (`⌘E`) + checkmark state (`✓`), fuzzy search ranking, hides disabled items by default (toggleable), pins per-app **Recent** commands at the top, `↩` runs `AXPress`, **`⌘C`** copies the canonical `menu_path` (`File > Export > PDF…`), and `Esc` closes.
+- **Contributions**:
+  - Automation actions: `kuranne/menu-action.click_menu_item` (`target_app` optional = frontmost app, `menu_path` required) and `kuranne/menu-action.open_search`.
+  - Parameterized conditions: `kuranne/menu-action.menu.checked` (`✓`) and `kuranne/menu-action.menu.enabled` (accepting `"Menu > Path"` or `"com.app.id | Menu > Path"`).
+  - URL actions: `maitils://kuranne/menu-action/search` and `click/<menu-path>` (gated by opt-in `allow_url_triggers = false`).
+- **Permissions**: Accessibility.
+
+## Menu Bar (`kuranne/menu-bar`, `v0.1.0`)
+
+Native macOS 27 menu bar manager (`modules/kuranne/menu-bar.toml`). Renders a single toggle arrow (`NSStatusItem`) only while enabled and releases both the assertion and status item immediately when disabled, uninstalled, or quit.
+
+- **Categories**: `System`, `Productivity`, `Utilities`
+- **Core mechanics**: Uses macOS 27's `MenuBarClientCore` (`MBAssessmentModeAssertion`) allowlist engine via a thin ObjC shim (`MaitilsMenuBarShim`) to cleanly hide selected apps in **Hidden Apps** (via **Add Running App…**, **Pick App…**, or bundle ID) with zero gaps and zero menu collisions. Always preserves `Maitils` and system items (`0...255`). Fails gracefully without crashing if the private API changes.
+- **Triggers & Auto Re-Hide**:
+  - **Hover reveal**: Shows hidden icons after a configurable delay (`hover_delay_secs`, default `0.2s`) when moving onto the right-hand menu bar strip.
+  - **Scroll gesture**: Swipe **down** to show, swipe **up** to hide (normalizes macOS Natural Scrolling, ignores momentum, optional `invert_scroll_direction`).
+  - **Smart auto re-hide**: Automatically re-hides after leaving the menu bar (`auto_rehide_delay_secs`, default `3.0s`) or clicking outside (`rehide_on_click_outside`), while pausing when interacting with a revealed dropdown.
+  - **Global hotkey**: Customizable in **Shortcuts** (unassigned by default).
+- **Contributions**:
+  - Condition: `kuranne/menu-bar.state.hidden` (`bool`).
+  - Automation actions: `kuranne/menu-bar.show`, `kuranne/menu-bar.hide`, `kuranne/menu-bar.toggle`.
+  - Workspace Flow override: `kuranne/menu-bar.visibility` (`temporary`, `keep` | `hide` | `show`).
+  - URL actions: `maitils://kuranne/menu-bar/show|hide|toggle` (gated by opt-in `allow_url_triggers = false`).
+- **Permissions**: None required.
 
 ## Clipboard (`kuranne/clipboard`, `v0.5.0`)
 

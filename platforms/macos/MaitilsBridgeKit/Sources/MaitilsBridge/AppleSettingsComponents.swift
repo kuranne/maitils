@@ -926,6 +926,7 @@ public struct SettingsCommitTextField: View {
     public let onCommit: (String) -> Void
 
     @State private var draft: String
+    @State private var lastCommittedValue: String?
     @State private var debounceTask: Task<Void, Never>?
     @FocusState private var isFocused: Bool
 
@@ -964,8 +965,10 @@ public struct SettingsCommitTextField: View {
                         try? await Task.sleep(nanoseconds: delay)
                     }
                     guard !Task.isCancelled else { return }
-                    if draft != value {
-                        onCommit(draft)
+                    let committed = draft
+                    if committed != value {
+                        lastCommittedValue = committed
+                        onCommit(committed)
                     }
                 }
             }
@@ -975,7 +978,16 @@ public struct SettingsCommitTextField: View {
                 }
             }
             .onChange(of: value) { _, newValue in
-                if !isFocused && draft != newValue {
+                if newValue == lastCommittedValue {
+                    lastCommittedValue = nil
+                    return
+                }
+                // External update (e.g. Finder picker, quick insert, reset, or TOML reload)
+                // always replaces the draft even if the field still holds keyboard focus.
+                debounceTask?.cancel()
+                debounceTask = nil
+                lastCommittedValue = nil
+                if draft != newValue {
                     draft = newValue
                 }
             }
@@ -987,8 +999,10 @@ public struct SettingsCommitTextField: View {
     private func flushCommit() {
         debounceTask?.cancel()
         debounceTask = nil
-        if draft != value {
-            onCommit(draft)
+        let committed = draft
+        if committed != value {
+            lastCommittedValue = committed
+            onCommit(committed)
         }
     }
 }

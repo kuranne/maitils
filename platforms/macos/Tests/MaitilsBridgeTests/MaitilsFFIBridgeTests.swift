@@ -1,3 +1,4 @@
+import Compression
 import Foundation
 import XCTest
 import MaitilsBridge
@@ -694,5 +695,296 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertTrue(thaiResult.preview.hasSuffix("…"))
         XCTAssertGreaterThanOrEqual(thaiResult.preview.count, 90)
         XCTAssertLessThanOrEqual(thaiResult.preview.count, 97)
+    }
+
+    /// Verifies Zen/Gecko browser recognition, host extraction, and `mozLz40\0` sessionstore decoding.
+    func testBrowserSupportZenAndGeckoMozLz4Decoding() throws {
+        XCTAssertTrue(BrowserSupport.isSupportedBrowser("app.zen-browser.zen"))
+        XCTAssertTrue(BrowserSupport.isSupportedBrowser("org.mozilla.firefox"))
+        XCTAssertTrue(BrowserSupport.isSupportedBrowser("com.apple.Safari"))
+        XCTAssertFalse(BrowserSupport.isSupportedBrowser("com.apple.finder"))
+
+        XCTAssertEqual(BrowserSupport.extractHost(from: "https://www.youtube.com/watch?v=abc"), "www.youtube.com")
+        XCTAssertEqual(BrowserSupport.extractHost(from: "youtube.com/watch?v=abc"), "youtube.com")
+        XCTAssertEqual(BrowserSupport.extractHost(from: "localhost:3000/dashboard"), "localhost")
+        XCTAssertNil(BrowserSupport.extractHost(from: "not a url"))
+        XCTAssertNil(BrowserSupport.extractHost(from: "about:config"))
+
+        let sessionObj: [String: Any] = [
+            "selectedWindow": 1,
+            "windows": [
+                [
+                    "selected": 2,
+                    "tabs": [
+                        ["index": 1, "entries": [["url": "https://example.com/first"]]],
+                        ["index": 2, "entries": [["url": "https://example.com/old"], ["url": "https://www.youtube.com/watch?v=zen"]]],
+                    ],
+                ]
+            ],
+        ]
+        let rawJSON = try JSONSerialization.data(withJSONObject: sessionObj)
+        let dstCapacity = rawJSON.count + 256
+        var compressed = Data(count: dstCapacity)
+        let compressedSize = compressed.withUnsafeMutableBytes { dstPtr in
+            rawJSON.withUnsafeBytes { srcPtr in
+                compression_encode_buffer(
+                    dstPtr.bindMemory(to: UInt8.self).baseAddress!,
+                    dstCapacity,
+                    srcPtr.bindMemory(to: UInt8.self).baseAddress!,
+                    rawJSON.count,
+                    nil,
+                    COMPRESSION_LZ4_RAW
+                )
+            }
+        }
+        XCTAssertGreaterThan(compressedSize, 0)
+        compressed.count = compressedSize
+
+        var mozLz4 = Data("mozLz40\0".utf8)
+        var sizeLE = UInt32(rawJSON.count).littleEndian
+        withUnsafeBytes(of: &sizeLE) { mozLz4.append(contentsOf: $0) }
+        mozLz4.append(compressed)
+
+        XCTAssertEqual(
+            BrowserSupport.decodeMozLz4SessionURL(from: mozLz4),
+            "https://www.youtube.com/watch?v=zen"
+        )
+        XCTAssertNil(BrowserSupport.decodeMozLz4SessionURL(from: Data("invalid".utf8)))
+    }
+
+    /// Verifies `app_command` DTO round-trip, `system.app.property`, and parameterized `plugin_conditions`.
+    func testAutomationAppCommandAndParameterizedConditions() throws {
+        let step = AutomationStepDTO(
+            id: "s1",
+            kind: "app_command",
+            params: ["level": .int(50)],
+            name: "sound volume",
+            bundleID: "com.spotify.client",
+            operation: "set_property",
+            directValue: "50"
+        )
+        let rule = AutomationRuleDTO(
+            id: "app-cmd-rule",
+            name: "App Command Rule",
+            enabled: true,
+            trigger: "system.manual",
+            matchMode: "all",
+            conditions: [
+                AutomationConditionDTO(kind: "system.app.property", value: "com.spotify.client|player state|playing"),
+                AutomationConditionDTO(kind: "kuranne/menu-action.menu.checked", value: "File > Auto Save"),
+            ],
+            thenActions: [step],
+            elseActions: [AutomationStepDTO(kind: "notify", title: "Skipped")]
+        )
+        let cfg = AutomationConfigDTO(enabled: true, rules: [rule])
+        let encoded = try JSONEncoder().encode(cfg)
+        let decoded = try JSONDecoder().decode(AutomationConfigDTO.self, from: encoded)
+        XCTAssertTrue(cfg.semanticallyEquals(decoded))
+        XCTAssertEqual(decoded.rules[0].thenActions[0].bundleID, "com.spotify.client")
+        XCTAssertEqual(decoded.rules[0].thenActions[0].operation, "set_property")
+        XCTAssertEqual(decoded.rules[0].thenActions[0].directValue, "50")
+
+        let ev = AutomationEventDTO(trigger: "system.manual", target: "app-cmd-rule")
+        let thenPlans = RustRuntime.evaluateAutomation(
+            config: cfg,
+            event: ev,
+            context: AutomationContextDTO(
+                pluginConditions: ["kuranne/menu-action.menu.checked::File > Auto Save": .bool(true)],
+                appProperties: ["com.spotify.client|player state": "Playing"]
+            )
+        )
+        XCTAssertEqual(thenPlans.first?.branch, "then")
+        XCTAssertEqual(thenPlans.first?.steps.first?.kind, "app_command")
+        XCTAssertEqual(thenPlans.first?.steps.first?.operation, "set_property")
+
+        let elsePlans = RustRuntime.evaluateAutomation(
+            config: cfg,
+            event: ev,
+            context: AutomationContextDTO(
+                pluginConditions: ["kuranne/menu-action.menu.checked::File > Auto Save": .bool(true)],
+                appProperties: ["com.spotify.client|player state": "paused"]
+            )
+        )
+        XCTAssertEqual(elsePlans.first?.branch, "else")
+    }
+
+    /// Verifies `MenuBarGestureMath` scroll/hover/divider guards and `kuranne/menu-bar` Automation round-trip.
+    func testMenuBarGestureMathAndAutomationIntegration() throws {
+        // Natural scrolling ON (isDirectionInvertedFromDevice = true): positive deltaY is physical swipe DOWN -> show.
+        XCTAssertEqual(
+            MenuBarGestureMath.scrollIntent(
+                deltaY: 10,
+                isDirectionInvertedFromDevice: true,
+                hasPreciseDeltas: true,
+                isMomentum: false,
+                invertUserDirection: false
+            ),
+            .show
+        )
+        XCTAssertEqual(
+            MenuBarGestureMath.scrollIntent(
+                deltaY: -10,
+                isDirectionInvertedFromDevice: true,
+                hasPreciseDeltas: true,
+                isMomentum: false,
+                invertUserDirection: false
+            ),
+            .hide
+        )
+        // Natural scrolling OFF: negative deltaY is physical swipe DOWN -> show.
+        XCTAssertEqual(
+            MenuBarGestureMath.scrollIntent(
+                deltaY: -8,
+                isDirectionInvertedFromDevice: false,
+                hasPreciseDeltas: true,
+                isMomentum: false,
+                invertUserDirection: false
+            ),
+            .show
+        )
+        // User invert flips direction.
+        XCTAssertEqual(
+            MenuBarGestureMath.scrollIntent(
+                deltaY: 10,
+                isDirectionInvertedFromDevice: true,
+                hasPreciseDeltas: true,
+                isMomentum: false,
+                invertUserDirection: true
+            ),
+            .hide
+        )
+        // Momentum events and small trackpad jitters are ignored.
+        XCTAssertEqual(
+            MenuBarGestureMath.scrollIntent(
+                deltaY: 20,
+                isDirectionInvertedFromDevice: true,
+                hasPreciseDeltas: true,
+                isMomentum: true,
+                invertUserDirection: false
+            ),
+            .none
+        )
+        XCTAssertEqual(
+            MenuBarGestureMath.scrollIntent(
+                deltaY: 3,
+                isDirectionInvertedFromDevice: true,
+                hasPreciseDeltas: true,
+                isMomentum: false,
+                invertUserDirection: false
+            ),
+            .none
+        )
+        // Notched mouse wheel uses threshold 1.0.
+        XCTAssertEqual(
+            MenuBarGestureMath.scrollIntent(
+                deltaY: 1.0,
+                isDirectionInvertedFromDevice: true,
+                hasPreciseDeltas: false,
+                isMomentum: false,
+                invertUserDirection: false
+            ),
+            .show
+        )
+
+        // Menu bar strip hit-testing (standard + auto-hidden fallback when visibleFrame == screenFrame).
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let visible = CGRect(x: 0, y: 0, width: 1512, height: 944)
+        XCTAssertTrue(MenuBarGestureMath.isPointInMenuBar(point: CGPoint(x: 1200, y: 965), screenFrame: screen, visibleFrame: visible))
+        XCTAssertFalse(MenuBarGestureMath.isPointInMenuBar(point: CGPoint(x: 1200, y: 900), screenFrame: screen, visibleFrame: visible))
+        XCTAssertTrue(MenuBarGestureMath.isPointInMenuBar(point: CGPoint(x: 1200, y: 960), screenFrame: screen, visibleFrame: screen))
+
+        // Allowlist calculation hides matching bundle IDs case-insensitively and always keeps the host app.
+        let allowed = MenuBarGestureMath.allowedBundleIDs(
+            runningBundleIDs: [
+                "com.apple.controlcenter",
+                "com.cloudflare.1dot1dot1dot1.macos",
+                "com.spotify.client",
+                "com.spotify.client",
+                "local.kuranne.Maitils.dev",
+            ],
+            hiddenBundleIDs: [
+                "COM.CLOUDFLARE.1dot1dot1dot1.macos",
+                "local.kuranne.Maitils.dev",
+            ],
+            hostBundleID: "local.kuranne.Maitils.dev"
+        )
+        XCTAssertEqual(
+            allowed,
+            [
+                "com.apple.controlcenter",
+                "com.spotify.client",
+                "local.kuranne.Maitils.dev",
+            ]
+        )
+        XCTAssertEqual(MenuBarNativeBridge.allSystemItemIDs.count, 256)
+        XCTAssertTrue(MenuBarNativeBridge.isAvailable)
+
+        // Control Center Chrono controls parser: malformed data returns empty; valid archive extracts extensionBundleIdentifier.
+        XCTAssertTrue(MenuBarControlsReader.parse(configuration: Data("not-json".utf8)).isEmpty)
+        XCTAssertTrue(MenuBarControlsReader.parse(configuration: Data(#"{"Controls":[{"ControlIdentity":"%%%"}]}"#.utf8)).isEmpty)
+
+        let archiver = NSKeyedArchiver(requiringSecureCoding: false)
+        archiver.setClassName("CHSControlIdentity", for: TestCtrlID.self)
+        archiver.setClassName("CHSExtensionIdentity", for: TestExtID.self)
+        archiver.encode(TestCtrlID(TestExtID("com.apple.controls.display")), forKey: NSKeyedArchiveRootObjectKey)
+        archiver.finishEncoding()
+        let payload: [String: Any] = [
+            "Controls": [
+                ["DisplayName": "Dark Mode", "ControlIdentity": archiver.encodedData.base64EncodedString()],
+                ["DisplayName": "Dark Mode Dup", "ControlIdentity": archiver.encodedData.base64EncodedString()],
+            ]
+        ]
+        let payloadData = try JSONSerialization.data(withJSONObject: payload)
+        XCTAssertEqual(MenuBarControlsReader.parse(configuration: payloadData), ["com.apple.controls.display"])
+
+        // Automation rule checking `kuranne/menu-bar.state.hidden` and invoking `show`/`hide`.
+        let rule = AutomationRuleDTO(
+            id: "reveal-menu-bar",
+            name: "Reveal Menu Bar",
+            enabled: true,
+            trigger: "system.manual",
+            matchMode: "all",
+            conditions: [AutomationConditionDTO(kind: "kuranne/menu-bar.state.hidden", value: "", negate: false)],
+            thenActions: [AutomationStepDTO(kind: "plugin_action", pluginID: "kuranne/menu-bar", action: "show")],
+            elseActions: [AutomationStepDTO(kind: "plugin_action", pluginID: "kuranne/menu-bar", action: "hide")]
+        )
+        let cfg = AutomationConfigDTO(enabled: true, rules: [rule])
+        let ev = AutomationEventDTO(trigger: "system.manual", target: "reveal-menu-bar")
+
+        let whenHidden = RustRuntime.evaluateAutomation(
+            config: cfg,
+            event: ev,
+            context: AutomationContextDTO(pluginConditions: ["kuranne/menu-bar.state.hidden": .bool(true)])
+        )
+        XCTAssertEqual(whenHidden.first?.branch, "then")
+        XCTAssertEqual(whenHidden.first?.steps.first?.action, "show")
+
+        let whenVisible = RustRuntime.evaluateAutomation(
+            config: cfg,
+            event: ev,
+            context: AutomationContextDTO(pluginConditions: ["kuranne/menu-bar.state.hidden": .bool(false)])
+        )
+        XCTAssertEqual(whenVisible.first?.branch, "else")
+        XCTAssertEqual(whenVisible.first?.steps.first?.action, "hide")
+    }
+}
+
+@objc(MaitilsTestExtID)
+private final class TestExtID: NSObject, NSCoding {
+    let value: String
+    init(_ value: String) { self.value = value }
+    required init?(coder: NSCoder) { nil }
+    func encode(with coder: NSCoder) {
+        coder.encode(value, forKey: "extensionBundleIdentifier")
+    }
+}
+
+@objc(MaitilsTestCtrlID)
+private final class TestCtrlID: NSObject, NSCoding {
+    let ext: TestExtID
+    init(_ ext: TestExtID) { self.ext = ext }
+    required init?(coder: NSCoder) { nil }
+    func encode(with coder: NSCoder) {
+        coder.encode(ext, forKey: "extId")
     }
 }

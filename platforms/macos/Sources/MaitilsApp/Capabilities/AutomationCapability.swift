@@ -6,6 +6,15 @@ import MaitilsBridge
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Weak global handle allowing `AppIntents` to reach the live `AutomationCapability`.
+@MainActor
+final class AutomationRegistry {
+    static let shared = AutomationRegistry()
+    weak var active: AutomationCapability?
+
+    private init() {}
+}
+
 /// Built-in OS trigger and condition identifiers matching `maitils_core::automation`.
 enum AutomationSystemIDs {
     static let mediaPlay = "system.media.play"
@@ -23,6 +32,7 @@ enum AutomationSystemIDs {
     static let mediaPlaying = "system.media.playing"
     static let browserDomain = "system.browser.domain"
     static let onACPower = "system.power.on_ac"
+    static let appProperty = "system.app.property"
 }
 
 /// Native macOS host capability powering the sequential `Automation` plugin (`kuranne/automation`).
@@ -155,6 +165,7 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
     init(runtime: RustRuntime) {
         self.runtime = runtime
         self.lastPowerOnAC = Self.readOnACPower()
+        AutomationRegistry.shared.active = self
         loadInitialConfig()
         triggerCancellable = PluginBus.shared.triggerPublisher
             .sink { [weak self] event in
@@ -255,6 +266,9 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
     }
 
     func shutdown() {
+        if AutomationRegistry.shared.active === self {
+            AutomationRegistry.shared.active = nil
+        }
         flushPendingPersist()
         isShuttingDown = true
         hotkeyManager.unregisterAll()
@@ -270,6 +284,27 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
     }
 
     // MARK: - PluginBus Hooks (ABI v4)
+
+    /// Returns saved automation rules for Apple Shortcuts / Spotlight entity pickers,
+    /// prioritizing `system.manual` rules first, then enabled rules, then name order.
+    func shortcutAutomationEntities() -> [AutomationRuleEntity] {
+        config.rules
+            .sorted { lhs, rhs in
+                let lhsManual = lhs.trigger == AutomationSystemIDs.manual
+                let rhsManual = rhs.trigger == AutomationSystemIDs.manual
+                if lhsManual != rhsManual { return lhsManual }
+                if lhs.enabled != rhs.enabled { return lhs.enabled }
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
+            .map { rule in
+                AutomationRuleEntity(
+                    id: rule.id,
+                    name: rule.name,
+                    isManualTrigger: rule.trigger == AutomationSystemIDs.manual,
+                    isEnabled: rule.enabled
+                )
+            }
+    }
 
     func dynamicOptions(for sourceKey: String) -> [LocalizedOptionDTO] {
         guard sourceKey == "kuranne/automation.rules" else { return [] }
@@ -501,7 +536,10 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
         let event = AutomationEventDTO(trigger: rule.trigger, target: rule.id)
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let ctx = await self.buildContext(for: singleConfig.rules)
+            let ctx = await self.buildContext(
+                for: singleConfig.rules,
+                preferredBrowserBundleID: BrowserSupport.isSupportedBrowser(rule.triggerTarget) ? rule.triggerTarget : ""
+            )
             let plans = RustRuntime.evaluateAutomation(config: singleConfig, event: event, context: ctx)
             guard !plans.isEmpty else {
                 self.statusIsWarning = true
@@ -516,6 +554,7 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
     }
 
     func pickAppBundleID() -> String? {
+        NSApp.keyWindow?.makeFirstResponder(nil)
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = false
@@ -526,6 +565,7 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
     }
 
     func pickFileOrFolderPath() -> String? {
+        NSApp.keyWindow?.makeFirstResponder(nil)
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseFiles = true
@@ -925,7 +965,10 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let ctx = await self.buildContext(for: candidateRules)
+            let ctx = await self.buildContext(
+                for: candidateRules,
+                preferredBrowserBundleID: event.target
+            )
             let plans = RustRuntime.evaluateAutomation(config: self.config, event: event, context: ctx)
             for plan in plans {
                 self.executePlan(plan, ignoreCooldown: false, isExternalURL: isExternalURL)
@@ -933,7 +976,10 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
         }
     }
 
-    private func buildContext(for candidateRules: [AutomationRuleDTO]) async -> AutomationContextDTO {
+    private func buildContext(
+        for candidateRules: [AutomationRuleDTO],
+        preferredBrowserBundleID: String = ""
+    ) async -> AutomationContextDTO {
         var runningApps: [String] = []
         for app in NSWorkspace.shared.runningApplications {
             if let bid = app.bundleIdentifier, !bid.isEmpty {
@@ -952,18 +998,25 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
             rule.conditions.contains { $0.kind == AutomationSystemIDs.browserDomain }
         }
         if needsBrowser {
-            let candidates: [String]
-            if BrowserSupport.safariApps[frontBundle] != nil || BrowserSupport.chromiumApps[frontBundle] != nil {
-                candidates = [frontBundle]
-            } else {
-                candidates = NSWorkspace.shared.runningApplications.compactMap { app in
-                    guard let bid = app.bundleIdentifier else { return nil }
-                    return (BrowserSupport.safariApps[bid] != nil || BrowserSupport.chromiumApps[bid] != nil) ? bid : nil
+            var candidates: [String] = []
+            func appendIfSupported(_ bid: String) {
+                guard !bid.isEmpty,
+                      BrowserSupport.isSupportedBrowser(bid),
+                      !candidates.contains(bid) else {
+                    return
+                }
+                candidates.append(bid)
+            }
+            appendIfSupported(preferredBrowserBundleID)
+            appendIfSupported(frontBundle)
+            for app in NSWorkspace.shared.runningApplications {
+                if let bid = app.bundleIdentifier {
+                    appendIfSupported(bid)
                 }
             }
             for bid in candidates {
                 if let urlStr = await browserProvider.activeTabURL(for: bid),
-                   let host = URL(string: urlStr)?.host,
+                   let host = BrowserSupport.extractHost(from: urlStr),
                    !host.isEmpty {
                     browserDomain = host
                     break
@@ -971,12 +1024,28 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
             }
         }
 
+        var appProperties: [String: String] = [:]
         var pluginConditions: [String: PluginJSONValueDTO] = [:]
         for rule in candidateRules {
-            for cond in rule.conditions where !cond.kind.hasPrefix("system.") && !cond.kind.isEmpty {
-                if pluginConditions[cond.kind] == nil,
-                   let value = PluginBus.shared.evaluateCondition(id: cond.kind) {
-                    pluginConditions[cond.kind] = value
+            for cond in rule.conditions {
+                if cond.kind == AutomationSystemIDs.appProperty {
+                    let parts = cond.value.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+                    guard parts.count >= 2 else { continue }
+                    let bundleID = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let propName = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !bundleID.isEmpty, !propName.isEmpty else { continue }
+                    let key = "\(bundleID.lowercased())|\(propName.lowercased())"
+                    if appProperties[key] == nil,
+                       let value = await SdefInspector.shared.readProperty(bundleID: bundleID, propertyName: propName) {
+                        appProperties[key] = value
+                    }
+                } else if !cond.kind.hasPrefix("system.") && !cond.kind.isEmpty {
+                    let trimmedVal = cond.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let key = trimmedVal.isEmpty ? cond.kind : "\(cond.kind)::\(trimmedVal)"
+                    if pluginConditions[key] == nil,
+                       let value = PluginBus.shared.evaluateCondition(id: cond.kind, value: trimmedVal) {
+                        pluginConditions[key] = value
+                    }
                 }
             }
         }
@@ -988,7 +1057,8 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
             mediaPlaying: isPlayingNow,
             browserDomain: browserDomain,
             onAcPower: Self.readOnACPower(),
-            pluginConditions: pluginConditions
+            pluginConditions: pluginConditions,
+            appProperties: appProperties
         )
     }
 
@@ -1198,6 +1268,21 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
                 duration: 2.5
             )
             return .success("Notified '\(finalTitle)'")
+
+        case "app_command":
+            if step.operation == "set_property" {
+                return await SdefInspector.shared.setProperty(
+                    bundleID: step.bundleID,
+                    propertyName: step.name,
+                    value: step.directValue
+                )
+            }
+            return await SdefInspector.shared.executeCommand(
+                bundleID: step.bundleID,
+                commandName: step.name,
+                directValue: step.directValue,
+                params: step.params
+            )
 
         case "shell":
             if isExternalURL {

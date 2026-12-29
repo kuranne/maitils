@@ -980,6 +980,10 @@ public final class PluginHostManager: ObservableObject {
         switch info.id {
         case "kuranne/automation":
             capability = AutomationCapability(runtime: runtime)
+        case "kuranne/menu-action":
+            capability = MenuActionCapability(runtime: runtime)
+        case "kuranne/menu-bar":
+            capability = MenuBarCapability(runtime: runtime)
         case "kuranne/music-spotlight":
             capability = MusicSpotlightCapability(
                 runtime: runtime,

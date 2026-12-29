@@ -11,6 +11,8 @@ members = [
     "plugins/keep-awake",
     "plugins/layout-fixer",
     "plugins/agent-noti",
+    "plugins/menu-action",
+    "plugins/menu-bar",
     "plugins/quicklook",
     "plugins/workspace-flow",
 ]
