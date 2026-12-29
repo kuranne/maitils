@@ -507,6 +507,10 @@ final class MusicSpotlightCapability: HostPluginCapability {
     func makeToolbarActionView() -> AnyView? { nil }
 
     func applyExternalReload(_ result: OperationResultDTO) {
+        if let loaded = runtime.readPluginConfig(id: id)?.config,
+           NSDictionary(dictionary: loaded).isEqual(to: config) {
+            return
+        }
         loadConfig()
         if isEnabled {
             stopObserver()

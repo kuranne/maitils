@@ -990,6 +990,13 @@ final class GenericPureRustCapability: HostPluginCapability {
 
     func applyExternalReload(_ result: OperationResultDTO) {
         if let loaded = runtime.readPluginConfig(id: id) {
+            var current = values
+            current["enabled"] = enabled
+            let unchanged = (configPath == loaded.path)
+                && NSDictionary(dictionary: loaded.config).isEqual(to: current)
+            if unchanged {
+                return
+            }
             configPath = loaded.path
             values = loaded.config
             if let persistedEnabled = loaded.config["enabled"] as? Bool {

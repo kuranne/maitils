@@ -284,9 +284,11 @@ struct WorkspaceFlowSettingsView: View {
                 Image(systemName: "minus")
                     .font(.system(size: 12, weight: .medium))
                     .frame(width: 24, height: 22)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(selection == nil)
+            .help(isTH ? "ลบรายการที่เลือก" : "Delete selected item")
 
             Menu {
                 switch selection {

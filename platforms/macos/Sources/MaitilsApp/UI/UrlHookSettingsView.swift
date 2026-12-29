@@ -179,8 +179,10 @@ struct UrlHookSettingsView: View {
                     Image(systemName: "plus")
                         .font(.system(size: 12, weight: .medium))
                         .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(isTH ? "เพิ่มกฎใหม่" : "Add rule")
 
                 Button {
                     if let id = selectedRuleID {
@@ -192,9 +194,11 @@ struct UrlHookSettingsView: View {
                     Image(systemName: "minus")
                         .font(.system(size: 12, weight: .medium))
                         .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(selectedRuleID == nil)
+                .help(isTH ? "ลบกฎที่เลือก" : "Delete selected rule")
 
                 Menu {
                     if let id = selectedRuleID {
@@ -381,14 +385,13 @@ struct UrlHookSettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    TextField(
+                    SettingsCommitTextField(
                         isTH ? "ชื่อกฎ" : "Rule name",
-                        text: Binding(
-                            get: { rule.name },
-                            set: { next in capability.updateRule(id: rule.id) { $0.name = next } }
-                        )
+                        value: rule.name,
+                        onCommit: { next in
+                            capability.updateRule(id: rule.id, debouncePersist: true) { $0.name = next }
+                        }
                     )
-                    .textFieldStyle(.roundedBorder)
 
                     Toggle(
                         isTH ? "เปิดใช้งาน" : "Enabled",
@@ -437,14 +440,13 @@ struct UrlHookSettingsView: View {
 
                     if triggerSupportsTarget(rule.trigger) {
                         HStack(spacing: 8) {
-                            TextField(
+                            SettingsCommitTextField(
                                 triggerTargetPlaceholder(rule.trigger),
-                                text: Binding(
-                                    get: { rule.triggerTarget },
-                                    set: { next in capability.updateRule(id: rule.id) { $0.triggerTarget = next } }
-                                )
+                                value: rule.triggerTarget,
+                                onCommit: { next in
+                                    capability.updateRule(id: rule.id, debouncePersist: true) { $0.triggerTarget = next }
+                                }
                             )
-                            .textFieldStyle(.roundedBorder)
 
                             if rule.trigger.hasPrefix("system.app.") {
                                 Button(isTH ? "เลือกแอพ…" : "Pick App…") {
@@ -470,15 +472,67 @@ struct UrlHookSettingsView: View {
                             "Match",
                             selection: Binding(
                                 get: { rule.matchMode },
-                                set: { next in capability.updateRule(id: rule.id) { $0.matchMode = next } }
+                                set: { next in
+                                    capability.updateRule(id: rule.id) {
+                                        $0.matchMode = next
+                                        if next == "expr" && $0.conditionExpr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                            let count = $0.conditions.count
+                                            if count == 3 {
+                                                $0.conditionExpr = "1 & (2 | 3)"
+                                            } else if count > 0 {
+                                                $0.conditionExpr = (1...count).map(String.init).joined(separator: " & ")
+                                            }
+                                        }
+                                    }
+                                }
                             )
                         ) {
-                            Text(isTH ? "ทั้งหมด (ALL)" : "All").tag("all")
-                            Text(isTH ? "ข้อใดก็ได้ (ANY)" : "Any").tag("any")
+                            Text(isTH ? "ทั้งหมด" : "All").tag("all")
+                            Text(isTH ? "บางข้อ" : "Any").tag("any")
+                            Text(isTH ? "กลุ่ม" : "Group").tag("expr")
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
-                        .frame(width: 140)
+                        .frame(width: 190)
+                    }
+
+                    if rule.matchMode == "expr" {
+                        let exprError = RustRuntime.validateUrlHookConditionExpr(
+                            rule.conditionExpr,
+                            conditionCount: rule.conditions.count
+                        )
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(isTH ? "Expression" : "Expression")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                HoverInfoButton(
+                                    text: isTH
+                                        ? "ใช้หมายเลขเงื่อนไข (1, 2, 3, …) ร่วมกับ & (and), | (or), ! (not) และวงเล็บ ( ) เช่น 1 & (2 | 3) หรือ (1 | 2) & !3"
+                                        : "Combine condition numbers (1, 2, 3, …) with & (and), | (or), ! (not), and parentheses ( ). Examples: 1 & (2 | 3) or (1 | 2) & !3.",
+                                    arrowEdge: .trailing,
+                                    iconSize: 13
+                                )
+                                SettingsCommitTextField(
+                                    "1 & (2 | 3)",
+                                    value: rule.conditionExpr,
+                                    isMonospaced: true,
+                                    onCommit: { next in
+                                        capability.updateRule(id: rule.id, debouncePersist: true) { $0.conditionExpr = next }
+                                    }
+                                )
+                            }
+
+                            if let exprError {
+                                Text(exprError)
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                            } else {
+                                Text(isTH ? "นิพจน์ถูกต้อง" : "Valid expression")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
 
                     ForEach(Array(rule.conditions.enumerated()), id: \.element.id) { idx, cond in
@@ -504,6 +558,15 @@ struct UrlHookSettingsView: View {
         let isKnownSystem = cond.kind.hasPrefix("system.")
         let isPluginInstalled = pluginBus.allConditions.contains { $0.id == cond.kind }
         return HStack(spacing: 6) {
+            Text("\(index + 1)")
+                .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 18, height: 18)
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
+                )
+
             Picker(
                 "Kind",
                 selection: Binding(
@@ -550,19 +613,16 @@ struct UrlHookSettingsView: View {
             .frame(width: 72)
 
             if conditionNeedsValue(cond.kind) {
-                TextField(
+                SettingsCommitTextField(
                     conditionPlaceholder(cond.kind),
-                    text: Binding(
-                        get: { cond.value },
-                        set: { next in
-                            capability.updateRule(id: rule.id) {
-                                guard $0.conditions.indices.contains(index) else { return }
-                                $0.conditions[index].value = next
-                            }
+                    value: cond.value,
+                    onCommit: { next in
+                        capability.updateRule(id: rule.id, debouncePersist: true) {
+                            guard $0.conditions.indices.contains(index) else { return }
+                            $0.conditions[index].value = next
                         }
-                    )
+                    }
                 )
-                .textFieldStyle(.roundedBorder)
 
                 if cond.kind == UrlHookSystemIDs.appRunning || cond.kind == UrlHookSystemIDs.appFrontmost {
                     Button {
@@ -590,8 +650,11 @@ struct UrlHookSettingsView: View {
             } label: {
                 Image(systemName: "minus.circle")
                     .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .help(isTH ? "ลบเงื่อนไขนี้" : "Remove condition")
         }
     }
 
