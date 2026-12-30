@@ -713,12 +713,14 @@ public struct WorkspaceOverrideContributionDTO: Codable, Equatable, Sendable, Id
     public let restoreMode: String
     public let defaultValue: String
     public let options: [LocalizedOptionDTO]
+    public let dynamicSource: String?
 
     enum CodingKeys: String, CodingKey {
         case id, label, labels, group, options
         case groupLabels = "group_labels"
         case restoreMode = "restore_mode"
         case defaultValue = "default_value"
+        case dynamicSource = "dynamic_source"
     }
 
     public func localizedLabel(for locale: String) -> String {
@@ -739,6 +741,7 @@ public struct WorkspaceOverrideContributionDTO: Codable, Equatable, Sendable, Id
         self.restoreMode = try c.decodeIfPresent(String.self, forKey: .restoreMode) ?? "temporary"
         self.defaultValue = try c.decodeIfPresent(String.self, forKey: .defaultValue) ?? "keep"
         self.options = try c.decodeIfPresent([LocalizedOptionDTO].self, forKey: .options) ?? []
+        self.dynamicSource = try c.decodeIfPresent(String.self, forKey: .dynamicSource)
     }
 }
 

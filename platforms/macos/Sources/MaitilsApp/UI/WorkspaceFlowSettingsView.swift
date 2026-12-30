@@ -848,7 +848,30 @@ struct WorkspaceFlowSettingsView: View {
                                 }
                             }
                         )
-                        if spec.options.count <= 3 {
+                        if let source = spec.dynamicSource {
+                            let dynamicOpts = pluginBus.dynamicOptions(for: source)
+                            let combinedOptions: [LocalizedOptionDTO] = {
+                                var seen = Set<String>()
+                                var merged: [LocalizedOptionDTO] = []
+                                for opt in spec.options + dynamicOpts where seen.insert(opt.value).inserted {
+                                    merged.append(opt)
+                                }
+                                return merged
+                            }()
+                            let currentValue = binding.wrappedValue
+                            let hasMissingCurrent = !currentValue.isEmpty
+                                && !combinedOptions.contains(where: { $0.value == currentValue })
+
+                            Picker(spec.localizedLabel(for: locale), selection: binding) {
+                                ForEach(combinedOptions) { opt in
+                                    Text(opt.localizedLabel(for: locale)).tag(opt.value)
+                                }
+                                if hasMissingCurrent {
+                                    Text("\(currentValue) (\(isTH ? "ไม่ได้เชื่อมต่อ" : "Disconnected"))")
+                                        .tag(currentValue)
+                                }
+                            }
+                        } else if spec.options.count <= 3 {
                             Picker(spec.localizedLabel(for: locale), selection: binding) {
                                 ForEach(spec.options) { opt in
                                     Text(opt.localizedLabel(for: locale)).tag(opt.value)

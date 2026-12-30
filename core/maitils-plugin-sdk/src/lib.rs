@@ -459,6 +459,8 @@ pub struct WorkspaceOverrideContribution {
     pub restore_mode: OverrideRestoreMode,
     pub default_value: String,
     pub options: Vec<LocalizedOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamic_source: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1799,6 +1801,39 @@ mod tests {
         assert_eq!(manifest.contracts.len(), 2);
         assert_eq!(manifest.contracts[0].id, "demo/plugin.url.run");
         assert_eq!(manifest.contracts[1].id, "demo/plugin.service.provider.demo.service");
+    }
+
+    #[test]
+    fn workspace_override_dynamic_source_round_trip() {
+        let static_only = WorkspaceOverrideContribution {
+            id: "demo/plugin.mode".into(),
+            label: "Mode".into(),
+            labels: BTreeMap::new(),
+            group: "Audio".into(),
+            group_labels: BTreeMap::new(),
+            restore_mode: OverrideRestoreMode::Temporary,
+            default_value: "keep".into(),
+            options: vec![LocalizedOption::with_th("keep", "Keep", "คงเดิม")],
+            dynamic_source: None,
+        };
+        let static_json = serde_json::to_value(&static_only).unwrap();
+        assert!(static_json.get("dynamic_source").is_none());
+        let decoded_static: WorkspaceOverrideContribution =
+            serde_json::from_value(static_json).unwrap();
+        assert_eq!(decoded_static.dynamic_source, None);
+
+        let dynamic = WorkspaceOverrideContribution {
+            dynamic_source: Some("demo/plugin.outputs".into()),
+            ..static_only
+        };
+        let dynamic_json = serde_json::to_value(&dynamic).unwrap();
+        assert_eq!(dynamic_json["dynamic_source"], "demo/plugin.outputs");
+        let decoded_dynamic: WorkspaceOverrideContribution =
+            serde_json::from_value(dynamic_json).unwrap();
+        assert_eq!(
+            decoded_dynamic.dynamic_source.as_deref(),
+            Some("demo/plugin.outputs")
+        );
     }
 
     #[test]

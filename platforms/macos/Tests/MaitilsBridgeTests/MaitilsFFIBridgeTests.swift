@@ -1179,6 +1179,37 @@ final class MaitilsFFIBridgeTests: XCTestCase {
             .listMove(key: "ignored_apps", fromIndex: 1, toIndex: 0)
         )
     }
+
+    /// Verifies `WorkspaceOverrideContributionDTO` decodes optional `dynamic_source` cleanly.
+    func testWorkspaceOverrideDynamicSourceDecoding() throws {
+        let staticJSON = """
+        {
+          "id": "demo/plugin.mode",
+          "label": "Mode",
+          "group": "Audio",
+          "restore_mode": "temporary",
+          "default_value": "keep",
+          "options": [{ "value": "keep", "label": "Keep" }]
+        }
+        """.data(using: .utf8)!
+        let staticDTO = try JSONDecoder().decode(WorkspaceOverrideContributionDTO.self, from: staticJSON)
+        XCTAssertNil(staticDTO.dynamicSource)
+
+        let dynamicJSON = """
+        {
+          "id": "kuranne/audio-router.output",
+          "label": "Audio Output",
+          "group": "Audio",
+          "restore_mode": "snapshot_stack",
+          "default_value": "keep",
+          "options": [{ "value": "keep", "label": "Keep Current" }],
+          "dynamic_source": "kuranne/audio-router.outputs"
+        }
+        """.data(using: .utf8)!
+        let dynamicDTO = try JSONDecoder().decode(WorkspaceOverrideContributionDTO.self, from: dynamicJSON)
+        XCTAssertEqual(dynamicDTO.dynamicSource, "kuranne/audio-router.outputs")
+        XCTAssertEqual(dynamicDTO.restoreMode, "snapshot_stack")
+    }
 }
 
 @objc(MaitilsTestExtID)
