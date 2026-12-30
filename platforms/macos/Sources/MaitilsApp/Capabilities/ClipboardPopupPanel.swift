@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import MaitilsBridge
+import Observation
 import SwiftUI
 
 /// Bounded downsampled thumbnail cache so large clipboard screenshots never load full bitmaps into RAM.
@@ -41,31 +42,32 @@ private enum ClipboardThumbnailLoader {
 }
 
 /// Non-activating floating Maccy-style panel presenting searchable clipboard history and FIFO badges.
+@Observable
 @MainActor
-final class ClipboardPopupController: ObservableObject {
-    @Published var searchQuery: String = ""
-    @Published var items: [ClipboardEntryViewDTO] = []
-    @Published var selectedIndex: Int = 0
-    @Published var focusTrigger: UInt64 = 0
-    @Published var isCommandHeld: Bool = false
-    @Published var cmdPickedIDs: [UInt64] = []
-    @Published var draggingItemID: UInt64? = nil
-    @Published var isLayoutFixerAvailable: Bool = false
-    @Published var layoutFixerHotkeyDisplay: String? = nil
-    @Published var recentlyTransformedID: UInt64? = nil
+final class ClipboardPopupController {
+    var searchQuery: String = ""
+    var items: [ClipboardEntryViewDTO] = []
+    var selectedIndex: Int = 0
+    var focusTrigger: UInt64 = 0
+    var isCommandHeld: Bool = false
+    var cmdPickedIDs: [UInt64] = []
+    var draggingItemID: UInt64? = nil
+    var isLayoutFixerAvailable: Bool = false
+    var layoutFixerHotkeyDisplay: String? = nil
+    var recentlyTransformedID: UInt64? = nil
 
-    var skipNextSearchReset: Bool = false
+    @ObservationIgnored var skipNextSearchReset: Bool = false
     var isVisible: Bool { panel?.isVisible == true }
 
     let clipboard: ClipboardController
 
-    private var panel: MaitilsFloatingPanel?
-    private var keyMonitor: Any?
-    private var globalClickMonitor: Any?
-    private var transformFlashTask: Task<Void, Never>?
-    private var previousApp: NSRunningApplication?
-    private var lastExternalApp: NSRunningApplication?
-    private nonisolated(unsafe) var workspaceObserver: NSObjectProtocol?
+    @ObservationIgnored private var panel: MaitilsFloatingPanel?
+    @ObservationIgnored private var keyMonitor: Any?
+    @ObservationIgnored private var globalClickMonitor: Any?
+    @ObservationIgnored private var transformFlashTask: Task<Void, Never>?
+    @ObservationIgnored private var previousApp: NSRunningApplication?
+    @ObservationIgnored private var lastExternalApp: NSRunningApplication?
+    @ObservationIgnored private nonisolated(unsafe) var workspaceObserver: NSObjectProtocol?
 
     /// Creates a popup controller attached to `clipboard`.
     init(clipboard: ClipboardController) {
@@ -442,7 +444,7 @@ private struct RowFramePreferenceKey: PreferenceKey {
 
 /// Keyboard-first Maccy-style SwiftUI content inside the floating panel.
 private struct ClipboardPopupView: View {
-    @ObservedObject var popup: ClipboardPopupController
+    @Bindable var popup: ClipboardPopupController
     @ObservedObject var clipboard: ClipboardController
     @FocusState private var searchFocused: Bool
     @State private var rowFrames: [UInt64: CGRect] = [:]

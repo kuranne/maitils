@@ -3,6 +3,7 @@ import Combine
 import Foundation
 import IOKit.ps
 import MaitilsBridge
+import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -39,19 +40,21 @@ enum AutomationSystemIDs {
 ///
 /// Zero idle overhead: `MediaRemoteAdapter`, `IOKit.ps`, OS observers, and plugin trigger
 /// subscriptions are started strictly when at least one enabled rule references that event family.
+@Observable
 @MainActor
-final class AutomationCapability: HostPluginCapability, ObservableObject {
+final class AutomationCapability: HostPluginCapability {
     let id = "kuranne/automation"
 
     private final class PowerCallbackBox: @unchecked Sendable {
         var handler: (@Sendable () -> Void)?
     }
 
-    private let runtime: RustRuntime
-    private let browserProvider = AppleScriptBrowserTabProvider()
-    private let toastController = DockToastController()
-    private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C4D) // 'MTLM'
-    private let subject = PassthroughSubject<Void, Never>()
+    @ObservationIgnored private let runtime: RustRuntime
+    @ObservationIgnored private let browserProvider = AppleScriptBrowserTabProvider()
+    @ObservationIgnored private let toastController = DockToastController()
+    @ObservationIgnored private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C4D) // 'MTLM'
+    @ObservationIgnored private let subject = PassthroughSubject<Void, Never>()
+    private(set) var stateRevision: UInt64 = 0
     private var configPath: String = ""
 
     private(set) var config: AutomationConfigDTO = AutomationConfigDTO()
@@ -62,17 +65,17 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
     private(set) var hotkeyErrorMessage: String?
     private(set) var runningRuleIDs: Set<String> = []
 
-    private var lastPowerOnAC: Bool = true
-    private var lastMediaPlayingState: Bool?
-    private var mediaStreamProcess: Process?
-    private var mediaLineBuffer: String = ""
-    private var mediaRestartTask: Task<Void, Never>?
-    private var isShuttingDown = false
+    @ObservationIgnored private var lastPowerOnAC: Bool = true
+    @ObservationIgnored private var lastMediaPlayingState: Bool?
+    @ObservationIgnored private var mediaStreamProcess: Process?
+    @ObservationIgnored private var mediaLineBuffer: String = ""
+    @ObservationIgnored private var mediaRestartTask: Task<Void, Never>?
+    @ObservationIgnored private var isShuttingDown = false
 
-    private var appObservers: [NSObjectProtocol] = []
-    private var wakeObserver: NSObjectProtocol?
-    private let powerCallbackBox = PowerCallbackBox()
-    private nonisolated(unsafe) var powerRunLoopSource: CFRunLoopSource?
+    @ObservationIgnored private var appObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored private let powerCallbackBox = PowerCallbackBox()
+    @ObservationIgnored private nonisolated(unsafe) var powerRunLoopSource: CFRunLoopSource?
 
     private var runningRuleTasks: [String: Task<Void, Never>] = [:]
     private var runningRuleTokens: [String: UUID] = [:]
@@ -648,7 +651,7 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
     }
 
     private func notifyChanged() {
-        objectWillChange.send()
+        stateRevision &+= 1
         subject.send()
     }
 
@@ -1339,9 +1342,10 @@ final class AutomationCapability: HostPluginCapability, ObservableObject {
 
 /// Shortcut recorder section contributed to the host `Shortcuts` tab for `kuranne/automation`.
 private struct AutomationShortcutsSection: View {
-    @ObservedObject var capability: AutomationCapability
+    let capability: AutomationCapability
 
     var body: some View {
+        let _ = capability.stateRevision
         let isTH = AppLocale.effectiveLanguageCode() == "th"
         let rules = capability.config.rules
 

@@ -3,9 +3,8 @@ import SwiftUI
 
 /// GNOME Extensions-style list of installed `.maitilsplugin` bundles with chevron drill-down settings.
 struct FeatureHubView: View {
-    // Keep `plugins` unobserved here so `stateRevision` bumps never rebuild active `.navigationDestination` detail views.
     let plugins: PluginHostManager
-    @ObservedObject var router: SettingsRouter
+    @Bindable var router: SettingsRouter
 
     var body: some View {
         NavigationStack(path: $router.installedPath) {
@@ -31,16 +30,32 @@ struct FeatureHubView: View {
                     .navigationTitle("")
                 }
         }
+        .onChange(of: router.searchText) { _, newValue in
+            if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !router.installedPath.isEmpty {
+                router.installedPath.removeAll()
+            }
+        }
     }
 }
 
 /// Observes `PluginHostManager` independently so list rows stay live without tearing down pushed settings views.
 private struct InstalledPluginsListView: View {
-    @ObservedObject var plugins: PluginHostManager
-    @ObservedObject var router: SettingsRouter
+    let plugins: PluginHostManager
+    let router: SettingsRouter
+
+    private var trimmedSearch: String {
+        router.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
 
     private var groupedEntries: [(category: String, items: [PluginCatalogEntryDTO])] {
-        let grouped = Dictionary(grouping: plugins.installedEntries(), by: \.category)
+        let filtered = plugins.installedEntries().filter { entry in
+            guard !trimmedSearch.isEmpty else { return true }
+            return entry.name.lowercased().contains(trimmedSearch)
+                || entry.id.lowercased().contains(trimmedSearch)
+                || entry.category.lowercased().contains(trimmedSearch)
+                || entry.summary.lowercased().contains(trimmedSearch)
+        }
+        let grouped = Dictionary(grouping: filtered, by: \.category)
         return grouped.keys.sorted().map { category in
             (category: category, items: grouped[category] ?? [])
         }
@@ -67,19 +82,37 @@ private struct InstalledPluginsListView: View {
             if groupedEntries.isEmpty {
                 Section {
                     VStack(spacing: 10) {
-                        Image(systemName: "puzzlepiece.extension")
+                        Image(systemName: trimmedSearch.isEmpty ? "puzzlepiece.extension" : "magnifyingglass")
                             .font(.system(size: 30))
                             .foregroundStyle(.secondary)
-                        Text(L10n.tr("No Plugins Installed"))
+                        Text(trimmedSearch.isEmpty ? L10n.tr("No Plugins Installed") : L10n.tr("No matching plugins"))
                             .font(.headline)
-                        Text(L10n.tr("Browse the Store to discover and install extensions."))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Button(L10n.tr("Browse Store")) {
-                            router.navigate(to: .store)
+                        Text(
+                            trimmedSearch.isEmpty
+                                ? L10n.tr("Browse the Store to discover and install extensions.")
+                                : L10n.tr("Try searching for this plugin in the Store.")
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            if trimmedSearch.isEmpty {
+                                Button(L10n.tr("Browse Store")) {
+                                    router.navigate(to: .store)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            } else {
+                                Button(L10n.tr("Search in Store")) {
+                                    router.navigateKeepingSearch(to: .store)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                Button(L10n.tr("Clear Search")) {
+                                    router.clearSearch()
+                                }
+                                .controlSize(.small)
+                            }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
                         .padding(.top, 2)
                     }
                     .frame(maxWidth: .infinity)

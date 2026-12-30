@@ -1,31 +1,33 @@
 import AppKit
+import Observation
 import SwiftUI
 
 /// Non-activating floating panel presenting fuzzy-searchable menu bar commands for the target app.
+@Observable
 @MainActor
-final class MenuActionPopupController: ObservableObject {
-    @Published var searchQuery: String = ""
-    @Published var displayedItems: [MenuBarActionItem] = []
-    @Published var recentIDs: Set<String> = []
-    @Published var selectedIndex: Int = 0
-    @Published var focusTrigger: UInt64 = 0
-    @Published var targetAppName: String = ""
-    @Published var targetAppIcon: NSImage?
-    @Published var copiedFlashID: String?
-    @Published var statusNote: String?
+final class MenuActionPopupController {
+    var searchQuery: String = ""
+    var displayedItems: [MenuBarActionItem] = []
+    var recentIDs: Set<String> = []
+    var selectedIndex: Int = 0
+    var focusTrigger: UInt64 = 0
+    var targetAppName: String = ""
+    var targetAppIcon: NSImage?
+    var copiedFlashID: String?
+    var statusNote: String?
 
     var isVisible: Bool { panel?.isVisible == true }
 
-    private var panel: MaitilsFloatingPanel?
-    private var keyMonitor: Any?
-    private var globalClickMonitor: Any?
-    private var copiedFlashTask: Task<Void, Never>?
+    @ObservationIgnored private var panel: MaitilsFloatingPanel?
+    @ObservationIgnored private var keyMonitor: Any?
+    @ObservationIgnored private var globalClickMonitor: Any?
+    @ObservationIgnored private var copiedFlashTask: Task<Void, Never>?
 
-    private var scannedItems: [ScannedMenuItem] = []
-    private var scannedByID: [String: ScannedMenuItem] = [:]
-    private var targetApp: NSRunningApplication?
-    private var lastExternalApp: NSRunningApplication?
-    private nonisolated(unsafe) var workspaceObserver: NSObjectProtocol?
+    @ObservationIgnored private var scannedItems: [ScannedMenuItem] = []
+    @ObservationIgnored private var scannedByID: [String: ScannedMenuItem] = [:]
+    @ObservationIgnored private var targetApp: NSRunningApplication?
+    @ObservationIgnored private var lastExternalApp: NSRunningApplication?
+    @ObservationIgnored private nonisolated(unsafe) var workspaceObserver: NSObjectProtocol?
 
     private let recentPathsProvider: (String) -> [String]
     private let includeDisabledProvider: () -> Bool
@@ -326,7 +328,7 @@ final class MenuActionPopupController: ObservableObject {
 }
 
 private struct MenuActionPopupView: View {
-    @ObservedObject var popup: MenuActionPopupController
+    @Bindable var popup: MenuActionPopupController
     @FocusState private var searchFocused: Bool
 
     var body: some View {

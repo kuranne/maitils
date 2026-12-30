@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import MaitilsBridge
+import Observation
 import SwiftUI
 
 /// Trigger event broadcast generically across `PluginBus`.
@@ -58,8 +59,9 @@ extension HostPluginCapability {
 /// Plugins never import or reference another plugin's ID; they declare `triggers`, `conditions`,
 /// `url_actions`, `automation_actions`, `workspace_overrides`, and `services` in `PluginManifest`
 /// and communicate exclusively through `PluginBus.shared`.
+@Observable
 @MainActor
-final class PluginBus: ObservableObject {
+final class PluginBus {
     static let shared = PluginBus()
 
     private final class WeakCapability {
@@ -67,12 +69,12 @@ final class PluginBus: ObservableObject {
         init(_ value: any HostPluginCapability) { self.value = value }
     }
 
-    @Published private(set) var manifests: [String: PluginManifestDTO] = [:]
+    private(set) var manifests: [String: PluginManifestDTO] = [:]
 
-    private var capabilities: [String: WeakCapability] = [:]
-    private var refreshHandlers: [String: @MainActor () -> Void] = [:]
-    private var triggerInterestsBySubscriber: [String: Set<String>] = [:]
-    private let triggerSubject = PassthroughSubject<PluginTriggerEvent, Never>()
+    @ObservationIgnored private var capabilities: [String: WeakCapability] = [:]
+    @ObservationIgnored private var refreshHandlers: [String: @MainActor () -> Void] = [:]
+    @ObservationIgnored private var triggerInterestsBySubscriber: [String: Set<String>] = [:]
+    @ObservationIgnored private let triggerSubject = PassthroughSubject<PluginTriggerEvent, Never>()
 
     private init() {}
 
@@ -344,7 +346,7 @@ final class PluginBus: ObservableObject {
 
 /// Shared SwiftUI menu listing manifest-declared URL actions grouped by owning plugin name.
 struct PluginActionPickerMenu: View {
-    @ObservedObject private var pluginBus = PluginBus.shared
+    private let pluginBus = PluginBus.shared
     let onSelect: (String) -> Void
 
     var body: some View {

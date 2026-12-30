@@ -9,7 +9,7 @@ struct DeclarativePluginView: View {
     let plugin: NativeHostedPlugin
     let onUninstall: () -> Void
 
-    @ObservedObject private var observableState: PluginStateProxy
+    private let observableState: PluginStateProxy
 
     init(plugin: NativeHostedPlugin, onUninstall: @escaping () -> Void) {
         self.plugin = plugin

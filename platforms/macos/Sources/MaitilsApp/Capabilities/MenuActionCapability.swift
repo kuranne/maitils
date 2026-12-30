@@ -3,6 +3,7 @@ import ApplicationServices
 import Combine
 import Foundation
 import MaitilsBridge
+import Observation
 import SwiftUI
 
 /// Native macOS host capability powering the pure-Rust `Menu Action` plugin (`kuranne/menu-action`).
@@ -10,8 +11,9 @@ import SwiftUI
 /// Registers a customizable global hotkey (default `⌥M`, signature `'MTMA'`), drives the
 /// non-activating floating menu bar search popup, and exposes menu click actions and
 /// checked/enabled conditions to `kuranne/automation` over `PluginBus` (ABI v4).
+@Observable
 @MainActor
-final class MenuActionCapability: HostPluginCapability, ObservableObject {
+final class MenuActionCapability: HostPluginCapability {
     static let defaultSearchHotkey = HotkeyBindingDTO(
         keyCode: 46, // 'M'
         modifiers: 2, // ALT (Option)
@@ -21,16 +23,17 @@ final class MenuActionCapability: HostPluginCapability, ObservableObject {
 
     let id = "kuranne/menu-action"
 
-    private let runtime: RustRuntime
-    private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4D41) // 'MTMA'
-    private let subject = PassthroughSubject<Void, Never>()
+    @ObservationIgnored private let runtime: RustRuntime
+    @ObservationIgnored private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4D41) // 'MTMA'
+    @ObservationIgnored private let subject = PassthroughSubject<Void, Never>()
+    private(set) var stateRevision: UInt64 = 0
     private var configPath: String = ""
     private var values: [String: Any] = [:]
     private var enabled: Bool = false
     private var recentByBundleID: [String: [String]] = [:]
     private var lastAction: String = ""
     private var hotkeyErrorMessage: String?
-    private var popup: MenuActionPopupController!
+    @ObservationIgnored private var popup: MenuActionPopupController!
 
     var isEnabled: Bool {
         get { enabled }
@@ -449,16 +452,17 @@ final class MenuActionCapability: HostPluginCapability, ObservableObject {
     }
 
     private func notifyChanged() {
-        objectWillChange.send()
+        stateRevision &+= 1
         subject.send()
     }
 }
 
 /// Shortcut recorder section contributed to the host `Shortcuts` tab for `kuranne/menu-action`.
 private struct MenuActionShortcutsSection: View {
-    @ObservedObject var capability: MenuActionCapability
+    let capability: MenuActionCapability
 
     var body: some View {
+        let _ = capability.stateRevision
         let isTH = AppLocale.effectiveLanguageCode() == "th"
 
         Section {

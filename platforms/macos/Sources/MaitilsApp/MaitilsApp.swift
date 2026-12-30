@@ -2,12 +2,14 @@ import AppKit
 import CoreSpotlight
 import Foundation
 import MaitilsBridge
+import Observation
 import ServiceManagement
 import SwiftUI
 
 /// Owns the shared Rust runtime, dynamic plugin host manager, unified config watcher, router, and login state.
+@Observable
 @MainActor
-final class AppModel: ObservableObject {
+final class AppModel {
     /// Thread-safe handle to the Rust core runtime.
     let runtime: RustRuntime
 
@@ -21,29 +23,30 @@ final class AppModel: ObservableObject {
     let configDir: String
 
     /// Most recent TOML configuration load error, if any.
-    @Published var lastConfigError: String?
+    var lastConfigError: String?
 
     /// Whether Maitils is registered to launch automatically at user login.
-    @Published var launchAtLogin: Bool = false
+    var launchAtLogin: Bool = false
 
     /// Most recent error returned by `SMAppService`, if any.
-    @Published var launchAtLoginError: String?
+    var launchAtLoginError: String?
 
     /// Controls whether the main Settings window is currently presented.
-    @Published var isMainWindowVisible: Bool = true
+    var isMainWindowVisible: Bool = true
 
     /// Whether closing the main window keeps the Maitils icon visible in the macOS Dock.
-    @Published var keepDockIconWhenClosed: Bool = false
+    var keepDockIconWhenClosed: Bool = false
 
     /// Invoked when a background plugin or shortcut requests presenting the main window.
+    @ObservationIgnored
     var onRequestShowMainWindow: (() -> Void)? {
         didSet {
             showWindowBox.handler = onRequestShowMainWindow
         }
     }
 
-    private let showWindowBox = MainWindowRequestBox()
-    private var configWatcher: ConfigFileWatcher?
+    @ObservationIgnored private let showWindowBox = MainWindowRequestBox()
+    @ObservationIgnored private var configWatcher: ConfigFileWatcher?
 
     /// Creates the application graph backed by the Rust runtime core and dynamic plugin host.
     init() {
@@ -224,15 +227,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        mainWindowController?.tearDownObserver()
         mainWindowController?.tearDownWindow()
         appModel?.shutdown()
+        SingleInstance.release()
     }
 
     // MARK: - Main Menu Actions
 
     @objc func openSettingsPane(_ sender: Any?) {
-        appModel?.router.navigate(to: .general)
+        appModel?.router.openSettings(.general)
         mainWindowController?.showAndActivate()
+    }
+
+    @objc func focusSearch(_ sender: Any?) {
+        mainWindowController?.showAndActivate()
+        appModel?.router.activateSearch()
     }
 
     @objc func navigateBack(_ sender: Any?) {
@@ -253,6 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct MaitilsApp {
     @MainActor
     static func main() {
+        SingleInstance.claimOrForwardAndExit()
         let application = NSApplication.shared
         let delegate = AppDelegate()
         application.delegate = delegate

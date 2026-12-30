@@ -3,13 +3,11 @@ import SwiftUI
 
 /// Raycast Store-style plugin browser with dynamic manifest categories, modal detail preview, and permission consent.
 struct PluginStoreView: View {
-    @ObservedObject var plugins: PluginHostManager
-    @ObservedObject var router: SettingsRouter
+    let plugins: PluginHostManager
+    let router: SettingsRouter
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @FocusState private var isSearchFocused: Bool
-    @State private var searchText: String = ""
     @State private var selectedCategory: String? = nil
     @State private var hideIncompatible: Bool = false
     @State private var inspectedEntry: PluginCatalogEntryDTO? = nil
@@ -33,7 +31,7 @@ struct PluginStoreView: View {
 
     private var entries: [PluginCatalogEntryDTO] {
         plugins.storeEntries(
-            search: searchText,
+            search: router.searchText,
             category: selectedCategory,
             hideIncompatible: hideIncompatible
         )
@@ -71,11 +69,18 @@ struct PluginStoreView: View {
                                 .foregroundStyle(.secondary)
                             Text(plugins.catalog.isEmpty ? L10n.tr("No plugins found") : L10n.tr("No matching plugins"))
                                 .foregroundStyle(.secondary)
-                            if plugins.catalog.isEmpty {
-                                Button(L10n.tr("Refresh Catalog")) {
-                                    Task { await plugins.refreshCatalog() }
+                            HStack(spacing: 8) {
+                                if plugins.catalog.isEmpty {
+                                    Button(L10n.tr("Refresh Catalog")) {
+                                        Task { await plugins.refreshCatalog() }
+                                    }
+                                    .controlSize(.small)
+                                } else if !router.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    Button(L10n.tr("Clear Search")) {
+                                        router.clearSearch()
+                                    }
+                                    .controlSize(.small)
                                 }
-                                .controlSize(.small)
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -137,103 +142,7 @@ struct PluginStoreView: View {
     }
 
     private var filterHeader: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField(L10n.tr("Search plugins…"), text: $searchText)
-                        .textFieldStyle(.plain)
-                        .focused($isSearchFocused)
-                    if !searchText.isEmpty {
-                        Button {
-                            searchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 20, height: 20)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(
-                            colorScheme == .dark
-                                ? Color.white.opacity(0.07)
-                                : Color(nsColor: .controlBackgroundColor)
-                        )
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .stroke(
-                            isSearchFocused ? Color.accentColor.opacity(0.75) : Color.primary.opacity(0.12),
-                            lineWidth: isSearchFocused ? 1.5 : 0.7
-                        )
-                )
-
-                if !categoryCounts.isEmpty {
-                    Menu {
-                        Button {
-                            withAnimation(.snappy(duration: 0.18)) {
-                                hideIncompatible.toggle()
-                            }
-                        } label: {
-                            if hideIncompatible {
-                                Label(L10n.tr("Hide Incompatible"), systemImage: "checkmark")
-                            } else {
-                                Text(L10n.tr("Hide Incompatible"))
-                            }
-                        }
-                        Divider()
-                        Button {
-                            withAnimation(.snappy(duration: 0.18)) {
-                                selectedCategory = nil
-                            }
-                        } label: {
-                            if selectedCategory == nil {
-                                Label(L10n.tr("All"), systemImage: "checkmark")
-                            } else {
-                                Text(L10n.tr("All"))
-                            }
-                        }
-                        Divider()
-                        ForEach(categoryCounts, id: \.name) { item in
-                            Button {
-                                withAnimation(.snappy(duration: 0.18)) {
-                                    selectedCategory = item.name
-                                }
-                            } label: {
-                                let label = "\(item.name) (\(item.count))"
-                                if selectedCategory == item.name {
-                                    Label(label, systemImage: "checkmark")
-                                } else {
-                                    Text(label)
-                                }
-                            }
-                        }
-                    } label: {
-                        Image(
-                            systemName: hasActiveFilter
-                                ? "line.3.horizontal.decrease.circle.fill"
-                                : "line.3.horizontal.decrease.circle"
-                        )
-                        .font(.system(size: 16))
-                        .foregroundStyle(hasActiveFilter ? Color.accentColor : Color.secondary)
-                        .frame(width: 30, height: 30)
-                        .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help(L10n.tr("Filter by category"))
-                    .accessibilityLabel(L10n.tr("Filter by category"))
-                }
-            }
-
+        HStack(spacing: 8) {
             if !popularCategories.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -243,6 +152,66 @@ struct PluginStoreView: View {
                         }
                     }
                 }
+            } else {
+                Spacer()
+            }
+
+            if !categoryCounts.isEmpty {
+                Menu {
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            hideIncompatible.toggle()
+                        }
+                    } label: {
+                        if hideIncompatible {
+                            Label(L10n.tr("Hide Incompatible"), systemImage: "checkmark")
+                        } else {
+                            Text(L10n.tr("Hide Incompatible"))
+                        }
+                    }
+                    Divider()
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            selectedCategory = nil
+                        }
+                    } label: {
+                        if selectedCategory == nil {
+                            Label(L10n.tr("All"), systemImage: "checkmark")
+                        } else {
+                            Text(L10n.tr("All"))
+                        }
+                    }
+                    Divider()
+                    ForEach(categoryCounts, id: \.name) { item in
+                        Button {
+                            withAnimation(.snappy(duration: 0.18)) {
+                                selectedCategory = item.name
+                            }
+                        } label: {
+                            let label = "\(item.name) (\(item.count))"
+                            if selectedCategory == item.name {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                } label: {
+                    Image(
+                        systemName: hasActiveFilter
+                            ? "line.3.horizontal.decrease.circle.fill"
+                            : "line.3.horizontal.decrease.circle"
+                    )
+                    .font(.system(size: 16))
+                    .foregroundStyle(hasActiveFilter ? Color.accentColor : Color.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(L10n.tr("Filter by category"))
+                .accessibilityLabel(L10n.tr("Filter by category"))
             }
         }
     }

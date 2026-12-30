@@ -29,8 +29,8 @@ struct WorkspaceFlowSettingsView: View {
         var id: String { rawValue }
     }
 
-    @ObservedObject var capability: WorkspaceFlowCapability
-    @ObservedObject private var pluginBus = PluginBus.shared
+    @Bindable var capability: WorkspaceFlowCapability
+    private let pluginBus = PluginBus.shared
     let openShortcuts: @MainActor () -> Void
     let toggleSummary: @MainActor () -> String?
     let onUninstall: @MainActor () -> Void

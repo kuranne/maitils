@@ -1,18 +1,20 @@
 import AppKit
 import MaitilsBridge
+import Observation
 import SwiftUI
 
 /// Non-activating Liquid Glass floating list panel rendering any pure-Rust `PluginUiOverlayListDTO`.
+@Observable
 @MainActor
-final class OverlayListController: ObservableObject {
-    @Published var list: PluginUiOverlayListDTO?
-    @Published var query: String = ""
-    @Published var selectedIndex: Int = 0
+final class OverlayListController {
+    var list: PluginUiOverlayListDTO?
+    var query: String = ""
+    var selectedIndex: Int = 0
 
-    private var panel: MaitilsFloatingPanel?
-    private var keyMonitor: Any?
-    private var globalClickMonitor: Any?
-    private var onSelect: ((String) -> Void)?
+    @ObservationIgnored private var panel: MaitilsFloatingPanel?
+    @ObservationIgnored private var keyMonitor: Any?
+    @ObservationIgnored private var globalClickMonitor: Any?
+    @ObservationIgnored private var onSelect: ((String) -> Void)?
 
     var filteredItems: [PluginUiOverlayItemDTO] {
         guard let list else { return [] }
@@ -139,7 +141,7 @@ final class OverlayListController: ObservableObject {
 }
 
 private struct OverlayListPopupView: View {
-    @ObservedObject var controller: OverlayListController
+    @Bindable var controller: OverlayListController
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
