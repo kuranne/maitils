@@ -1,5 +1,6 @@
 import AppKit
 import MaitilsBridge
+import Observation
 import SwiftUI
 
 /// Screen placement for `DockToastController`.
@@ -24,18 +25,19 @@ struct DockToastMessage: Equatable, Sendable {
 /// Reuses its `NSPanel` across rapid updates and releases the window and hosting view
 /// automatically after fading out. When `focusApp` is set, clicking the HUD activates
 /// that app (or opens it via bundle ID) and dismisses the HUD.
+@Observable
 @MainActor
-final class DockToastController: ObservableObject {
-    @Published var message: DockToastMessage?
-    @Published var isVisible: Bool = false
+final class DockToastController {
+    var message: DockToastMessage?
+    var isVisible: Bool = false
 
     private static let dockDomain = "com.apple.dock"
 
-    private var panel: MaitilsFloatingPanel?
-    private var hostingView: NSHostingView<DockToastView>?
-    private var hideTimer: DispatchSourceTimer?
-    private var generation: UInt64 = 0
-    private var activePosition: DockToastPosition = .dock
+    @ObservationIgnored private var panel: MaitilsFloatingPanel?
+    @ObservationIgnored private var hostingView: NSHostingView<DockToastView>?
+    @ObservationIgnored private var hideTimer: DispatchSourceTimer?
+    @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var activePosition: DockToastPosition = .dock
 
     func show(_ message: DockToastMessage, duration: Double = 1.8) {
         generation &+= 1
@@ -251,7 +253,7 @@ final class DockToastController: ObservableObject {
 }
 
 private struct DockToastView: View {
-    @ObservedObject var controller: DockToastController
+    let controller: DockToastController
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 

@@ -11,7 +11,7 @@ enum MainMenuBuilder {
 
         let mainMenu = NSMenu()
         mainMenu.addItem(buildAppMenu(appName: appName, target: target))
-        mainMenu.addItem(buildEditMenu())
+        mainMenu.addItem(buildEditMenu(target: target))
         mainMenu.addItem(buildViewMenu(target: target))
         mainMenu.addItem(buildWindowMenu())
         return mainMenu
@@ -88,7 +88,7 @@ enum MainMenuBuilder {
         return rootItem
     }
 
-    private static func buildEditMenu() -> NSMenuItem {
+    private static func buildEditMenu(target: AnyObject) -> NSMenuItem {
         let rootItem = NSMenuItem()
         let menu = NSMenu(title: L10n.tr("Edit"))
 
@@ -109,6 +109,16 @@ enum MainMenuBuilder {
         menu.addItem(withTitle: L10n.tr("Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         menu.addItem(withTitle: L10n.tr("Delete"), action: #selector(NSText.delete(_:)), keyEquivalent: "")
         menu.addItem(withTitle: L10n.tr("Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        menu.addItem(.separator())
+
+        let findItem = NSMenuItem(
+            title: L10n.tr("Find…"),
+            action: #selector(AppDelegate.focusSearch(_:)),
+            keyEquivalent: "f"
+        )
+        findItem.target = target
+        menu.addItem(findItem)
 
         rootItem.submenu = menu
         return rootItem

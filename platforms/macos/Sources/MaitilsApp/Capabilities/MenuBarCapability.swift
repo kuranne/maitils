@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Foundation
 import MaitilsBridge
+import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -9,8 +10,9 @@ import UniformTypeIdentifiers
 ///
 /// Owns `MenuBarManager` (single toggle `NSStatusItem` + native macOS 27 `MenuBarClientCore`
 /// allowlist assertions), a customizable global hotkey (`'MTMB'`), and ABI v4 `PluginBus` hooks.
+@Observable
 @MainActor
-final class MenuBarCapability: HostPluginCapability, ObservableObject {
+final class MenuBarCapability: HostPluginCapability {
     private static let excludedSystemBundleIDs: Set<String> = [
         "com.apple.controlcenter",
         "com.apple.systemuiserver",
@@ -21,11 +23,12 @@ final class MenuBarCapability: HostPluginCapability, ObservableObject {
 
     let id = "kuranne/menu-bar"
 
-    private let runtime: RustRuntime
-    private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4D42) // 'MTMB'
-    private let overlayController = OverlayListController()
-    private let subject = PassthroughSubject<Void, Never>()
-    private var manager: MenuBarManager!
+    @ObservationIgnored private let runtime: RustRuntime
+    @ObservationIgnored private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4D42) // 'MTMB'
+    @ObservationIgnored private let overlayController = OverlayListController()
+    @ObservationIgnored private let subject = PassthroughSubject<Void, Never>()
+    private(set) var stateRevision: UInt64 = 0
+    @ObservationIgnored private var manager: MenuBarManager!
     private var configPath: String = ""
     private var values: [String: Any] = [:]
     private var enabled: Bool = false
@@ -469,16 +472,17 @@ final class MenuBarCapability: HostPluginCapability, ObservableObject {
     }
 
     private func notifyChanged() {
-        objectWillChange.send()
+        stateRevision &+= 1
         subject.send()
     }
 }
 
 /// Shortcut recorder section contributed to the host `Shortcuts` tab for `kuranne/menu-bar`.
 private struct MenuBarShortcutsSection: View {
-    @ObservedObject var capability: MenuBarCapability
+    let capability: MenuBarCapability
 
     var body: some View {
+        let _ = capability.stateRevision
         let isTH = AppLocale.effectiveLanguageCode() == "th"
 
         Section {

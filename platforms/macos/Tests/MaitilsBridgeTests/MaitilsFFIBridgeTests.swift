@@ -1029,6 +1029,82 @@ final class MaitilsFFIBridgeTests: XCTestCase {
 
         XCTAssertNil(weakHost, "Expected NSHostingController to deallocate after clearing toolbar and contentViewController")
     }
+
+    func testWindowPolicyConstrainedFrame() {
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let minSize = NSSize(width: 780, height: 500)
+
+        // Window stranded on a detached monitor is pulled back inside the visible frame.
+        let offscreen = NSRect(x: 2400, y: 1200, width: 820, height: 580)
+        let clampedOffscreen = MaitilsWindowPolicy.constrainedFrame(offscreen, within: screen, minimumSize: minSize)
+        XCTAssertEqual(clampedOffscreen.origin.x, 1440 - 820)
+        XCTAssertEqual(clampedOffscreen.origin.y, 900 - 580)
+        XCTAssertEqual(clampedOffscreen.size, NSSize(width: 820, height: 580))
+
+        // Oversized window shrinks to fit smaller display, and undersized window grows to minimum.
+        let tinyScreen = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let huge = NSRect(x: -50, y: -50, width: 1200, height: 900)
+        let clampedHuge = MaitilsWindowPolicy.constrainedFrame(huge, within: tinyScreen, minimumSize: minSize)
+        XCTAssertEqual(clampedHuge, NSRect(x: 0, y: 0, width: 800, height: 600))
+
+        let tooSmall = NSRect(x: 100, y: 100, width: 400, height: 300)
+        let clampedSmall = MaitilsWindowPolicy.constrainedFrame(tooSmall, within: screen, minimumSize: minSize)
+        XCTAssertEqual(clampedSmall, NSRect(x: 100, y: 100, width: 780, height: 500))
+    }
+
+    func testDiagnosticsRedactorMasksPathsAndSecrets() {
+        let sample = """
+        Config: /Users/alice/.config/maitils/general.toml
+        Registry: https://private.example.com/catalog.json?token=supersecret123
+        Official: https://github.com/kuranne/maitils/releases/download/v0.8.0/catalog.json
+        Auth: Bearer abcdef1234567890
+        Key: api_key=my_hidden_key_value
+        """
+        let redacted = MaitilsDiagnosticsRedactor.redact(
+            sample,
+            homeDirectory: "/Users/alice",
+            username: "alice"
+        )
+        XCTAssertFalse(redacted.contains("/Users/alice"))
+        XCTAssertFalse(redacted.contains("supersecret123"))
+        XCTAssertFalse(redacted.contains("abcdef1234567890"))
+        XCTAssertFalse(redacted.contains("my_hidden_key_value"))
+        XCTAssertTrue(redacted.contains("~/.config/maitils/general.toml"))
+        XCTAssertTrue(redacted.contains("https://private.example.com/catalog.json?<redacted>"))
+        XCTAssertTrue(redacted.contains("https://github.com/kuranne/maitils/releases/download/v0.8.0/catalog.json"))
+        XCTAssertTrue(redacted.contains("Bearer <redacted>"))
+        XCTAssertTrue(redacted.contains("api_key=<redacted>"))
+    }
+
+    func testDiagnosticsReportBuilderProducesRedactedMarkdown() {
+        let input = MaitilsDiagnosticsInput(
+            appVersion: "0.8.0",
+            buildNumber: "1",
+            channel: "dev",
+            macOSVersion: "27.3.1",
+            architecture: "arm64",
+            accessibilityGranted: true,
+            configDir: "/Users/bob/.config/maitils-dev",
+            pluginsDir: "/Users/bob/.local/share/maitils-dev/plugins",
+            registryURLs: [
+                "https://github.com/kuranne/maitils/releases/latest/download/catalog.json",
+                "https://custom.example.org/plugins.json?key=secret99",
+            ],
+            installedPlugins: [
+                MaitilsDiagnosticsPluginEntry(id: "kuranne/automation", version: "0.5.0", enabled: true, abiVersion: 4),
+            ],
+            loadErrors: ["kuranne/broken": "Failed loading /Users/bob/libbroken.dylib"],
+            quarantinedIDs: ["kuranne/broken"]
+        )
+        let report = MaitilsDiagnosticsReport.build(input, homeDirectory: "/Users/bob", username: "bob")
+        XCTAssertTrue(report.contains("0.8.0"))
+        XCTAssertTrue(report.contains("kuranne/automation"))
+        XCTAssertTrue(report.contains("v4"))
+        XCTAssertTrue(report.contains("~/.config/maitils-dev"))
+        XCTAssertTrue(report.contains("https://custom.example.org/plugins.json?<redacted>"))
+        XCTAssertFalse(report.contains("/Users/bob"))
+        XCTAssertFalse(report.contains("secret99"))
+    }
 }
 
 @objc(MaitilsTestExtID)

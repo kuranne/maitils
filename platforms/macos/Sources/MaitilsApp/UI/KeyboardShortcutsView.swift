@@ -1,16 +1,37 @@
 import MaitilsBridge
 import SwiftUI
 
-/// Apple System Settings-style split `Shortcuts` pane with per-plugin icons and collapsible groups.
+/// Apple System Settings-style split `Shortcuts` pane with per-plugin icons, collapsible groups,
+/// and cross-plugin toolbar search.
 struct KeyboardShortcutsView: View {
-    @ObservedObject var plugins: PluginHostManager
-    @ObservedObject var router: SettingsRouter
+    let plugins: PluginHostManager
+    let router: SettingsRouter
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredPluginID: String?
 
     private var installedEntries: [PluginCatalogEntryDTO] {
         plugins.installedEntries()
+    }
+
+    private var trimmedSearch: String {
+        router.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private var isSearching: Bool {
+        !trimmedSearch.isEmpty
+    }
+
+    private var matchingEntries: [PluginCatalogEntryDTO] {
+        guard isSearching else { return installedEntries }
+        return installedEntries.filter { entry in
+            entry.name.lowercased().contains(trimmedSearch)
+                || entry.id.lowercased().contains(trimmedSearch)
+                || entry.category.lowercased().contains(trimmedSearch)
+                || entry.summary.lowercased().contains(trimmedSearch)
+                || "toggle \(entry.name.lowercased())".contains(trimmedSearch)
+                || plugins.bindingForPluginToggle(entry.id).display.lowercased().contains(trimmedSearch)
+        }
     }
 
     private var selectedPluginEntry: PluginCatalogEntryDTO? {
@@ -80,11 +101,14 @@ struct KeyboardShortcutsView: View {
         systemImage: String,
         tint: Color
     ) -> some View {
-        let isSelected = selectedPluginEntry?.id == id
-        let isHovered = (!isSelected && hoveredPluginID == id)
+        let isSelected = !isSearching && selectedPluginEntry?.id == id
+        let isHovered = !isSelected && hoveredPluginID == id
 
         return Button {
             withAnimation(.snappy(duration: 0.18)) {
+                if isSearching {
+                    router.searchText = ""
+                }
                 router.selectShortcutScope(id)
             }
         } label: {
@@ -121,24 +145,53 @@ struct KeyboardShortcutsView: View {
 
     private var detailPane: some View {
         Form {
-            if let entry = selectedPluginEntry {
-                Section {
-                    HStack(alignment: .center, spacing: 12) {
-                        SettingsIconBadge(
-                            systemImage: entry.systemImage,
-                            tint: settingsTintColor(for: entry.tint),
-                            size: 28
-                        )
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.name)
+            if isSearching {
+                if matchingEntries.isEmpty {
+                    Section {
+                        VStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 26))
+                                .foregroundStyle(.secondary)
+                            Text(L10n.tr("No matching shortcuts"))
                                 .font(.headline)
-                            Text(L10n.tr("To change a shortcut, click the key combination, and then type the new keys. Press Esc to cancel."))
+                            Text(L10n.tr("Try searching in Store or Settings."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 8) {
+                                Button(L10n.tr("Search in Store")) {
+                                    router.navigateKeepingSearch(to: .store)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                Button(L10n.tr("Search in Settings")) {
+                                    router.navigateKeepingSearch(to: .settings)
+                                }
+                                .controlSize(.small)
+                                Button(L10n.tr("Clear Search")) {
+                                    router.clearSearch()
+                                }
+                                .controlSize(.small)
+                            }
+                            .padding(.top, 2)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 28)
+                    }
+                } else {
+                    ForEach(matchingEntries) { entry in
+                        Section {
+                            pluginHeaderRow(for: entry)
+                            toggleShortcutRow(for: entry)
+                        }
+                        if let loaded = plugins.loadedPlugins[entry.id],
+                           let pluginShortcuts = loaded.makeShortcutsSectionView() {
+                            pluginShortcuts
                         }
                     }
-                    .padding(.vertical, 2)
+                }
+            } else if let entry = selectedPluginEntry {
+                Section {
+                    pluginHeaderRow(for: entry)
                 }
 
                 pluginDetailSections(for: entry)
@@ -151,21 +204,46 @@ struct KeyboardShortcutsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func pluginHeaderRow(for entry: PluginCatalogEntryDTO) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            SettingsIconBadge(
+                systemImage: entry.systemImage,
+                tint: settingsTintColor(for: entry.tint),
+                size: 28
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.name)
+                    .font(.headline)
+                if !isSearching {
+                    Text(L10n.tr("To change a shortcut, click the key combination, and then type the new keys. Press Esc to cancel."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func toggleShortcutRow(for entry: PluginCatalogEntryDTO) -> some View {
+        ShortcutRecorderRow(
+            title: "Toggle \(entry.name)",
+            infoText: "Turns \(entry.name) on or off globally from any app.",
+            binding: Binding(
+                get: { plugins.bindingForPluginToggle(entry.id) },
+                set: { plugins.setPluginToggleHotkey(pluginID: entry.id, binding: $0) }
+            ),
+            onClear: {
+                plugins.clearPluginToggleHotkey(pluginID: entry.id)
+            }
+        )
+    }
+
     @ViewBuilder
     private func pluginDetailSections(for entry: PluginCatalogEntryDTO) -> some View {
         Section {
             ShortcutDisclosureGroup(title: "General") {
-                ShortcutRecorderRow(
-                    title: "Toggle \(entry.name)",
-                    infoText: "Turns \(entry.name) on or off globally from any app.",
-                    binding: Binding(
-                        get: { plugins.bindingForPluginToggle(entry.id) },
-                        set: { plugins.setPluginToggleHotkey(pluginID: entry.id, binding: $0) }
-                    ),
-                    onClear: {
-                        plugins.clearPluginToggleHotkey(pluginID: entry.id)
-                    }
-                )
+                toggleShortcutRow(for: entry)
             }
 
             if let error = plugins.toggleHotkeyError {

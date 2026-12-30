@@ -1,29 +1,31 @@
 import AppKit
 import MaitilsBridge
+import Observation
 import SwiftUI
 
 /// Draggable, non-activating Liquid Glass HUD supporting both circular Ring and hover-expandable Notch Box styles.
 ///
 /// Automatically appears when updated, remembers its dragged screen position separately per style,
 /// and fades out while releasing its `NSPanel` and `NSHostingView` after `autoHideSecs` of inactivity.
+@Observable
 @MainActor
-final class FloatingRingController: ObservableObject {
-    @Published var ring: PluginUiFloatingRingDTO?
-    @Published var isAppearing: Bool = false
-    @Published var isExpanded: Bool = false
+final class FloatingRingController {
+    var ring: PluginUiFloatingRingDTO?
+    var isAppearing: Bool = false
+    var isExpanded: Bool = false
 
     private static let ringSize: CGFloat = 76
     private static let topRightMargin: CGFloat = 20
     private static let notchExpandedHeight: CGFloat = 104
     private static let notchTopGap: CGFloat = 6
 
-    private var panel: MaitilsFloatingPanel?
-    private var moveObserver: NSObjectProtocol?
-    private var hideTimer: DispatchSourceTimer?
-    private var isProgrammaticMove = false
-    private var isHovering = false
-    private var activeStyle: String = "ring"
-    private var onPositionChanged: ((Double, Double) -> Void)?
+    @ObservationIgnored private var panel: MaitilsFloatingPanel?
+    @ObservationIgnored private var moveObserver: NSObjectProtocol?
+    @ObservationIgnored private var hideTimer: DispatchSourceTimer?
+    @ObservationIgnored private var isProgrammaticMove = false
+    @ObservationIgnored private var isHovering = false
+    @ObservationIgnored private var activeStyle: String = "ring"
+    @ObservationIgnored private var onPositionChanged: ((Double, Double) -> Void)?
 
     private var activeScreen: NSScreen? {
         NSScreen.main ?? NSScreen.screens.first
@@ -282,7 +284,7 @@ final class FloatingRingController: ObservableObject {
 }
 
 private struct FloatingRingView: View {
-    @ObservedObject var controller: FloatingRingController
+    let controller: FloatingRingController
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -299,7 +301,7 @@ private struct FloatingRingView: View {
 }
 
 private struct CircularRingView: View {
-    @ObservedObject var controller: FloatingRingController
+    let controller: FloatingRingController
     let ring: PluginUiFloatingRingDTO
     let colorScheme: ColorScheme
 
@@ -342,7 +344,7 @@ private struct CircularRingView: View {
 }
 
 private struct NotchBoxView: View {
-    @ObservedObject var controller: FloatingRingController
+    let controller: FloatingRingController
     let ring: PluginUiFloatingRingDTO
     let colorScheme: ColorScheme
 

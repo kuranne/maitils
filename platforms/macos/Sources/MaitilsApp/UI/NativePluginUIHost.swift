@@ -179,7 +179,7 @@ enum NativePluginUILoader {
 /// Hosts an optional plugin-supplied `NSViewController` inside SwiftUI with live context updates.
 struct NativePluginUIContainer: NSViewControllerRepresentable {
     let loadedUI: LoadedNativePluginUI
-    @ObservedObject var stateProxy: PluginStateProxy
+    let stateProxy: PluginStateProxy
     let contextProvider: @MainActor () -> String
 
     func makeNSViewController(context: Context) -> NSViewController {

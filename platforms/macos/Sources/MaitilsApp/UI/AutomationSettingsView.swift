@@ -16,8 +16,8 @@ struct AutomationSettingsView: View {
         "", "Glass", "Ping", "Pop", "Hero", "Basso", "Submarine", "Tink",
     ]
 
-    @ObservedObject var capability: AutomationCapability
-    @ObservedObject private var pluginBus = PluginBus.shared
+    @Bindable var capability: AutomationCapability
+    private let pluginBus = PluginBus.shared
     let openShortcuts: @MainActor () -> Void
     let toggleSummary: @MainActor () -> String?
     let onUninstall: @MainActor () -> Void

@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Foundation
 import MaitilsBridge
+import Observation
 import SwiftUI
 
 /// Shared registry exposing the active `WorkspaceFlowCapability` solely for the Dock context menu.
@@ -46,20 +47,22 @@ private final class WorkspaceFlowDockMenuTarget: NSObject {
 }
 
 /// Host capability backing the pure-Rust `kuranne/workspace-flow` plugin.
+@Observable
 @MainActor
-final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
+final class WorkspaceFlowCapability: HostPluginCapability {
     let id = "kuranne/workspace-flow"
 
-    private let runtime: RustRuntime
+    @ObservationIgnored private let runtime: RustRuntime
     let dockManager: DockManager
     let workspaceStore: WorkspaceStore
-    private let overlayController = OverlayListController()
-    private let dockToastController = DockToastController()
-    private lazy var dockMenuTarget = WorkspaceFlowDockMenuTarget(capability: self)
-    private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C57) // 'MTLW'
-    private let subject = PassthroughSubject<Void, Never>()
+    @ObservationIgnored private let overlayController = OverlayListController()
+    @ObservationIgnored private let dockToastController = DockToastController()
+    @ObservationIgnored private lazy var dockMenuTarget = WorkspaceFlowDockMenuTarget(capability: self)
+    @ObservationIgnored private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C57) // 'MTLW'
+    @ObservationIgnored private let subject = PassthroughSubject<Void, Never>()
+    private(set) var stateRevision: UInt64 = 0
     private var config: [String: Any] = [:]
-    private var suppressConfigDidSet = false
+    @ObservationIgnored private var suppressConfigDidSet = false
 
     var switcherHotkey: HotkeyBindingDTO = .unassigned {
         didSet {
@@ -128,7 +131,7 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     }
 
     private func notifyChanged() {
-        objectWillChange.send()
+        stateRevision &+= 1
         subject.send()
     }
 
