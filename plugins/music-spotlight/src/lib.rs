@@ -403,6 +403,7 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                             add_prompt: "e.g. now playing".into(),
                             extra_action_id: None,
                             extra_action_label: None,
+                            ascii_only: false,
                             items: spotlight_keywords,
                         },
                     ],
@@ -493,6 +494,31 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
             UiEvent::RemoveListItem { id, value } if id == "spotlight_keywords" => {
                 PluginActionResponse::single(HostEffect::ListRemove { key: id, value })
             }
+            UiEvent::EditListItem {
+                id,
+                old_value,
+                new_value,
+            } if id == "spotlight_keywords" => {
+                let trimmed = new_value.trim();
+                if trimmed.is_empty() {
+                    PluginActionResponse::none()
+                } else {
+                    PluginActionResponse::single(HostEffect::ListReplace {
+                        key: id,
+                        old_value,
+                        new_value: trimmed.to_string(),
+                    })
+                }
+            }
+            UiEvent::MoveListItem {
+                id,
+                from_index,
+                to_index,
+            } if id == "spotlight_keywords" => PluginActionResponse::single(HostEffect::ListMove {
+                key: id,
+                from_index,
+                to_index,
+            }),
             UiEvent::TriggerAction { id } => match id.as_str() {
                 "refresh_spotlight" | "clear_recent_tracks" => {
                     PluginActionResponse::single(HostEffect::CapabilityAction { action: id })

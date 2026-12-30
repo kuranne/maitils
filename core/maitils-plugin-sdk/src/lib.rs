@@ -685,6 +685,8 @@ pub enum UiRow {
         extra_action_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         extra_action_label: Option<String>,
+        #[serde(default)]
+        ascii_only: bool,
         items: Vec<String>,
     },
     ActionBar {
@@ -720,6 +722,16 @@ pub enum UiEvent {
     SetDouble { id: String, value: f64 },
     AddListItem { id: String, value: String },
     RemoveListItem { id: String, value: String },
+    EditListItem {
+        id: String,
+        old_value: String,
+        new_value: String,
+    },
+    MoveListItem {
+        id: String,
+        from_index: usize,
+        to_index: usize,
+    },
     TriggerAction { id: String },
     SelectOverlayItem { id: String },
     TransformText { id: String, text: String },
@@ -752,6 +764,16 @@ pub enum HostEffect {
     SetField { key: String, value: Value },
     ListAdd { key: String, value: String },
     ListRemove { key: String, value: String },
+    ListReplace {
+        key: String,
+        old_value: String,
+        new_value: String,
+    },
+    ListMove {
+        key: String,
+        from_index: usize,
+        to_index: usize,
+    },
     CapabilityAction { action: String },
     ShowOverlayList { list: UiOverlayList },
     OpenUrl { url: String },
@@ -1173,5 +1195,60 @@ mod tests {
 
         let empty_ctx = serde_json::json!({});
         assert_eq!(resolve_locale(&empty_ctx), "en");
+    }
+
+    #[test]
+    fn editable_list_events_and_ascii_only_round_trip() {
+        let legacy_json = serde_json::json!({
+            "type": "editable_list",
+            "id": "items",
+            "empty_placeholder": "None",
+            "icon": "list.bullet",
+            "add_prompt": "Add...",
+            "items": ["a", "b"]
+        });
+        let decoded: UiRow = serde_json::from_value(legacy_json).unwrap();
+        match decoded {
+            UiRow::EditableList { ascii_only, .. } => assert!(!ascii_only),
+            _ => panic!("expected EditableList"),
+        }
+
+        let edit_ev = UiEvent::EditListItem {
+            id: "ignored_apps".into(),
+            old_value: "a".into(),
+            new_value: "b".into(),
+        };
+        let back_edit: UiEvent =
+            serde_json::from_str(&serde_json::to_string(&edit_ev).unwrap()).unwrap();
+        assert_eq!(back_edit, edit_ev);
+
+        let move_ev = UiEvent::MoveListItem {
+            id: "ignored_apps".into(),
+            from_index: 0,
+            to_index: 1,
+        };
+        let back_move: UiEvent =
+            serde_json::from_str(&serde_json::to_string(&move_ev).unwrap()).unwrap();
+        assert_eq!(back_move, move_ev);
+
+        let replace_fx = HostEffect::ListReplace {
+            key: "ignored_apps".into(),
+            old_value: "a".into(),
+            new_value: "b".into(),
+        };
+        assert_eq!(
+            serde_json::from_str::<HostEffect>(&serde_json::to_string(&replace_fx).unwrap()).unwrap(),
+            replace_fx
+        );
+
+        let move_fx = HostEffect::ListMove {
+            key: "ignored_apps".into(),
+            from_index: 1,
+            to_index: 0,
+        };
+        assert_eq!(
+            serde_json::from_str::<HostEffect>(&serde_json::to_string(&move_fx).unwrap()).unwrap(),
+            move_fx
+        );
     }
 }
