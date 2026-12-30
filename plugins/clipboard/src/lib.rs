@@ -129,6 +129,22 @@ impl MaitilsPlugin for ClipboardPlugin {
                 role: ServiceRole::Consumer,
                 actions: vec!["is_available".into(), "hotkey".into(), "transform".into()],
             }),
+                maitils_plugin_sdk::ContractEntry::service("kuranne/clipboard", ServiceContribution {
+                capability: "clipboard.history".into(),
+                role: ServiceRole::Provider,
+                actions: vec![
+                    "is_available".into(),
+                    "list".into(),
+                    "get_payload".into(),
+                    "copy_item".into(),
+                    "open_popup".into(),
+                ],
+            }),
+                maitils_plugin_sdk::ContractEntry::service("kuranne/clipboard", ServiceContribution {
+                capability: "shelf.drop".into(),
+                role: ServiceRole::Consumer,
+                actions: vec!["is_available".into(), "open".into(), "add_item".into()],
+            }),
             ],
         }
     }

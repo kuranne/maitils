@@ -278,6 +278,28 @@ final class ClipboardCapability: HostPluginCapability {
             popup.fixLayout()
             return true
         }
+        if capability == "clipboard.history" {
+            switch action {
+            case "is_available":
+                return controller.isEnabled
+            case "list":
+                controller.syncPasteboardNow()
+                let query = (payload["query"] as? String) ?? ""
+                let limit = max(1, min(100, (payload["limit"] as? Int) ?? 30))
+                return Array(controller.search(query: query).prefix(limit))
+            case "get_payload":
+                guard let id = payload["id"] as? UInt64 else { return nil }
+                return controller.entryPayload(id: id)
+            case "copy_item":
+                guard let id = payload["id"] as? UInt64 else { return false }
+                return controller.copyEntryToPasteboardOnly(id: id)
+            case "open_popup":
+                popup.show(preferExternalApp: true)
+                return true
+            default:
+                return nil
+            }
+        }
         return nil
     }
 

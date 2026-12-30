@@ -54,6 +54,7 @@ final class ClipboardPopupController {
     var draggingItemID: UInt64? = nil
     var isLayoutFixerAvailable: Bool = false
     var layoutFixerHotkeyDisplay: String? = nil
+    var isShelfAvailable: Bool = false
     var recentlyTransformedID: UInt64? = nil
 
     @ObservationIgnored var skipNextSearchReset: Bool = false
@@ -141,6 +142,7 @@ final class ClipboardPopupController {
         draggingItemID = nil
         isLayoutFixerAvailable = (PluginBus.shared.invokeService(capability: "text.transform", action: "is_available") as? Bool) ?? false
         layoutFixerHotkeyDisplay = PluginBus.shared.invokeService(capability: "text.transform", action: "hotkey") as? String
+        isShelfAvailable = (PluginBus.shared.invokeService(capability: "shelf.drop", action: "is_available") as? Bool) ?? false
         recentlyTransformedID = nil
 
         let panel = ensurePanel()
@@ -293,6 +295,30 @@ final class ClipboardPopupController {
                 selectedIndex = newIndex
             }
         }
+    }
+
+    /// Hides Clipboard popup and opens Drop Shelf through `PluginBus`.
+    func switchToShelf() {
+        hide(restoreFocus: false)
+        _ = PluginBus.shared.invokeService(capability: "shelf.drop", action: "open")
+    }
+
+    /// Sends clipboard item `id` to Drop Shelf and reveals the Shelf.
+    func sendToShelf(id: UInt64) {
+        guard let (payload, imagePath) = clipboard.entryPayload(id: id) else { return }
+        let dict: [String: Any]
+        switch payload {
+        case .text(let content, _):
+            dict = ["kind": "text", "content": content]
+        case .files(let paths):
+            dict = ["kind": "files", "paths": paths]
+        case .image(_, _, _):
+            guard let imagePath else { return }
+            dict = ["kind": "image", "image_path": imagePath]
+        }
+        _ = PluginBus.shared.invokeService(capability: "shelf.drop", action: "add_item", payload: dict)
+        hide(restoreFocus: false)
+        _ = PluginBus.shared.invokeService(capability: "shelf.drop", action: "open")
     }
 
     /// Lazily constructs the non-activating floating `MaitilsFloatingPanel`.
@@ -489,6 +515,26 @@ private struct ClipboardPopupView: View {
                     .buttonStyle(.plain)
                     .help("Click or press ⌘M to switch FIFO / LIFO")
 
+                    if popup.isShelfAvailable {
+                        Button {
+                            popup.switchToShelf()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "tray.and.arrow.down.fill")
+                                    .font(.system(size: 8, weight: .bold))
+                                Text("Shelf")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.secondary.opacity(0.16))
+                            .foregroundStyle(.primary)
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Switch to Drop Shelf")
+                    }
+
                     if clipboard.fifoCount > 0 {
                         Button {
                             clipboard.clearFIFO()
@@ -541,6 +587,9 @@ private struct ClipboardPopupView: View {
                                     layoutFixerHotkey: popup.layoutFixerHotkeyDisplay,
                                     onFixLayout: (popup.isLayoutFixerAvailable && item.kindLabel == "text") ? {
                                         popup.fixLayout(for: item.id)
+                                    } : nil,
+                                    onSendToShelf: popup.isShelfAvailable ? {
+                                        popup.sendToShelf(id: item.id)
                                     } : nil,
                                     onTap: {
                                         if popup.isCommandHeld || NSEvent.modifierFlags.contains(.command) {
@@ -657,6 +706,7 @@ private struct ClipboardPopupRow: View {
     let isRecentlyTransformed: Bool
     let layoutFixerHotkey: String?
     let onFixLayout: (() -> Void)?
+    let onSendToShelf: (() -> Void)?
     let onTap: () -> Void
     let onPin: () -> Void
     let onDelete: () -> Void
@@ -754,6 +804,9 @@ private struct ClipboardPopupRow: View {
                 } else {
                     Button("Fix Layout", action: onFixLayout)
                 }
+            }
+            if let onSendToShelf {
+                Button("Send to Shelf", action: onSendToShelf)
             }
             Button(item.pinned ? "Unpin" : "Pin", action: onPin)
             Button("Delete", role: .destructive, action: onDelete)
