@@ -16,6 +16,7 @@ members = [
     "plugins/menu-action",
     "plugins/menu-bar",
     "plugins/quicklook",
+    "plugins/screen-ocr",
     "plugins/window-layout",
     "plugins/workspace-flow",
 ]
