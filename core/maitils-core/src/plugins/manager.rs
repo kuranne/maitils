@@ -9,10 +9,7 @@ use sha2::{Digest, Sha256};
 use tar::{Archive, EntryType};
 
 use std::collections::BTreeSet;
-use maitils_plugin_sdk::{
-    parse_scoped_plugin_id, validate_any_contribution_id, validate_contribution_id,
-    AutomationParamKind,
-};
+use maitils_plugin_sdk::{parse_scoped_plugin_id, validate_contribution_id};
 
 use super::model::{parse_manifest_toml, InstalledPluginInfo, PluginManifest, PLUGIN_API_VERSION};
 
@@ -84,7 +81,7 @@ impl PluginManager {
                 if validate_manifest_paths(&manifest).is_err() {
                     continue;
                 }
-                if validate_manifest_contributions(&manifest).is_err() {
+                if validate_manifest_contracts(&manifest).is_err() {
                     continue;
                 }
                 plugins.push(InstalledPluginInfo {
@@ -170,7 +167,7 @@ impl PluginManager {
                 ));
             }
             validate_manifest_paths(&manifest)?;
-            validate_manifest_contributions(&manifest)?;
+            validate_manifest_contracts(&manifest)?;
 
             let author_dir = self.plugins_dir.join(author);
             fs::create_dir_all(&author_dir)
@@ -241,111 +238,26 @@ pub fn resolve_manifest_path(bundle_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Validates that every trigger, condition, workspace override, and URL action belongs to `manifest.id`.
-pub fn validate_manifest_contributions(manifest: &PluginManifest) -> Result<(), String> {
-    for trig in &manifest.triggers {
-        validate_contribution_id(&manifest.id, &trig.id)?;
-    }
-    for cond in &manifest.conditions {
-        validate_contribution_id(&manifest.id, &cond.id)?;
-    }
-    for ov in &manifest.workspace_overrides {
-        validate_contribution_id(&manifest.id, &ov.id)?;
-    }
-    for ua in &manifest.url_actions {
-        if !is_valid_url_action_slug(&ua.action) {
+/// Validates that every generic contract entry uses a safe `contract_type`,
+/// belongs strictly to `manifest.id`, and has no duplicate `(contract_type, id)` pairs.
+pub fn validate_manifest_contracts(manifest: &PluginManifest) -> Result<(), String> {
+    let mut seen: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for entry in &manifest.contracts {
+        if !crate::bus::is_valid_contract_type(&entry.contract_type) {
             return Err(format!(
-                "Invalid url_action slug {:?} in plugin {}",
-                ua.action, manifest.id
+                "Invalid contract_type {:?} in plugin {}",
+                entry.contract_type, manifest.id
             ));
         }
-        let expected_prefix = format!("maitils://{}/{}", manifest.id, ua.action);
-        let matches_prefix = ua.example == expected_prefix
-            || ua
-                .example
-                .strip_prefix(&expected_prefix)
-                .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('?'));
-        if !matches_prefix {
+        validate_contribution_id(&manifest.id, &entry.id)?;
+        if !seen.insert((entry.contract_type.as_str(), entry.id.as_str())) {
             return Err(format!(
-                "Invalid url_action example {:?} in plugin {}: must start with {expected_prefix}",
-                ua.example, manifest.id
+                "Duplicate contract ({:?}, {:?}) in plugin {}",
+                entry.contract_type, entry.id, manifest.id
             ));
-        }
-    }
-    for aa in &manifest.automation_actions {
-        if !is_valid_url_action_slug(&aa.action) {
-            return Err(format!(
-                "Invalid automation_action slug {:?} in plugin {}",
-                aa.action, manifest.id
-            ));
-        }
-        let expected_id = format!("{}.{}", manifest.id, aa.action);
-        if aa.id != expected_id {
-            return Err(format!(
-                "Invalid automation_action id {:?} in plugin {}: expected {expected_id:?}",
-                aa.id, manifest.id
-            ));
-        }
-        let mut seen_keys = BTreeSet::new();
-        for param in &aa.params {
-            if !is_valid_param_key(&param.key) {
-                return Err(format!(
-                    "Invalid automation_action param key {:?} in {}",
-                    param.key, aa.id
-                ));
-            }
-            if !seen_keys.insert(param.key.as_str()) {
-                return Err(format!(
-                    "Duplicate automation_action param key {:?} in {}",
-                    param.key, aa.id
-                ));
-            }
-            if param.kind == AutomationParamKind::Select && param.options.is_empty() {
-                return Err(format!(
-                    "Select param {:?} in {} must declare non-empty options",
-                    param.key, aa.id
-                ));
-            }
-            if param.kind == AutomationParamKind::DynamicSelect {
-                let source = param.dynamic_source.as_deref().unwrap_or("");
-                validate_any_contribution_id(source).map_err(|err| {
-                    format!(
-                        "DynamicSelect param {:?} in {} has invalid dynamic_source: {err}",
-                        param.key, aa.id
-                    )
-                })?;
-            }
         }
     }
     Ok(())
-}
-
-/// Validates an automation parameter key (`[a-z0-9][a-z0-9_]*`, max 64 chars).
-fn is_valid_param_key(key: &str) -> bool {
-    if key.is_empty() || key.len() > 64 {
-        return false;
-    }
-    let bytes = key.as_bytes();
-    let first_ok = bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit();
-    first_ok
-        && bytes
-            .iter()
-            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-}
-
-/// Validates that a URL action segment is a single lowercase `[a-z0-9_-]` slug bounded by alphanumerics.
-fn is_valid_url_action_slug(action: &str) -> bool {
-    if action.is_empty() || action.len() > 64 {
-        return false;
-    }
-    let bytes = action.as_bytes();
-    let is_alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
-    if !is_alnum(bytes[0]) || !is_alnum(bytes[bytes.len() - 1]) {
-        return false;
-    }
-    bytes
-        .iter()
-        .all(|&b| is_alnum(b) || b == b'-' || b == b'_')
 }
 
 /// Streams a file through SHA-256 and returns its lowercase hex digest.
@@ -769,7 +681,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_cross_author_contribution_spoofing() {
+    fn rejects_cross_author_contract_spoofing() {
         let root = temp_dir("spoof");
         fs::create_dir_all(&root).expect("mkdir");
         let manager = PluginManager::new(root.join("plugins"));
@@ -779,21 +691,21 @@ mod tests {
             PLUGIN_API_VERSION,
             true,
             r#"
-[[triggers]]
+[[contracts]]
+contract_type = "kuranne/automation.trigger/1"
 id = "kuranne/agent-noti.completed"
-label = "Spoofed"
-group = "Fake"
+descriptor = { label = "Spoofed" }
 "#,
         );
         let err = manager
             .install_from_archive("mallory/bad-plugin", &archive, &hash)
-            .expect_err("spoofed contribution must fail");
+            .expect_err("spoofed contract must fail");
         assert!(err.contains("must be prefixed with"));
         let _ = fs::remove_dir_all(root);
     }
 
     #[test]
-    fn rejects_spoofed_or_arbitrary_url_actions() {
+    fn validates_generic_contract_constraints() {
         let mut manifest: PluginManifest = super::super::model::parse_manifest_toml(&format!(
             r#"
 id = "alice/demo"
@@ -805,82 +717,29 @@ summary = "Demo"
 system_image = "star"
 tint = "blue"
 
-[[url_actions]]
-action = "run"
-label = "Run"
-example = "maitils://alice/demo/run/now"
-"#
-        ))
-        .expect("parse");
-        assert!(validate_manifest_contributions(&manifest).is_ok());
-
-        // Cross-plugin spoof must fail.
-        manifest.url_actions[0].example = "maitils://kuranne/keep-awake/closed-lid".into();
-        assert!(validate_manifest_contributions(&manifest).is_err());
-
-        // Arbitrary OS URL scheme must fail.
-        manifest.url_actions[0].example = "file:///etc/passwd".into();
-        assert!(validate_manifest_contributions(&manifest).is_err());
-
-        // Confusable prefix without delimiter must fail.
-        manifest.url_actions[0].example = "maitils://alice/demo/runevil".into();
-        assert!(validate_manifest_contributions(&manifest).is_err());
-
-        // Traversal/slash in action slug must fail.
-        manifest.url_actions[0].action = "../evil".into();
-        manifest.url_actions[0].example = "maitils://alice/demo/../evil".into();
-        assert!(validate_manifest_contributions(&manifest).is_err());
-    }
-
-    #[test]
-    fn validates_automation_actions_manifest_constraints() {
-        let mut manifest: PluginManifest = super::super::model::parse_manifest_toml(&format!(
-            r#"
-id = "alice/demo"
-name = "Demo"
-category = "Utilities"
-version = "0.1.0"
-plugin_api_version = {PLUGIN_API_VERSION}
-summary = "Demo"
-system_image = "star"
-tint = "blue"
-
-[[automation_actions]]
+[[contracts]]
+contract_type = "kuranne/automation.action/1"
 id = "alice/demo.run"
-action = "run"
-label = "Run"
-system_image = "play.circle"
-
-[[automation_actions.params]]
-key = "mode"
-label = "Mode"
-kind = "select"
-options = [{{ value = "fast", label = "Fast" }}]
-
-[[automation_actions.params]]
-key = "target_id"
-label = "Target"
-kind = "dynamic_select"
-dynamic_source = "alice/demo.targets"
+descriptor = {{ label = "Run" }}
 "#
         ))
         .expect("parse");
-        assert!(validate_manifest_contributions(&manifest).is_ok());
+        assert!(validate_manifest_contracts(&manifest).is_ok());
 
-        // Mismatched ID must fail.
-        manifest.automation_actions[0].id = "alice/other.run".into();
-        assert!(validate_manifest_contributions(&manifest).is_err());
-        manifest.automation_actions[0].id = "alice/demo.run".into();
+        // Duplicate (contract_type, id) must fail.
+        let dup = manifest.contracts[0].clone();
+        manifest.contracts.push(dup);
+        assert!(validate_manifest_contracts(&manifest).is_err());
+        manifest.contracts.pop();
 
-        // Duplicate param key must fail.
-        let dup = manifest.automation_actions[0].params[0].clone();
-        manifest.automation_actions[0].params.push(dup);
-        assert!(validate_manifest_contributions(&manifest).is_err());
-        manifest.automation_actions[0].params.pop();
+        // Cross-plugin entry ID must fail.
+        manifest.contracts[0].id = "alice/other.run".into();
+        assert!(validate_manifest_contracts(&manifest).is_err());
+        manifest.contracts[0].id = "alice/demo.run".into();
 
-        // Empty select options must fail.
-        manifest.automation_actions[0].params[0].options.clear();
-        assert!(validate_manifest_contributions(&manifest).is_err());
+        // Invalid contract_type with traversal must fail.
+        manifest.contracts[0].contract_type = "../bad/type".into();
+        assert!(validate_manifest_contracts(&manifest).is_err());
     }
 
     #[test]

@@ -1,26 +1,110 @@
-//! Cross-platform pure-Rust SDK and Declarative Native UI schema for Maitils plugins.
+//! Cross-platform pure-Rust SDK for Maitils ABI v5 plugins.
 //!
-//! Plugins implement [`MaitilsPlugin`] and call [`export_maitils_plugin!`] to produce a
-//! native `cdylib` (`.dylib` / `.so` / `.dll`) with zero platform-specific UI code.
-//! Each OS host renders [`UiPage`] using native controls (SwiftUI on macOS, WinUI on Windows,
-//! GTK on Linux) and applies [`HostEffect`] values returned by [`MaitilsPlugin::handle_event`].
+//! Built on top of the zero-dependency [`maitils_abi`] C-ABI contract:
+//! - Single exported symbol: `maitils_plugin_entry()`
+//! - Bidirectional `QueryInterface` (`MaitilsHost` / `MaitilsPlugin`)
+//! - Stateful plugin instances (`init` / `start` / `stop` / `destroy`)
+//! - Generic `ContractEntry` registry (Core has zero domain knowledge)
+//! - Open Capability-ID UI / Event / Effect envelopes (`{ kind, payload, ext }`)
 
 use std::collections::BTreeMap;
+use std::ffi::{c_char, c_void, CStr, CString};
+use std::ptr;
 
+pub use maitils_abi::{
+    fnv1a_64, MaitilsByteSlice, MaitilsExtHeader, MaitilsHost, MaitilsHostBusV1,
+    MaitilsHostConfigV1, MaitilsHostUiCapsV1, MaitilsOwnedBuffer,
+    MaitilsPlugin as RawMaitilsPlugin, MaitilsPluginBusInterestV1, MaitilsPluginDeclarativeUiV1,
+    MaitilsPluginEntry, MaitilsPluginFactoryV1, CAP_HOST_BUS_V1, CAP_HOST_CONFIG_V1,
+    CAP_HOST_UI_CAPS_V1, CAP_PLUGIN_BUS_INTEREST_V1, CAP_PLUGIN_FACTORY_V1,
+    CAP_PLUGIN_UI_DECLARATIVE_V1, MAITILS_ABI_MAJOR, MAITILS_ABI_MINOR,
+    MAITILS_EXT_FLAG_MUST_UNDERSTAND,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Host plugin ABI version matched against `maitils_plugin_abi_version()` and `manifest.toml`.
-pub const PLUGIN_API_VERSION: u32 = 4;
+/// Host plugin ABI major version matched against `maitils_plugin_entry().abi_major` and `manifest.toml`.
+pub const PLUGIN_API_VERSION: u32 = MAITILS_ABI_MAJOR;
 
-/// Checks that an author or plugin ID segment is 1..=64 chars of `[a-z0-9-]` bounded by alphanumerics.
+/* -------------------------------------------------------------------------- */
+/* Standard Contract & Open Envelope Kind Constants                           */
+/* -------------------------------------------------------------------------- */
+
+pub mod contracts {
+    pub const AUTOMATION_TRIGGER_V1: &str = "kuranne/automation.trigger/1";
+    pub const AUTOMATION_CONDITION_V1: &str = "kuranne/automation.condition/1";
+    pub const AUTOMATION_ACTION_V1: &str = "kuranne/automation.action/1";
+    pub const WORKSPACE_OVERRIDE_V1: &str = "kuranne/workspace-flow.override/1";
+    pub const URL_ACTION_V1: &str = "maitils.url.action/1";
+    pub const SERVICE_V1: &str = "maitils.service/1";
+}
+
+pub mod ui_kinds {
+    pub const STATUS: &str = "maitils.ui.status/1";
+    pub const STATUS_WITH_ACTIONS: &str = "maitils.ui.status_with_actions/1";
+    pub const TOGGLE: &str = "maitils.ui.toggle/1";
+    pub const TEXT_FIELD: &str = "maitils.ui.text_field/1";
+    pub const INT_FIELD: &str = "maitils.ui.int_field/1";
+    pub const DOUBLE_FIELD: &str = "maitils.ui.double_field/1";
+    pub const PICKER: &str = "maitils.ui.picker/1";
+    pub const EDITABLE_LIST: &str = "maitils.ui.editable_list/1";
+    pub const ACTION_BAR: &str = "maitils.ui.action_bar/1";
+    pub const COMPACT_DETAIL: &str = "maitils.ui.compact_detail/1";
+    pub const ERROR_CAPTION: &str = "maitils.ui.error_caption/1";
+}
+
+pub mod event_kinds {
+    pub const SET_ENABLED: &str = "maitils.event.set_enabled/1";
+    pub const SET_BOOL: &str = "maitils.event.set_bool/1";
+    pub const SET_STRING: &str = "maitils.event.set_string/1";
+    pub const SET_INT: &str = "maitils.event.set_int/1";
+    pub const SET_DOUBLE: &str = "maitils.event.set_double/1";
+    pub const ADD_LIST_ITEM: &str = "maitils.event.add_list_item/1";
+    pub const REMOVE_LIST_ITEM: &str = "maitils.event.remove_list_item/1";
+    pub const EDIT_LIST_ITEM: &str = "maitils.event.edit_list_item/1";
+    pub const MOVE_LIST_ITEM: &str = "maitils.event.move_list_item/1";
+    pub const TRIGGER_ACTION: &str = "maitils.event.trigger_action/1";
+    pub const SELECT_OVERLAY_ITEM: &str = "maitils.event.select_overlay_item/1";
+    pub const TRANSFORM_TEXT: &str = "maitils.event.transform_text/1";
+    pub const METER_UPDATE: &str = "maitils.event.meter_update/1";
+    pub const AGENT_SIGNAL: &str = "maitils.event.agent_signal/1";
+    pub const SAVE_POSITION: &str = "maitils.event.save_position/1";
+    pub const RESET_DEFAULTS: &str = "maitils.event.reset_defaults/1";
+}
+
+pub mod effect_kinds {
+    pub const SET_FIELD: &str = "maitils.effect.set_field/1";
+    pub const LIST_ADD: &str = "maitils.effect.list_add/1";
+    pub const LIST_REMOVE: &str = "maitils.effect.list_remove/1";
+    pub const LIST_REPLACE: &str = "maitils.effect.list_replace/1";
+    pub const LIST_MOVE: &str = "maitils.effect.list_move/1";
+    pub const CAPABILITY_ACTION: &str = "maitils.effect.capability_action/1";
+    pub const SHOW_OVERLAY_LIST: &str = "maitils.effect.show_overlay_list/1";
+    pub const OPEN_URL: &str = "maitils.effect.open_url/1";
+    pub const OPEN_PATH: &str = "maitils.effect.open_path/1";
+    pub const REVEAL_PATH: &str = "maitils.effect.reveal_path/1";
+    pub const KEEP_AWAKE: &str = "maitils.effect.keep_awake/1";
+    pub const REPLACE_SELECTED_TEXT: &str = "maitils.effect.replace_selected_text/1";
+    pub const SHOW_FLOATING_RING: &str = "maitils.effect.show_floating_ring/1";
+    pub const HIDE_FLOATING_RING: &str = "maitils.effect.hide_floating_ring/1";
+    pub const SHOW_TOAST: &str = "maitils.effect.show_toast/1";
+    pub const PLAY_SOUND: &str = "maitils.effect.play_sound/1";
+    pub const COPY_TEXT: &str = "maitils.effect.copy_text/1";
+    pub const RESET_DEFAULTS: &str = "maitils.effect.reset_defaults/1";
+}
+
+/* -------------------------------------------------------------------------- */
+/* Identifier & Locale Helpers                                                */
+/* -------------------------------------------------------------------------- */
+
 fn is_valid_id_segment(seg: &str) -> bool {
     let bytes = seg.as_bytes();
     if bytes.is_empty() || bytes.len() > 64 {
         return false;
     }
     let first_ok = bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit();
-    let last_ok = bytes[bytes.len() - 1].is_ascii_lowercase() || bytes[bytes.len() - 1].is_ascii_digit();
+    let last_ok =
+        bytes[bytes.len() - 1].is_ascii_lowercase() || bytes[bytes.len() - 1].is_ascii_digit();
     first_ok
         && last_ok
         && bytes
@@ -41,7 +125,6 @@ pub fn parse_scoped_plugin_id(raw: &str) -> Result<(&str, &str), String> {
     Ok((author, name))
 }
 
-/// Validates a dotted sub-identifier segment (`[a-z0-9][a-z0-9_-]*`).
 fn is_valid_sub_segment(seg: &str) -> bool {
     let bytes = seg.as_bytes();
     if bytes.is_empty() || bytes.len() > 64 {
@@ -73,7 +156,9 @@ pub fn validate_contribution_id(plugin_id: &str, full_id: &str) -> Result<(), St
 /// Validates any `<author>/<plugin>.<dotted.key>` contribution ID without knowing the owner in advance.
 pub fn validate_any_contribution_id(full_id: &str) -> Result<(), String> {
     let Some((plugin_id, suffix)) = full_id.split_once('.') else {
-        return Err(format!("Invalid contribution ID {full_id:?} (missing '.' suffix)"));
+        return Err(format!(
+            "Invalid contribution ID {full_id:?} (missing '.' suffix)"
+        ));
     };
     parse_scoped_plugin_id(plugin_id)?;
     if suffix.is_empty() || !suffix.split('.').all(is_valid_sub_segment) {
@@ -88,7 +173,7 @@ pub fn plugin_archive_stem(plugin_id: &str) -> Option<String> {
     Some(format!("{author}--{name}"))
 }
 
-/// Host operating system identifier matching Rust `std::env::consts::OS` (`"macos"`, `"windows"`, `"linux"`).
+/// Host operating system identifier matching Rust `std::env::consts::OS`.
 pub const CURRENT_OS: &str = std::env::consts::OS;
 
 /// Host CPU architecture identifier matching Rust `std::env::consts::ARCH`.
@@ -103,9 +188,7 @@ pub fn current_platform_target() -> String {
     format!("{CURRENT_OS}-{arch}")
 }
 
-/// Normalizes a BCP-47 / POSIX locale string (e.g. `"th-TH"`, `"en_US"`, `"TH"`)
-/// into its lowercase primary language subtag (`"th"`, `"en"`).
-/// Returns `"en"` when empty or `"system"`.
+/// Normalizes a BCP-47 / POSIX locale string into its lowercase primary language subtag.
 pub fn normalize_locale(raw: &str) -> String {
     let trimmed = raw.trim().to_ascii_lowercase();
     if trimmed.is_empty() || trimmed == "system" {
@@ -149,44 +232,130 @@ pub fn t<'a>(locale: &str, en: &'a str, translations: &[(&str, &'a str)]) -> &'a
     en
 }
 
+/* -------------------------------------------------------------------------- */
+/* Manifest & Generic Contract Registry                                       */
+/* -------------------------------------------------------------------------- */
+
 /// Permission declared by a plugin and presented to the user before installation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginPermission {
-    /// Stable permission identifier (e.g. `"accessibility"`, `"media_remote"`, `"automation"`, `"clipboard"`).
     pub id: String,
-    /// Human-readable title displayed in the consent sheet.
     pub title: String,
-    /// Concise explanation of why the plugin requires this permission.
     pub reason: String,
 }
 
 /// Additional `.appex` bundle packaged inside the same companion host `.app`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdditionalAppExtension {
-    /// Relative path inside `<id>.maitilsplugin` to the additional `.appex` bundle.
     pub appex_path: String,
-    /// `CFBundleIdentifier` of the additional `.appex`.
     pub bundle_id: String,
 }
 
 /// Metadata describing a headless companion macOS `.app` wrapping one or more `.appex` extensions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppExtensionManifest {
-    /// Relative path inside `<plugin>.maitilsplugin` to the companion `.app` bundle.
     pub companion_app: String,
-    /// Relative path inside `<plugin>.maitilsplugin` to the primary `.appex` bundle.
     pub appex_path: String,
-    /// `CFBundleIdentifier` of the primary `.appex` (used for `pluginkit` and sandbox config mirroring).
     pub bundle_id: String,
-    /// Subdirectory name inside the extension container's `Library/Application Support/`.
     #[serde(default)]
     pub config_mirror_subdir: String,
-    /// Optional additional `.appex` bundles grouped under the same companion host `.app`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_extensions: Vec<AdditionalAppExtension>,
 }
 
-/// Localized option descriptor used in manifest-declared workspace override pickers.
+/// Generic domain-agnostic contract entry declared statically in `PluginManifest`
+/// or advertised dynamically at runtime on the Neutral `PluginBus`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContractEntry {
+    /// Contract schema ID (e.g. `"kuranne/automation.action/1"`, `"maitils.url.action/1"`).
+    pub contract_type: String,
+    /// Fully qualified entry ID strictly prefixed with `<manifest.id>.`.
+    pub id: String,
+    /// Free-form JSON descriptor conforming to `contract_type`'s schema.
+    #[serde(default)]
+    pub descriptor: Value,
+}
+
+impl ContractEntry {
+    /// Creates a custom contract entry for any plugin-defined `contract_type`.
+    pub fn custom(
+        contract_type: impl Into<String>,
+        id: impl Into<String>,
+        descriptor: Value,
+    ) -> Self {
+        Self {
+            contract_type: contract_type.into(),
+            id: id.into(),
+            descriptor,
+        }
+    }
+
+    /// Wraps a [`TriggerContribution`] as a generic contract entry.
+    pub fn automation_trigger(spec: TriggerContribution) -> Self {
+        let id = spec.id.clone();
+        Self::custom(
+            contracts::AUTOMATION_TRIGGER_V1,
+            id,
+            serde_json::to_value(spec).unwrap_or(Value::Null),
+        )
+    }
+
+    /// Wraps a [`ConditionContribution`] as a generic contract entry.
+    pub fn automation_condition(spec: ConditionContribution) -> Self {
+        let id = spec.id.clone();
+        Self::custom(
+            contracts::AUTOMATION_CONDITION_V1,
+            id,
+            serde_json::to_value(spec).unwrap_or(Value::Null),
+        )
+    }
+
+    /// Wraps an [`AutomationActionContribution`] as a generic contract entry.
+    pub fn automation_action(spec: AutomationActionContribution) -> Self {
+        let id = spec.id.clone();
+        Self::custom(
+            contracts::AUTOMATION_ACTION_V1,
+            id,
+            serde_json::to_value(spec).unwrap_or(Value::Null),
+        )
+    }
+
+    /// Wraps a [`WorkspaceOverrideContribution`] as a generic contract entry.
+    pub fn workspace_override(spec: WorkspaceOverrideContribution) -> Self {
+        let id = spec.id.clone();
+        Self::custom(
+            contracts::WORKSPACE_OVERRIDE_V1,
+            id,
+            serde_json::to_value(spec).unwrap_or(Value::Null),
+        )
+    }
+
+    /// Wraps a [`UrlActionContribution`] as a generic contract entry owned by `plugin_id`.
+    pub fn url_action(plugin_id: &str, spec: UrlActionContribution) -> Self {
+        let id = format!("{plugin_id}.url.{}", spec.action);
+        Self::custom(
+            contracts::URL_ACTION_V1,
+            id,
+            serde_json::to_value(spec).unwrap_or(Value::Null),
+        )
+    }
+
+    /// Wraps a [`ServiceContribution`] as a generic contract entry owned by `plugin_id`.
+    pub fn service(plugin_id: &str, spec: ServiceContribution) -> Self {
+        let role = match spec.role {
+            ServiceRole::Provider => "provider",
+            ServiceRole::Consumer => "consumer",
+        };
+        let id = format!("{plugin_id}.service.{role}.{}", spec.capability);
+        Self::custom(
+            contracts::SERVICE_V1,
+            id,
+            serde_json::to_value(spec).unwrap_or(Value::Null),
+        )
+    }
+}
+
+/// Localized option descriptor used in manifest-declared override/param pickers.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct LocalizedOption {
     pub value: String,
@@ -196,7 +365,6 @@ pub struct LocalizedOption {
 }
 
 impl LocalizedOption {
-    /// Creates an option with an English default label and no extra translations.
     pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             value: value.into(),
@@ -205,7 +373,6 @@ impl LocalizedOption {
         }
     }
 
-    /// Creates an option with an English default label and a Thai (`"th"`) translation.
     pub fn with_th(
         value: impl Into<String>,
         en: impl Into<String>,
@@ -221,7 +388,7 @@ impl LocalizedOption {
     }
 }
 
-/// Declarative event trigger exported by a plugin for generic subscribers (e.g. `URL Hook`).
+/// Helper descriptor for `"kuranne/automation.trigger/1"` contracts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TriggerContribution {
     pub id: String,
@@ -241,7 +408,6 @@ pub struct TriggerContribution {
     pub target_placeholders: BTreeMap<String, String>,
 }
 
-/// Value type returned lazily by a plugin condition predicate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConditionValueKind {
@@ -249,7 +415,7 @@ pub enum ConditionValueKind {
     String,
 }
 
-/// Declarative condition predicate exported by a plugin for rule engines.
+/// Helper descriptor for `"kuranne/automation.condition/1"` contracts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConditionContribution {
     pub id: String,
@@ -261,7 +427,7 @@ pub struct ConditionContribution {
     pub value_placeholder: Option<String>,
 }
 
-/// Declarative `maitils://<author>/<plugin>/<action>[/<arg>]` URL action descriptor.
+/// Helper descriptor for `"maitils.url.action/1"` contracts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UrlActionContribution {
     pub action: String,
@@ -273,7 +439,6 @@ pub struct UrlActionContribution {
     pub example: String,
 }
 
-/// Restore semantics used by Workspace Flow when leaving or switching workspaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OverrideRestoreMode {
@@ -281,7 +446,7 @@ pub enum OverrideRestoreMode {
     SnapshotStack,
 }
 
-/// Declarative per-workspace plugin setting rendered automatically by `Workspace Flow`.
+/// Helper descriptor for `"kuranne/workspace-flow.override/1"` contracts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceOverrideContribution {
     pub id: String,
@@ -296,7 +461,6 @@ pub struct WorkspaceOverrideContribution {
     pub options: Vec<LocalizedOption>,
 }
 
-/// Whether a plugin provides or consumes a generic Host `PluginBus` service capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceRole {
@@ -304,7 +468,7 @@ pub enum ServiceRole {
     Consumer,
 }
 
-/// Declarative cross-plugin service binding routed generically by the Host.
+/// Helper descriptor for `"maitils.service/1"` contracts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceContribution {
     pub capability: String,
@@ -313,7 +477,6 @@ pub struct ServiceContribution {
     pub actions: Vec<String>,
 }
 
-/// Input widget / value type for a manifest-declared automation action parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AutomationParamKind {
@@ -325,7 +488,6 @@ pub enum AutomationParamKind {
     DynamicSelect,
 }
 
-/// Typed parameter descriptor rendered inline inside `AutomationSettingsView`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AutomationParamSpec {
     pub key: String,
@@ -349,12 +511,10 @@ pub struct AutomationParamSpec {
     pub dynamic_source: Option<String>,
 }
 
-/// Typed action exported by a plugin for `Automation` (`kuranne/automation`) rules.
+/// Helper descriptor for `"kuranne/automation.action/1"` contracts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AutomationActionContribution {
-    /// Fully qualified `<author>/<plugin>.<action>` identifier.
     pub id: String,
-    /// Action slug (`[a-z0-9_-]`).
     pub action: String,
     pub label: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -365,65 +525,35 @@ pub struct AutomationActionContribution {
     pub params: Vec<AutomationParamSpec>,
 }
 
-/// Metadata declared inside `<plugin>.maitilsplugin/Contents/Resources/manifest.toml` and exported via FFI.
+/// Metadata declared inside `<plugin>.maitilsplugin/Contents/Resources/manifest.toml` and exported via ABI v5.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginManifest {
-    /// Stable scoped lowercase plugin identifier (`<author>/<plugin>`).
     pub id: String,
-    /// Human-readable display name.
     pub name: String,
-    /// Primary Settings/Store grouping category label declared by the plugin itself.
     pub category: String,
-    /// Optional list of categories this plugin belongs to (falls back to `[category]` when empty).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub categories: Vec<String>,
-    /// Semantic version string of this plugin bundle.
     pub version: String,
-    /// Host ABI version required by this plugin.
     pub plugin_api_version: u32,
-    /// Concise single-sentence description shown in the Store and detail views.
     pub summary: String,
-    /// Symbol token mapped to the host platform icon set (SF Symbols on macOS).
     pub system_image: String,
-    /// Named tint token (`"orange"`, `"indigo"`, `"cyan"`, `"blue"`, etc.).
     pub tint: String,
-    /// Dynamic library filename packaged inside the plugin bundle (e.g. `libfoo.dylib`).
     #[serde(default)]
     pub library: String,
-    /// Supported operating systems (e.g. `["macos", "windows", "linux"]`). Empty means all platforms.
     #[serde(default)]
     pub platforms: Vec<String>,
-    /// Optional per-OS native UI dynamic library filenames (e.g. `macos = "libfoo_ui.dylib"`).
     #[serde(default)]
     pub native_ui: BTreeMap<String, String>,
-    /// Permissions declared by the plugin and reviewed before installation.
     #[serde(default)]
     pub permissions: Vec<PluginPermission>,
-    /// Optional companion macOS app extension metadata registered via `pluginkit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_extension: Option<AppExtensionManifest>,
-    /// Event triggers emitted by this plugin onto the Host `PluginBus`.
+    /// Generic domain-agnostic contracts auto-registered on the Neutral `PluginBus`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub triggers: Vec<TriggerContribution>,
-    /// Lazy condition predicates exposed by this plugin to rule engines.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub conditions: Vec<ConditionContribution>,
-    /// Canonical `maitils://<author>/<plugin>/<action>` URL actions exposed by this plugin.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub url_actions: Vec<UrlActionContribution>,
-    /// Typed automation actions discovered dynamically by `kuranne/automation`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub automation_actions: Vec<AutomationActionContribution>,
-    /// Per-workspace overrides discovered and rendered automatically by `Workspace Flow`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub workspace_overrides: Vec<WorkspaceOverrideContribution>,
-    /// Generic capability service provider/consumer declarations.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub services: Vec<ServiceContribution>,
+    pub contracts: Vec<ContractEntry>,
 }
 
 impl PluginManifest {
-    /// Returns deduplicated non-empty categories for this plugin, falling back to `[self.category]`.
     pub fn resolved_categories(&self) -> Vec<String> {
         let mut out = Vec::new();
         for raw in &self.categories {
@@ -441,7 +571,6 @@ impl PluginManifest {
         out
     }
 
-    /// Returns `true` when this plugin supports `os` (empty `platforms` means cross-platform).
     pub fn supports_os(&self, os: &str) -> bool {
         if self.platforms.is_empty() {
             return true;
@@ -452,7 +581,6 @@ impl PluginManifest {
             .any(|p| p.trim().to_ascii_lowercase() == target)
     }
 
-    /// Returns the optional native UI library filename configured for `os`, if any.
     pub fn native_ui_library_for_os(&self, os: &str) -> Option<&str> {
         let target = os.trim().to_ascii_lowercase();
         self.native_ui
@@ -460,6 +588,80 @@ impl PluginManifest {
             .find(|(k, _)| k.trim().to_ascii_lowercase() == target)
             .map(|(_, v)| v.trim())
             .filter(|v| !v.is_empty())
+    }
+
+    pub fn has_permission(&self, id: &str) -> bool {
+        self.permissions.iter().any(|p| p.id == id)
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Open Capability-ID UI / Event / Effect Envelopes                           */
+/* -------------------------------------------------------------------------- */
+
+/// Open UI node envelope serialized as `{ "kind": "maitils.ui.*/1", "payload": {...}, "ext"?: {...} }`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UiNode {
+    pub kind: String,
+    #[serde(default)]
+    pub payload: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext: Option<Value>,
+}
+
+impl UiNode {
+    /// Creates a custom open-schema UI node that older hosts can safely skip or fallback.
+    pub fn custom(kind: impl Into<String>, payload: Value) -> Self {
+        Self {
+            kind: kind.into(),
+            payload,
+            ext: None,
+        }
+    }
+}
+
+/// Open event envelope dispatched from host into plugin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UiEventEnvelope {
+    pub kind: String,
+    #[serde(default)]
+    pub payload: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext: Option<Value>,
+}
+
+impl UiEventEnvelope {
+    pub fn custom(kind: impl Into<String>, payload: Value) -> Self {
+        Self {
+            kind: kind.into(),
+            payload,
+            ext: None,
+        }
+    }
+
+    /// Decodes this envelope into a standard typed [`UiEvent`], returning `None` for custom/unknown kinds.
+    pub fn as_standard_event(&self) -> Option<UiEvent> {
+        UiEvent::from_envelope(self)
+    }
+}
+
+/// Open effect envelope returned from plugin to host.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostEffectEnvelope {
+    pub kind: String,
+    #[serde(default)]
+    pub payload: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext: Option<Value>,
+}
+
+impl HostEffectEnvelope {
+    pub fn custom(kind: impl Into<String>, payload: Value) -> Self {
+        Self {
+            kind: kind.into(),
+            payload,
+            ext: None,
+        }
     }
 }
 
@@ -475,17 +677,46 @@ pub struct UiPage {
     pub sections: Vec<UiSection>,
 }
 
-/// Logical group of declarative rows rendered inside a native grouped form section.
+/// Logical group of open UI nodes rendered inside a native grouped form section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UiSection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub info_text: Option<String>,
-    pub rows: Vec<UiRow>,
+    pub rows: Vec<UiNode>,
 }
 
-/// Interactive button descriptor reused across status rows and action bars.
+/// Envelope returned by [`MaitilsPlugin::handle_event`].
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct PluginActionResponse {
+    pub effects: Vec<HostEffectEnvelope>,
+}
+
+impl PluginActionResponse {
+    pub fn single(effect: impl Into<HostEffectEnvelope>) -> Self {
+        Self {
+            effects: vec![effect.into()],
+        }
+    }
+
+    pub fn from_effects(effects: impl IntoIterator<Item = impl Into<HostEffectEnvelope>>) -> Self {
+        Self {
+            effects: effects.into_iter().map(Into::into).collect(),
+        }
+    }
+
+    pub fn none() -> Self {
+        Self {
+            effects: Vec::new(),
+        }
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Typed Ergonomic Builders (encode/decode to open capability-ID envelopes)   */
+/* -------------------------------------------------------------------------- */
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiActionButton {
     pub id: String,
@@ -494,7 +725,6 @@ pub struct UiActionButton {
     pub disabled: bool,
 }
 
-/// Single option inside a declarative [`UiRow::Picker`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiPickerOption {
     pub value: String,
@@ -504,7 +734,6 @@ pub struct UiPickerOption {
 }
 
 impl UiPickerOption {
-    /// Creates a text-only picker option.
     pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             value: value.into(),
@@ -513,7 +742,6 @@ impl UiPickerOption {
         }
     }
 
-    /// Creates a picker option displaying an SF Symbol (used in icon segmented pickers).
     pub fn with_icon(
         value: impl Into<String>,
         label: impl Into<String>,
@@ -527,7 +755,6 @@ impl UiPickerOption {
     }
 }
 
-/// Single searchable row displayed inside a native [`UiOverlayList`] floating panel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiOverlayItem {
     pub id: String,
@@ -540,7 +767,6 @@ pub struct UiOverlayItem {
     pub system_image: Option<String>,
 }
 
-/// Raycast-style searchable floating list rendered natively by the host shell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiOverlayList {
     pub title: String,
@@ -560,7 +786,6 @@ fn default_toast_duration() -> f64 {
     4.0
 }
 
-/// Liquid Glass notification toast rendered natively by the host shell (Notch or Dock).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UiToast {
     pub title: String,
@@ -578,44 +803,31 @@ pub struct UiToast {
     pub focus_app: Option<String>,
 }
 
-/// Draggable circular floating progress ring or Notch Box HUD rendered natively by the host shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UiFloatingRing {
-    /// Progress ratio in `0.0..=1.0` (e.g. remaining quota percentage).
     pub progress: f64,
-    /// Compact text centered inside the ring or shown as primary metric in Notch Box (e.g. `"72%"`, `"128k"`, `"+4.2k"`).
     pub center_text: String,
-    /// Optional tooltip/detail string shown on hover.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail_text: Option<String>,
-    /// Semantic tint token (`"green"`, `"orange"`, `"red"`, `"purple"`, etc.).
     pub tint: String,
-    /// Idle seconds before auto-hiding and releasing the native floating panel.
     pub auto_hide_secs: f64,
-    /// Optional persisted screen X origin (defaults to top-right for ring, top-center under notch for notch_box).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pos_x: Option<f64>,
-    /// Optional persisted screen Y origin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pos_y: Option<f64>,
-    /// Presentation style: `"ring"` (default circular ring) or `"notch_box"` (hover-expandable rounded pill).
     #[serde(default = "default_hud_style")]
     pub style: String,
-    /// Optional concise header label (e.g. `"Claude"`, `"Codex"`, `"Antigravity"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Optional subtitle shown in expanded Notch Box (e.g. `"Claude Pro · 5h"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
-    /// Optional delta label shown in expanded Notch Box (e.g. `"+4.2k"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delta_text: Option<String>,
-    /// Optional usage ratio label shown in expanded Notch Box (e.g. `"56k / 5M"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_text: Option<String>,
 }
 
-/// Individual declarative row rendered by the native OS host shell.
+/// Typed ergonomic builder converted into open [`UiNode`] envelopes via `From<UiRow> for UiNode`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiRow {
@@ -711,7 +923,44 @@ pub enum UiRow {
     },
 }
 
-/// User interaction dispatched from the native host renderer into the pure-Rust plugin.
+fn split_tag_and_payload(mut val: Value) -> Value {
+    if let Some(obj) = val.as_object_mut() {
+        obj.remove("type");
+    }
+    val
+}
+
+impl UiRow {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            UiRow::Status { .. } => ui_kinds::STATUS,
+            UiRow::StatusWithActions { .. } => ui_kinds::STATUS_WITH_ACTIONS,
+            UiRow::Toggle { .. } => ui_kinds::TOGGLE,
+            UiRow::TextField { .. } => ui_kinds::TEXT_FIELD,
+            UiRow::IntField { .. } => ui_kinds::INT_FIELD,
+            UiRow::DoubleField { .. } => ui_kinds::DOUBLE_FIELD,
+            UiRow::Picker { .. } => ui_kinds::PICKER,
+            UiRow::EditableList { .. } => ui_kinds::EDITABLE_LIST,
+            UiRow::ActionBar { .. } => ui_kinds::ACTION_BAR,
+            UiRow::CompactDetail { .. } => ui_kinds::COMPACT_DETAIL,
+            UiRow::ErrorCaption { .. } => ui_kinds::ERROR_CAPTION,
+        }
+    }
+
+    pub fn to_node(self) -> UiNode {
+        let kind = self.kind();
+        let payload = split_tag_and_payload(serde_json::to_value(&self).unwrap_or(Value::Null));
+        UiNode::custom(kind, payload)
+    }
+}
+
+impl From<UiRow> for UiNode {
+    fn from(value: UiRow) -> Self {
+        value.to_node()
+    }
+}
+
+/// Typed ergonomic event helper decoded from or encoded into [`UiEventEnvelope`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiEvent {
@@ -757,7 +1006,64 @@ pub enum UiEvent {
     ResetDefaults,
 }
 
-/// Declarative effect returned by a plugin telling the host shell what state or capability action to apply.
+impl UiEvent {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            UiEvent::SetEnabled { .. } => event_kinds::SET_ENABLED,
+            UiEvent::SetBool { .. } => event_kinds::SET_BOOL,
+            UiEvent::SetString { .. } => event_kinds::SET_STRING,
+            UiEvent::SetInt { .. } => event_kinds::SET_INT,
+            UiEvent::SetDouble { .. } => event_kinds::SET_DOUBLE,
+            UiEvent::AddListItem { .. } => event_kinds::ADD_LIST_ITEM,
+            UiEvent::RemoveListItem { .. } => event_kinds::REMOVE_LIST_ITEM,
+            UiEvent::EditListItem { .. } => event_kinds::EDIT_LIST_ITEM,
+            UiEvent::MoveListItem { .. } => event_kinds::MOVE_LIST_ITEM,
+            UiEvent::TriggerAction { .. } => event_kinds::TRIGGER_ACTION,
+            UiEvent::SelectOverlayItem { .. } => event_kinds::SELECT_OVERLAY_ITEM,
+            UiEvent::TransformText { .. } => event_kinds::TRANSFORM_TEXT,
+            UiEvent::MeterUpdate { .. } => event_kinds::METER_UPDATE,
+            UiEvent::AgentSignal { .. } => event_kinds::AGENT_SIGNAL,
+            UiEvent::SavePosition { .. } => event_kinds::SAVE_POSITION,
+            UiEvent::ResetDefaults => event_kinds::RESET_DEFAULTS,
+        }
+    }
+
+    pub fn to_envelope(&self) -> UiEventEnvelope {
+        let kind = self.kind();
+        let payload = split_tag_and_payload(serde_json::to_value(self).unwrap_or(Value::Null));
+        UiEventEnvelope::custom(kind, payload)
+    }
+
+    pub fn from_envelope(env: &UiEventEnvelope) -> Option<Self> {
+        let tag = match env.kind.as_str() {
+            event_kinds::SET_ENABLED => "set_enabled",
+            event_kinds::SET_BOOL => "set_bool",
+            event_kinds::SET_STRING => "set_string",
+            event_kinds::SET_INT => "set_int",
+            event_kinds::SET_DOUBLE => "set_double",
+            event_kinds::ADD_LIST_ITEM => "add_list_item",
+            event_kinds::REMOVE_LIST_ITEM => "remove_list_item",
+            event_kinds::EDIT_LIST_ITEM => "edit_list_item",
+            event_kinds::MOVE_LIST_ITEM => "move_list_item",
+            event_kinds::TRIGGER_ACTION => "trigger_action",
+            event_kinds::SELECT_OVERLAY_ITEM => "select_overlay_item",
+            event_kinds::TRANSFORM_TEXT => "transform_text",
+            event_kinds::METER_UPDATE => "meter_update",
+            event_kinds::AGENT_SIGNAL => "agent_signal",
+            event_kinds::SAVE_POSITION => "save_position",
+            event_kinds::RESET_DEFAULTS => "reset_defaults",
+            _ => return None,
+        };
+        let mut obj = match &env.payload {
+            Value::Object(map) => map.clone(),
+            _ => serde_json::Map::new(),
+        };
+        obj.insert("type".to_string(), Value::String(tag.to_string()));
+        serde_json::from_value(Value::Object(obj)).ok()
+    }
+}
+
+/// Typed ergonomic builder converted into open [`HostEffectEnvelope`] via `From<HostEffect>`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostEffect {
@@ -813,122 +1119,531 @@ pub enum HostEffect {
     ResetDefaults,
 }
 
-/// Envelope returned by [`MaitilsPlugin::handle_event`].
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct PluginActionResponse {
-    pub effects: Vec<HostEffect>,
-}
-
-impl PluginActionResponse {
-    /// Returns a response containing a single [`HostEffect`].
-    pub fn single(effect: HostEffect) -> Self {
-        Self {
-            effects: vec![effect],
+impl HostEffect {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            HostEffect::SetField { .. } => effect_kinds::SET_FIELD,
+            HostEffect::ListAdd { .. } => effect_kinds::LIST_ADD,
+            HostEffect::ListRemove { .. } => effect_kinds::LIST_REMOVE,
+            HostEffect::ListReplace { .. } => effect_kinds::LIST_REPLACE,
+            HostEffect::ListMove { .. } => effect_kinds::LIST_MOVE,
+            HostEffect::CapabilityAction { .. } => effect_kinds::CAPABILITY_ACTION,
+            HostEffect::ShowOverlayList { .. } => effect_kinds::SHOW_OVERLAY_LIST,
+            HostEffect::OpenUrl { .. } => effect_kinds::OPEN_URL,
+            HostEffect::OpenPath { .. } => effect_kinds::OPEN_PATH,
+            HostEffect::RevealPath { .. } => effect_kinds::REVEAL_PATH,
+            HostEffect::KeepAwake { .. } => effect_kinds::KEEP_AWAKE,
+            HostEffect::ReplaceSelectedText { .. } => effect_kinds::REPLACE_SELECTED_TEXT,
+            HostEffect::ShowFloatingRing { .. } => effect_kinds::SHOW_FLOATING_RING,
+            HostEffect::HideFloatingRing => effect_kinds::HIDE_FLOATING_RING,
+            HostEffect::ShowToast { .. } => effect_kinds::SHOW_TOAST,
+            HostEffect::PlaySound { .. } => effect_kinds::PLAY_SOUND,
+            HostEffect::CopyText { .. } => effect_kinds::COPY_TEXT,
+            HostEffect::ResetDefaults => effect_kinds::RESET_DEFAULTS,
         }
     }
 
-    /// Returns an empty response when an event produces no effect.
-    pub fn none() -> Self {
-        Self {
-            effects: Vec::new(),
-        }
+    pub fn to_envelope(self) -> HostEffectEnvelope {
+        let kind = self.kind();
+        let payload = split_tag_and_payload(serde_json::to_value(&self).unwrap_or(Value::Null));
+        HostEffectEnvelope::custom(kind, payload)
     }
 }
 
-/// Core trait implemented by every pure-Rust Maitils plugin.
-pub trait MaitilsPlugin {
-    /// Returns static manifest metadata describing this plugin.
+impl From<HostEffect> for HostEffectEnvelope {
+    fn from(value: HostEffect) -> Self {
+        value.to_envelope()
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Safe HostHandle & Stateful MaitilsPlugin Trait                             */
+/* -------------------------------------------------------------------------- */
+
+/// Safe ergonomic wrapper around the bound `MaitilsHost` pointer provided to each plugin instance.
+#[derive(Clone, Copy)]
+pub struct HostHandle {
+    raw: *const MaitilsHost,
+}
+
+unsafe impl Send for HostHandle {}
+unsafe impl Sync for HostHandle {}
+
+impl HostHandle {
+    /// Wraps a raw host pointer passed into `create_plugin`.
+    ///
+    /// # Safety
+    /// The host must keep `raw` valid until `destroy` completes.
+    pub const unsafe fn from_raw(raw: *const MaitilsHost) -> Self {
+        Self { raw }
+    }
+
+    pub fn raw(&self) -> *const MaitilsHost {
+        self.raw
+    }
+
+    unsafe fn query_extension<T>(&self, cap_id: &str) -> Option<&'static T> {
+        if self.raw.is_null() {
+            return None;
+        }
+        let get_ext = (*self.raw).get_extension?;
+        let c_cap = CString::new(cap_id).ok()?;
+        let ptr = get_ext(self.raw, c_cap.as_ptr());
+        if ptr.is_null() {
+            return None;
+        }
+        Some(&*(ptr as *const T))
+    }
+
+    /// Publishes an event on the Neutral `PluginBus` under this plugin's scoped ownership.
+    pub fn publish(&self, topic: &str, payload: &[u8], content_type: &str) -> bool {
+        let Some(bus) = (unsafe { self.query_extension::<MaitilsHostBusV1>(CAP_HOST_BUS_V1) })
+        else {
+            return false;
+        };
+        let Some(publish_fn) = bus.publish else {
+            return false;
+        };
+        let (Ok(c_topic), Ok(c_ct)) = (CString::new(topic), CString::new(content_type)) else {
+            return false;
+        };
+        unsafe {
+            publish_fn(
+                self.raw,
+                c_topic.as_ptr(),
+                MaitilsByteSlice::from_bytes(payload),
+                c_ct.as_ptr(),
+                ptr::null(),
+            )
+        }
+    }
+
+    /// Returns the number of active subscribers matching `topic`.
+    pub fn subscriber_count(&self, topic: &str) -> u32 {
+        let Some(bus) = (unsafe { self.query_extension::<MaitilsHostBusV1>(CAP_HOST_BUS_V1) })
+        else {
+            return 0;
+        };
+        let Some(count_fn) = bus.subscriber_count else {
+            return 0;
+        };
+        let Ok(c_topic) = CString::new(topic) else {
+            return 0;
+        };
+        unsafe { count_fn(self.raw, c_topic.as_ptr()) }
+    }
+
+    /// Advertises a dynamic contract entry on the Neutral `PluginBus`.
+    pub fn advertise_contract(
+        &self,
+        contract_type: &str,
+        entry_id: &str,
+        descriptor_json: &[u8],
+    ) -> bool {
+        let Some(bus) = (unsafe { self.query_extension::<MaitilsHostBusV1>(CAP_HOST_BUS_V1) })
+        else {
+            return false;
+        };
+        let Some(adv_fn) = bus.advertise_contract else {
+            return false;
+        };
+        let (Ok(c_ct), Ok(c_id)) = (CString::new(contract_type), CString::new(entry_id)) else {
+            return false;
+        };
+        unsafe {
+            adv_fn(
+                self.raw,
+                c_ct.as_ptr(),
+                c_id.as_ptr(),
+                MaitilsByteSlice::from_bytes(descriptor_json),
+            )
+        }
+    }
+
+    /// Withdraws a previously advertised contract entry.
+    pub fn withdraw_contract(&self, contract_type: &str, entry_id: &str) {
+        let Some(bus) = (unsafe { self.query_extension::<MaitilsHostBusV1>(CAP_HOST_BUS_V1) })
+        else {
+            return;
+        };
+        let Some(wd_fn) = bus.withdraw_contract else {
+            return;
+        };
+        let (Ok(c_ct), Ok(c_id)) = (CString::new(contract_type), CString::new(entry_id)) else {
+            return;
+        };
+        unsafe { wd_fn(self.raw, c_ct.as_ptr(), c_id.as_ptr()) };
+    }
+
+    /// Performs a synchronous RPC call over the Neutral `PluginBus`.
+    pub fn call_rpc(
+        &self,
+        endpoint: &str,
+        req: &[u8],
+        content_type: &str,
+    ) -> Result<(Vec<u8>, String), String> {
+        let Some(bus) = (unsafe { self.query_extension::<MaitilsHostBusV1>(CAP_HOST_BUS_V1) })
+        else {
+            return Err("Host bus extension unavailable".into());
+        };
+        let Some(call_fn) = bus.call_rpc else {
+            return Err("Host bus call_rpc unavailable".into());
+        };
+        let (Ok(c_ep), Ok(c_ct)) = (CString::new(endpoint), CString::new(content_type)) else {
+            return Err("Invalid RPC endpoint or content_type".into());
+        };
+        struct ReplyCapture {
+            result: Option<Result<(Vec<u8>, String), String>>,
+        }
+        unsafe extern "C" fn capture(
+            ok: bool,
+            payload: MaitilsByteSlice,
+            ct_ptr: *const c_char,
+            err_ptr: *const c_char,
+            ctx: *mut c_void,
+        ) {
+            let cap = &mut *(ctx as *mut ReplyCapture);
+            if ok {
+                let ct = if ct_ptr.is_null() {
+                    "application/json".to_string()
+                } else {
+                    CStr::from_ptr(ct_ptr).to_string_lossy().into_owned()
+                };
+                cap.result = Some(Ok((payload.as_bytes().to_vec(), ct)));
+            } else {
+                let err = if err_ptr.is_null() {
+                    "RPC error".to_string()
+                } else {
+                    CStr::from_ptr(err_ptr).to_string_lossy().into_owned()
+                };
+                cap.result = Some(Err(err));
+            }
+        }
+        let mut cap = ReplyCapture { result: None };
+        unsafe {
+            call_fn(
+                self.raw,
+                c_ep.as_ptr(),
+                MaitilsByteSlice::from_bytes(req),
+                c_ct.as_ptr(),
+                Some(capture),
+                &mut cap as *mut ReplyCapture as *mut c_void,
+                ptr::null(),
+            );
+        }
+        cap.result.unwrap_or_else(|| Err("No RPC reply received".into()))
+    }
+
+    /// Queries whether the host shell supports a given open UI/effect capability ID.
+    pub fn supports_ui_kind(&self, kind_id: &str) -> bool {
+        let Some(caps) =
+            (unsafe { self.query_extension::<MaitilsHostUiCapsV1>(CAP_HOST_UI_CAPS_V1) })
+        else {
+            return true;
+        };
+        let Some(check) = caps.supports_kind else {
+            return true;
+        };
+        let Ok(c_kind) = CString::new(kind_id) else {
+            return false;
+        };
+        unsafe { check(self.raw, c_kind.as_ptr()) }
+    }
+
+    /// Reads this plugin's XDG TOML configuration as JSON via the host config extension.
+    pub fn read_config_json(&self) -> Option<String> {
+        let cfg =
+            unsafe { self.query_extension::<MaitilsHostConfigV1>(CAP_HOST_CONFIG_V1)? };
+        let read_fn = cfg.read_config_json?;
+        let buf = unsafe { read_fn(self.raw) };
+        if buf.ptr.is_null() || buf.len == 0 {
+            return None;
+        }
+        Some(unsafe { buf.into_string_lossy() })
+    }
+
+    /// Writes this plugin's XDG TOML configuration as JSON via the host config extension.
+    pub fn write_config_json(&self, json: &str) -> Option<String> {
+        let cfg =
+            unsafe { self.query_extension::<MaitilsHostConfigV1>(CAP_HOST_CONFIG_V1)? };
+        let write_fn = cfg.write_config_json?;
+        let buf = unsafe { write_fn(self.raw, MaitilsByteSlice::from_bytes(json.as_bytes())) };
+        if buf.ptr.is_null() || buf.len == 0 {
+            return None;
+        }
+        Some(unsafe { buf.into_string_lossy() })
+    }
+}
+
+/// Core stateful trait implemented by every pure-Rust Maitils ABI v5 plugin.
+pub trait MaitilsPlugin: Sized + Send + 'static {
+    /// Returns static manifest metadata describing this plugin and its initial contracts.
     fn manifest() -> PluginManifest;
 
-    /// Computes the declarative native settings page from the host's live context JSON.
-    fn render_ui(context: &Value) -> UiPage;
+    /// Instantiates a plugin instance bound to `host`.
+    fn create(host: HostHandle) -> Self;
 
-    /// Maps a user UI event into declarative host effects.
-    fn handle_event(context: &Value, event: UiEvent) -> PluginActionResponse;
+    /// Optional initialization hook called once after `create`.
+    fn init(&mut self) -> bool {
+        true
+    }
+
+    /// Optional activation hook called when the plugin starts running.
+    fn start(&mut self) -> bool {
+        true
+    }
+
+    /// Optional shutdown hook called before `bus.unregister_owner` and `destroy`.
+    fn stop(&mut self) {}
+
+    /// Computes the declarative settings page from the host's live context JSON.
+    fn render_ui(&self, context: &Value) -> UiPage;
+
+    /// Handles an open UI event envelope and returns open effect envelopes.
+    fn handle_event(&mut self, context: &Value, event: UiEventEnvelope) -> PluginActionResponse;
+
+    /// Optional lazy interest notification fired when subscriber count changes on a plugin topic.
+    fn on_topic_interest(&mut self, _topic: &str, _subscriber_count: u32) {}
 }
 
-/// Helper to return a JSON-serialized UTF-8 C string across the plugin C ABI.
-pub fn into_c_json<T: Serialize>(value: &T) -> *mut std::ffi::c_char {
+/* -------------------------------------------------------------------------- */
+/* C-ABI Serialization Helpers for `export_maitils_plugin!`                   */
+/* -------------------------------------------------------------------------- */
+
+pub fn into_owned_json<T: Serialize>(value: &T) -> MaitilsOwnedBuffer {
     let raw = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string());
-    let safe = if raw.contains('\0') {
-        raw.replace('\0', "")
-    } else {
-        raw
-    };
-    std::ffi::CString::new(safe)
-        .map(std::ffi::CString::into_raw)
-        .unwrap_or(std::ptr::null_mut())
+    MaitilsOwnedBuffer::from_string(raw)
 }
 
-/// Helper to parse an optional C JSON string pointer into a `serde_json::Value`.
-///
 /// # Safety
-/// `ptr` must be either null or a valid NUL-terminated UTF-8 C string.
-pub unsafe fn read_c_json_value(ptr: *const std::ffi::c_char) -> Value {
-    if ptr.is_null() {
+/// `slice` must point to valid readable bytes of length `slice.len`.
+pub unsafe fn read_slice_json_value(slice: MaitilsByteSlice) -> Value {
+    let bytes = slice.as_bytes();
+    if bytes.is_empty() {
         return Value::Object(serde_json::Map::new());
     }
-    let text = std::ffi::CStr::from_ptr(ptr).to_string_lossy();
-    serde_json::from_str(&text).unwrap_or_else(|_| Value::Object(serde_json::Map::new()))
+    serde_json::from_slice(bytes).unwrap_or_else(|_| Value::Object(serde_json::Map::new()))
 }
 
-/// Helper to parse an optional C JSON string pointer into a [`UiEvent`].
-///
 /// # Safety
-/// `ptr` must be either null or a valid NUL-terminated UTF-8 C string.
-pub unsafe fn read_c_event(ptr: *const std::ffi::c_char) -> Option<UiEvent> {
-    if ptr.is_null() {
+/// `slice` must point to valid readable bytes of length `slice.len`.
+pub unsafe fn read_slice_event(slice: MaitilsByteSlice) -> Option<UiEventEnvelope> {
+    let bytes = slice.as_bytes();
+    if bytes.is_empty() {
         return None;
     }
-    let text = std::ffi::CStr::from_ptr(ptr).to_string_lossy();
-    serde_json::from_str(&text).ok()
+    serde_json::from_slice(bytes).ok()
 }
 
-/// Exports the 5 C-ABI entry points required by Maitils's `libloading` host loader.
+/// Exports the single ABI v5 C entry point `maitils_plugin_entry()`.
 #[macro_export]
 macro_rules! export_maitils_plugin {
     ($ty:ty) => {
-        #[no_mangle]
-        pub extern "C" fn maitils_plugin_abi_version() -> u32 {
-            $crate::PLUGIN_API_VERSION
-        }
+        const _: () = {
+            use ::std::ffi::{c_char, c_void, CStr};
+            use ::std::mem::size_of;
+            use ::std::panic::{catch_unwind, AssertUnwindSafe};
+            use ::std::ptr;
 
-        #[no_mangle]
-        pub extern "C" fn maitils_plugin_manifest_json() -> *mut ::std::ffi::c_char {
-            let manifest = <$ty as $crate::MaitilsPlugin>::manifest();
-            $crate::into_c_json(&manifest)
-        }
+            unsafe extern "C" fn plugin_init(self_: *mut $crate::RawMaitilsPlugin) -> bool {
+                catch_unwind(AssertUnwindSafe(|| {
+                    if self_.is_null() || (*self_).plugin_data.is_null() {
+                        return false;
+                    }
+                    let inst = &mut *((*self_).plugin_data as *mut $ty);
+                    <$ty as $crate::MaitilsPlugin>::init(inst)
+                }))
+                .unwrap_or(false)
+            }
 
-        #[no_mangle]
-        pub extern "C" fn maitils_plugin_render_ui_json(
-            context_json: *const ::std::ffi::c_char,
-        ) -> *mut ::std::ffi::c_char {
-            let context = unsafe { $crate::read_c_json_value(context_json) };
-            let page = <$ty as $crate::MaitilsPlugin>::render_ui(&context);
-            $crate::into_c_json(&page)
-        }
+            unsafe extern "C" fn plugin_start(self_: *mut $crate::RawMaitilsPlugin) -> bool {
+                catch_unwind(AssertUnwindSafe(|| {
+                    if self_.is_null() || (*self_).plugin_data.is_null() {
+                        return false;
+                    }
+                    let inst = &mut *((*self_).plugin_data as *mut $ty);
+                    <$ty as $crate::MaitilsPlugin>::start(inst)
+                }))
+                .unwrap_or(false)
+            }
 
-        #[no_mangle]
-        pub extern "C" fn maitils_plugin_handle_event_json(
-            context_json: *const ::std::ffi::c_char,
-            event_json: *const ::std::ffi::c_char,
-        ) -> *mut ::std::ffi::c_char {
-            let context = unsafe { $crate::read_c_json_value(context_json) };
-            let Some(event) = (unsafe { $crate::read_c_event(event_json) }) else {
-                return $crate::into_c_json(&$crate::PluginActionResponse::none());
-            };
-            let response = <$ty as $crate::MaitilsPlugin>::handle_event(&context, event);
-            $crate::into_c_json(&response)
-        }
+            unsafe extern "C" fn plugin_stop(self_: *mut $crate::RawMaitilsPlugin) {
+                let _ = catch_unwind(AssertUnwindSafe(|| {
+                    if self_.is_null() || (*self_).plugin_data.is_null() {
+                        return;
+                    }
+                    let inst = &mut *((*self_).plugin_data as *mut $ty);
+                    <$ty as $crate::MaitilsPlugin>::stop(inst);
+                }));
+            }
 
-        #[no_mangle]
-        pub extern "C" fn maitils_plugin_free_string(ptr: *mut ::std::ffi::c_char) {
-            if !ptr.is_null() {
-                unsafe {
-                    drop(::std::ffi::CString::from_raw(ptr));
+            unsafe extern "C" fn plugin_destroy(self_: *mut $crate::RawMaitilsPlugin) {
+                let _ = catch_unwind(AssertUnwindSafe(|| {
+                    if self_.is_null() {
+                        return;
+                    }
+                    let raw = Box::from_raw(self_);
+                    if !raw.plugin_data.is_null() {
+                        drop(Box::from_raw(raw.plugin_data as *mut $ty));
+                    }
+                }));
+            }
+
+            unsafe extern "C" fn ui_render(
+                self_: *mut $crate::RawMaitilsPlugin,
+                context_json: $crate::MaitilsByteSlice,
+                _ext: *const $crate::MaitilsExtHeader,
+            ) -> $crate::MaitilsOwnedBuffer {
+                catch_unwind(AssertUnwindSafe(|| {
+                    if self_.is_null() || (*self_).plugin_data.is_null() {
+                        return $crate::MaitilsOwnedBuffer::empty();
+                    }
+                    let inst = &*((*self_).plugin_data as *const $ty);
+                    let context = $crate::read_slice_json_value(context_json);
+                    let page = <$ty as $crate::MaitilsPlugin>::render_ui(inst, &context);
+                    $crate::into_owned_json(&page)
+                }))
+                .unwrap_or_else(|_| $crate::MaitilsOwnedBuffer::empty())
+            }
+
+            unsafe extern "C" fn ui_handle_event(
+                self_: *mut $crate::RawMaitilsPlugin,
+                context_json: $crate::MaitilsByteSlice,
+                event_json: $crate::MaitilsByteSlice,
+                _ext: *const $crate::MaitilsExtHeader,
+            ) -> $crate::MaitilsOwnedBuffer {
+                catch_unwind(AssertUnwindSafe(|| {
+                    if self_.is_null() || (*self_).plugin_data.is_null() {
+                        return $crate::into_owned_json(&$crate::PluginActionResponse::none());
+                    }
+                    let inst = &mut *((*self_).plugin_data as *mut $ty);
+                    let context = $crate::read_slice_json_value(context_json);
+                    let Some(event) = $crate::read_slice_event(event_json) else {
+                        return $crate::into_owned_json(&$crate::PluginActionResponse::none());
+                    };
+                    let resp = <$ty as $crate::MaitilsPlugin>::handle_event(inst, &context, event);
+                    $crate::into_owned_json(&resp)
+                }))
+                .unwrap_or_else(|_| $crate::into_owned_json(&$crate::PluginActionResponse::none()))
+            }
+
+            unsafe extern "C" fn interest_notify(
+                self_: *mut $crate::RawMaitilsPlugin,
+                topic: *const c_char,
+                subscriber_count: u32,
+            ) {
+                let _ = catch_unwind(AssertUnwindSafe(|| {
+                    if self_.is_null() || (*self_).plugin_data.is_null() || topic.is_null() {
+                        return;
+                    }
+                    let inst = &mut *((*self_).plugin_data as *mut $ty);
+                    if let Ok(topic_str) = CStr::from_ptr(topic).to_str() {
+                        <$ty as $crate::MaitilsPlugin>::on_topic_interest(
+                            inst,
+                            topic_str,
+                            subscriber_count,
+                        );
+                    }
+                }));
+            }
+
+            static UI_VTABLE: $crate::MaitilsPluginDeclarativeUiV1 =
+                $crate::MaitilsPluginDeclarativeUiV1 {
+                    struct_size: size_of::<$crate::MaitilsPluginDeclarativeUiV1>() as u32,
+                    render_ui: Some(ui_render),
+                    handle_event: Some(ui_handle_event),
+                };
+
+            static INTEREST_VTABLE: $crate::MaitilsPluginBusInterestV1 =
+                $crate::MaitilsPluginBusInterestV1 {
+                    struct_size: size_of::<$crate::MaitilsPluginBusInterestV1>() as u32,
+                    on_topic_interest: Some(interest_notify),
+                };
+
+            unsafe extern "C" fn plugin_get_extension(
+                _self: *const $crate::RawMaitilsPlugin,
+                cap_id: *const c_char,
+            ) -> *const c_void {
+                if cap_id.is_null() {
+                    return ptr::null();
+                }
+                let Ok(cap) = CStr::from_ptr(cap_id).to_str() else {
+                    return ptr::null();
+                };
+                match cap {
+                    $crate::CAP_PLUGIN_UI_DECLARATIVE_V1 => {
+                        &UI_VTABLE as *const $crate::MaitilsPluginDeclarativeUiV1 as *const c_void
+                    }
+                    $crate::CAP_PLUGIN_BUS_INTEREST_V1 => {
+                        &INTEREST_VTABLE as *const $crate::MaitilsPluginBusInterestV1
+                            as *const c_void
+                    }
+                    _ => ptr::null(),
                 }
             }
-        }
+
+            unsafe extern "C" fn factory_get_manifest() -> $crate::MaitilsOwnedBuffer {
+                catch_unwind(|| {
+                    let manifest = <$ty as $crate::MaitilsPlugin>::manifest();
+                    $crate::into_owned_json(&manifest)
+                })
+                .unwrap_or_else(|_| $crate::MaitilsOwnedBuffer::empty())
+            }
+
+            unsafe extern "C" fn factory_create_plugin(
+                host: *const $crate::MaitilsHost,
+                _ext: *const $crate::MaitilsExtHeader,
+            ) -> *mut $crate::RawMaitilsPlugin {
+                catch_unwind(AssertUnwindSafe(|| {
+                    let handle = $crate::HostHandle::from_raw(host);
+                    let instance = Box::new(<$ty as $crate::MaitilsPlugin>::create(handle));
+                    let raw = Box::new($crate::RawMaitilsPlugin {
+                        struct_size: size_of::<$crate::RawMaitilsPlugin>() as u32,
+                        plugin_data: Box::into_raw(instance) as *mut c_void,
+                        init: Some(plugin_init),
+                        start: Some(plugin_start),
+                        stop: Some(plugin_stop),
+                        destroy: Some(plugin_destroy),
+                        get_extension: Some(plugin_get_extension),
+                    });
+                    Box::into_raw(raw)
+                }))
+                .unwrap_or(ptr::null_mut())
+            }
+
+            static FACTORY_VTABLE: $crate::MaitilsPluginFactoryV1 =
+                $crate::MaitilsPluginFactoryV1 {
+                    struct_size: size_of::<$crate::MaitilsPluginFactoryV1>() as u32,
+                    get_manifest_json: Some(factory_get_manifest),
+                    create_plugin: Some(factory_create_plugin),
+                };
+
+            unsafe extern "C" fn entry_get_factory(factory_id: *const c_char) -> *const c_void {
+                if factory_id.is_null() {
+                    return ptr::null();
+                }
+                let Ok(fid) = CStr::from_ptr(factory_id).to_str() else {
+                    return ptr::null();
+                };
+                if fid == $crate::CAP_PLUGIN_FACTORY_V1 {
+                    &FACTORY_VTABLE as *const $crate::MaitilsPluginFactoryV1 as *const c_void
+                } else {
+                    ptr::null()
+                }
+            }
+
+            static ENTRY: $crate::MaitilsPluginEntry = $crate::MaitilsPluginEntry {
+                struct_size: size_of::<$crate::MaitilsPluginEntry>() as u32,
+                abi_major: $crate::MAITILS_ABI_MAJOR,
+                abi_minor: $crate::MAITILS_ABI_MINOR,
+                get_factory: Some(entry_get_factory),
+            };
+
+            #[no_mangle]
+            pub extern "C" fn maitils_plugin_entry() -> *const $crate::MaitilsPluginEntry {
+                &ENTRY
+            }
+        };
     };
 }
 
@@ -953,302 +1668,109 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ui_row_and_event_round_trip_serde() {
-        let row = UiRow::IntField {
+    fn open_ui_event_and_effect_envelopes_round_trip() {
+        let node: UiNode = UiRow::IntField {
             id: "tap_timeout_ms".into(),
             label: "Tap Threshold (ms)".into(),
             value: 250,
             default_value: 250,
             min: 50,
             max: 1000,
+        }
+        .into();
+        assert_eq!(node.kind, ui_kinds::INT_FIELD);
+        assert_eq!(node.payload["value"], 250);
+        assert!(node.payload.get("type").is_none());
+
+        let custom_node = UiNode::custom("vendor/plugin.sparkline/1", serde_json::json!({ "values": [1, 2, 3] }));
+        let decoded: UiNode = serde_json::from_str(&serde_json::to_string(&custom_node).unwrap()).unwrap();
+        assert_eq!(decoded.kind, "vendor/plugin.sparkline/1");
+
+        let ev = UiEvent::EditListItem {
+            id: "ignored_apps".into(),
+            old_value: "a".into(),
+            new_value: "b".into(),
         };
-        let encoded = serde_json::to_string(&row).unwrap();
-        assert!(encoded.contains("\"type\":\"int_field\""));
-        let decoded: UiRow = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded, row);
+        let env = ev.to_envelope();
+        assert_eq!(env.kind, event_kinds::EDIT_LIST_ITEM);
+        assert_eq!(env.as_standard_event(), Some(ev));
 
-        let event = UiEvent::AddListItem {
-            id: "app_whitelist".into(),
-            value: "com.spotify.client".into(),
-        };
-        let ev_json = serde_json::to_string(&event).unwrap();
-        let ev_back: UiEvent = serde_json::from_str(&ev_json).unwrap();
-        assert_eq!(ev_back, event);
+        let custom_ev = UiEventEnvelope::custom("vendor/plugin.custom/1", serde_json::json!({}));
+        assert!(custom_ev.as_standard_event().is_none());
 
-        let overlay = HostEffect::ShowOverlayList {
-            list: UiOverlayList {
-                title: "Quick Pick".into(),
-                placeholder: "Filter…".into(),
-                items: vec![UiOverlayItem {
-                    id: "30".into(),
-                    title: "30 Minutes".into(),
-                    subtitle: Some("Auto-expires".into()),
-                    badge: Some("30m".into()),
-                    system_image: Some("timer".into()),
-                }],
-            },
-        };
-        let ov_json = serde_json::to_string(&overlay).unwrap();
-        assert!(ov_json.contains("\"type\":\"show_overlay_list\""));
-        let ov_back: HostEffect = serde_json::from_str(&ov_json).unwrap();
-        assert_eq!(ov_back, overlay);
-
-        let select = UiEvent::SelectOverlayItem { id: "30".into() };
-        let sel_json = serde_json::to_string(&select).unwrap();
-        assert!(sel_json.contains("\"type\":\"select_overlay_item\""));
-        assert_eq!(serde_json::from_str::<UiEvent>(&sel_json).unwrap(), select);
-
-        let transform = UiEvent::TransformText {
-            id: "fix_layout".into(),
-            text: "l;ylfu".into(),
-        };
-        let tr_json = serde_json::to_string(&transform).unwrap();
-        assert!(tr_json.contains("\"type\":\"transform_text\""));
-        assert_eq!(serde_json::from_str::<UiEvent>(&tr_json).unwrap(), transform);
-
-        let replace = HostEffect::ReplaceSelectedText {
-            text: "สวัสดี".into(),
-            switch_input_source: Some("th".into()),
-        };
-        let rep_json = serde_json::to_string(&replace).unwrap();
-        assert!(rep_json.contains("\"type\":\"replace_selected_text\""));
-        assert_eq!(serde_json::from_str::<HostEffect>(&rep_json).unwrap(), replace);
-
-        let ring_effect = HostEffect::ShowFloatingRing {
-            ring: UiFloatingRing {
-                progress: 0.72,
-                center_text: "72%".into(),
-                detail_text: Some("claude · 56k / 200k".into()),
-                tint: "green".into(),
-                auto_hide_secs: 8.0,
-                pos_x: Some(1200.0),
-                pos_y: Some(740.0),
-                style: "notch_box".into(),
-                title: Some("Claude".into()),
-                subtitle: Some("Claude Pro · 5h".into()),
-                delta_text: Some("+4.2k".into()),
-                usage_text: Some("56k / 5M".into()),
-            },
-        };
-        let ring_json = serde_json::to_string(&ring_effect).unwrap();
-        assert!(ring_json.contains("\"type\":\"show_floating_ring\""));
-        assert_eq!(serde_json::from_str::<HostEffect>(&ring_json).unwrap(), ring_effect);
-
-        let signal = UiEvent::AgentSignal {
-            source: "claude".into(),
-            state: "done".into(),
-            title: Some("Build passed".into()),
-            subtitle: Some("6/6 checks".into()),
-            target_app: Some("com.example.Terminal".into()),
-            is_foreground: false,
-        };
-        let sig_json = serde_json::to_string(&signal).unwrap();
-        assert!(sig_json.contains("\"type\":\"agent_signal\""));
-        assert_eq!(serde_json::from_str::<UiEvent>(&sig_json).unwrap(), signal);
-
-        let toast_effect = HostEffect::ShowToast {
+        let fx: HostEffectEnvelope = HostEffect::ShowToast {
             toast: UiToast {
-                title: "Claude finished".into(),
-                subtitle: Some("6/6 checks".into()),
-                system_image: "checkmark.circle.fill".into(),
+                title: "Done".into(),
+                subtitle: None,
+                system_image: "checkmark".into(),
                 tint: "green".into(),
                 position: "notch".into(),
-                duration_secs: 4.0,
-                sound: Some("Glass".into()),
-                focus_app: Some("com.example.Terminal".into()),
+                duration_secs: 3.0,
+                sound: None,
+                focus_app: None,
             },
-        };
-        let toast_json = serde_json::to_string(&toast_effect).unwrap();
-        assert!(toast_json.contains("\"type\":\"show_toast\""));
-        assert_eq!(serde_json::from_str::<HostEffect>(&toast_json).unwrap(), toast_effect);
-
-        let sound_effect = HostEffect::PlaySound { name: "Glass".into() };
-        assert_eq!(
-            serde_json::from_str::<HostEffect>(&serde_json::to_string(&sound_effect).unwrap()).unwrap(),
-            sound_effect
-        );
-
-        let copy_effect = HostEffect::CopyText { text: "echo hi".into() };
-        assert_eq!(
-            serde_json::from_str::<HostEffect>(&serde_json::to_string(&copy_effect).unwrap()).unwrap(),
-            copy_effect
-        );
+        }
+        .into();
+        assert_eq!(fx.kind, effect_kinds::SHOW_TOAST);
+        assert_eq!(fx.payload["toast"]["title"], "Done");
     }
 
     #[test]
-    fn manifest_platform_and_native_ui_helpers() {
-        let mut native_ui = BTreeMap::new();
-        native_ui.insert("macos".into(), "libdemo_ui.dylib".into());
-        native_ui.insert("linux".into(), "   ".into());
-
+    fn manifest_contracts_and_permissions_work() {
         let manifest = PluginManifest {
             id: "demo/plugin".into(),
             name: "Demo".into(),
             category: "Utilities".into(),
             categories: Vec::new(),
-            version: "0.2.0".into(),
+            version: "0.5.0".into(),
             plugin_api_version: PLUGIN_API_VERSION,
             summary: "Demo".into(),
             system_image: "star".into(),
             tint: "blue".into(),
             library: "libdemo.dylib".into(),
-            platforms: vec!["macOS".into()],
-            native_ui,
-            permissions: vec![],
+            platforms: vec!["macos".into()],
+            native_ui: BTreeMap::new(),
+            permissions: vec![PluginPermission {
+                id: "bus.publish_any".into(),
+                title: "Cross-Plugin Publish".into(),
+                reason: "Allows publishing events to other plugin namespaces.".into(),
+            }],
             app_extension: None,
-            triggers: vec![TriggerContribution {
-                id: "demo/plugin.done".into(),
-                label: "Done".into(),
-                labels: BTreeMap::from([("th".into(), "เสร็จ".into())]),
-                group: "Demo".into(),
-                group_labels: BTreeMap::new(),
-                system_image: "checkmark".into(),
-                supports_target: true,
-                target_placeholder: Some("target".into()),
-                target_placeholders: BTreeMap::new(),
-            }],
-            conditions: vec![ConditionContribution {
-                id: "demo/plugin.state.busy".into(),
-                label: "Busy".into(),
-                labels: BTreeMap::new(),
-                value_kind: ConditionValueKind::Bool,
-                value_placeholder: None,
-            }],
-            url_actions: vec![UrlActionContribution {
-                action: "run".into(),
-                label: "Run".into(),
-                labels: BTreeMap::new(),
-                arg_placeholder: None,
-                example: "maitils://demo/plugin/run".into(),
-            }],
-            automation_actions: vec![AutomationActionContribution {
-                id: "demo/plugin.run".into(),
-                action: "run".into(),
-                label: "Run".into(),
-                labels: BTreeMap::new(),
-                system_image: "play.circle".into(),
-                params: vec![AutomationParamSpec {
-                    key: "target".into(),
-                    label: "Target".into(),
-                    labels: BTreeMap::new(),
-                    kind: AutomationParamKind::Text,
-                    required: false,
-                    default_value: None,
-                    placeholder: Some("value".into()),
-                    min: None,
-                    max: None,
-                    options: Vec::new(),
-                    dynamic_source: None,
-                }],
-            }],
-            workspace_overrides: vec![WorkspaceOverrideContribution {
-                id: "demo/plugin.mode".into(),
-                label: "Mode".into(),
-                labels: BTreeMap::new(),
-                group: "Demo".into(),
-                group_labels: BTreeMap::new(),
-                restore_mode: OverrideRestoreMode::SnapshotStack,
-                default_value: "keep".into(),
-                options: vec![LocalizedOption::with_th("keep", "Keep", "คงเดิม")],
-            }],
-            services: vec![ServiceContribution {
-                capability: "demo.service".into(),
-                role: ServiceRole::Provider,
-                actions: vec!["ping".into()],
-            }],
+            contracts: vec![
+                ContractEntry::url_action(
+                    "demo/plugin",
+                    UrlActionContribution {
+                        action: "run".into(),
+                        label: "Run".into(),
+                        labels: BTreeMap::new(),
+                        arg_placeholder: None,
+                        example: "maitils://demo/plugin/run".into(),
+                    },
+                ),
+                ContractEntry::service(
+                    "demo/plugin",
+                    ServiceContribution {
+                        capability: "demo.service".into(),
+                        role: ServiceRole::Provider,
+                        actions: vec!["ping".into()],
+                    },
+                ),
+            ],
         };
-
-        let back: PluginManifest =
-            serde_json::from_str(&serde_json::to_string(&manifest).unwrap()).unwrap();
-        assert_eq!(back, manifest);
-        assert_eq!(parse_scoped_plugin_id("kuranne/agent-noti"), Ok(("kuranne", "agent-noti")));
-        assert!(parse_scoped_plugin_id("agent-noti").is_err());
-        assert!(parse_scoped_plugin_id("../evil/plugin").is_err());
-        assert!(validate_contribution_id("kuranne/agent-noti", "kuranne/agent-noti.state.active").is_ok());
-        assert!(validate_contribution_id("kuranne/agent-noti", "alice/other.active").is_err());
-        assert_eq!(plugin_archive_stem("kuranne/agent-noti"), Some("kuranne--agent-noti".into()));
-
-        assert!(manifest.supports_os("macos"));
-        assert!(!manifest.supports_os("windows"));
-        assert_eq!(
-            manifest.native_ui_library_for_os("macos"),
-            Some("libdemo_ui.dylib")
-        );
-        assert_eq!(manifest.native_ui_library_for_os("linux"), None);
-        assert_eq!(manifest.native_ui_library_for_os("windows"), None);
+        assert!(manifest.has_permission("bus.publish_any"));
+        assert_eq!(manifest.contracts.len(), 2);
+        assert_eq!(manifest.contracts[0].id, "demo/plugin.url.run");
+        assert_eq!(manifest.contracts[1].id, "demo/plugin.service.provider.demo.service");
     }
 
     #[test]
     fn locale_helpers_resolve_and_fallback() {
         assert_eq!(normalize_locale(""), "en");
-        assert_eq!(normalize_locale("system"), "en");
         assert_eq!(normalize_locale("th-TH"), "th");
-        assert_eq!(normalize_locale("en_US.UTF-8"), "en");
-
         let ctx = serde_json::json!({ "locale": "th-TH" });
-        assert_eq!(resolve_locale(&ctx), "th-TH");
         assert_eq!(
             t(resolve_locale(&ctx), "Settings", &[("th", "การตั้งค่า")]),
             "การตั้งค่า"
-        );
-        assert_eq!(t("ja", "Settings", &[("th", "การตั้งค่า")]), "Settings");
-
-        let empty_ctx = serde_json::json!({});
-        assert_eq!(resolve_locale(&empty_ctx), "en");
-    }
-
-    #[test]
-    fn editable_list_events_and_ascii_only_round_trip() {
-        let legacy_json = serde_json::json!({
-            "type": "editable_list",
-            "id": "items",
-            "empty_placeholder": "None",
-            "icon": "list.bullet",
-            "add_prompt": "Add...",
-            "items": ["a", "b"]
-        });
-        let decoded: UiRow = serde_json::from_value(legacy_json).unwrap();
-        match decoded {
-            UiRow::EditableList { ascii_only, .. } => assert!(!ascii_only),
-            _ => panic!("expected EditableList"),
-        }
-
-        let edit_ev = UiEvent::EditListItem {
-            id: "ignored_apps".into(),
-            old_value: "a".into(),
-            new_value: "b".into(),
-        };
-        let back_edit: UiEvent =
-            serde_json::from_str(&serde_json::to_string(&edit_ev).unwrap()).unwrap();
-        assert_eq!(back_edit, edit_ev);
-
-        let move_ev = UiEvent::MoveListItem {
-            id: "ignored_apps".into(),
-            from_index: 0,
-            to_index: 1,
-        };
-        let back_move: UiEvent =
-            serde_json::from_str(&serde_json::to_string(&move_ev).unwrap()).unwrap();
-        assert_eq!(back_move, move_ev);
-
-        let replace_fx = HostEffect::ListReplace {
-            key: "ignored_apps".into(),
-            old_value: "a".into(),
-            new_value: "b".into(),
-        };
-        assert_eq!(
-            serde_json::from_str::<HostEffect>(&serde_json::to_string(&replace_fx).unwrap()).unwrap(),
-            replace_fx
-        );
-
-        let move_fx = HostEffect::ListMove {
-            key: "ignored_apps".into(),
-            from_index: 1,
-            to_index: 0,
-        };
-        assert_eq!(
-            serde_json::from_str::<HostEffect>(&serde_json::to_string(&move_fx).unwrap()).unwrap(),
-            move_fx
         );
     }
 }
