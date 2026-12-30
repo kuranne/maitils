@@ -266,6 +266,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
                     LocalizedOption::with_th("on", "On", "เปิด"),
                     LocalizedOption::with_th("on_closed_lid", "On + Closed-Lid", "เปิด + โหมดปิดฝา"),
                 ],
+                dynamic_source: None,
             }),
                 maitils_plugin_sdk::ContractEntry::service("kuranne/keep-awake", ServiceContribution {
                 capability: "power.keep_awake".into(),

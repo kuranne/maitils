@@ -141,6 +141,7 @@ impl MaitilsPlugin for MenuBarPlugin {
                     LocalizedOption::with_th("hide", "Hide Icons", "ซ่อนไอคอน"),
                     LocalizedOption::with_th("show", "Show All Icons", "แสดงทั้งหมด"),
                 ],
+                dynamic_source: None,
             }),
             ],
         }

@@ -122,6 +122,7 @@ impl MaitilsPlugin for ClipboardPlugin {
                     LocalizedOption::with_th("keep", "Keep", "คงเดิม"),
                     LocalizedOption::with_th("pause", "Pause Recording", "พักการบันทึกชั่วคราว"),
                 ],
+                dynamic_source: None,
             }),
                 maitils_plugin_sdk::ContractEntry::service("kuranne/clipboard", ServiceContribution {
                 capability: "text.transform".into(),

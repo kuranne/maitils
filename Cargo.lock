@@ -331,6 +331,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "maitils-plugin-audio-router"
+version = "0.1.0"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "maitils-plugin-automation"
 version = "0.5.0"
 dependencies = [

@@ -555,6 +555,7 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     LocalizedOption::with_th("mute_sound", "Mute Sound", "ปิดเสียง"),
                     LocalizedOption::with_th("mute", "Mute & Hide HUD", "ปิดเสียง + ซ่อน HUD"),
                 ],
+                dynamic_source: None,
             }),
                 maitils_plugin_sdk::ContractEntry::service("kuranne/agent-noti", ServiceContribution {
                 capability: "power.keep_awake".into(),
