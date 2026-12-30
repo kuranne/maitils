@@ -29,6 +29,9 @@ struct AutomationSettingsView: View {
     @State private var showCreateSheet: Bool = false
     @State private var draftRuleName: String = ""
     @State private var draftRuleTrigger: String = AutomationSystemIDs.mediaPlay
+    @State private var editingRuleID: String?
+    @State private var editingRuleDraft: String = ""
+    @FocusState private var focusedRuleEditID: String?
 
     private var isTH: Bool { AppLocale.effectiveLanguageCode() == "th" }
 
@@ -144,11 +147,39 @@ struct AutomationSettingsView: View {
                             let isSelected = (!showingSettings && selectedRuleID == rule.id)
                             let isHovered = (!isSelected && hoveredRuleID == rule.id)
                             let isRunning = capability.runningRuleIDs.contains(rule.id)
-                            Button {
-                                NSApp.keyWindow?.makeFirstResponder(nil)
-                                showingSettings = false
-                                selectedRuleID = rule.id
-                            } label: {
+                            let isEditing = (editingRuleID == rule.id)
+                            let scheme = Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true ? "maitils-dev" : "maitils"
+                            let ruleURL = "\(scheme)://kuranne/automation/run/\(rule.id)"
+
+                            if isEditing {
+                                HStack(spacing: 8) {
+                                    Image(systemName: triggerSymbol(rule.trigger))
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(Color.accentColor)
+                                        .frame(width: 20)
+                                    TextField("", text: $editingRuleDraft)
+                                        .labelsHidden()
+                                        .textFieldStyle(.plain)
+                                        .font(.callout)
+                                        .focused($focusedRuleEditID, equals: rule.id)
+                                        .onSubmit {
+                                            commitRuleRename(ruleID: rule.id)
+                                        }
+                                        .onExitCommand {
+                                            cancelRuleRename()
+                                        }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(Color(nsColor: .textBackgroundColor))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(Color.accentColor, lineWidth: 1.5)
+                                )
+                            } else {
                                 HStack(spacing: 8) {
                                     Image(systemName: triggerSymbol(rule.trigger))
                                         .font(.system(size: 13, weight: .medium))
@@ -185,13 +216,63 @@ struct AutomationSettingsView: View {
                                         .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.06) : Color.clear))
                                 )
                                 .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .onHover { hovering in
-                                if hovering {
-                                    hoveredRuleID = rule.id
-                                } else if hoveredRuleID == rule.id {
-                                    hoveredRuleID = nil
+                                .onTapGesture {
+                                    if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
+                                        startRuleRename(rule)
+                                    } else {
+                                        NSApp.keyWindow?.makeFirstResponder(nil)
+                                        showingSettings = false
+                                        selectedRuleID = rule.id
+                                    }
+                                }
+                                .onHover { hovering in
+                                    if hovering {
+                                        hoveredRuleID = rule.id
+                                    } else if hoveredRuleID == rule.id {
+                                        hoveredRuleID = nil
+                                    }
+                                }
+                                .contextMenu {
+                                    Button(isTH ? "แก้ไข" : "Edit") {
+                                        startRuleRename(rule)
+                                    }
+                                    if isRunning {
+                                        Button(isTH ? "หยุด" : "Stop") {
+                                            capability.stopRule(id: rule.id)
+                                        }
+                                    } else {
+                                        Button(isTH ? "รัน" : "Run") {
+                                            capability.testRule(id: rule.id)
+                                        }
+                                    }
+                                    Button(isTH ? "ทำซ้ำ" : "Duplicate") {
+                                        if let copyID = capability.duplicateRule(id: rule.id) {
+                                            showingSettings = false
+                                            selectedRuleID = copyID
+                                        }
+                                    }
+                                    Button(isTH ? "คัดลอก URL" : "Copy URL") {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(ruleURL, forType: .string)
+                                    }
+                                    Divider()
+                                    Button(isTH ? "ลบ" : "Delete", role: .destructive) {
+                                        capability.deleteRule(id: rule.id)
+                                        if selectedRuleID == rule.id {
+                                            selectedRuleID = nil
+                                            ensureValidSelection(rules: capability.config.rules)
+                                        }
+                                    }
+                                }
+                                .accessibilityAction(named: Text(isTH ? "แก้ไข" : "Edit")) {
+                                    startRuleRename(rule)
+                                }
+                                .accessibilityAction(named: Text(isTH ? "ลบ" : "Delete")) {
+                                    capability.deleteRule(id: rule.id)
+                                    if selectedRuleID == rule.id {
+                                        selectedRuleID = nil
+                                        ensureValidSelection(rules: capability.config.rules)
+                                    }
                                 }
                             }
                         }
@@ -281,6 +362,42 @@ struct AutomationSettingsView: View {
             .padding(.vertical, 5)
         }
         .settingsPaneCard()
+        .onChange(of: focusedRuleEditID) { _, newFocus in
+            if let editingID = editingRuleID, newFocus == nil {
+                commitRuleRename(ruleID: editingID)
+            }
+        }
+        .onChange(of: rules.map(\.id)) { _, ids in
+            if let editingID = editingRuleID, !ids.contains(editingID) {
+                cancelRuleRename()
+            }
+        }
+    }
+
+    private func startRuleRename(_ rule: AutomationRuleDTO) {
+        showingSettings = false
+        selectedRuleID = rule.id
+        editingRuleID = rule.id
+        editingRuleDraft = rule.name
+        Task { @MainActor in
+            focusedRuleEditID = rule.id
+        }
+    }
+
+    private func cancelRuleRename() {
+        editingRuleID = nil
+        editingRuleDraft = ""
+        focusedRuleEditID = nil
+    }
+
+    private func commitRuleRename(ruleID: String) {
+        guard editingRuleID == ruleID else { return }
+        let trimmed = editingRuleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        editingRuleID = nil
+        editingRuleDraft = ""
+        focusedRuleEditID = nil
+        guard !trimmed.isEmpty else { return }
+        capability.updateRule(id: ruleID) { $0.name = trimmed }
     }
 
     @ViewBuilder

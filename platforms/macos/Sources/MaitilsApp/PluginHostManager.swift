@@ -429,6 +429,62 @@ public final class PluginHostManager {
         }
     }
 
+    /// Replaces a primary or custom `https://` `catalog.json` URL in place and refreshes catalogs.
+    public func updateRegistryURL(oldURL: String, newURL raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = URL(string: trimmed), Self.isSecureRemoteURL(parsed) else {
+            lastError = "Only https:// plugin catalog URLs are supported."
+            return
+        }
+        guard let state = runtime.getState() else { return }
+        var all = state.pluginRegistryURLs
+        guard let idx = all.firstIndex(of: oldURL) else { return }
+        if all.enumerated().contains(where: { $0.offset != idx && $0.element == trimmed }) {
+            return
+        }
+        all[idx] = trimmed
+        let primary = all.first ?? state.pluginRegistryURL
+        let extras = Array(all.dropFirst())
+        if let res = runtime.saveGeneralConfig(
+            GeneralConfigDTO(
+                pluginRegistryURL: primary,
+                pluginRegistryURLs: extras,
+                pluginToggleHotkeys: state.pluginToggleHotkeys,
+                keepDockIconWhenClosed: state.keepDockIconWhenClosed
+            )
+        ) {
+            registryURL = res.state.pluginRegistryURL
+            registryURLs = res.state.pluginRegistryURLs
+            Task { await refreshCatalog() }
+        }
+    }
+
+    /// Reorders catalog URLs (updating primary if index 0 changes) and persists immediately.
+    public func moveRegistryURL(fromIndex: Int, toIndex: Int) {
+        guard let state = runtime.getState() else { return }
+        var all = state.pluginRegistryURLs
+        guard all.indices.contains(fromIndex),
+              all.indices.contains(toIndex),
+              fromIndex != toIndex else {
+            return
+        }
+        let item = all.remove(at: fromIndex)
+        all.insert(item, at: toIndex)
+        let primary = all.first ?? state.pluginRegistryURL
+        let extras = Array(all.dropFirst())
+        if let res = runtime.saveGeneralConfig(
+            GeneralConfigDTO(
+                pluginRegistryURL: primary,
+                pluginRegistryURLs: extras,
+                pluginToggleHotkeys: state.pluginToggleHotkeys,
+                keepDockIconWhenClosed: state.keepDockIconWhenClosed
+            )
+        ) {
+            registryURL = res.state.pluginRegistryURL
+            registryURLs = res.state.pluginRegistryURLs
+        }
+    }
+
     /// Returns the assigned global toggle shortcut for `pluginID`, or `.unassigned`.
     public func bindingForPluginToggle(_ pluginID: String) -> HotkeyBindingDTO {
         pluginToggleHotkeys[pluginID] ?? .unassigned

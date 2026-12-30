@@ -1293,6 +1293,72 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         notifyChanged()
     }
 
+    @discardableResult
+    func renameWorkspace(oldID: String, to newName: String) -> String? {
+        guard !oldID.isEmpty else { return nil }
+        do {
+            let renamed = try workspaceStore.rename(oldID: oldID, to: newName)
+            let newID = renamed.id
+            if newID != oldID {
+                if activeWorkspaceID == oldID {
+                    activeWorkspaceID = newID
+                    config["active_workspace"] = newID
+                    persistConfig()
+                }
+                if let binding = itemHotkeys.removeValue(forKey: "workspace:\(oldID)") {
+                    itemHotkeys["workspace:\(newID)"] = binding
+                    persistHotkeys()
+                    syncHotkeys()
+                }
+            }
+            syncSelections()
+            statusIsWarning = false
+            lastActionNote = "Renamed workspace '\(oldID)' to '\(newID)'"
+            notifyChanged()
+            return newID
+        } catch {
+            statusIsWarning = true
+            lastActionNote = error.localizedDescription
+            notifyChanged()
+            return nil
+        }
+    }
+
+    @discardableResult
+    func renameDockProfile(oldID: String, to newName: String) -> String? {
+        guard !oldID.isEmpty else { return nil }
+        do {
+            let newID = try dockManager.renameProfile(oldID: oldID, to: newName)
+            if newID != oldID {
+                if activeDockProfile == oldID {
+                    activeDockProfile = newID
+                    config["active_dock_profile"] = newID
+                    persistConfig()
+                }
+                for wsID in workspaceStore.listIDs() {
+                    guard var ws = workspaceStore.load(id: wsID), ws.dockProfile == oldID else { continue }
+                    ws.dockProfile = newID
+                    try? workspaceStore.save(ws)
+                }
+                if let binding = itemHotkeys.removeValue(forKey: "dock:\(oldID)") {
+                    itemHotkeys["dock:\(newID)"] = binding
+                    persistHotkeys()
+                    syncHotkeys()
+                }
+            }
+            syncSelections()
+            statusIsWarning = false
+            lastActionNote = "Renamed Dock profile '\(oldID)' to '\(newID)'"
+            notifyChanged()
+            return newID
+        } catch {
+            statusIsWarning = true
+            lastActionNote = error.localizedDescription
+            notifyChanged()
+            return nil
+        }
+    }
+
     func openWorkspaceTOML(id: String) {
         guard !id.isEmpty else { return }
         NSWorkspace.shared.open(workspaceStore.fileURL(for: id))

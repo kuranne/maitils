@@ -473,7 +473,10 @@ struct SettingsView: View {
                 emptyPlaceholder: t("No catalogs configured"),
                 iconName: "shippingbox",
                 addPrompt: "https://example.com/catalog.json",
+                asciiOnly: true,
                 onAdd: { plugins.addRegistryURL($0) },
+                onEdit: { old, new in plugins.updateRegistryURL(oldURL: old, newURL: new) },
+                onMove: { from, to in plugins.moveRegistryURL(fromIndex: from, toIndex: to) },
                 onRemove: { plugins.removeRegistryURL($0) }
             )
         }

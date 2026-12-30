@@ -462,6 +462,26 @@ final class MusicSpotlightCapability: HostPluginCapability {
                 config[key] = list
                 persistConfig()
                 shouldRefresh = true
+            case .listReplace(let key, let oldValue, let newValue) where key == "spotlight_keywords":
+                var list = spotlightKeywords
+                let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty,
+                   let idx = list.firstIndex(of: oldValue),
+                   !list.enumerated().contains(where: { $0.offset != idx && $0.element == trimmed }) {
+                    list[idx] = trimmed
+                    config[key] = list
+                    persistConfig()
+                    shouldRefresh = true
+                }
+            case .listMove(let key, let fromIndex, let toIndex) where key == "spotlight_keywords":
+                var list = spotlightKeywords
+                if list.indices.contains(fromIndex), list.indices.contains(toIndex), fromIndex != toIndex {
+                    let item = list.remove(at: fromIndex)
+                    list.insert(item, at: toIndex)
+                    config[key] = list
+                    persistConfig()
+                    shouldRefresh = true
+                }
             case .capabilityAction(let action):
                 switch action {
                 case "refresh_spotlight":

@@ -52,6 +52,42 @@ final class WorkspaceStore: @unchecked Sendable {
             try FileManager.default.removeItem(at: url)
         }
     }
+
+    func rename(oldID: String, to newName: String) throws -> WorkspaceProfileDTO {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let newID = DockManager.sanitizeID(trimmed) else {
+            throw NSError(
+                domain: "WorkspaceFlow",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid workspace name."]
+            )
+        }
+        guard var ws = load(id: oldID) else {
+            throw NSError(
+                domain: "WorkspaceFlow",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "Workspace '\(oldID)' not found."]
+            )
+        }
+        if newID == oldID {
+            ws.name = trimmed
+            try save(ws)
+            return ws
+        }
+        let targetURL = fileURL(for: newID)
+        if FileManager.default.fileExists(atPath: targetURL.path) {
+            throw NSError(
+                domain: "WorkspaceFlow",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "Workspace '\(newID)' already exists."]
+            )
+        }
+        ws.id = newID
+        ws.name = trimmed
+        try save(ws)
+        try delete(id: oldID)
+        return ws
+    }
 }
 
 /// Applies environment settings, launches/quits apps, opens links/paths, and runs opted-in shell hooks.

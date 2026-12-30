@@ -155,3 +155,12 @@
 "Version, platform info, dual MIT OR Apache-2.0 license, and GitHub links." = "Version, platform info, dual MIT OR Apache-2.0 license, and GitHub links.";
 "Stops all background plugins and exits Maitils." = "Stops all background plugins and exits Maitils.";
 "Maitils requests zero permissions out of the box. You only grant permissions required by the plugins you enable." = "Maitils requests zero permissions out of the box. You only grant permissions required by the plugins you enable.";
+"Edit" = "Edit";
+"Move Up" = "Move Up";
+"Move Down" = "Move Down";
+"Copy URL" = "Copy URL";
+"Duplicate" = "Duplicate";
+"Switch to Workspace" = "Switch to Workspace";
+"Open TOML" = "Open TOML";
+"Apply" = "Apply";
+"Update from Current Dock" = "Update from Current Dock";

@@ -129,10 +129,22 @@ struct DeclarativePluginView: View {
                     Text(value)
                         .font(.system(.body, design: .monospaced))
                         .foregroundStyle(isWarning ? Color.orange : Color.secondary)
+                        .contextMenu {
+                            Button(L10n.tr("Copy")) {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(value, forType: .string)
+                            }
+                        }
                 } else {
                     SettingsStatusText(text: value, isWarning: isWarning)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .contextMenu {
+                            Button(L10n.tr("Copy")) {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(value, forType: .string)
+                            }
+                        }
                 }
             }
 
@@ -140,6 +152,12 @@ struct DeclarativePluginView: View {
             LabeledContent(label) {
                 HStack(spacing: 6) {
                     SettingsStatusText(text: value, isWarning: isWarning)
+                        .contextMenu {
+                            Button(L10n.tr("Copy")) {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(value, forType: .string)
+                            }
+                        }
                     ForEach(actions) { action in
                         Button(action.label) {
                             plugin.dispatch(.triggerAction(id: action.id))
@@ -233,15 +251,18 @@ struct DeclarativePluginView: View {
                 }
             }
 
-        case .editableList(let id, let emptyPlaceholder, let icon, let addPrompt, let extraID, let extraLabel, let items):
+        case .editableList(let id, let emptyPlaceholder, let icon, let addPrompt, let extraID, let extraLabel, let asciiOnly, let items):
             SettingsEditableListBox(
                 items: items,
                 emptyPlaceholder: emptyPlaceholder,
                 iconName: icon,
                 addPrompt: addPrompt,
                 extraButtonTitle: extraLabel,
+                asciiOnly: asciiOnly,
                 onAdd: { plugin.dispatch(.addListItem(id: id, value: $0)) },
                 onExtraAction: extraID.map { act in { plugin.dispatch(.triggerAction(id: act)) } },
+                onEdit: { old, new in plugin.dispatch(.editListItem(id: id, oldValue: old, newValue: new)) },
+                onMove: { from, to in plugin.dispatch(.moveListItem(id: id, fromIndex: from, toIndex: to)) },
                 onRemove: { plugin.dispatch(.removeListItem(id: id, value: $0)) }
             )
 
