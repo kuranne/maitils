@@ -36,6 +36,10 @@ pub const THUMBNAIL_APPEX_BUNDLE_ID: &str = "local.kuranne.maitils.quicklook.thu
 pub struct QuickLookPlugin;
 
 impl MaitilsPlugin for QuickLookPlugin {
+    fn create(_host: maitils_plugin_sdk::HostHandle) -> Self {
+        Self
+    }
+
     fn manifest() -> PluginManifest {
         PluginManifest {
             id: "kuranne/quicklook".into(),
@@ -65,10 +69,8 @@ impl MaitilsPlugin for QuickLookPlugin {
                     bundle_id: THUMBNAIL_APPEX_BUNDLE_ID.into(),
                 }],
             }),
-            triggers: Vec::new(),
-            conditions: Vec::new(),
-            url_actions: Vec::new(),
-            automation_actions: vec![AutomationActionContribution {
+            contracts: vec![
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                 id: "kuranne/quicklook.set_enabled".into(),
                 action: "set_enabled".into(),
                 label: "Enable / Disable Quick Look".into(),
@@ -87,13 +89,12 @@ impl MaitilsPlugin for QuickLookPlugin {
                     options: Vec::new(),
                     dynamic_source: None,
                 }],
-            }],
-            workspace_overrides: Vec::new(),
-            services: Vec::new(),
+            }),
+            ],
         }
     }
 
-    fn render_ui(ctx: &Value) -> UiPage {
+    fn render_ui(&self, ctx: &Value) -> UiPage {
         let loc = resolve_locale(ctx);
         let defaults = QuickLookConfig::default();
         let enabled = ctx_bool(ctx, "enabled", defaults.enabled);
@@ -170,21 +171,21 @@ impl MaitilsPlugin for QuickLookPlugin {
                         .into(),
                     ),
                     rows: {
-                        let mut status_rows = vec![UiRow::Status {
+                        let mut status_rows: Vec<maitils_plugin_sdk::UiNode> = vec![UiRow::Status {
                             label: t(loc, "Quick Look Preview", &[("th", "Quick Look Preview")]).into(),
                             value: status_text.into(),
                             is_warning,
                             monospace: false,
-                        }];
+                        }.into()];
                         if let Some((thumb_text, thumb_warn)) = thumb_status_opt {
-                            status_rows.push(UiRow::Status {
+                            status_rows.push((UiRow::Status {
                                 label: t(loc, "Quick Look Thumbnail", &[("th", "Quick Look Thumbnail")]).into(),
                                 value: thumb_text.into(),
                                 is_warning: thumb_warn,
                                 monospace: false,
-                            });
+                            }).into());
                         }
-                        status_rows.push(UiRow::ActionBar {
+                        status_rows.push((UiRow::ActionBar {
                             leading: vec![UiActionButton {
                                 id: "open_extensions_settings".into(),
                                 label: t(loc, "Open System Settings", &[("th", "เปิดการตั้งค่าระบบ")]).into(),
@@ -202,7 +203,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                                     disabled: false,
                                 },
                             ],
-                        });
+                        }).into());
                         status_rows
                     },
                 },
@@ -220,7 +221,7 @@ impl MaitilsPlugin for QuickLookPlugin {
                         .into(),
                     ),
                     rows: vec![
-                        UiRow::Toggle {
+(UiRow::Toggle {
                             id: "enable_markdown".into(),
                             label: "Markdown".into(),
                             value: enable_markdown,
@@ -236,8 +237,8 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "enable_code".into(),
                             label: t(loc, "Source Code", &[("th", "โค้ดโปรแกรม")]).into(),
                             value: enable_code,
@@ -253,8 +254,8 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "enable_json".into(),
                             label: "JSON".into(),
                             value: enable_json,
@@ -270,8 +271,8 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "enable_config".into(),
                             label: t(loc, "Config Files", &[("th", "ไฟล์ตั้งค่า")]).into(),
                             value: enable_config,
@@ -287,8 +288,8 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "enable_archive".into(),
                             label: t(loc, "Archives", &[("th", "ไฟล์บีบอัด")]).into(),
                             value: enable_archive,
@@ -304,8 +305,8 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "enable_folder".into(),
                             label: t(loc, "Folder Peek", &[("th", "พรีวิวโฟลเดอร์")]).into(),
                             value: enable_folder,
@@ -321,8 +322,8 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "enable_binary".into(),
                             label: t(loc, "Executables & Binaries", &[("th", "ไฟล์ Executable และไบนารี")]).into(),
                             value: enable_binary,
@@ -338,8 +339,8 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "enable_thumbnails".into(),
                             label: t(loc, "Finder Thumbnails", &[("th", "ภาพพรีวิวไอคอน (Thumbnails)")]).into(),
                             value: enable_thumbnails,
@@ -355,14 +356,14 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Folder, Archive & Binary", &[("th", "โฟลเดอร์ ไฟล์บีบอัด และไบนารี")]).into()),
                     info_text: None,
                     rows: vec![
-                        UiRow::Toggle {
+(UiRow::Toggle {
                             id: "folder_show_hidden".into(),
                             label: t(loc, "Show Hidden Files", &[("th", "แสดงไฟล์ซ่อน")]).into(),
                             value: folder_show_hidden,
@@ -375,8 +376,8 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "folder_preview_readme".into(),
                             label: t(loc, "Preview README.md", &[("th", "พรีวิว README.md")]).into(),
                             value: folder_preview_readme,
@@ -389,8 +390,8 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "archive_hide_macos_metadata".into(),
                             label: t(loc, "Hide macOS Metadata in Archives", &[("th", "ซ่อนไฟล์ระบบ macOS ใน Archive")]).into(),
                             value: archive_hide_macos_metadata,
@@ -403,38 +404,38 @@ impl MaitilsPlugin for QuickLookPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "max_folder_items".into(),
                             label: t(loc, "Max Folder Items", &[("th", "จำนวนรายการสูงสุดในโฟลเดอร์")]).into(),
                             value: max_folder_items,
                             default_value: 200,
                             min: 20,
                             max: 2000,
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "max_archive_entries".into(),
                             label: t(loc, "Max Archive Entries", &[("th", "จำนวนรายการสูงสุดในไฟล์บีบอัด")]).into(),
                             value: max_archive_entries,
                             default_value: 500,
                             min: 50,
                             max: 5000,
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "max_hex_bytes".into(),
                             label: t(loc, "Max Hex Dump (Bytes)", &[("th", "ขนาด Hex Dump สูงสุด (Bytes)")]).into(),
                             value: max_hex_bytes,
                             default_value: 4096,
                             min: 512,
                             max: 16384,
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Appearance & Limits", &[("th", "หน้าตาและขีดจำกัด")]).into()),
                     info_text: None,
                     rows: vec![
-                        UiRow::Picker {
+(UiRow::Picker {
                             id: "theme".into(),
                             label: t(loc, "Theme", &[("th", "ธีมสี")]).into(),
                             value: theme,
@@ -456,52 +457,55 @@ impl MaitilsPlugin for QuickLookPlugin {
                                     system_image: None,
                                 },
                             ],
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "show_line_numbers".into(),
                             label: t(loc, "Show Line Numbers", &[("th", "แสดงเลขบรรทัด")]).into(),
                             value: show_line_numbers,
                             info_text: None,
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "wrap_lines".into(),
                             label: t(loc, "Wrap Long Lines", &[("th", "ตัดบรรทัดยาว")]).into(),
                             value: wrap_lines,
                             info_text: None,
                             path_preview: None,
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "font_size_px".into(),
                             label: t(loc, "Font Size (px)", &[("th", "ขนาดตัวอักษร (px)")]).into(),
                             value: font_size_px,
                             default_value: 13,
                             min: 10,
                             max: 24,
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "max_file_size_kb".into(),
                             label: t(loc, "Max File Size (KB)", &[("th", "ขนาดไฟล์สูงสุด (KB)")]).into(),
                             value: max_file_size_kb,
                             default_value: 512,
                             min: 32,
                             max: 4096,
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "max_lines".into(),
                             label: t(loc, "Max Lines", &[("th", "จำนวนบรรทัดสูงสุด")]).into(),
                             value: max_lines,
                             default_value: 2000,
                             min: 100,
                             max: 10000,
-                        },
-                    ],
+                        }).into(),
+],
                 },
             ],
         }
     }
 
-    fn handle_event(_ctx: &Value, event: UiEvent) -> PluginActionResponse {
+    fn handle_event(&mut self, _ctx: &Value, __envelope: maitils_plugin_sdk::UiEventEnvelope) -> PluginActionResponse {
+        let Some(event) = __envelope.as_standard_event() else {
+            return PluginActionResponse::none();
+        };
         match event {
             UiEvent::SetEnabled { value } => PluginActionResponse::single(HostEffect::SetField {
                 key: "enabled".into(),

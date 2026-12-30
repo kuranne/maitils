@@ -83,7 +83,6 @@ final class AppModel {
                 configDir: state.configDir,
                 filePaths: [
                     state.generalConfigPath,
-                    state.muactlnConfigPath,
                     state.superKeyConfigPath,
                     state.clipboardConfigPath,
                 ]

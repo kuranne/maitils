@@ -31,6 +31,10 @@ fn ctx_str<'a>(ctx: &'a Value, key: &str, default: &'a str) -> &'a str {
 }
 
 impl MaitilsPlugin for MenuActionPlugin {
+    fn create(_host: maitils_plugin_sdk::HostHandle) -> Self {
+        Self
+    }
+
     fn manifest() -> PluginManifest {
         PluginManifest {
             id: "kuranne/menu-action".into(),
@@ -55,41 +59,36 @@ impl MaitilsPlugin for MenuActionPlugin {
                 reason: "Reads and triggers menu bar items in the frontmost or target app using macOS Accessibility.".into(),
             }],
             app_extension: None,
-            triggers: Vec::new(),
-            conditions: vec![
-                ConditionContribution {
+            contracts: vec![
+                maitils_plugin_sdk::ContractEntry::automation_condition(ConditionContribution {
                     id: "kuranne/menu-action.menu.checked".into(),
                     label: "Menu Item Checked (✓)".into(),
                     labels: BTreeMap::from([("th".into(), "เมนูมีเครื่องหมายถูก (✓)".into())]),
                     value_kind: ConditionValueKind::String,
                     value_placeholder: Some("File > Auto Save  or  com.app.id | File > Auto Save".into()),
-                },
-                ConditionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_condition(ConditionContribution {
                     id: "kuranne/menu-action.menu.enabled".into(),
                     label: "Menu Item Enabled".into(),
                     labels: BTreeMap::from([("th".into(), "เมนูเปิดใช้งานได้".into())]),
                     value_kind: ConditionValueKind::String,
                     value_placeholder: Some("File > Export…  or  com.app.id | File > Export…".into()),
-                },
-            ],
-            url_actions: vec![
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/menu-action", UrlActionContribution {
                     action: "search".into(),
                     label: "Open Menu Action Search".into(),
                     labels: BTreeMap::from([("th".into(), "เปิดหน้าต่างค้นหาเมนู".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/menu-action/search".into(),
-                },
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/menu-action", UrlActionContribution {
                     action: "click".into(),
                     label: "Click Menu Bar Item".into(),
                     labels: BTreeMap::from([("th".into(), "กดเมนูบนแถบเมนู".into())]),
                     arg_placeholder: Some("File > New Window".into()),
                     example: "maitils://kuranne/menu-action/click/File%20%3E%20New%20Window".into(),
-                },
-            ],
-            automation_actions: vec![
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/menu-action.click_menu_item".into(),
                     action: "click_menu_item".into(),
                     label: "Click Menu Item".into(),
@@ -123,22 +122,20 @@ impl MaitilsPlugin for MenuActionPlugin {
                             dynamic_source: None,
                         },
                     ],
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/menu-action.open_search".into(),
                     action: "open_search".into(),
                     label: "Open Menu Search Popup".into(),
                     labels: BTreeMap::from([("th".into(), "เปิด Popup ค้นหาเมนู".into())]),
                     system_image: "magnifyingglass".into(),
                     params: Vec::new(),
-                },
+                }),
             ],
-            workspace_overrides: Vec::new(),
-            services: Vec::new(),
         }
     }
 
-    fn render_ui(ctx: &Value) -> UiPage {
+    fn render_ui(&self, ctx: &Value) -> UiPage {
         let loc = resolve_locale(ctx);
         let enabled = ctx_bool(ctx, "enabled", false);
         let has_ax = ctx_bool(ctx, "has_accessibility", false);
@@ -199,27 +196,27 @@ impl MaitilsPlugin for MenuActionPlugin {
                     title: Some(t(loc, "Status", &[("th", "สถานะ")]).into()),
                     info_text: None,
                     rows: vec![
-                        UiRow::StatusWithActions {
+(UiRow::StatusWithActions {
                             label: t(loc, "Accessibility", &[("th", "การช่วยการเข้าถึง")]).into(),
                             value: ax_value.into(),
                             is_warning: !has_ax,
                             actions: ax_actions,
-                        },
-                        UiRow::Status {
+                        }).into(),
+(UiRow::Status {
                             label: t(loc, "Last Action", &[("th", "การทำงานล่าสุด")]).into(),
                             value: last_label,
                             is_warning: false,
                             monospace: false,
-                        },
-                        UiRow::ActionBar {
+                        }).into(),
+(UiRow::ActionBar {
                             leading: vec![UiActionButton {
                                 id: "open_search".into(),
                                 label: t(loc, "Open Menu Search", &[("th", "เปิดค้นหาเมนู")]).into(),
                                 disabled: !enabled || !has_ax,
                             }],
                             trailing: vec![],
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Popup Behavior", &[("th", "พฤติกรรมของ Popup")]).into()),
@@ -232,37 +229,37 @@ impl MaitilsPlugin for MenuActionPlugin {
                         .into(),
                     ),
                     rows: vec![
-                        UiRow::Toggle {
+(UiRow::Toggle {
                             id: "show_disabled_items".into(),
                             label: t(loc, "Show Disabled Menu Items", &[("th", "แสดงเมนูที่ปิดใช้งาน")]).into(),
                             value: show_disabled,
                             info_text: None,
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "show_recent_items".into(),
                             label: t(loc, "Show Recent Items per App", &[("th", "แสดงเมนูที่เพิ่งใช้แยกตามแอพ")]).into(),
                             value: show_recent,
                             info_text: None,
                             path_preview: None,
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "max_recent_items".into(),
                             label: t(loc, "Max Recent Items", &[("th", "จำนวนเมนูล่าสุดสูงสุด")]).into(),
                             value: max_recent,
                             default_value: 5,
                             min: 1,
                             max: 20,
-                        },
-                        UiRow::ActionBar {
+                        }).into(),
+(UiRow::ActionBar {
                             leading: vec![UiActionButton {
                                 id: "clear_recent".into(),
                                 label: t(loc, "Clear Recent History", &[("th", "ล้างประวัติล่าสุด")]).into(),
                                 disabled: false,
                             }],
                             trailing: vec![],
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Security & Opt-In", &[("th", "ความปลอดภัย")]).into()),
@@ -274,18 +271,21 @@ impl MaitilsPlugin for MenuActionPlugin {
                         )
                         .into(),
                     ),
-                    rows: vec![UiRow::Toggle {
+                    rows: vec![
+(UiRow::Toggle {
                         id: "allow_url_triggers".into(),
                         label: t(loc, "Allow URL Scheme Triggers", &[("th", "อนุญาตการสั่งงานผ่าน URL Scheme")]).into(),
                         value: allow_url,
                         info_text: None,
                         path_preview: None,
-                    }],
+                    }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Configuration", &[("th", "ไฟล์ตั้งค่า")]).into()),
                     info_text: None,
-                    rows: vec![UiRow::StatusWithActions {
+                    rows: vec![
+(UiRow::StatusWithActions {
                         label: "menu-action.toml".into(),
                         value: if config_path.is_empty() {
                             "—".into()
@@ -305,13 +305,17 @@ impl MaitilsPlugin for MenuActionPlugin {
                                 disabled: config_path.is_empty(),
                             },
                         ],
-                    }],
+                    }).into(),
+],
                 },
             ],
         }
     }
 
-    fn handle_event(_ctx: &Value, event: UiEvent) -> PluginActionResponse {
+    fn handle_event(&mut self, _ctx: &Value, __envelope: maitils_plugin_sdk::UiEventEnvelope) -> PluginActionResponse {
+        let Some(event) = __envelope.as_standard_event() else {
+            return PluginActionResponse::none();
+        };
         match event {
             UiEvent::SetEnabled { value } => PluginActionResponse::single(HostEffect::SetField {
                 key: "enabled".into(),
@@ -364,28 +368,34 @@ mod tests {
         let m = MenuActionPlugin::manifest();
         assert_eq!(m.id, "kuranne/menu-action");
         assert_eq!(m.plugin_api_version, PLUGIN_API_VERSION);
-        assert_eq!(m.automation_actions.len(), 2);
-        assert_eq!(m.conditions.len(), 2);
-        assert_eq!(m.url_actions.len(), 2);
+        assert_eq!(
+            m.contracts.iter().filter(|c| c.contract_type == maitils_plugin_sdk::contracts::AUTOMATION_ACTION_V1).count(),
+            2
+        );
+        assert_eq!(
+            m.contracts.iter().filter(|c| c.contract_type == maitils_plugin_sdk::contracts::AUTOMATION_CONDITION_V1).count(),
+            2
+        );
+        assert_eq!(
+            m.contracts.iter().filter(|c| c.contract_type == maitils_plugin_sdk::contracts::URL_ACTION_V1).count(),
+            2
+        );
 
-        let en = MenuActionPlugin::render_ui(&json!({ "enabled": true, "locale": "en" }));
+        let en = (MenuActionPlugin).render_ui(&json!({ "enabled": true, "locale": "en" }));
         assert!(en.enabled);
-        let th = MenuActionPlugin::render_ui(&json!({ "enabled": false, "locale": "th" }));
+        let th = (MenuActionPlugin).render_ui(&json!({ "enabled": false, "locale": "th" }));
         assert!(!th.enabled);
 
-        let resp = MenuActionPlugin::handle_event(
-            &json!({}),
-            UiEvent::SetInt {
+        let resp = (MenuActionPlugin).handle_event(&json!({}), (UiEvent::SetInt {
                 id: "max_recent_items".into(),
                 value: 99,
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             resp.effects,
             vec![HostEffect::SetField {
                 key: "max_recent_items".into(),
                 value: json!(20),
-            }]
+            }.into()]
         );
     }
 }

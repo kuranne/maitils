@@ -316,6 +316,7 @@ dependencies = [
 name = "maitils-ffi"
 version = "0.8.0"
 dependencies = [
+ "maitils-abi",
  "maitils-core",
  "serde",
  "serde_json",
@@ -408,6 +409,7 @@ dependencies = [
 name = "maitils-plugin-sdk"
 version = "0.8.0"
 dependencies = [
+ "maitils-abi",
  "serde",
  "serde_json",
 ]

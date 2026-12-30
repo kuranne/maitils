@@ -300,6 +300,12 @@ struct DeclarativePluginView: View {
                 .font(.caption)
                 .foregroundStyle(.red)
                 .fixedSize(horizontal: false, vertical: true)
+
+        case .unknown(let kind, _):
+            Text("Unsupported control (\(kind))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

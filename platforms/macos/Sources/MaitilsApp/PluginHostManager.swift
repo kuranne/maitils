@@ -286,6 +286,7 @@ public final class PluginHostManager {
         self.runtime = runtime
         self.openFeatureSheet = openFeatureSheet
         self.openPluginShortcuts = openPluginShortcuts
+        PluginBus.shared.bind(runtime: runtime)
 
         if let state = runtime.getState() {
             self.pluginsDir = state.pluginsDir

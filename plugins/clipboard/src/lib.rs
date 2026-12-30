@@ -42,6 +42,10 @@ fn ctx_str_vec(ctx: &Value, key: &str) -> Vec<String> {
 }
 
 impl MaitilsPlugin for ClipboardPlugin {
+    fn create(_host: maitils_plugin_sdk::HostHandle) -> Self {
+        Self
+    }
+
     fn manifest() -> PluginManifest {
         PluginManifest {
             id: "kuranne/clipboard".into(),
@@ -69,11 +73,8 @@ impl MaitilsPlugin for ClipboardPlugin {
                 },
             ],
             app_extension: None,
-            triggers: Vec::new(),
-            conditions: Vec::new(),
-            url_actions: Vec::new(),
-            automation_actions: vec![
-                AutomationActionContribution {
+            contracts: vec![
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/clipboard.set_paused".into(),
                     action: "set_paused".into(),
                     label: "Pause / Resume Capture".into(),
@@ -92,25 +93,24 @@ impl MaitilsPlugin for ClipboardPlugin {
                         options: Vec::new(),
                         dynamic_source: None,
                     }],
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/clipboard.clear_queue".into(),
                     action: "clear_queue".into(),
                     label: "Clear Paste Queue".into(),
                     labels: BTreeMap::from([("th".into(), "ล้างคิววางต่อเนื่อง".into())]),
                     system_image: "trash".into(),
                     params: Vec::new(),
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/clipboard.toggle_sequential_mode".into(),
                     action: "toggle_sequential_mode".into(),
                     label: "Toggle FIFO / LIFO".into(),
                     labels: BTreeMap::from([("th".into(), "สลับโหมด FIFO / LIFO".into())]),
                     system_image: "arrow.up.arrow.down".into(),
                     params: Vec::new(),
-                },
-            ],
-            workspace_overrides: vec![WorkspaceOverrideContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::workspace_override(WorkspaceOverrideContribution {
                 id: "kuranne/clipboard.capture".into(),
                 label: "Clipboard History".into(),
                 labels: BTreeMap::from([("th".into(), "ประวัติ Clipboard".into())]),
@@ -122,16 +122,17 @@ impl MaitilsPlugin for ClipboardPlugin {
                     LocalizedOption::with_th("keep", "Keep", "คงเดิม"),
                     LocalizedOption::with_th("pause", "Pause Recording", "พักการบันทึกชั่วคราว"),
                 ],
-            }],
-            services: vec![ServiceContribution {
+            }),
+                maitils_plugin_sdk::ContractEntry::service("kuranne/clipboard", ServiceContribution {
                 capability: "text.transform".into(),
                 role: ServiceRole::Consumer,
                 actions: vec!["is_available".into(), "hotkey".into(), "transform".into()],
-            }],
+            }),
+            ],
         }
     }
 
-    fn render_ui(ctx: &Value) -> UiPage {
+    fn render_ui(&self, ctx: &Value) -> UiPage {
         let enabled = ctx_bool(ctx, "enabled", false);
         let has_ax = ctx_bool(ctx, "has_accessibility", false);
         let mode = ctx_str(ctx, "sequential_mode", "fifo");
@@ -196,7 +197,7 @@ impl MaitilsPlugin for ClipboardPlugin {
             primary_label: Some("Open…".into()),
         }];
         if let Some(error) = last_config_error {
-            config_rows.push(UiRow::ErrorCaption { text: error });
+            config_rows.push((UiRow::ErrorCaption { text: error }).into());
         }
 
         UiPage {
@@ -211,16 +212,17 @@ impl MaitilsPlugin for ClipboardPlugin {
                     title: Some("Status & Queue".into()),
                     info_text: None,
                     rows: {
-                        let mut status_rows = vec![ax_row];
+                        let mut status_rows: Vec<maitils_plugin_sdk::UiNode> = vec![ax_row.into()];
                         if capture_paused {
-                            status_rows.push(UiRow::Status {
+                            status_rows.push((UiRow::Status {
                                 label: "Recording".into(),
                                 value: "Paused by Workspace (Screen-Share Mode)".into(),
                                 is_warning: true,
                                 monospace: false,
-                            });
+                            }).into());
                         }
-                        status_rows.extend([
+                        status_rows.extend(
+                            [
                             UiRow::Picker {
                                 id: "sequential_mode".into(),
                                 label: "Sequential Order".into(),
@@ -261,7 +263,10 @@ impl MaitilsPlugin for ClipboardPlugin {
                                     disabled: item_count == 0,
                                 }],
                             },
-                        ]);
+                        ]
+                        .into_iter()
+                        .map(Into::into),
+                        );
                         status_rows
                     },
                 },
@@ -269,58 +274,59 @@ impl MaitilsPlugin for ClipboardPlugin {
                     title: Some("Storage & Limits".into()),
                     info_text: Some("Copied files store path references only (zero file copying). Images above Max Image Size are skipped to protect disk space.".into()),
                     rows: vec![
-                        UiRow::Toggle {
+(UiRow::Toggle {
                             id: "persist_history".into(),
                             label: "Persist History to Disk".into(),
                             value: persist_history,
                             info_text: None,
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "store_images".into(),
                             label: "Store Images (under size limit)".into(),
                             value: store_images,
                             info_text: None,
                             path_preview: None,
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "max_image_mb".into(),
                             label: "Max Image Size (MB)".into(),
                             value: max_image_mb,
                             default_value: 5,
                             min: 0,
                             max: 50,
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "max_history".into(),
                             label: "Max History Items".into(),
                             value: max_history,
                             default_value: 200,
                             min: 10,
                             max: 2000,
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "max_text_kb".into(),
                             label: "Max Text Size (KB)".into(),
                             value: max_text_kb,
                             default_value: 256,
                             min: 1,
                             max: 10_240,
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "poll_interval_ms".into(),
                             label: "Check Interval (ms)".into(),
                             value: poll_interval_ms,
                             default_value: 400,
                             min: 150,
                             max: 5000,
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some("Ignored Apps".into()),
                     info_text: Some("Concealed and transient password-manager items are always skipped automatically.".into()),
-                    rows: vec![UiRow::EditableList {
+                    rows: vec![
+(UiRow::EditableList {
                         id: "ignored_apps".into(),
                         empty_placeholder: "No ignored apps".into(),
                         icon: "eye.slash".into(),
@@ -329,18 +335,22 @@ impl MaitilsPlugin for ClipboardPlugin {
                         extra_action_label: None,
                         ascii_only: true,
                         items: ignored_apps,
-                    }],
+                    }).into(),
+],
                 },
                 UiSection {
                     title: Some("Configuration".into()),
                     info_text: None,
-                    rows: config_rows,
+                    rows: config_rows.into_iter().map(Into::into).collect(),
                 },
             ],
         }
     }
 
-    fn handle_event(_ctx: &Value, event: UiEvent) -> PluginActionResponse {
+    fn handle_event(&mut self, _ctx: &Value, __envelope: maitils_plugin_sdk::UiEventEnvelope) -> PluginActionResponse {
+        let Some(event) = __envelope.as_standard_event() else {
+            return PluginActionResponse::none();
+        };
         match event {
             UiEvent::SetEnabled { value } => PluginActionResponse::single(HostEffect::SetField {
                 key: "enabled".into(),
@@ -420,7 +430,7 @@ mod tests {
         assert_eq!(manifest.plugin_api_version, PLUGIN_API_VERSION);
         assert_eq!(manifest.permissions.len(), 2);
 
-        let page = ClipboardPlugin::render_ui(&json!({
+        let page = (ClipboardPlugin).render_ui(&json!({
             "enabled": true,
             "sequential_mode": "lifo",
             "fifo_count": 3,
@@ -428,17 +438,14 @@ mod tests {
         }));
         assert_eq!(page.sections.len(), 4);
 
-        let resp = ClipboardPlugin::handle_event(
-            &json!({}),
-            UiEvent::TriggerAction {
+        let resp = (ClipboardPlugin).handle_event(&json!({}), (UiEvent::TriggerAction {
                 id: "clear_fifo".into(),
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             resp.effects,
             vec![HostEffect::CapabilityAction {
                 action: "clear_fifo".into()
-            }]
+            }.into()]
         );
     }
 }
