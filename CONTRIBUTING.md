@@ -1,6 +1,6 @@
 # Contributing to Maitils
 
-Thank you for your interest in contributing to **Maitils**! Contributions of all kinds are welcome — bug reports, feature requests, new ABI v4 plugins, documentation improvements, localization (`en` / `th`), and code fixes.
+Thank you for your interest in contributing to **Maitils**! Contributions of all kinds are welcome — bug reports, feature requests, new ABI v5 plugins, documentation improvements, localization (`en` / `th`), and code fixes.
 
 Please review our [Code of Conduct](CODE_OF_CONDUCT.md) and [Security Policy](SECURITY.md) before getting started. All code, comments, commit messages, and repository documentation must be written in **English**.
 
@@ -100,19 +100,19 @@ Pull requests into `dev` are merged via **Squash and merge** to maintain a clean
 
 ---
 
-## Contributing a New Plugin (ABI v4)
+## Contributing a New Plugin (ABI v5)
 
 Official plugins live under `plugins/<id>/` as standalone pure-Rust `cdylib` crates using `maitils-plugin-sdk`. Before writing a large new plugin, consider opening a [Plugin Idea](https://github.com/kuranne/maitils/issues/new?template=plugin_idea.yml) issue first so we can align on scope and `PluginBus` contracts.
 
 Key plugin principles:
 
-- **Pure-Rust core & declarative manifest**: Implement `maitils_plugin_sdk::MaitilsPlugin` and export `maitils_plugin_manifest_json()` with ABI v4. Declare any `triggers`, `conditions`, `url_actions`, `automation_actions`, `workspace_overrides`, or `services` in your manifest instead of hardcoding peer plugin IDs.
+- **Pure-Rust core & declarative manifest**: Implement `maitils_plugin_sdk::MaitilsPlugin` and export `maitils_plugin_manifest_json()` with ABI v5. Declare any `triggers`, `conditions`, `url_actions`, `automation_actions`, `workspace_overrides`, or `services` in your manifest instead of hardcoding peer plugin IDs.
 - **No hardcoding**: Never hardcode personal paths, bundle IDs, URLs, or hotkeys in logic. Persist settings in `~/.config/maitils/modules/<author>/<plugin>.toml` with safe defaults.
 - **Zero idle overhead**: Disabled plugins must release all timers, listeners, event taps, and background assertions immediately. Prefer event-driven OS APIs over polling.
 - **Independent SemVer**: Track your plugin's own version in `plugins/<id>/Cargo.toml` and inherit `license`, `repository`, and `homepage` from the workspace root.
 - **Update docs**: Add your plugin to [docs/plugins.md](docs/plugins.md) and [README.md](README.md).
 
-See [docs/architecture.md](docs/architecture.md) for the full ABI v4 and `PluginBus` specification.
+See [docs/architecture.md](docs/architecture.md) for the full ABI v5 and `PluginBus` specification.
 
 ---
 

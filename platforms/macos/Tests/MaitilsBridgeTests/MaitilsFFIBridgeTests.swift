@@ -1,11 +1,13 @@
+import AppKit
 import Compression
 import Foundation
+import SwiftUI
 import XCTest
 import MaitilsBridge
 
 /// Black-box tests exercising the compiled Rust `maitils-ffi` static library and live watcher from Swift.
 final class MaitilsFFIBridgeTests: XCTestCase {
-    /// Verifies per-module TOML files, whitelist mutations, generic links, browser lookup, and immediate reload.
+    /// Verifies QueryInterface Core extensions, Neutral `PluginBus` pub/sub (JSON + binary), RPC, and contracts.
     func testFFIRoundTripAndImmediateReload() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("maitils-ffi-swift-\(UUID().uuidString)", isDirectory: true)
@@ -16,68 +18,89 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         }
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("general.toml").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("modules/music-hook.toml").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("modules/superkey.toml").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("modules/clipboard.toml").path))
 
         let initialState = try XCTUnwrap(runtime.getState())
-        XCTAssertEqual(initialState.descriptors.map(\.id), ["music-hook", "superkey", "clipboard"])
+        XCTAssertEqual(initialState.pluginAPIVersion, MaitilsPluginABI.currentVersion)
         XCTAssertEqual(initialState.clipboardConfig.popupHotkey.display, "⌥V")
         XCTAssertEqual(initialState.clipboardConfig.fifoPasteHotkey.display, "⌥⇧V")
 
-        let addedSite = try XCTUnwrap(runtime.addWebsite("https://YouTube.com/watch?v=123"))
-        XCTAssertTrue(addedSite.ok)
-        XCTAssertTrue(addedSite.changed)
+        // Verify all 7 QueryInterface Core v1 extensions resolve and unknown IDs return nil.
+        for cap in [
+            "maitils.core.bus/1",
+            "maitils.core.plugins/1",
+            "maitils.core.config/1",
+            "maitils.core.superkey/1",
+            "maitils.core.clipboard/1",
+            "maitils.core.automation/1",
+            "maitils.core.workspace/1",
+        ] {
+            XCTAssertTrue(runtime.hasExtension(capabilityID: cap), "Expected extension \(cap)")
+        }
+        XCTAssertFalse(runtime.hasExtension(capabilityID: "maitils.core.unknown/99"))
 
-        let chromePlay = #"{"payload":{"bundleIdentifier":"com.google.Chrome","playing":true}}"#
-        var genericConfig = addedSite.state.muactlnConfig
-        genericConfig.playURL = "shortcuts://run-shortcut?name=Focus"
-        genericConfig.requiredRunningApps = ["app.example.target"]
-        let saved = try XCTUnwrap(runtime.saveMuactlnConfig(genericConfig))
-        XCTAssertTrue(saved.ok)
+        // Verify Neutral PluginBus pub/sub with both JSON and raw binary payloads.
+        final class CaptureBox: @unchecked Sendable {
+            let lock = NSLock()
+            var events: [(String, Data, String)] = []
+        }
+        let capture = CaptureBox()
+        let subID = runtime.busSubscribe(topicPattern: "kuranne/ocr.*") { topic, data, ct in
+            capture.lock.lock()
+            capture.events.append((topic, data, ct))
+            capture.lock.unlock()
+        }
+        XCTAssertNotEqual(subID, 0)
+        XCTAssertEqual(runtime.busSubscriberCount(topic: "kuranne/ocr.captured"), 1)
+        let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A])
+        XCTAssertTrue(runtime.busPublish(topic: "kuranne/ocr.captured", payload: pngBytes, contentType: "image/png"))
+        runtime.busUnsubscribe(subID)
+        XCTAssertEqual(runtime.busSubscriberCount(topic: "kuranne/ocr.captured"), 0)
 
-        _ = runtime.processMediaLine(
-            rawMediaJSON: chromePlay,
-            localizedNames: [],
-            browserTabURL: "https://www.youtube.com/watch?v=123"
-        )
+        capture.lock.lock()
+        XCTAssertEqual(capture.events.count, 1)
+        XCTAssertEqual(capture.events.first?.0, "kuranne/ocr.captured")
+        XCTAssertEqual(capture.events.first?.1, pngBytes)
+        XCTAssertEqual(capture.events.first?.2, "image/png")
+        capture.lock.unlock()
 
-        let musicHookURL = tempDir.appendingPathComponent("modules/music-hook.toml")
-        let diskText = try String(contentsOf: musicHookURL, encoding: .utf8)
-        let editedText = diskText.replacingOccurrences(
-            of: "shortcuts://run-shortcut?name=Focus",
-            with: "https://example.com/instant-reload"
-        )
-        try editedText.write(to: musicHookURL, atomically: true, encoding: .utf8)
+        // Verify Neutral PluginBus RPC round-trip.
+        XCTAssertTrue(runtime.busRegisterRpc(endpoint: "demo/echo.ping") { _, req, ct in
+            .ok(payload: req, contentType: ct)
+        })
+        let rpcReply = runtime.busCallRpc(endpoint: "demo/echo.ping", request: Data("{\"ok\":true}".utf8))
+        XCTAssertEqual(rpcReply, .ok(payload: Data("{\"ok\":true}".utf8), contentType: "application/json"))
+        runtime.busUnregisterRpc(endpoint: "demo/echo.ping")
 
-        let reloaded = try XCTUnwrap(runtime.reloadConfig())
-        XCTAssertEqual(
-            reloaded.decision,
-            .schedule(
-                url: "https://example.com/instant-reload",
-                delayMs: 0,
-                links: [ScheduledHookLinkDTO(url: "https://example.com/instant-reload", delayMs: 0)],
-                label: "Playing (youtube.com)",
-                requiresAnyRunningApps: ["app.example.target"]
-            )
-        )
+        // Verify Contract Registry advertise / discover / withdraw.
+        let desc = Data("{\"label\":\"Demo Action\"}".utf8)
+        XCTAssertTrue(runtime.busAdvertiseContract(
+            contractType: "kuranne/automation.action/1",
+            entryID: "demo/plugin.act",
+            descriptorJSON: desc
+        ))
+        let found = runtime.busDiscoverContracts(contractType: "kuranne/automation.action/1")
+        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(found.first?.entryID, "demo/plugin.act")
+        runtime.busWithdrawContract(contractType: "kuranne/automation.action/1", entryID: "demo/plugin.act")
+        XCTAssertTrue(runtime.busDiscoverContracts(contractType: "kuranne/automation.action/1").isEmpty)
 
-        // Verify multi-link staggered delays round-trip through the C ABI.
-        var multiCfg = reloaded.state.muactlnConfig
-        multiCfg.playDelay = 2.0
-        multiCfg.playLinks = [
-            HookLinkDTO(url: "https://example.com/one", delay: 0.0),
-            HookLinkDTO(url: "https://example.com/two", delay: 1.5),
-        ]
-        XCTAssertEqual(HookLinkDTO.parseEntry("https://example.com/two | 1.5s")?.delay, 1.5)
-        let multiSaved = try XCTUnwrap(runtime.saveMuactlnConfig(multiCfg))
-        if case .schedule(_, let firstDelay, let links, _, _) = multiSaved.decision {
-            XCTAssertEqual(firstDelay, 0)
-            XCTAssertEqual(links.count, 2)
-            XCTAssertEqual(links[0], ScheduledHookLinkDTO(url: "https://example.com/one", delayMs: 0))
-            XCTAssertEqual(links[1], ScheduledHookLinkDTO(url: "https://example.com/two", delayMs: 1500))
+        // Verify Open Capability-ID UI/Effect envelopes tolerate unknown kinds gracefully.
+        let unknownRowJSON = Data(#"{"kind":"vendor/ext.sparkline/1","payload":{"points":[1,2,3]}}"#.utf8)
+        let row = try JSONDecoder().decode(PluginUiRowDTO.self, from: unknownRowJSON)
+        if case .unknown(let kind, _) = row {
+            XCTAssertEqual(kind, "vendor/ext.sparkline/1")
         } else {
-            XCTFail("Expected schedule decision for multi-link config, got \(String(describing: multiSaved.decision))")
+            XCTFail("Expected .unknown row, got \(row)")
+        }
+
+        let unknownFxJSON = Data(#"{"kind":"vendor/ext.haptic/1","payload":{"strength":0.8}}"#.utf8)
+        let fx = try JSONDecoder().decode(PluginHostEffectDTO.self, from: unknownFxJSON)
+        if case .unknown(let kind, _) = fx {
+            XCTAssertEqual(kind, "vendor/ext.haptic/1")
+        } else {
+            XCTFail("Expected .unknown effect, got \(fx)")
         }
 
         XCTAssertEqual(runtime.searchModules(query: "music").count, 1)
@@ -226,7 +249,7 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         _ = idTwo
     }
 
-    /// Verifies `ConfigFileWatcher` + `MuactlnController` detects external edits automatically.
+    /// Verifies `ConfigFileWatcher` detects external TOML edits to generic plugin configs automatically.
     @MainActor
     func testLiveConfigWatcherAppliesExternalEditsAutomatically() async throws {
         let tempDir = FileManager.default.temporaryDirectory
@@ -236,34 +259,30 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         guard let runtime = RustRuntime(configDir: tempDir.path) else {
             return XCTFail("Failed to initialize RustRuntime")
         }
+        let state = try XCTUnwrap(runtime.getState())
+        let configURL = URL(fileURLWithPath: state.superKeyConfigPath)
 
-        let controller = MuactlnController(
-            runtime: runtime,
-            autoStartStream: false,
-            watchConfigFiles: true
-        )
-        defer { controller.shutdown() }
+        final class FlagBox: @unchecked Sendable {
+            var fired = false
+        }
+        let flag = FlagBox()
+        let watcher = ConfigFileWatcher(configDir: state.configDir, filePaths: [state.superKeyConfigPath]) {
+            flag.fired = true
+        }
+        watcher.start()
+        defer { watcher.stop() }
 
-        let musicActionURL = URL(fileURLWithPath: controller.muactlnConfigPath)
-        let original = try String(contentsOf: musicActionURL, encoding: .utf8)
-        let modified = original
-            .replacingOccurrences(
-                of: "play_url = \"\"",
-                with: "play_url = \"https://example.com/watched\""
-            )
-            .replacingOccurrences(of: "play_delay = 3.0", with: "play_delay = 1.25")
-        try modified.write(to: musicActionURL, atomically: true, encoding: .utf8)
+        let original = try String(contentsOf: configURL, encoding: .utf8)
+        let modified = original.replacingOccurrences(of: "tap_timeout_ms = 250", with: "tap_timeout_ms = 320")
+        try modified.write(to: configURL, atomically: true, encoding: .utf8)
 
         let deadline = Date().addingTimeInterval(2.0)
-        while Date() < deadline {
-            if controller.playURL == "https://example.com/watched" && controller.playDelay == 1.25 {
-                break
-            }
+        while Date() < deadline && !flag.fired {
             try await Task.sleep(nanoseconds: 50_000_000)
         }
-
-        XCTAssertEqual(controller.playURL, "https://example.com/watched")
-        XCTAssertEqual(controller.playDelay, 1.25)
+        XCTAssertTrue(flag.fired)
+        let reloaded = try XCTUnwrap(runtime.reloadConfig())
+        XCTAssertEqual(reloaded.state.superKeyConfig.tapTimeoutMs, 320)
     }
 
     /// Verifies per-OS catalog target resolution and legacy fallback behavior.
@@ -966,6 +985,230 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         )
         XCTAssertEqual(whenVisible.first?.branch, "else")
         XCTAssertEqual(whenVisible.first?.steps.first?.action, "hide")
+    }
+
+    func testWindowPolicyClampedFrameSize() {
+        let minSize = NSSize(width: 780, height: 500)
+        XCTAssertEqual(
+            MaitilsWindowPolicy.clampedFrameSize(proposed: NSSize(width: 400, height: 300), minimum: minSize),
+            minSize
+        )
+        XCTAssertEqual(
+            MaitilsWindowPolicy.clampedFrameSize(proposed: NSSize(width: 600, height: 700), minimum: minSize),
+            NSSize(width: 780, height: 700)
+        )
+        XCTAssertEqual(
+            MaitilsWindowPolicy.clampedFrameSize(proposed: NSSize(width: 1024, height: 680), minimum: minSize),
+            NSSize(width: 1024, height: 680)
+        )
+    }
+
+    func testWindowPolicyActivationPolicy() {
+        XCTAssertEqual(
+            MaitilsWindowPolicy.activationPolicy(isMainWindowVisible: true, keepDockIconWhenClosed: false),
+            .regular
+        )
+        XCTAssertEqual(
+            MaitilsWindowPolicy.activationPolicy(isMainWindowVisible: true, keepDockIconWhenClosed: true),
+            .regular
+        )
+        XCTAssertEqual(
+            MaitilsWindowPolicy.activationPolicy(isMainWindowVisible: false, keepDockIconWhenClosed: false),
+            .accessory
+        )
+        XCTAssertEqual(
+            MaitilsWindowPolicy.activationPolicy(isMainWindowVisible: false, keepDockIconWhenClosed: true),
+            .regular
+        )
+    }
+
+    @MainActor
+    func testWindowTeardownReleasesHostingController() {
+        weak var weakHost: NSHostingController<Text>?
+
+        autoreleasepool {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                styleMask: [.titled, .closable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            let hosting = NSHostingController(rootView: Text("Teardown Check"))
+            hosting.sizingOptions = []
+            weakHost = hosting
+            window.contentViewController = hosting
+
+            XCTAssertNotNil(weakHost)
+            window.toolbar = nil
+            window.contentViewController = nil
+        }
+
+        XCTAssertNil(weakHost, "Expected NSHostingController to deallocate after clearing toolbar and contentViewController")
+    }
+
+    func testWindowPolicyConstrainedFrame() {
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let minSize = NSSize(width: 780, height: 500)
+
+        // Window stranded on a detached monitor is pulled back inside the visible frame.
+        let offscreen = NSRect(x: 2400, y: 1200, width: 820, height: 580)
+        let clampedOffscreen = MaitilsWindowPolicy.constrainedFrame(offscreen, within: screen, minimumSize: minSize)
+        XCTAssertEqual(clampedOffscreen.origin.x, 1440 - 820)
+        XCTAssertEqual(clampedOffscreen.origin.y, 900 - 580)
+        XCTAssertEqual(clampedOffscreen.size, NSSize(width: 820, height: 580))
+
+        // Oversized window shrinks to fit smaller display, and undersized window grows to minimum.
+        let tinyScreen = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let huge = NSRect(x: -50, y: -50, width: 1200, height: 900)
+        let clampedHuge = MaitilsWindowPolicy.constrainedFrame(huge, within: tinyScreen, minimumSize: minSize)
+        XCTAssertEqual(clampedHuge, NSRect(x: 0, y: 0, width: 800, height: 600))
+
+        let tooSmall = NSRect(x: 100, y: 100, width: 400, height: 300)
+        let clampedSmall = MaitilsWindowPolicy.constrainedFrame(tooSmall, within: screen, minimumSize: minSize)
+        XCTAssertEqual(clampedSmall, NSRect(x: 100, y: 100, width: 780, height: 500))
+    }
+
+    func testDiagnosticsRedactorMasksPathsAndSecrets() {
+        let sample = """
+        Config: /Users/alice/.config/maitils/general.toml
+        Registry: https://private.example.com/catalog.json?token=supersecret123
+        Official: https://github.com/kuranne/maitils/releases/download/v0.8.0/catalog.json
+        Auth: Bearer abcdef1234567890
+        Key: api_key=my_hidden_key_value
+        """
+        let redacted = MaitilsDiagnosticsRedactor.redact(
+            sample,
+            homeDirectory: "/Users/alice",
+            username: "alice"
+        )
+        XCTAssertFalse(redacted.contains("/Users/alice"))
+        XCTAssertFalse(redacted.contains("supersecret123"))
+        XCTAssertFalse(redacted.contains("abcdef1234567890"))
+        XCTAssertFalse(redacted.contains("my_hidden_key_value"))
+        XCTAssertTrue(redacted.contains("~/.config/maitils/general.toml"))
+        XCTAssertTrue(redacted.contains("https://private.example.com/catalog.json?<redacted>"))
+        XCTAssertTrue(redacted.contains("https://github.com/kuranne/maitils/releases/download/v0.8.0/catalog.json"))
+        XCTAssertTrue(redacted.contains("Bearer <redacted>"))
+        XCTAssertTrue(redacted.contains("api_key=<redacted>"))
+    }
+
+    func testDiagnosticsReportBuilderProducesRedactedMarkdown() {
+        let input = MaitilsDiagnosticsInput(
+            appVersion: "0.8.0",
+            buildNumber: "1",
+            channel: "dev",
+            macOSVersion: "27.3.1",
+            architecture: "arm64",
+            accessibilityGranted: true,
+            configDir: "/Users/bob/.config/maitils-dev",
+            pluginsDir: "/Users/bob/.local/share/maitils-dev/plugins",
+            registryURLs: [
+                "https://github.com/kuranne/maitils/releases/latest/download/catalog.json",
+                "https://custom.example.org/plugins.json?key=secret99",
+            ],
+            installedPlugins: [
+                MaitilsDiagnosticsPluginEntry(id: "kuranne/automation", version: "0.5.0", enabled: true, abiVersion: 4),
+            ],
+            loadErrors: ["kuranne/broken": "Failed loading /Users/bob/libbroken.dylib"],
+            quarantinedIDs: ["kuranne/broken"]
+        )
+        let report = MaitilsDiagnosticsReport.build(input, homeDirectory: "/Users/bob", username: "bob")
+        XCTAssertTrue(report.contains("0.8.0"))
+        XCTAssertTrue(report.contains("kuranne/automation"))
+        XCTAssertTrue(report.contains("v4"))
+        XCTAssertTrue(report.contains("~/.config/maitils-dev"))
+        XCTAssertTrue(report.contains("https://custom.example.org/plugins.json?<redacted>"))
+        XCTAssertFalse(report.contains("/Users/bob"))
+        XCTAssertFalse(report.contains("secret99"))
+    }
+
+    func testEditableListEventsEffectsAndAsciiOnlyDecoding() throws {
+        // Open capability-ID editable_list payload without ascii_only defaults cleanly to false.
+        let listJSON = """
+        {
+          "kind": "maitils.ui.editable_list/1",
+          "payload": {
+            "id": "keywords",
+            "empty_placeholder": "None",
+            "icon": "magnifyingglass",
+            "add_prompt": "Add...",
+            "items": ["foo", "bar"]
+          }
+        }
+        """.data(using: .utf8)!
+        let decodedList = try JSONDecoder().decode(PluginUiRowDTO.self, from: listJSON)
+        if case .editableList(_, _, _, _, _, _, let asciiOnly, let items) = decodedList {
+            XCTAssertFalse(asciiOnly)
+            XCTAssertEqual(items, ["foo", "bar"])
+        } else {
+            return XCTFail("Expected editableList row")
+        }
+
+        let editData = try JSONEncoder().encode(
+            PluginUiEventDTO.editListItem(id: "ignored_apps", oldValue: "a", newValue: "b")
+        )
+        let editObj = try JSONSerialization.jsonObject(with: editData) as? [String: Any]
+        XCTAssertEqual(editObj?["kind"] as? String, "maitils.event.edit_list_item/1")
+        let editPayload = editObj?["payload"] as? [String: Any]
+        XCTAssertEqual(editPayload?["old_value"] as? String, "a")
+        XCTAssertEqual(editPayload?["new_value"] as? String, "b")
+
+        let moveData = try JSONEncoder().encode(
+            PluginUiEventDTO.moveListItem(id: "ignored_apps", fromIndex: 0, toIndex: 2)
+        )
+        let moveObj = try JSONSerialization.jsonObject(with: moveData) as? [String: Any]
+        XCTAssertEqual(moveObj?["kind"] as? String, "maitils.event.move_list_item/1")
+        let movePayload = moveObj?["payload"] as? [String: Any]
+        XCTAssertEqual(movePayload?["from_index"] as? Int, 0)
+        XCTAssertEqual(movePayload?["to_index"] as? Int, 2)
+
+        let replaceJSON = """
+        {"kind":"maitils.effect.list_replace/1","payload":{"key":"ignored_apps","old_value":"old","new_value":"new"}}
+        """.data(using: .utf8)!
+        XCTAssertEqual(
+            try JSONDecoder().decode(PluginHostEffectDTO.self, from: replaceJSON),
+            .listReplace(key: "ignored_apps", oldValue: "old", newValue: "new")
+        )
+
+        let moveJSON = """
+        {"kind":"maitils.effect.list_move/1","payload":{"key":"ignored_apps","from_index":1,"to_index":0}}
+        """.data(using: .utf8)!
+        XCTAssertEqual(
+            try JSONDecoder().decode(PluginHostEffectDTO.self, from: moveJSON),
+            .listMove(key: "ignored_apps", fromIndex: 1, toIndex: 0)
+        )
+    }
+
+    /// Verifies `WorkspaceOverrideContributionDTO` decodes optional `dynamic_source` cleanly.
+    func testWorkspaceOverrideDynamicSourceDecoding() throws {
+        let staticJSON = """
+        {
+          "id": "demo/plugin.mode",
+          "label": "Mode",
+          "group": "Audio",
+          "restore_mode": "temporary",
+          "default_value": "keep",
+          "options": [{ "value": "keep", "label": "Keep" }]
+        }
+        """.data(using: .utf8)!
+        let staticDTO = try JSONDecoder().decode(WorkspaceOverrideContributionDTO.self, from: staticJSON)
+        XCTAssertNil(staticDTO.dynamicSource)
+
+        let dynamicJSON = """
+        {
+          "id": "kuranne/audio-router.output",
+          "label": "Audio Output",
+          "group": "Audio",
+          "restore_mode": "snapshot_stack",
+          "default_value": "keep",
+          "options": [{ "value": "keep", "label": "Keep Current" }],
+          "dynamic_source": "kuranne/audio-router.outputs"
+        }
+        """.data(using: .utf8)!
+        let dynamicDTO = try JSONDecoder().decode(WorkspaceOverrideContributionDTO.self, from: dynamicJSON)
+        XCTAssertEqual(dynamicDTO.dynamicSource, "kuranne/audio-router.outputs")
+        XCTAssertEqual(dynamicDTO.restoreMode, "snapshot_stack")
     }
 }
 

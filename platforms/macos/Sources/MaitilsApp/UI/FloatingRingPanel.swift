@@ -1,29 +1,31 @@
 import AppKit
 import MaitilsBridge
+import Observation
 import SwiftUI
 
 /// Draggable, non-activating Liquid Glass HUD supporting both circular Ring and hover-expandable Notch Box styles.
 ///
 /// Automatically appears when updated, remembers its dragged screen position separately per style,
 /// and fades out while releasing its `NSPanel` and `NSHostingView` after `autoHideSecs` of inactivity.
+@Observable
 @MainActor
-final class FloatingRingController: ObservableObject {
-    @Published var ring: PluginUiFloatingRingDTO?
-    @Published var isAppearing: Bool = false
-    @Published var isExpanded: Bool = false
+final class FloatingRingController {
+    var ring: PluginUiFloatingRingDTO?
+    var isAppearing: Bool = false
+    var isExpanded: Bool = false
 
     private static let ringSize: CGFloat = 76
     private static let topRightMargin: CGFloat = 20
     private static let notchExpandedHeight: CGFloat = 104
     private static let notchTopGap: CGFloat = 6
 
-    private var panel: FloatingRingPanel?
-    private var moveObserver: NSObjectProtocol?
-    private var hideTimer: DispatchSourceTimer?
-    private var isProgrammaticMove = false
-    private var isHovering = false
-    private var activeStyle: String = "ring"
-    private var onPositionChanged: ((Double, Double) -> Void)?
+    @ObservationIgnored private var panel: MaitilsFloatingPanel?
+    @ObservationIgnored private var moveObserver: NSObjectProtocol?
+    @ObservationIgnored private var hideTimer: DispatchSourceTimer?
+    @ObservationIgnored private var isProgrammaticMove = false
+    @ObservationIgnored private var isHovering = false
+    @ObservationIgnored private var activeStyle: String = "ring"
+    @ObservationIgnored private var onPositionChanged: ((Double, Double) -> Void)?
 
     private var activeScreen: NSScreen? {
         NSScreen.main ?? NSScreen.screens.first
@@ -156,8 +158,7 @@ final class FloatingRingController: ObservableObject {
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                current.orderOut(nil)
-                current.contentView = nil
+                current.tearDown()
                 if self.panel === current {
                     self.panel = nil
                 }
@@ -174,8 +175,7 @@ final class FloatingRingController: ObservableObject {
         isHovering = false
         isExpanded = false
         removeMoveObserver()
-        panel?.orderOut(nil)
-        panel?.contentView = nil
+        panel?.tearDown()
         panel = nil
         ring = nil
         isAppearing = false
@@ -189,25 +189,19 @@ final class FloatingRingController: ObservableObject {
         return NSSize(width: Self.ringSize, height: Self.ringSize)
     }
 
-    private func ensurePanel() -> FloatingRingPanel {
+    private func ensurePanel() -> MaitilsFloatingPanel {
         if let existing = panel {
             return existing
         }
         let initialSize = currentPanelSize(expanded: false)
-        let created = FloatingRingPanel(
+        let created = MaitilsFloatingPanel.make(
             contentRect: NSRect(origin: .zero, size: initialSize),
-            styleMask: [.nonactivatingPanel, .borderless],
-            backing: .buffered,
-            defer: false
+            styleMask: [.borderless],
+            level: .statusBar,
+            acceptsKey: false,
+            hasShadow: true,
+            movableByBackground: true
         )
-        created.isFloatingPanel = true
-        created.level = .statusBar
-        created.hidesOnDeactivate = false
-        created.isOpaque = false
-        created.backgroundColor = .clear
-        created.hasShadow = true
-        created.isMovableByWindowBackground = true
-        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         let hosting = NSHostingView(rootView: FloatingRingView(controller: self))
         hosting.sizingOptions = []
         created.contentView = hosting
@@ -289,13 +283,8 @@ final class FloatingRingController: ObservableObject {
     }
 }
 
-private final class FloatingRingPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-}
-
 private struct FloatingRingView: View {
-    @ObservedObject var controller: FloatingRingController
+    let controller: FloatingRingController
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -312,7 +301,7 @@ private struct FloatingRingView: View {
 }
 
 private struct CircularRingView: View {
-    @ObservedObject var controller: FloatingRingController
+    let controller: FloatingRingController
     let ring: PluginUiFloatingRingDTO
     let colorScheme: ColorScheme
 
@@ -355,7 +344,7 @@ private struct CircularRingView: View {
 }
 
 private struct NotchBoxView: View {
-    @ObservedObject var controller: FloatingRingController
+    let controller: FloatingRingController
     let ring: PluginUiFloatingRingDTO
     let colorScheme: ColorScheme
 

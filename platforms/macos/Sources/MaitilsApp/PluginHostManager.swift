@@ -2,12 +2,14 @@ import AppKit
 import Combine
 import Foundation
 import MaitilsBridge
+import Observation
 import SwiftUI
 
 /// Observable revision token shared between `NativeHostedPlugin` and `DeclarativePluginView`.
+@Observable
 @MainActor
-final class PluginStateProxy: ObservableObject {
-    @Published var revision: UInt64 = 0
+final class PluginStateProxy {
+    var revision: UInt64 = 0
 }
 
 /// Live pure-Rust `.maitilsplugin` loaded by Rust `libloading` and rendered natively via `DeclarativePluginView`.
@@ -218,34 +220,35 @@ final class NativeHostedPlugin: MaitilsLoadedPlugin {
 }
 
 /// Loads, installs (SHA-256 verified), updates, and uninstalls pure-Rust `.maitilsplugin` bundles at runtime.
+@Observable
 @MainActor
-public final class PluginHostManager: ObservableObject {
+public final class PluginHostManager {
     /// Shared Rust core runtime handle.
     public let runtime: RustRuntime
 
     /// Available plugins discovered from local `dist/plugins/catalog.json` or `plugin_registry_url`.
-    @Published public private(set) var catalog: [PluginCatalogEntryDTO] = []
+    public private(set) var catalog: [PluginCatalogEntryDTO] = []
 
     /// Currently loaded live pure-Rust plugin instances keyed by plugin ID.
-    @Published public private(set) var loadedPlugins: [String: any MaitilsLoadedPlugin] = [:]
+    public private(set) var loadedPlugins: [String: any MaitilsLoadedPlugin] = [:]
 
     /// Installed plugin metadata discovered on disk keyed by plugin ID.
-    @Published public private(set) var installedInfo: [String: InstalledPluginDTO] = [:]
+    public private(set) var installedInfo: [String: InstalledPluginDTO] = [:]
 
     /// Plugin IDs currently being downloaded or installed.
-    @Published public private(set) var busyPluginIDs: Set<String> = []
+    public private(set) var busyPluginIDs: Set<String> = []
 
     /// Most recent catalog or plugin install/uninstall error message, if any.
-    @Published public private(set) var lastError: String?
+    public private(set) var lastError: String?
 
     /// Per-plugin load error messages (e.g. ABI mismatch or crash quarantine) keyed by plugin ID.
-    @Published public private(set) var loadErrors: [String: String] = [:]
+    public private(set) var loadErrors: [String: String] = [:]
 
     /// Plugins quarantined after a previous Maitils crash during load or native UI init.
-    @Published public private(set) var quarantinedPlugins: [String: QuarantinedPluginDTO] = [:]
+    public private(set) var quarantinedPlugins: [String: QuarantinedPluginDTO] = [:]
 
     /// Directory where `.maitilsplugin` bundles are installed on disk.
-    @Published public private(set) var pluginsDir: String = ""
+    public private(set) var pluginsDir: String = ""
 
     /// Resolved primary language code reported by macOS Language & Region (`Bundle.main.preferredLocalizations`).
     public var effectiveLocale: String {
@@ -253,26 +256,26 @@ public final class PluginHostManager: ObservableObject {
     }
 
     /// Configured remote registry JSON URLs loaded from `general.toml`.
-    @Published public private(set) var registryURL: String = ""
+    public private(set) var registryURL: String = ""
 
     /// Effective deduplicated catalog URLs (primary + custom/community registries).
-    @Published public private(set) var registryURLs: [String] = []
+    public private(set) var registryURLs: [String] = []
 
     /// Configured global shortcuts toggling installed plugins on/off (`plugin_id -> HotkeyBindingDTO`).
-    @Published public private(set) var pluginToggleHotkeys: [String: HotkeyBindingDTO] = [:]
+    public private(set) var pluginToggleHotkeys: [String: HotkeyBindingDTO] = [:]
 
     /// Most recent Carbon hotkey registration error for plugin toggle shortcuts, if any.
-    @Published public private(set) var toggleHotkeyError: String?
+    public private(set) var toggleHotkeyError: String?
 
     /// Incrementing revision bumped whenever any plugin's visible host state changes.
-    @Published public private(set) var stateRevision: UInt64 = 0
+    public private(set) var stateRevision: UInt64 = 0
 
-    private var pluginCancellables: [String: AnyCancellable] = [:]
-    private var catalogBaseURLByPluginID: [String: URL] = [:]
-    private var hasLoadedCatalogOnce = false
-    private let toggleHotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C50) // 'MTLP'
-    private let openFeatureSheet: @MainActor (String) -> Void
-    private let openPluginShortcuts: @MainActor (String) -> Void
+    @ObservationIgnored private var pluginCancellables: [String: AnyCancellable] = [:]
+    @ObservationIgnored private var catalogBaseURLByPluginID: [String: URL] = [:]
+    @ObservationIgnored private var hasLoadedCatalogOnce = false
+    @ObservationIgnored private let toggleHotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C50) // 'MTLP'
+    @ObservationIgnored private let openFeatureSheet: @MainActor (String) -> Void
+    @ObservationIgnored private let openPluginShortcuts: @MainActor (String) -> Void
 
     /// Creates a plugin host manager and loads every compatible installed pure-Rust `.maitilsplugin`.
     public init(
@@ -283,6 +286,7 @@ public final class PluginHostManager: ObservableObject {
         self.runtime = runtime
         self.openFeatureSheet = openFeatureSheet
         self.openPluginShortcuts = openPluginShortcuts
+        PluginBus.shared.bind(runtime: runtime)
 
         if let state = runtime.getState() {
             self.pluginsDir = state.pluginsDir
@@ -423,6 +427,62 @@ public final class PluginHostManager: ObservableObject {
             registryURL = res.state.pluginRegistryURL
             registryURLs = res.state.pluginRegistryURLs
             Task { await refreshCatalog() }
+        }
+    }
+
+    /// Replaces a primary or custom `https://` `catalog.json` URL in place and refreshes catalogs.
+    public func updateRegistryURL(oldURL: String, newURL raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = URL(string: trimmed), Self.isSecureRemoteURL(parsed) else {
+            lastError = "Only https:// plugin catalog URLs are supported."
+            return
+        }
+        guard let state = runtime.getState() else { return }
+        var all = state.pluginRegistryURLs
+        guard let idx = all.firstIndex(of: oldURL) else { return }
+        if all.enumerated().contains(where: { $0.offset != idx && $0.element == trimmed }) {
+            return
+        }
+        all[idx] = trimmed
+        let primary = all.first ?? state.pluginRegistryURL
+        let extras = Array(all.dropFirst())
+        if let res = runtime.saveGeneralConfig(
+            GeneralConfigDTO(
+                pluginRegistryURL: primary,
+                pluginRegistryURLs: extras,
+                pluginToggleHotkeys: state.pluginToggleHotkeys,
+                keepDockIconWhenClosed: state.keepDockIconWhenClosed
+            )
+        ) {
+            registryURL = res.state.pluginRegistryURL
+            registryURLs = res.state.pluginRegistryURLs
+            Task { await refreshCatalog() }
+        }
+    }
+
+    /// Reorders catalog URLs (updating primary if index 0 changes) and persists immediately.
+    public func moveRegistryURL(fromIndex: Int, toIndex: Int) {
+        guard let state = runtime.getState() else { return }
+        var all = state.pluginRegistryURLs
+        guard all.indices.contains(fromIndex),
+              all.indices.contains(toIndex),
+              fromIndex != toIndex else {
+            return
+        }
+        let item = all.remove(at: fromIndex)
+        all.insert(item, at: toIndex)
+        let primary = all.first ?? state.pluginRegistryURL
+        let extras = Array(all.dropFirst())
+        if let res = runtime.saveGeneralConfig(
+            GeneralConfigDTO(
+                pluginRegistryURL: primary,
+                pluginRegistryURLs: extras,
+                pluginToggleHotkeys: state.pluginToggleHotkeys,
+                keepDockIconWhenClosed: state.keepDockIconWhenClosed
+            )
+        ) {
+            registryURL = res.state.pluginRegistryURL
+            registryURLs = res.state.pluginRegistryURLs
         }
     }
 
@@ -980,6 +1040,14 @@ public final class PluginHostManager: ObservableObject {
         switch info.id {
         case "kuranne/automation":
             capability = AutomationCapability(runtime: runtime)
+        case "kuranne/audio-router":
+            capability = AudioRouterCapability(
+                runtime: runtime,
+                onDispatchEvent: { [weak self] event in
+                    guard let hosted = self?.loadedPlugins[info.id] as? NativeHostedPlugin else { return }
+                    hosted.dispatch(event)
+                }
+            )
         case "kuranne/menu-action":
             capability = MenuActionCapability(runtime: runtime)
         case "kuranne/menu-bar":
@@ -996,6 +1064,18 @@ public final class PluginHostManager: ObservableObject {
             capability = SuperKeyCapability(runtime: runtime, openPluginPage: openFeatureSheet)
         case "kuranne/clipboard":
             capability = ClipboardCapability(runtime: runtime)
+        case "kuranne/drop-shelf":
+            capability = DropShelfCapability(runtime: runtime)
+        case "kuranne/screen-ocr":
+            capability = ScreenOCRCapability(runtime: runtime)
+        case "kuranne/window-layout":
+            capability = WindowLayoutCapability(
+                runtime: runtime,
+                onDispatchEvent: { [weak self] event in
+                    guard let hosted = self?.loadedPlugins[info.id] as? NativeHostedPlugin else { return }
+                    hosted.dispatch(event)
+                }
+            )
         case "kuranne/workspace-flow":
             capability = WorkspaceFlowCapability(runtime: runtime)
         default:

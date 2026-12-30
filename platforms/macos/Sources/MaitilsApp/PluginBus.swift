@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import MaitilsBridge
+import Observation
 import SwiftUI
 
 /// Trigger event broadcast generically across `PluginBus`.
@@ -53,26 +54,32 @@ extension HostPluginCapability {
     }
 }
 
-/// Unified Host router enabling true manifest-driven Plugin-to-Plugin integration (ABI v4).
+/// Thin `@Observable` Swift participant bridge backed by Rust's Neutral `PluginBus` (ABI v5).
 ///
-/// Plugins never import or reference another plugin's ID; they declare `triggers`, `conditions`,
-/// `url_actions`, `automation_actions`, `workspace_overrides`, and `services` in `PluginManifest`
-/// and communicate exclusively through `PluginBus.shared`.
+/// Plugins and host capabilities never import or hardcode each other's IDs:
+/// - Contract discovery reads dynamically from `runtime.busDiscoverContracts(contractType:)`.
+/// - Triggers publish onto Rust's `NeutralPluginBus` (`runtime.busPublish`).
+/// - Capability RPC endpoints register on Rust's `NeutralPluginBus` with main-thread re-entrancy guards.
+@Observable
 @MainActor
-final class PluginBus: ObservableObject {
+final class PluginBus {
     static let shared = PluginBus()
 
-    private final class WeakCapability {
+    private final class WeakCapability: @unchecked Sendable {
         weak var value: (any HostPluginCapability)?
         init(_ value: any HostPluginCapability) { self.value = value }
     }
 
-    @Published private(set) var manifests: [String: PluginManifestDTO] = [:]
+    private(set) var manifests: [String: PluginManifestDTO] = [:]
+    private(set) var busRevision: UInt64 = 0
 
-    private var capabilities: [String: WeakCapability] = [:]
-    private var refreshHandlers: [String: @MainActor () -> Void] = [:]
-    private var triggerInterestsBySubscriber: [String: Set<String>] = [:]
-    private let triggerSubject = PassthroughSubject<PluginTriggerEvent, Never>()
+    @ObservationIgnored private var runtime: RustRuntime?
+    @ObservationIgnored private var topologyWatchID: UInt64 = 0
+    @ObservationIgnored private var registeredRpcEndpoints: [String: [String]] = [:]
+    @ObservationIgnored private var capabilities: [String: WeakCapability] = [:]
+    @ObservationIgnored private var refreshHandlers: [String: @MainActor () -> Void] = [:]
+    @ObservationIgnored private var triggerInterestsBySubscriber: [String: Set<String>] = [:]
+    @ObservationIgnored private let triggerSubject = PassthroughSubject<PluginTriggerEvent, Never>()
 
     private init() {}
 
@@ -80,23 +87,84 @@ final class PluginBus: ObservableObject {
         triggerSubject.eraseToAnyPublisher()
     }
 
-    /// All manifest-declared triggers sorted by contribution ID.
+    /// Binds this Swift bridge to the live Rust `NeutralPluginBus` owned by `runtime`.
+    func bind(runtime: RustRuntime) {
+        if let prev = self.runtime, topologyWatchID != 0 {
+            prev.busUnwatchTopology(topologyWatchID)
+            topologyWatchID = 0
+        }
+        self.runtime = runtime
+        self.topologyWatchID = runtime.busWatchTopology { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.busRevision &+= 1
+            }
+        }
+        busRevision &+= 1
+    }
+
+    nonisolated private static func runOnMainSync<T: Sendable>(_ body: @MainActor () -> T) -> T {
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated { body() }
+        }
+        return DispatchQueue.main.sync {
+            MainActor.assumeIsolated { body() }
+        }
+    }
+
+    // MARK: - Dynamic Contract Discovery (from Rust NeutralPluginBus)
+
+    /// All manifest- or runtime-advertised triggers sorted by contribution ID.
     var allTriggers: [TriggerContributionDTO] {
-        manifests.values
+        _ = busRevision
+        if let runtime {
+            let discovered = runtime.busDiscoverContracts(contractType: MaitilsContractTypes.automationTriggerV1)
+            if !discovered.isEmpty {
+                return discovered
+                    .compactMap { $0.decodeDescriptor(as: TriggerContributionDTO.self) }
+                    .sorted { $0.id < $1.id }
+            }
+        }
+        return manifests.values
             .flatMap(\.triggers)
             .sorted { $0.id < $1.id }
     }
 
-    /// All manifest-declared conditions sorted by contribution ID.
+    /// All manifest- or runtime-advertised conditions sorted by contribution ID.
     var allConditions: [ConditionContributionDTO] {
-        manifests.values
+        _ = busRevision
+        if let runtime {
+            let discovered = runtime.busDiscoverContracts(contractType: MaitilsContractTypes.automationConditionV1)
+            if !discovered.isEmpty {
+                return discovered
+                    .compactMap { $0.decodeDescriptor(as: ConditionContributionDTO.self) }
+                    .sorted { $0.id < $1.id }
+            }
+        }
+        return manifests.values
             .flatMap(\.conditions)
             .sorted { $0.id < $1.id }
     }
 
-    /// All manifest-declared URL actions grouped cleanly by plugin name.
+    /// All manifest- or runtime-advertised URL actions grouped cleanly by plugin name.
     var allUrlActions: [RegisteredUrlAction] {
-        manifests.values
+        _ = busRevision
+        if let runtime {
+            let discovered = runtime.busDiscoverContracts(contractType: MaitilsContractTypes.urlActionV1)
+            if !discovered.isEmpty {
+                return discovered
+                    .compactMap { entry -> RegisteredUrlAction? in
+                        guard let spec = entry.decodeDescriptor(as: UrlActionContributionDTO.self) else { return nil }
+                        let name = manifests[entry.ownerID]?.name ?? entry.ownerID
+                        return RegisteredUrlAction(pluginID: entry.ownerID, pluginName: name, spec: spec)
+                    }
+                    .sorted {
+                        if $0.pluginName != $1.pluginName { return $0.pluginName < $1.pluginName }
+                        return $0.id < $1.id
+                    }
+            }
+        }
+        return manifests.values
             .sorted { $0.name < $1.name }
             .flatMap { manifest in
                 manifest.urlActions.map { spec in
@@ -105,9 +173,25 @@ final class PluginBus: ObservableObject {
             }
     }
 
-    /// All manifest-declared typed automation actions grouped cleanly by plugin name.
+    /// All manifest- or runtime-advertised typed automation actions grouped by plugin name.
     var allAutomationActions: [RegisteredAutomationAction] {
-        manifests.values
+        _ = busRevision
+        if let runtime {
+            let discovered = runtime.busDiscoverContracts(contractType: MaitilsContractTypes.automationActionV1)
+            if !discovered.isEmpty {
+                return discovered
+                    .compactMap { entry -> RegisteredAutomationAction? in
+                        guard let spec = entry.decodeDescriptor(as: AutomationActionContributionDTO.self) else { return nil }
+                        let name = manifests[entry.ownerID]?.name ?? entry.ownerID
+                        return RegisteredAutomationAction(pluginID: entry.ownerID, pluginName: name, spec: spec)
+                    }
+                    .sorted {
+                        if $0.pluginName != $1.pluginName { return $0.pluginName < $1.pluginName }
+                        return $0.id < $1.id
+                    }
+            }
+        }
+        return manifests.values
             .sorted { $0.name < $1.name }
             .flatMap { manifest in
                 manifest.automationActions.map { spec in
@@ -116,9 +200,21 @@ final class PluginBus: ObservableObject {
             }
     }
 
-    /// All manifest-declared workspace overrides sorted by group and ID.
+    /// All manifest- or runtime-advertised workspace overrides sorted by group and ID.
     var allWorkspaceOverrides: [WorkspaceOverrideContributionDTO] {
-        manifests.values
+        _ = busRevision
+        if let runtime {
+            let discovered = runtime.busDiscoverContracts(contractType: MaitilsContractTypes.workspaceOverrideV1)
+            if !discovered.isEmpty {
+                return discovered
+                    .compactMap { $0.decodeDescriptor(as: WorkspaceOverrideContributionDTO.self) }
+                    .sorted {
+                        if $0.group != $1.group { return $0.group < $1.group }
+                        return $0.id < $1.id
+                    }
+            }
+        }
+        return manifests.values
             .flatMap(\.workspaceOverrides)
             .sorted {
                 if $0.group != $1.group { return $0.group < $1.group }
@@ -126,7 +222,7 @@ final class PluginBus: ObservableObject {
             }
     }
 
-    /// Registers a loaded plugin capability and its live manifest on the bus.
+    /// Registers a loaded plugin capability, its live manifest, and its Rust Bus RPC bridge endpoints.
     func register(
         id: String,
         manifest: PluginManifestDTO,
@@ -136,18 +232,86 @@ final class PluginBus: ObservableObject {
         capabilities[id] = WeakCapability(capability)
         refreshHandlers[id] = onRefresh
         manifests[id] = manifest
+        registerHostRpcBridges(pluginID: id, capability: capability)
+        busRevision &+= 1
         recomputeTriggerInterests()
         scheduleAllRefreshes()
     }
 
-    /// Removes a plugin capability, its subscriptions, and its manifest from the bus.
+    /// Removes a plugin capability, its subscriptions, RPC bridges, and manifest from the bus.
     func unregister(id: String) {
+        unregisterHostRpcBridges(pluginID: id)
         capabilities.removeValue(forKey: id)
         refreshHandlers.removeValue(forKey: id)
         triggerInterestsBySubscriber.removeValue(forKey: id)
         manifests.removeValue(forKey: id)
+        busRevision &+= 1
         recomputeTriggerInterests()
         scheduleAllRefreshes()
+    }
+
+    private func registerHostRpcBridges(pluginID: String, capability: any HostPluginCapability) {
+        guard let runtime else { return }
+        unregisterHostRpcBridges(pluginID: pluginID)
+        let weakBox = WeakCapability(capability)
+        var endpoints: [String] = []
+
+        let condEndpoint = "\(pluginID).host.condition"
+        if runtime.busRegisterRpc(endpoint: condEndpoint, handler: { _, reqData, _ in
+            guard let json = (try? JSONSerialization.jsonObject(with: reqData)) as? [String: Any],
+                  let condID = json["id"] as? String else {
+                return .failure("Invalid condition request payload")
+            }
+            let arg = json["value"] as? String ?? ""
+            let resultData = Self.runOnMainSync { () -> Data? in
+                guard let cap = weakBox.value else { return nil }
+                guard let val = arg.isEmpty ? cap.evaluateCondition(id: condID) : cap.evaluateCondition(id: condID, value: arg) else {
+                    return nil
+                }
+                return try? JSONEncoder().encode(val)
+            }
+            guard let resultData else { return .failure("Condition unavailable") }
+            return .ok(payload: resultData, contentType: "application/json")
+        }) {
+            endpoints.append(condEndpoint)
+        }
+
+        let actionEndpoint = "\(pluginID).host.action"
+        if runtime.busRegisterRpc(endpoint: actionEndpoint, handler: { _, reqData, _ in
+            struct Req: Decodable {
+                let action: String
+                let params: [String: PluginJSONValueDTO]
+            }
+            guard let req = try? JSONDecoder().decode(Req.self, from: reqData) else {
+                return .failure("Invalid automation action request payload")
+            }
+            let result = Self.runOnMainSync { () -> Result<String?, PluginBridgeError> in
+                guard let cap = weakBox.value else {
+                    return .failure(PluginBridgeError("Capability unavailable"))
+                }
+                return cap.invokeAutomationAction(action: req.action, params: req.params)
+            }
+            switch result {
+            case .success(let note):
+                let encoded = (try? JSONEncoder().encode(["note": note])) ?? Data("{}".utf8)
+                return .ok(payload: encoded, contentType: "application/json")
+            case .failure(let err):
+                return .failure(err.message)
+            }
+        }) {
+            endpoints.append(actionEndpoint)
+        }
+
+        registeredRpcEndpoints[pluginID] = endpoints
+    }
+
+    private func unregisterHostRpcBridges(pluginID: String) {
+        guard let runtime, let endpoints = registeredRpcEndpoints.removeValue(forKey: pluginID) else {
+            return
+        }
+        for ep in endpoints {
+            runtime.busUnregisterRpc(endpoint: ep)
+        }
     }
 
     /// Extracts the owning `<author>/<plugin>` ID from a dotted `<author>/<plugin>.<key>` contribution ID.
@@ -163,8 +327,18 @@ final class PluginBus: ObservableObject {
 
     // MARK: - Triggers
 
-    /// Broadcasts a plugin trigger event to all subscribers on `triggerPublisher`.
+    /// Broadcasts a plugin trigger event onto Rust's `NeutralPluginBus` and Swift subscribers.
     func emitTrigger(id: String, target: String = "", targetNames: [String] = []) {
+        if let runtime {
+            let payload: [String: Any] = [
+                "id": id,
+                "target": target,
+                "target_names": targetNames,
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: payload) {
+                runtime.busPublish(topic: id, payload: data, contentType: "application/json")
+            }
+        }
         triggerSubject.send(PluginTriggerEvent(id: id, target: target, targetNames: targetNames))
     }
 
@@ -216,7 +390,6 @@ final class PluginBus: ObservableObject {
 
     // MARK: - Canonical URL Routing (`maitils://<author>/<plugin>/<action>[/<arg>]`)
 
-    /// Routes a canonical `maitils://` or `maitils-dev://` URL to its owning plugin capability.
     @discardableResult
     func dispatchURL(_ url: URL, bypassExternalGate: Bool = false) -> Bool {
         guard let parsed = MaitilsPluginURL.parse(url),
@@ -231,9 +404,8 @@ final class PluginBus: ObservableObject {
         )
     }
 
-    // MARK: - Typed Automation Actions (`kuranne/automation`, ABI v4)
+    // MARK: - Typed Automation Actions (`kuranne/automation`, ABI v5)
 
-    /// Queries dynamic picker options from the owning plugin for a `<author>/<plugin>.<source>` key.
     func dynamicOptions(for sourceKey: String) -> [LocalizedOptionDTO] {
         guard let owner = ownerPluginID(for: sourceKey),
               let cap = capabilities[owner]?.value else {
@@ -242,7 +414,6 @@ final class PluginBus: ObservableObject {
         return cap.dynamicOptions(for: sourceKey)
     }
 
-    /// Invokes a typed manifest-declared automation action on `pluginID`.
     func invokeAutomationAction(
         pluginID: String,
         action: String,
@@ -258,7 +429,6 @@ final class PluginBus: ObservableObject {
 
     // MARK: - Workspace Overrides
 
-    /// Returns the live value for a `snapshot_stack` workspace override on its owning plugin.
     func currentOverrideValue(id: String) -> String? {
         guard let owner = ownerPluginID(for: id),
               let cap = capabilities[owner]?.value else {
@@ -267,7 +437,6 @@ final class PluginBus: ObservableObject {
         return cap.currentOverrideValue(id: id)
     }
 
-    /// Applies a workspace override on its owning plugin and triggers a UI refresh.
     @discardableResult
     func applyOverride(id: String, value: String) -> String? {
         guard let owner = ownerPluginID(for: id),
@@ -281,19 +450,30 @@ final class PluginBus: ObservableObject {
 
     // MARK: - Generic Service Bus
 
-    /// Returns `true` when at least one registered plugin provides `capability`.
     func hasServiceProvider(_ capability: String) -> Bool {
         providerIDs(for: capability).isEmpty == false
     }
 
-    /// Invokes `action` on the first registered provider declaring `capability`.
     @discardableResult
     func invokeService(
         capability: String,
         action: String,
         payload: [String: Any] = [:]
     ) -> Any? {
-        for pluginID in providerIDs(for: capability) {
+        let declared = providerIDs(for: capability)
+        for pluginID in declared {
+            if let result = capabilities[pluginID]?.value?.handleServiceCall(
+                capability: capability,
+                action: action,
+                payload: payload
+            ) {
+                refreshHandlers[pluginID]?()
+                return result
+            }
+        }
+        // Fallback for older installed plugin bundles whose manifest.toml predates a newly added service.
+        let declaredSet = Set(declared)
+        for pluginID in capabilities.keys.sorted() where !declaredSet.contains(pluginID) {
             if let result = capabilities[pluginID]?.value?.handleServiceCall(
                 capability: capability,
                 action: action,
@@ -306,7 +486,6 @@ final class PluginBus: ObservableObject {
         return nil
     }
 
-    /// Broadcasts a service hook to all registered plugins until one returns `true`.
     func tryIntercept(capability: String, action: String, payload: [String: Any] = [:]) -> Bool {
         for (_, box) in capabilities {
             if let handled = box.value?.handleServiceCall(
@@ -344,7 +523,7 @@ final class PluginBus: ObservableObject {
 
 /// Shared SwiftUI menu listing manifest-declared URL actions grouped by owning plugin name.
 struct PluginActionPickerMenu: View {
-    @ObservedObject private var pluginBus = PluginBus.shared
+    private let pluginBus = PluginBus.shared
     let onSelect: (String) -> Void
 
     var body: some View {

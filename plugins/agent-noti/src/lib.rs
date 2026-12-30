@@ -360,20 +360,24 @@ fn dispatch_signal(
     }];
 
     if hud_enabled {
-        effects.push(HostEffect::ShowToast { toast });
+        effects.push((HostEffect::ShowToast { toast }).into());
     } else if sound_enabled {
         let sound_name = ctx_str(ctx, "ping_sound", "Glass").trim();
         if !sound_name.is_empty() {
-            effects.push(HostEffect::PlaySound {
+            effects.push((HostEffect::PlaySound {
                 name: sound_name.to_string(),
-            });
+            }).into());
         }
     }
 
-    PluginActionResponse { effects }
+    PluginActionResponse::from_effects(effects)
 }
 
 impl MaitilsPlugin for AgentNotiPlugin {
+    fn create(_host: maitils_plugin_sdk::HostHandle) -> Self {
+        Self
+    }
+
     fn manifest() -> PluginManifest {
         PluginManifest {
             id: "kuranne/agent-noti".into(),
@@ -394,8 +398,8 @@ impl MaitilsPlugin for AgentNotiPlugin {
                 reason: "Incrementally reads local Antigravity / Claude Code / Codex JSONL logs and ~/.cache/maitils/agent-noti.json (no API keys or network calls).".into(),
             }],
             app_extension: None,
-            triggers: vec![
-                TriggerContribution {
+            contracts: vec![
+                maitils_plugin_sdk::ContractEntry::automation_trigger(TriggerContribution {
                     id: "kuranne/agent-noti.active".into(),
                     label: "Agent Active (Working)".into(),
                     labels: BTreeMap::from([("th".into(), "Agent เริ่มทำงาน".into())]),
@@ -405,8 +409,8 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     supports_target: true,
                     target_placeholder: Some("Optional agent source (antigravity, claude, codex; blank = any)".into()),
                     target_placeholders: BTreeMap::from([("th".into(), "กรองตามชื่อ Agent (antigravity, claude, codex; ว่าง = ทุกตัว)".into())]),
-                },
-                TriggerContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_trigger(TriggerContribution {
                     id: "kuranne/agent-noti.completed".into(),
                     label: "Agent Completed".into(),
                     labels: BTreeMap::from([("th".into(), "Agent ทำงานเสร็จ".into())]),
@@ -416,8 +420,8 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     supports_target: true,
                     target_placeholder: Some("Optional agent source (antigravity, claude, codex; blank = any)".into()),
                     target_placeholders: BTreeMap::from([("th".into(), "กรองตามชื่อ Agent (antigravity, claude, codex; ว่าง = ทุกตัว)".into())]),
-                },
-                TriggerContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_trigger(TriggerContribution {
                     id: "kuranne/agent-noti.needs_input".into(),
                     label: "Agent Needs Input / Approval".into(),
                     labels: BTreeMap::from([("th".into(), "Agent รอการยืนยัน / ถามคำถาม".into())]),
@@ -427,8 +431,8 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     supports_target: true,
                     target_placeholder: Some("Optional agent source (antigravity, claude, codex; blank = any)".into()),
                     target_placeholders: BTreeMap::from([("th".into(), "กรองตามชื่อ Agent (antigravity, claude, codex; ว่าง = ทุกตัว)".into())]),
-                },
-                TriggerContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_trigger(TriggerContribution {
                     id: "kuranne/agent-noti.error".into(),
                     label: "Agent Error".into(),
                     labels: BTreeMap::from([("th".into(), "Agent เกิดข้อผิดพลาด".into())]),
@@ -438,18 +442,15 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     supports_target: true,
                     target_placeholder: Some("Optional agent source (antigravity, claude, codex; blank = any)".into()),
                     target_placeholders: BTreeMap::from([("th".into(), "กรองตามชื่อ Agent (antigravity, claude, codex; ว่าง = ทุกตัว)".into())]),
-                },
-            ],
-            conditions: vec![ConditionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_condition(ConditionContribution {
                 id: "kuranne/agent-noti.state.active".into(),
                 label: "Agent Active".into(),
                 labels: BTreeMap::from([("th".into(), "Agent กำลังทำงาน".into())]),
                 value_kind: ConditionValueKind::Bool,
                 value_placeholder: None,
-            }],
-            url_actions: Vec::new(),
-            automation_actions: vec![
-                AutomationActionContribution {
+            }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/agent-noti.set_muted".into(),
                     action: "set_muted".into(),
                     label: "Set Sound Muted".into(),
@@ -468,8 +469,8 @@ impl MaitilsPlugin for AgentNotiPlugin {
                         options: Vec::new(),
                         dynamic_source: None,
                     }],
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/agent-noti.set_hud_visible".into(),
                     action: "set_hud_visible".into(),
                     label: "Set HUD Visibility".into(),
@@ -488,8 +489,8 @@ impl MaitilsPlugin for AgentNotiPlugin {
                         options: Vec::new(),
                         dynamic_source: None,
                     }],
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/agent-noti.send_ping".into(),
                     action: "send_ping".into(),
                     label: "Send Agent Ping".into(),
@@ -540,9 +541,8 @@ impl MaitilsPlugin for AgentNotiPlugin {
                             dynamic_source: None,
                         },
                     ],
-                },
-            ],
-            workspace_overrides: vec![WorkspaceOverrideContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::workspace_override(WorkspaceOverrideContribution {
                 id: "kuranne/agent-noti.focus".into(),
                 label: "Agent Noti".into(),
                 labels: BTreeMap::new(),
@@ -555,16 +555,18 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     LocalizedOption::with_th("mute_sound", "Mute Sound", "ปิดเสียง"),
                     LocalizedOption::with_th("mute", "Mute & Hide HUD", "ปิดเสียง + ซ่อน HUD"),
                 ],
-            }],
-            services: vec![ServiceContribution {
+                dynamic_source: None,
+            }),
+                maitils_plugin_sdk::ContractEntry::service("kuranne/agent-noti", ServiceContribution {
                 capability: "power.keep_awake".into(),
                 role: ServiceRole::Consumer,
                 actions: vec!["acquire".into(), "release".into()],
-            }],
+            }),
+            ],
         }
     }
 
-    fn render_ui(ctx: &Value) -> UiPage {
+    fn render_ui(&self, ctx: &Value) -> UiPage {
         let loc = resolve_locale(ctx);
         let enabled = ctx_bool(ctx, "enabled", false);
 
@@ -632,7 +634,7 @@ impl MaitilsPlugin for AgentNotiPlugin {
         }];
 
         if meter_hud_enabled {
-            meter_rows.push(UiRow::Picker {
+            meter_rows.push((UiRow::Picker {
                 id: "hud_style".into(),
                 label: t(loc, "HUD Shape", &[("th", "รูปแบบ HUD")]).into(),
                 value: hud_style.into(),
@@ -649,8 +651,8 @@ impl MaitilsPlugin for AgentNotiPlugin {
                         "circle.circle",
                     ),
                 ],
-            });
-            meter_rows.push(UiRow::Picker {
+            }).into());
+            meter_rows.push((UiRow::Picker {
                 id: "display_mode".into(),
                 label: t(loc, "Primary Value", &[("th", "ค่าที่แสดงหลัก")]).into(),
                 value: display_mode.into(),
@@ -660,8 +662,8 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     UiPickerOption::new("remaining_tokens", t(loc, "Tokens Left", &[("th", "โทเคนคงเหลือ")])),
                     UiPickerOption::new("active_burn", t(loc, "Active Burn", &[("th", "ที่ใช้รอบนี้")])),
                 ],
-            });
-            meter_rows.push(UiRow::Picker {
+            }).into());
+            meter_rows.push((UiRow::Picker {
                 id: "usage_basis".into(),
                 label: t(loc, "Quota Basis", &[("th", "ฐานการคำนวณ")]).into(),
                 value: usage_basis.into(),
@@ -670,7 +672,7 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     UiPickerOption::new("subscription", t(loc, "Left Usage", &[("th", "โควต้าคงเหลือ")])),
                     UiPickerOption::new("context", t(loc, "Context Window", &[("th", "คอนเท็กซ์ต่อรอบ")])),
                 ],
-            });
+            }).into());
 
             if usage_basis == "subscription" {
                 let mut preset_options: Vec<UiPickerOption> = SUBSCRIPTION_PRESETS
@@ -682,14 +684,14 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     t(loc, "Custom Limit", &[("th", "กำหนดเอง")]),
                 ));
 
-                meter_rows.push(UiRow::Picker {
+                meter_rows.push((UiRow::Picker {
                     id: "subscription_preset".into(),
                     label: t(loc, "Subscription Plan", &[("th", "แพ็กเกจ")]).into(),
                     value: subscription_preset.into(),
                     segmented: false,
                     options: preset_options,
-                });
-                meter_rows.push(UiRow::Picker {
+                }).into());
+                meter_rows.push((UiRow::Picker {
                     id: "quota_window".into(),
                     label: t(loc, "Usage Window", &[("th", "กรอบเวลา")]).into(),
                     value: quota_window.into(),
@@ -698,33 +700,33 @@ impl MaitilsPlugin for AgentNotiPlugin {
                         UiPickerOption::new("5h", t(loc, "5 Hours", &[("th", "5 ชม.")])),
                         UiPickerOption::new("7d", t(loc, "7 Days", &[("th", "7 วัน")])),
                     ],
-                });
+                }).into());
                 if subscription_preset == "custom" {
-                    meter_rows.push(UiRow::IntField {
+                    meter_rows.push((UiRow::IntField {
                         id: "custom_quota_limit".into(),
                         label: t(loc, "Custom Quota (tokens)", &[("th", "โควต้ากำหนดเอง (โทเคน)")]).into(),
                         value: custom_quota_limit,
                         default_value: 5_000_000,
                         min: 10_000,
                         max: 500_000_000,
-                    });
+                    }).into());
                 }
             } else {
-                meter_rows.push(UiRow::IntField {
+                meter_rows.push((UiRow::IntField {
                     id: "default_token_limit".into(),
                     label: t(loc, "Default Limit (tokens)", &[("th", "ขีดจำกัดเริ่มต้น (โทเคน)")]).into(),
                     value: default_limit,
                     default_value: 200_000,
                     min: 1_000,
                     max: 10_000_000,
-                });
+                }).into());
             }
 
             if display_mode != "active_burn" {
                 let meter_alert_75 = ctx_bool(ctx, "meter_alert_75", true);
                 let meter_alert_50 = ctx_bool(ctx, "meter_alert_50", true);
                 let meter_alert_25 = ctx_bool(ctx, "meter_alert_25", true);
-                meter_rows.push(UiRow::Toggle {
+                meter_rows.push((UiRow::Toggle {
                     id: "meter_alert_75".into(),
                     label: t(loc, "Alert at 75% Left", &[("th", "แจ้งเตือนเมื่อเหลือ 75%")]).into(),
                     value: meter_alert_75,
@@ -740,31 +742,31 @@ impl MaitilsPlugin for AgentNotiPlugin {
                         .into(),
                     ),
                     path_preview: None,
-                });
-                meter_rows.push(UiRow::Toggle {
+                }).into());
+                meter_rows.push((UiRow::Toggle {
                     id: "meter_alert_50".into(),
                     label: t(loc, "Alert at 50% Left", &[("th", "แจ้งเตือนเมื่อเหลือ 50%")]).into(),
                     value: meter_alert_50,
                     info_text: None,
                     path_preview: None,
-                });
-                meter_rows.push(UiRow::Toggle {
+                }).into());
+                meter_rows.push((UiRow::Toggle {
                     id: "meter_alert_25".into(),
                     label: t(loc, "Alert at 25% Left", &[("th", "แจ้งเตือนเมื่อเหลือ 25%")]).into(),
                     value: meter_alert_25,
                     info_text: None,
                     path_preview: None,
-                });
+                }).into());
             }
 
-            meter_rows.push(UiRow::DoubleField {
+            meter_rows.push((UiRow::DoubleField {
                 id: "auto_hide_secs".into(),
                 label: t(loc, "Auto-hide after (sec)", &[("th", "ซ่อนอัตโนมัติ (วินาที)")]).into(),
                 value: auto_hide_secs,
                 default_value: 8.0,
                 min: 2.0,
-            });
-            meter_rows.push(UiRow::ActionBar {
+            }).into());
+            meter_rows.push((UiRow::ActionBar {
                 leading: vec![UiActionButton {
                     id: "test_pulse".into(),
                     label: t(loc, "Test HUD", &[("th", "ทดสอบ HUD")]).into(),
@@ -775,7 +777,7 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     label: t(loc, "Reset Position", &[("th", "รีเซ็ตตำแหน่ง")]).into(),
                     disabled: false,
                 }],
-            });
+            }).into());
         }
 
         let mut ping_rows = vec![UiRow::Toggle {
@@ -787,7 +789,7 @@ impl MaitilsPlugin for AgentNotiPlugin {
         }];
 
         if ping_hud_enabled {
-            ping_rows.push(UiRow::Picker {
+            ping_rows.push((UiRow::Picker {
                 id: "ping_hud_position".into(),
                 label: t(loc, "HUD Position", &[("th", "ตำแหน่งแจ้งเตือน")]).into(),
                 value: ping_hud_position.into(),
@@ -804,26 +806,26 @@ impl MaitilsPlugin for AgentNotiPlugin {
                         "dock.rectangle",
                     ),
                 ],
-            });
-            ping_rows.push(UiRow::DoubleField {
+            }).into());
+            ping_rows.push((UiRow::DoubleField {
                 id: "ping_duration_secs".into(),
                 label: t(loc, "Display Duration (sec)", &[("th", "ระยะเวลาแสดง (วินาที)")]).into(),
                 value: ping_duration_secs,
                 default_value: 4.0,
                 min: 1.5,
-            });
+            }).into());
         }
 
-        ping_rows.push(UiRow::Toggle {
+        ping_rows.push((UiRow::Toggle {
             id: "ping_sound_enabled".into(),
             label: t(loc, "Play Sound", &[("th", "เล่นเสียงแจ้งเตือน")]).into(),
             value: ping_sound_enabled,
             info_text: None,
             path_preview: None,
-        });
+        }).into());
 
         if ping_sound_enabled {
-            ping_rows.push(UiRow::Picker {
+            ping_rows.push((UiRow::Picker {
                 id: "ping_sound".into(),
                 label: t(loc, "Sound", &[("th", "เสียง")]).into(),
                 value: ping_sound.into(),
@@ -832,10 +834,10 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     .iter()
                     .map(|name| UiPickerOption::new(*name, *name))
                     .collect(),
-            });
+            }).into());
         }
 
-        ping_rows.push(UiRow::Toggle {
+        ping_rows.push((UiRow::Toggle {
             id: "ping_only_background".into(),
             label: t(loc, "Only when in background", &[("th", "แจ้งเฉพาะตอนอยู่แอปอื่น")]).into(),
             value: ping_only_background,
@@ -848,37 +850,37 @@ impl MaitilsPlugin for AgentNotiPlugin {
                 .into(),
             ),
             path_preview: None,
-        });
-        ping_rows.push(UiRow::Toggle {
+        }).into());
+        ping_rows.push((UiRow::Toggle {
             id: "ping_on_done".into(),
             label: t(loc, "Task Completed", &[("th", "ทำงานเสร็จ")]).into(),
             value: ping_on_done,
             info_text: None,
             path_preview: None,
-        });
-        ping_rows.push(UiRow::Toggle {
+        }).into());
+        ping_rows.push((UiRow::Toggle {
             id: "ping_on_approval".into(),
             label: t(loc, "Waiting for Input / Approval", &[("th", "รอการยืนยัน / ถามคำถาม")]).into(),
             value: ping_on_approval,
             info_text: None,
             path_preview: None,
-        });
-        ping_rows.push(UiRow::Toggle {
+        }).into());
+        ping_rows.push((UiRow::Toggle {
             id: "ping_on_error".into(),
             label: t(loc, "Error", &[("th", "เกิดข้อผิดพลาด")]).into(),
             value: ping_on_error,
             info_text: None,
             path_preview: None,
-        });
-        ping_rows.push(UiRow::IntField {
+        }).into());
+        ping_rows.push((UiRow::IntField {
             id: "ping_cooldown_secs".into(),
             label: t(loc, "Cooldown (sec)", &[("th", "ระยะพักแจ้งซ้ำ (วินาที)")]).into(),
             value: ping_cooldown_secs,
             default_value: 5,
             min: 0,
             max: 120,
-        });
-        ping_rows.push(UiRow::ActionBar {
+        }).into());
+        ping_rows.push((UiRow::ActionBar {
             leading: vec![UiActionButton {
                 id: "test_ping".into(),
                 label: t(loc, "Test Ping", &[("th", "ทดสอบ Ping")]).into(),
@@ -889,7 +891,7 @@ impl MaitilsPlugin for AgentNotiPlugin {
                 label: t(loc, "Copy Hook Snippet", &[("th", "คัดลอกคำสั่ง Hook")]).into(),
                 disabled: false,
             }],
-        });
+        }).into());
 
         UiPage {
             title: t(loc, "Agent Noti", &[("th", "Agent Noti")]).into(),
@@ -914,25 +916,25 @@ impl MaitilsPlugin for AgentNotiPlugin {
                         title: Some(t(loc, "Status", &[("th", "สถานะ")]).into()),
                         info_text: None,
                         rows: {
-                            let mut status_rows = vec![
+                            let mut status_rows: Vec<maitils_plugin_sdk::UiNode> = vec![
                                 UiRow::Status {
                                     label: t(loc, "Last Activity", &[("th", "การใช้งานล่าสุด")]).into(),
                                     value: activity_label,
                                     is_warning: false,
                                     monospace: false,
-                                },
+                                }.into(),
                                 UiRow::Status {
                                     label: t(loc, "Last Ping", &[("th", "การแจ้งเตือนล่าสุด")]).into(),
                                     value: ping_label,
                                     is_warning: false,
                                     monospace: false,
-                                },
+                                }.into(),
                                 UiRow::Status {
                                     label: t(loc, "JSON Feed", &[("th", "ไฟล์ JSON รับข้อมูล")]).into(),
                                     value: feed_path.into(),
                                     is_warning: false,
                                     monospace: true,
-                                },
+                                }.into(),
                             ];
                             if workspace_mute_mode == "mute" || workspace_mute_mode == "mute_sound" {
                                 let label = if workspace_mute_mode == "mute" {
@@ -948,13 +950,13 @@ impl MaitilsPlugin for AgentNotiPlugin {
                                         &[("th", "ปิดเสียงชั่วคราวโดย Workspace")],
                                     )
                                 };
-                                status_rows.push(UiRow::Status {
+                                status_rows.push((UiRow::Status {
                                     label: t(loc, "Focus Override", &[("th", "โหมดโฟกัส (Workspace)")])
                                         .into(),
                                     value: label.into(),
                                     is_warning: true,
                                     monospace: false,
-                                });
+                                }).into());
                             }
                             status_rows
                         },
@@ -962,12 +964,12 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     UiSection {
                         title: Some(t(loc, "Token Usage HUD", &[("th", "HUD โทเคน")]).into()),
                         info_text: None,
-                        rows: meter_rows,
+                        rows: meter_rows.into_iter().map(Into::into).collect(),
                     },
                     UiSection {
                         title: Some(t(loc, "Ping Notifications", &[("th", "การแจ้งเตือน Ping")]).into()),
                         info_text: None,
-                        rows: ping_rows,
+                        rows: ping_rows.into_iter().map(Into::into).collect(),
                     },
                 ];
                 if has_power_service {
@@ -984,7 +986,7 @@ impl MaitilsPlugin for AgentNotiPlugin {
                         path_preview: None,
                     }];
                     if keep_awake_while_active {
-                        ka_rows.push(UiRow::Toggle {
+                        ka_rows.push((UiRow::Toggle {
                             id: "keep_awake_closed_lid".into(),
                             label: t(loc, "Allow Closed-Lid Mode", &[("th", "เปิดโหมดปิดฝาด้วย")])
                                 .into(),
@@ -1001,8 +1003,8 @@ impl MaitilsPlugin for AgentNotiPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        });
-                        ka_rows.push(UiRow::IntField {
+                        }).into());
+                        ka_rows.push((UiRow::IntField {
                             id: "keep_awake_idle_minutes".into(),
                             label: t(
                                 loc,
@@ -1014,15 +1016,15 @@ impl MaitilsPlugin for AgentNotiPlugin {
                             default_value: 5,
                             min: 1,
                             max: 60,
-                        });
+                        }).into());
                         if !agent_keep_awake_status.is_empty() {
-                            ka_rows.push(UiRow::Status {
+                            ka_rows.push((UiRow::Status {
                                 label: t(loc, "Keep Awake Status", &[("th", "สถานะ Keep Awake")])
                                     .into(),
                                 value: agent_keep_awake_status.into(),
                                 is_warning: agent_keep_awake_warning,
                                 monospace: false,
-                            });
+                            }).into());
                         }
                     }
                     sections.push(UiSection {
@@ -1041,7 +1043,7 @@ impl MaitilsPlugin for AgentNotiPlugin {
                             )
                             .into(),
                         ),
-                        rows: ka_rows,
+                        rows: ka_rows.into_iter().map(Into::into).collect(),
                     });
                 }
                 sections.push(UiSection {
@@ -1055,40 +1057,41 @@ impl MaitilsPlugin for AgentNotiPlugin {
                         .into(),
                     ),
                     rows: vec![
-                        UiRow::Toggle {
+(UiRow::Toggle {
                             id: "watch_generic_feed".into(),
                             label: t(loc, "Generic JSON Feed", &[("th", "ไฟล์ JSON กลาง")]).into(),
                             value: watch_feed,
                             info_text: None,
                             path_preview: Some(feed_path.into()),
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "watch_antigravity_logs".into(),
                             label: t(loc, "Antigravity local logs", &[("th", "ล็อก Antigravity")]).into(),
                             value: watch_antigravity,
                             info_text: None,
                             path_preview: Some("~/.gemini/antigravity/brain".into()),
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "watch_claude_logs".into(),
                             label: t(loc, "Claude Code local logs", &[("th", "ล็อก Claude Code")]).into(),
                             value: watch_claude,
                             info_text: None,
                             path_preview: Some("~/.claude/projects".into()),
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "watch_codex_logs".into(),
                             label: t(loc, "Codex local logs", &[("th", "ล็อก Codex")]).into(),
                             value: watch_codex,
                             info_text: None,
                             path_preview: Some("~/.codex/sessions".into()),
-                        },
-                    ],
+                        }).into(),
+],
                 });
                 sections.push(UiSection {
                     title: Some(t(loc, "Configuration", &[("th", "ไฟล์ตั้งค่า")]).into()),
                     info_text: None,
-                    rows: vec![UiRow::CompactDetail {
+                    rows: vec![
+(UiRow::CompactDetail {
                         title: t(loc, "Config file", &[("th", "ตำแหน่งไฟล์ตั้งค่า")]).into(),
                         value: config_path.into(),
                         caption: t(
@@ -1101,14 +1104,18 @@ impl MaitilsPlugin for AgentNotiPlugin {
                         secondary_label: Some(t(loc, "Reveal", &[("th", "แสดงใน Finder")]).into()),
                         primary_action_id: Some("open_config".into()),
                         primary_label: Some(t(loc, "Open", &[("th", "เปิด")]).into()),
-                    }],
+                    }).into(),
+],
                 });
                 sections
             },
         }
     }
 
-    fn handle_event(ctx: &Value, event: UiEvent) -> PluginActionResponse {
+    fn handle_event(&mut self, ctx: &Value, __envelope: maitils_plugin_sdk::UiEventEnvelope) -> PluginActionResponse {
+        let Some(event) = __envelope.as_standard_event() else {
+            return PluginActionResponse::none();
+        };
         match event {
             UiEvent::SetEnabled { value } => {
                 if value {
@@ -1119,12 +1126,12 @@ impl MaitilsPlugin for AgentNotiPlugin {
                 } else {
                     PluginActionResponse {
                         effects: vec![
-                            HostEffect::SetField {
+(HostEffect::SetField {
                                 key: "enabled".into(),
                                 value: json!(false),
-                            },
-                            HostEffect::HideFloatingRing,
-                        ],
+                            }).into(),
+(HostEffect::HideFloatingRing).into(),
+],
                     }
                 }
             }
@@ -1137,12 +1144,12 @@ impl MaitilsPlugin for AgentNotiPlugin {
                 } else {
                     PluginActionResponse {
                         effects: vec![
-                            HostEffect::SetField {
+(HostEffect::SetField {
                                 key: id,
                                 value: json!(false),
-                            },
-                            HostEffect::HideFloatingRing,
-                        ],
+                            }).into(),
+(HostEffect::HideFloatingRing).into(),
+],
                     }
                 }
             }
@@ -1233,15 +1240,15 @@ impl MaitilsPlugin for AgentNotiPlugin {
                 };
                 PluginActionResponse {
                     effects: vec![
-                        HostEffect::SetField {
+(HostEffect::SetField {
                             key: kx.into(),
                             value: json!(x),
-                        },
-                        HostEffect::SetField {
+                        }).into(),
+(HostEffect::SetField {
                             key: ky.into(),
                             value: json!(y),
-                        },
-                    ],
+                        }).into(),
+],
                 }
             }
             UiEvent::MeterUpdate {
@@ -1273,9 +1280,9 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     },
                 ];
                 if should_show_meter_hud(ctx, prev_pct, current_pct) {
-                    effects.push(HostEffect::ShowFloatingRing { ring });
+                    effects.push((HostEffect::ShowFloatingRing { ring }).into());
                 }
-                PluginActionResponse { effects }
+                PluginActionResponse::from_effects(effects)
             }
             UiEvent::AgentSignal {
                 source,
@@ -1301,16 +1308,16 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     let ring = build_ring(ctx, "claude", used, 0, delta);
                     PluginActionResponse {
                         effects: vec![
-                            HostEffect::SetField {
+(HostEffect::SetField {
                                 key: "last_activity".into(),
                                 value: json!(format!(
                                     "claude (+{} · {})",
                                     format_tokens(delta),
                                     ring.center_text
                                 )),
-                            },
-                            HostEffect::ShowFloatingRing { ring },
-                        ],
+                            }).into(),
+(HostEffect::ShowFloatingRing { ring }).into(),
+],
                     }
                 }
                 "test_ping" => {
@@ -1337,10 +1344,10 @@ impl MaitilsPlugin for AgentNotiPlugin {
                     };
                     PluginActionResponse {
                         effects: vec![
-                            HostEffect::CopyText {
+(HostEffect::CopyText {
                                 text: HOOK_SNIPPET.to_string(),
-                            },
-                            HostEffect::ShowToast {
+                            }).into(),
+(HostEffect::ShowToast {
                                 toast: UiToast {
                                     title: t(
                                         loc,
@@ -1356,29 +1363,29 @@ impl MaitilsPlugin for AgentNotiPlugin {
                                     sound: None,
                                     focus_app: None,
                                 },
-                            },
-                        ],
+                            }).into(),
+],
                     }
                 }
                 "reset_position" => PluginActionResponse {
                     effects: vec![
-                        HostEffect::SetField {
+(HostEffect::SetField {
                             key: "pos_x".into(),
                             value: Value::Null,
-                        },
-                        HostEffect::SetField {
+                        }).into(),
+(HostEffect::SetField {
                             key: "pos_y".into(),
                             value: Value::Null,
-                        },
-                        HostEffect::SetField {
+                        }).into(),
+(HostEffect::SetField {
                             key: "notch_pos_x".into(),
                             value: Value::Null,
-                        },
-                        HostEffect::SetField {
+                        }).into(),
+(HostEffect::SetField {
                             key: "notch_pos_y".into(),
                             value: Value::Null,
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 "reveal_config" | "open_config" => {
                     PluginActionResponse::single(HostEffect::CapabilityAction { action: id })
@@ -1386,7 +1393,10 @@ impl MaitilsPlugin for AgentNotiPlugin {
                 _ => PluginActionResponse::none(),
             },
             UiEvent::ResetDefaults => PluginActionResponse {
-                effects: vec![HostEffect::HideFloatingRing, HostEffect::ResetDefaults],
+                effects: vec![
+(HostEffect::HideFloatingRing).into(),
+(HostEffect::ResetDefaults).into(),
+],
             },
             _ => PluginActionResponse::none(),
         }
@@ -1491,50 +1501,41 @@ mod tests {
 
     #[test]
     fn meter_hud_disabled_suppresses_ring_and_hides_on_toggle() {
-        let suppressed = AgentNotiPlugin::handle_event(
-            &json!({ "meter_hud_enabled": false }),
-            UiEvent::MeterUpdate {
+        let suppressed = (AgentNotiPlugin).handle_event(&json!({ "meter_hud_enabled": false }), (UiEvent::MeterUpdate {
                 source: "claude".into(),
                 used: 100_000,
                 limit: 500_000,
                 delta: 1_000,
-            },
-        );
+            }).to_envelope());
         assert!(suppressed.effects.is_empty());
 
-        let hidden = AgentNotiPlugin::handle_event(
-            &json!({ "meter_hud_enabled": true }),
-            UiEvent::SetBool {
+        let hidden = (AgentNotiPlugin).handle_event(&json!({ "meter_hud_enabled": true }), (UiEvent::SetBool {
                 id: "meter_hud_enabled".into(),
                 value: false,
-            },
-        );
-        assert!(hidden.effects.contains(&HostEffect::HideFloatingRing));
+            }).to_envelope());
+        assert!(hidden.effects.contains(&HostEffect::HideFloatingRing.into()));
     }
 
     #[test]
     fn dispatches_agent_signals_for_hud_sound_and_background_modes() {
         // Done with both HUD and sound enabled
-        let both = AgentNotiPlugin::handle_event(
-            &json!({
+        let both = (AgentNotiPlugin).handle_event(&json!({
                 "ping_hud_enabled": true,
                 "ping_hud_position": "dock",
                 "ping_sound_enabled": true,
                 "ping_sound": "Ping",
                 "ping_only_background": true
-            }),
-            UiEvent::AgentSignal {
+            }), (UiEvent::AgentSignal {
                 source: "claude".into(),
                 state: "done".into(),
                 title: None,
                 subtitle: Some("6/6 checks".into()),
                 target_app: Some("com.example.Terminal".into()),
                 is_foreground: false,
-            },
-        );
+            }).to_envelope());
         assert!(both.effects.iter().any(|e| matches!(
-            e,
-            HostEffect::ShowToast { toast }
+            e.as_standard_effect(),
+            Some(HostEffect::ShowToast { toast })
                 if toast.title == "Claude finished"
                 && toast.tint == "green"
                 && toast.position == "dock"
@@ -1543,127 +1544,117 @@ mod tests {
         )));
 
         // Approval with HUD only (no sound)
-        let hud_only = AgentNotiPlugin::handle_event(
-            &json!({
+        let hud_only = (AgentNotiPlugin).handle_event(&json!({
                 "ping_hud_enabled": true,
                 "ping_sound_enabled": false
-            }),
-            UiEvent::AgentSignal {
+            }), (UiEvent::AgentSignal {
                 source: "antigravity".into(),
                 state: "approval".into(),
                 title: None,
                 subtitle: None,
                 target_app: None,
                 is_foreground: false,
-            },
-        );
+            }).to_envelope());
         assert!(hud_only.effects.iter().any(|e| matches!(
-            e,
-            HostEffect::ShowToast { toast }
+            e.as_standard_effect(),
+            Some(HostEffect::ShowToast { toast })
                 if toast.title == "Antigravity needs input"
                 && toast.tint == "orange"
                 && toast.sound.is_none()
         )));
 
         // Error with sound only (HUD disabled)
-        let sound_only = AgentNotiPlugin::handle_event(
-            &json!({
+        let sound_only = (AgentNotiPlugin).handle_event(&json!({
                 "ping_hud_enabled": false,
                 "ping_sound_enabled": true,
                 "ping_sound": "Basso"
-            }),
-            UiEvent::AgentSignal {
+            }), (UiEvent::AgentSignal {
                 source: "codex".into(),
                 state: "error".into(),
                 title: None,
                 subtitle: None,
                 target_app: None,
                 is_foreground: false,
-            },
-        );
+            }).to_envelope());
         assert!(sound_only.effects.iter().any(|e| matches!(
-            e,
-            HostEffect::PlaySound { name } if name == "Basso"
+            e.as_standard_effect(),
+            Some(HostEffect::PlaySound { name }) if name == "Basso"
         )));
         assert!(!sound_only
             .effects
             .iter()
-            .any(|e| matches!(e, HostEffect::ShowToast { .. })));
+            .any(|e| e.kind == maitils_plugin_sdk::effect_kinds::SHOW_TOAST));
 
         // Both HUD and sound off -> suppressed
-        let both_off = AgentNotiPlugin::handle_event(
-            &json!({
+        let both_off = (AgentNotiPlugin).handle_event(&json!({
                 "ping_hud_enabled": false,
                 "ping_sound_enabled": false
-            }),
-            UiEvent::AgentSignal {
+            }), (UiEvent::AgentSignal {
                 source: "claude".into(),
                 state: "done".into(),
                 title: None,
                 subtitle: None,
                 target_app: None,
                 is_foreground: false,
-            },
-        );
+            }).to_envelope());
         assert!(both_off.effects.is_empty());
 
         // Foreground app suppressed when ping_only_background is true
-        let fg_suppressed = AgentNotiPlugin::handle_event(
-            &json!({ "ping_only_background": true }),
-            UiEvent::AgentSignal {
+        let fg_suppressed = (AgentNotiPlugin).handle_event(&json!({ "ping_only_background": true }), (UiEvent::AgentSignal {
                 source: "claude".into(),
                 state: "done".into(),
                 title: None,
                 subtitle: None,
                 target_app: Some("com.example.Terminal".into()),
                 is_foreground: true,
-            },
-        );
+            }).to_envelope());
         assert!(fg_suppressed.effects.is_empty());
     }
 
     #[test]
     fn renders_unified_sections_icon_pickers_and_hook_snippet() {
-        let page = AgentNotiPlugin::render_ui(&json!({ "locale": "th" }));
+        let page = (AgentNotiPlugin).render_ui(&json!({ "locale": "th" }));
         assert_eq!(page.title, "Agent Noti");
         assert_eq!(page.sections.len(), 5);
 
-        let has_hud_icon_picker = page.sections[1].rows.iter().any(|r| match r {
-            UiRow::Picker { id, options, .. } if id == "hud_style" => {
-                options.len() == 2
-                    && options[0].system_image.as_deref() == Some("capsule.inset.filled")
-                    && options[1].system_image.as_deref() == Some("circle.circle")
-            }
-            _ => false,
+        let has_hud_icon_picker = page.sections[1].rows.iter().any(|r| {
+            r.kind == maitils_plugin_sdk::ui_kinds::PICKER
+                && r.payload["id"] == "hud_style"
+                && r.payload["options"].as_array().map(|opts| {
+                    opts.len() == 2
+                        && opts[0]["system_image"] == "capsule.inset.filled"
+                        && opts[1]["system_image"] == "circle.circle"
+                }) == Some(true)
         });
         assert!(has_hud_icon_picker);
 
-        let has_ping_pos_picker = page.sections[2].rows.iter().any(|r| match r {
-            UiRow::Picker { id, options, .. } if id == "ping_hud_position" => {
-                options.len() == 2
-                    && options[0].system_image.as_deref() == Some("rectangle.topthird.inset.filled")
-                    && options[1].system_image.as_deref() == Some("dock.rectangle")
-            }
-            _ => false,
+        let has_ping_pos_picker = page.sections[2].rows.iter().any(|r| {
+            r.kind == maitils_plugin_sdk::ui_kinds::PICKER
+                && r.payload["id"] == "ping_hud_position"
+                && r.payload["options"].as_array().map(|opts| {
+                    opts.len() == 2
+                        && opts[0]["system_image"] == "rectangle.topthird.inset.filled"
+                        && opts[1]["system_image"] == "dock.rectangle"
+                }) == Some(true)
         });
         assert!(has_ping_pos_picker);
 
         let preview_count = page.sections[3]
             .rows
             .iter()
-            .filter(|r| matches!(r, UiRow::Toggle { path_preview: Some(_), .. }))
+            .filter(|r| {
+                r.kind == maitils_plugin_sdk::ui_kinds::TOGGLE
+                    && r.payload.get("path_preview").is_some_and(|v| !v.is_null())
+            })
             .count();
         assert_eq!(preview_count, 4);
 
-        let copied = AgentNotiPlugin::handle_event(
-            &json!({ "locale": "en", "ping_hud_position": "notch" }),
-            UiEvent::TriggerAction {
+        let copied = (AgentNotiPlugin).handle_event(&json!({ "locale": "en", "ping_hud_position": "notch" }), (UiEvent::TriggerAction {
                 id: "copy_hook_snippet".into(),
-            },
-        );
+            }).to_envelope());
         assert!(copied.effects.iter().any(|e| matches!(
-            e,
-            HostEffect::CopyText { text } if text.contains("agent-noti.json")
+            e.as_standard_effect(),
+            Some(HostEffect::CopyText { text }) if text.contains("agent-noti.json")
         )));
     }
 
@@ -1684,86 +1675,68 @@ mod tests {
         let shows_ring = |resp: &PluginActionResponse| {
             resp.effects
                 .iter()
-                .any(|e| matches!(e, HostEffect::ShowFloatingRing { .. }))
+                .any(|e| e.kind == maitils_plugin_sdk::effect_kinds::SHOW_FLOATING_RING)
         };
 
         // Silent between milestones (82% -> 79%)
         let mut ctx = base_ctx.clone();
         ctx[&key] = json!(82.0);
-        let r1 = AgentNotiPlugin::handle_event(
-            &ctx,
-            UiEvent::MeterUpdate {
+        let r1 = (AgentNotiPlugin).handle_event(&ctx, (UiEvent::MeterUpdate {
                 source: "claude".into(),
                 used: 21_000,
                 limit: 100_000,
                 delta: 3_000,
-            },
-        );
+            }).to_envelope());
         assert!(!shows_ring(&r1));
 
         // Crosses 75% -> shows HUD
         ctx[&key] = json!(79.0);
-        let r2 = AgentNotiPlugin::handle_event(
-            &ctx,
-            UiEvent::MeterUpdate {
+        let r2 = (AgentNotiPlugin).handle_event(&ctx, (UiEvent::MeterUpdate {
                 source: "claude".into(),
                 used: 25_000,
                 limit: 100_000,
                 delta: 4_000,
-            },
-        );
+            }).to_envelope());
         assert!(shows_ring(&r2));
 
         // Silent right after crossing 75% (75% -> 72%)
         ctx[&key] = json!(75.0);
-        let r3 = AgentNotiPlugin::handle_event(
-            &ctx,
-            UiEvent::MeterUpdate {
+        let r3 = (AgentNotiPlugin).handle_event(&ctx, (UiEvent::MeterUpdate {
                 source: "claude".into(),
                 used: 28_000,
                 limit: 100_000,
                 delta: 3_000,
-            },
-        );
+            }).to_envelope());
         assert!(!shows_ring(&r3));
 
         // Disabled 50% milestone -> silent
         ctx[&key] = json!(54.0);
-        let r4 = AgentNotiPlugin::handle_event(
-            &ctx,
-            UiEvent::MeterUpdate {
+        let r4 = (AgentNotiPlugin).handle_event(&ctx, (UiEvent::MeterUpdate {
                 source: "claude".into(),
                 used: 51_000,
                 limit: 100_000,
                 delta: 5_000,
-            },
-        );
+            }).to_envelope());
         assert!(!shows_ring(&r4));
 
         // Crosses 25% -> shows HUD
         ctx[&key] = json!(28.0);
-        let r5 = AgentNotiPlugin::handle_event(
-            &ctx,
-            UiEvent::MeterUpdate {
+        let r5 = (AgentNotiPlugin).handle_event(&ctx, (UiEvent::MeterUpdate {
                 source: "claude".into(),
                 used: 76_000,
                 limit: 100_000,
                 delta: 4_000,
-            },
-        );
+            }).to_envelope());
         assert!(shows_ring(&r5));
 
         // Re-armed after recovery above 75% -> crossing 75% shows again
         ctx[&key] = json!(80.0);
-        let r_rearm = AgentNotiPlugin::handle_event(
-            &ctx,
-            UiEvent::MeterUpdate {
+        let r_rearm = (AgentNotiPlugin).handle_event(&ctx, (UiEvent::MeterUpdate {
                 source: "claude".into(),
                 used: 26_000,
                 limit: 100_000,
                 delta: 1_000,
-            },
-        );
+            }).to_envelope());
         assert!(shows_ring(&r_rearm));
 
         // Critical < 10% ALWAYS shows in remaining_tokens & subscription even when all milestones are off & no prev
@@ -1776,49 +1749,46 @@ mod tests {
             "meter_alert_50": false,
             "meter_alert_25": false
         });
-        let r_crit = AgentNotiPlugin::handle_event(
-            &crit_ctx,
-            UiEvent::MeterUpdate {
+        let r_crit = (AgentNotiPlugin).handle_event(&crit_ctx, (UiEvent::MeterUpdate {
                 source: "claude".into(),
                 used: 4_600_000,
                 limit: 5_000_000,
                 delta: 50_000,
-            },
-        );
+            }).to_envelope());
         assert!(shows_ring(&r_crit));
 
         // Burn mode always shows and hides milestone toggles in render_ui
         let burn_ctx = json!({ "display_mode": "active_burn", "usage_basis": "context" });
-        let r_burn = AgentNotiPlugin::handle_event(
-            &burn_ctx,
-            UiEvent::MeterUpdate {
+        let r_burn = (AgentNotiPlugin).handle_event(&burn_ctx, (UiEvent::MeterUpdate {
                 source: "claude".into(),
                 used: 10_000,
                 limit: 100_000,
                 delta: 500,
-            },
-        );
+            }).to_envelope());
         assert!(shows_ring(&r_burn));
 
-        let burn_page = AgentNotiPlugin::render_ui(&burn_ctx);
-        let has_milestone_in_burn = burn_page.sections[1].rows.iter().any(|r| match r {
-            UiRow::Toggle { id, .. } => id.starts_with("meter_alert_"),
-            _ => false,
+        let burn_page = (AgentNotiPlugin).render_ui(&burn_ctx);
+        let has_milestone_in_burn = burn_page.sections[1].rows.iter().any(|r| {
+            r.kind == maitils_plugin_sdk::ui_kinds::TOGGLE
+                && r.payload["id"].as_str().is_some_and(|s| s.starts_with("meter_alert_"))
         });
         assert!(!has_milestone_in_burn);
 
-        let left_page = AgentNotiPlugin::render_ui(&base_ctx);
+        let left_page = (AgentNotiPlugin).render_ui(&base_ctx);
         let left_milestone_count = left_page.sections[1]
             .rows
             .iter()
-            .filter(|r| matches!(r, UiRow::Toggle { id, .. } if id.starts_with("meter_alert_")))
+            .filter(|r| {
+                r.kind == maitils_plugin_sdk::ui_kinds::TOGGLE
+                    && r.payload["id"].as_str().is_some_and(|s| s.starts_with("meter_alert_"))
+            })
             .count();
         assert_eq!(left_milestone_count, 3);
     }
 
     #[test]
     fn keep_awake_integration_controls_and_clamping() {
-        let missing_page = AgentNotiPlugin::render_ui(&json!({
+        let missing_page = (AgentNotiPlugin).render_ui(&json!({
             "has_power_service": false,
             "keep_awake_while_active": true
         }));
@@ -1827,7 +1797,7 @@ mod tests {
             .iter()
             .all(|s| s.title.as_deref() != Some("Keep Awake Integration")));
 
-        let off_page = AgentNotiPlugin::render_ui(&json!({
+        let off_page = (AgentNotiPlugin).render_ui(&json!({
             "has_power_service": true,
             "keep_awake_while_active": false
         }));
@@ -1838,7 +1808,7 @@ mod tests {
             .expect("Keep Awake Integration section");
         assert_eq!(ka_section_off.rows.len(), 1);
 
-        let on_page = AgentNotiPlugin::render_ui(&json!({
+        let on_page = (AgentNotiPlugin).render_ui(&json!({
             "has_power_service": true,
             "keep_awake_while_active": true,
             "keep_awake_closed_lid": true,
@@ -1853,64 +1823,52 @@ mod tests {
             .expect("Keep Awake Integration section");
         assert_eq!(ka_section_on.rows.len(), 4);
 
-        let bool_resp = AgentNotiPlugin::handle_event(
-            &json!({}),
-            UiEvent::SetBool {
+        let bool_resp = (AgentNotiPlugin).handle_event(&json!({}), (UiEvent::SetBool {
                 id: "keep_awake_while_active".into(),
                 value: true,
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             bool_resp.effects,
             vec![HostEffect::SetField {
                 key: "keep_awake_while_active".into(),
                 value: json!(true),
-            }]
+            }.into()]
         );
 
-        let lid_resp = AgentNotiPlugin::handle_event(
-            &json!({}),
-            UiEvent::SetBool {
+        let lid_resp = (AgentNotiPlugin).handle_event(&json!({}), (UiEvent::SetBool {
                 id: "keep_awake_closed_lid".into(),
                 value: true,
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             lid_resp.effects,
             vec![HostEffect::SetField {
                 key: "keep_awake_closed_lid".into(),
                 value: json!(true),
-            }]
+            }.into()]
         );
 
-        let low = AgentNotiPlugin::handle_event(
-            &json!({}),
-            UiEvent::SetInt {
+        let low = (AgentNotiPlugin).handle_event(&json!({}), (UiEvent::SetInt {
                 id: "keep_awake_idle_minutes".into(),
                 value: 0,
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             low.effects,
             vec![HostEffect::SetField {
                 key: "keep_awake_idle_minutes".into(),
                 value: json!(1),
-            }]
+            }.into()]
         );
 
-        let high = AgentNotiPlugin::handle_event(
-            &json!({}),
-            UiEvent::SetInt {
+        let high = (AgentNotiPlugin).handle_event(&json!({}), (UiEvent::SetInt {
                 id: "keep_awake_idle_minutes".into(),
                 value: 999,
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             high.effects,
             vec![HostEffect::SetField {
                 key: "keep_awake_idle_minutes".into(),
                 value: json!(60),
-            }]
+            }.into()]
         );
     }
 }

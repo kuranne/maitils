@@ -50,6 +50,10 @@ fn ctx_str_vec(ctx: &Value, key: &str, defaults: &[&str]) -> Vec<String> {
 }
 
 impl MaitilsPlugin for MusicSpotlightPlugin {
+    fn create(_host: maitils_plugin_sdk::HostHandle) -> Self {
+        Self
+    }
+
     fn manifest() -> PluginManifest {
         PluginManifest {
             id: "kuranne/music-spotlight".into(),
@@ -70,94 +74,90 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                 reason: "Reads current track metadata and runs playback commands via Apple Events when the target player is running (no OAuth or API keys).".into(),
             }],
             app_extension: None,
-            triggers: Vec::new(),
-            conditions: Vec::new(),
-            url_actions: vec![
-                UrlActionContribution {
+            contracts: vec![
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/music-spotlight", UrlActionContribution {
                     action: "play".into(),
                     label: "Play Music".into(),
                     labels: BTreeMap::from([("th".into(), "เล่นเพลง".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/music-spotlight/play".into(),
-                },
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/music-spotlight", UrlActionContribution {
                     action: "pause".into(),
                     label: "Pause Music".into(),
                     labels: BTreeMap::from([("th".into(), "หยุดเพลง".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/music-spotlight/pause".into(),
-                },
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/music-spotlight", UrlActionContribution {
                     action: "toggle".into(),
                     label: "Toggle Play / Pause".into(),
                     labels: BTreeMap::from([("th".into(), "สลับเล่น / หยุด".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/music-spotlight/toggle".into(),
-                },
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/music-spotlight", UrlActionContribution {
                     action: "next".into(),
                     label: "Next Track".into(),
                     labels: BTreeMap::from([("th".into(), "เพลงถัดไป".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/music-spotlight/next".into(),
-                },
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/music-spotlight", UrlActionContribution {
                     action: "previous".into(),
                     label: "Previous Track".into(),
                     labels: BTreeMap::from([("th".into(), "เพลงก่อนหน้า".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/music-spotlight/previous".into(),
-                },
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/music-spotlight", UrlActionContribution {
                     action: "volume".into(),
                     label: "Set Volume".into(),
                     labels: BTreeMap::from([("th".into(), "ปรับระดับเสียง".into())]),
                     arg_placeholder: Some("0-100".into()),
                     example: "maitils://kuranne/music-spotlight/volume/40".into(),
-                },
-            ],
-            automation_actions: vec![
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/music-spotlight.play".into(),
                     action: "play".into(),
                     label: "Play Music".into(),
                     labels: BTreeMap::from([("th".into(), "เล่นเพลง".into())]),
                     system_image: "play.fill".into(),
                     params: Vec::new(),
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/music-spotlight.pause".into(),
                     action: "pause".into(),
                     label: "Pause Music".into(),
                     labels: BTreeMap::from([("th".into(), "หยุดเพลง".into())]),
                     system_image: "pause.fill".into(),
                     params: Vec::new(),
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/music-spotlight.toggle".into(),
                     action: "toggle".into(),
                     label: "Toggle Play / Pause".into(),
                     labels: BTreeMap::from([("th".into(), "สลับเล่น / หยุด".into())]),
                     system_image: "playpause.fill".into(),
                     params: Vec::new(),
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/music-spotlight.next".into(),
                     action: "next".into(),
                     label: "Next Track".into(),
                     labels: BTreeMap::from([("th".into(), "เพลงถัดไป".into())]),
                     system_image: "forward.fill".into(),
                     params: Vec::new(),
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/music-spotlight.previous".into(),
                     action: "previous".into(),
                     label: "Previous Track".into(),
                     labels: BTreeMap::from([("th".into(), "เพลงก่อนหน้า".into())]),
                     system_image: "backward.fill".into(),
                     params: Vec::new(),
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/music-spotlight.set_volume".into(),
                     action: "set_volume".into(),
                     label: "Set Player Volume".into(),
@@ -176,14 +176,12 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                         options: Vec::new(),
                         dynamic_source: None,
                     }],
-                },
+                }),
             ],
-            workspace_overrides: Vec::new(),
-            services: Vec::new(),
         }
     }
 
-    fn render_ui(ctx: &Value) -> UiPage {
+    fn render_ui(&self, ctx: &Value) -> UiPage {
         let loc = resolve_locale(ctx);
         let enabled = ctx_bool(ctx, "enabled", true);
         let now_playing = ctx_str(ctx, "now_playing_label", t(loc, "Nothing playing", &[("th", "ไม่มีเพลงที่เล่นอยู่")]));
@@ -231,25 +229,25 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                     title: Some(t(loc, "Status", &[("th", "สถานะ")]).into()),
                     info_text: None,
                     rows: vec![
-                        UiRow::Status {
+(UiRow::Status {
                             label: t(loc, "Now Playing", &[("th", "กำลังเล่น")]).into(),
                             value: now_playing,
                             is_warning: false,
                             monospace: false,
-                        },
-                        UiRow::Status {
+                        }).into(),
+(UiRow::Status {
                             label: t(loc, "Playback State", &[("th", "สถานะการเล่น")]).into(),
                             value: playback_state,
                             is_warning,
                             monospace: false,
-                        },
-                        UiRow::Status {
+                        }).into(),
+(UiRow::Status {
                             label: t(loc, "Indexed Recent Tracks", &[("th", "เพลงล่าสุดใน Spotlight")]).into(),
                             value: recent_count,
                             is_warning: false,
                             monospace: false,
-                        },
-                        UiRow::ActionBar {
+                        }).into(),
+(UiRow::ActionBar {
                             leading: vec![UiActionButton {
                                 id: "refresh_spotlight".into(),
                                 label: t(loc, "Refresh Spotlight", &[("th", "รีเฟรช Spotlight")]).into(),
@@ -260,8 +258,8 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                                 label: t(loc, "Clear Recent History", &[("th", "ล้างประวัติเพลงล่าสุด")]).into(),
                                 disabled: false,
                             }],
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Spotlight Indexing", &[("th", "การทำดัชนีใน Spotlight")]).into()),
@@ -277,7 +275,7 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                         .into(),
                     ),
                     rows: vec![
-                        UiRow::Toggle {
+(UiRow::Toggle {
                             id: "index_now_playing".into(),
                             label: t(loc, "Index Now Playing", &[("th", "แสดงเพลงที่กำลังเล่น")]).into(),
                             value: index_now_playing,
@@ -293,8 +291,8 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "index_recent_tracks".into(),
                             label: t(loc, "Index Recent Tracks", &[("th", "บันทึกเพลงที่เพิ่งฟัง")]).into(),
                             value: index_recent_tracks,
@@ -310,8 +308,8 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "fetch_artwork".into(),
                             label: t(loc, "Fetch Album Artwork", &[("th", "โหลดปกอัลบั้ม")]).into(),
                             value: fetch_artwork,
@@ -327,16 +325,16 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "max_recent_tracks".into(),
                             label: t(loc, "Max Recent Tracks", &[("th", "จำนวนเพลงล่าสุดสูงสุด")]).into(),
                             value: max_recent_tracks,
                             default_value: 20,
                             min: 5,
                             max: 100,
-                        },
-                        UiRow::Picker {
+                        }).into(),
+(UiRow::Picker {
                             id: "now_playing_action".into(),
                             label: t(loc, "On Now Playing Click", &[("th", "เมื่อกด Now Playing")]).into(),
                             value: now_playing_action,
@@ -358,8 +356,8 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                                     system_image: None,
                                 },
                             ],
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Player & Keywords", &[("th", "แอพเล่นเพลงและคำค้น")]).into()),
@@ -375,23 +373,23 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                         .into(),
                     ),
                     rows: vec![
-                        UiRow::TextField {
+(UiRow::TextField {
                             id: "target_app_bundle_id".into(),
                             label: t(loc, "Target App Bundle ID", &[("th", "Bundle ID แอพเป้าหมาย")]).into(),
                             value: target_app_bundle_id,
                             placeholder: DEFAULT_TARGET_APP_BUNDLE_ID.into(),
                             action_id: None,
                             action_label: None,
-                        },
-                        UiRow::TextField {
+                        }).into(),
+(UiRow::TextField {
                             id: "target_app_name".into(),
                             label: t(loc, "Target App Name", &[("th", "ชื่อแอพเป้าหมาย")]).into(),
                             value: target_app_name,
                             placeholder: DEFAULT_TARGET_APP_NAME.into(),
                             action_id: None,
                             action_label: None,
-                        },
-                        UiRow::EditableList {
+                        }).into(),
+(UiRow::EditableList {
                             id: "spotlight_keywords".into(),
                             empty_placeholder: t(
                                 loc,
@@ -403,9 +401,10 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                             add_prompt: "e.g. now playing".into(),
                             extra_action_id: None,
                             extra_action_label: None,
+                            ascii_only: false,
                             items: spotlight_keywords,
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "URL Scheme", &[("th", "URL Scheme")]).into()),
@@ -420,7 +419,8 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                         )
                         .into(),
                     ),
-                    rows: vec![UiRow::Toggle {
+                    rows: vec![
+(UiRow::Toggle {
                         id: "allow_url_triggers".into(),
                         label: t(
                             loc,
@@ -431,13 +431,17 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
                         value: allow_url_triggers,
                         info_text: None,
                         path_preview: None,
-                    }],
+                    }).into(),
+],
                 },
             ],
         }
     }
 
-    fn handle_event(_ctx: &Value, event: UiEvent) -> PluginActionResponse {
+    fn handle_event(&mut self, _ctx: &Value, __envelope: maitils_plugin_sdk::UiEventEnvelope) -> PluginActionResponse {
+        let Some(event) = __envelope.as_standard_event() else {
+            return PluginActionResponse::none();
+        };
         match event {
             UiEvent::SetEnabled { value } => PluginActionResponse::single(HostEffect::SetField {
                 key: "enabled".into(),
@@ -493,6 +497,31 @@ impl MaitilsPlugin for MusicSpotlightPlugin {
             UiEvent::RemoveListItem { id, value } if id == "spotlight_keywords" => {
                 PluginActionResponse::single(HostEffect::ListRemove { key: id, value })
             }
+            UiEvent::EditListItem {
+                id,
+                old_value,
+                new_value,
+            } if id == "spotlight_keywords" => {
+                let trimmed = new_value.trim();
+                if trimmed.is_empty() {
+                    PluginActionResponse::none()
+                } else {
+                    PluginActionResponse::single(HostEffect::ListReplace {
+                        key: id,
+                        old_value,
+                        new_value: trimmed.to_string(),
+                    })
+                }
+            }
+            UiEvent::MoveListItem {
+                id,
+                from_index,
+                to_index,
+            } if id == "spotlight_keywords" => PluginActionResponse::single(HostEffect::ListMove {
+                key: id,
+                from_index,
+                to_index,
+            }),
             UiEvent::TriggerAction { id } => match id.as_str() {
                 "refresh_spotlight" | "clear_recent_tracks" => {
                     PluginActionResponse::single(HostEffect::CapabilityAction { action: id })
@@ -524,7 +553,7 @@ mod tests {
 
     #[test]
     fn renders_ui_and_clamps_events() {
-        let page = MusicSpotlightPlugin::render_ui(&json!({
+        let page = (MusicSpotlightPlugin).render_ui(&json!({
             "enabled": true,
             "now_playing_label": "Song — Artist",
             "playback_state_label": "Playing",
@@ -533,47 +562,38 @@ mod tests {
         assert_eq!(page.title, "Music Spotlight");
         assert_eq!(page.sections.len(), 4);
 
-        let url_toggle = MusicSpotlightPlugin::handle_event(
-            &json!({}),
-            UiEvent::SetBool {
+        let url_toggle = (MusicSpotlightPlugin).handle_event(&json!({}), (UiEvent::SetBool {
                 id: "allow_url_triggers".into(),
                 value: true,
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             url_toggle.effects,
             vec![HostEffect::SetField {
                 key: "allow_url_triggers".into(),
                 value: json!(true),
-            }]
+            }.into()]
         );
 
-        let clamped = MusicSpotlightPlugin::handle_event(
-            &json!({}),
-            UiEvent::SetInt {
+        let clamped = (MusicSpotlightPlugin).handle_event(&json!({}), (UiEvent::SetInt {
                 id: "max_recent_tracks".into(),
                 value: 999,
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             clamped.effects,
             vec![HostEffect::SetField {
                 key: "max_recent_tracks".into(),
                 value: json!(100),
-            }]
+            }.into()]
         );
 
-        let action = MusicSpotlightPlugin::handle_event(
-            &json!({}),
-            UiEvent::TriggerAction {
+        let action = (MusicSpotlightPlugin).handle_event(&json!({}), (UiEvent::TriggerAction {
                 id: "refresh_spotlight".into(),
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             action.effects,
             vec![HostEffect::CapabilityAction {
                 action: "refresh_spotlight".into(),
-            }]
+            }.into()]
         );
     }
 }

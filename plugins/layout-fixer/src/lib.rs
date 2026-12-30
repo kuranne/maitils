@@ -39,6 +39,10 @@ fn preview_snippet(text: &str) -> String {
 }
 
 impl MaitilsPlugin for LayoutFixerPlugin {
+    fn create(_host: maitils_plugin_sdk::HostHandle) -> Self {
+        Self
+    }
+
     fn manifest() -> PluginManifest {
         PluginManifest {
             id: "kuranne/layout-fixer".into(),
@@ -59,27 +63,25 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                 reason: "Captures selected text with ⌘C and replaces it with converted text via ⌘V when you press the shortcut.".into(),
             }],
             app_extension: None,
-            triggers: Vec::new(),
-            conditions: Vec::new(),
-            url_actions: Vec::new(),
-            automation_actions: vec![AutomationActionContribution {
+            contracts: vec![
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                 id: "kuranne/layout-fixer.fix_selected_text".into(),
                 action: "fix_selected_text".into(),
                 label: "Fix Selected Text Layout".into(),
                 labels: BTreeMap::from([("th".into(), "แก้คำผิดลืมสลับภาษาที่เลือก".into())]),
                 system_image: "character.cursor.ibeam".into(),
                 params: Vec::new(),
-            }],
-            workspace_overrides: Vec::new(),
-            services: vec![ServiceContribution {
+            }),
+                maitils_plugin_sdk::ContractEntry::service("kuranne/layout-fixer", ServiceContribution {
                 capability: "text.transform".into(),
                 role: ServiceRole::Provider,
                 actions: vec!["is_available".into(), "hotkey".into(), "transform".into()],
-            }],
+            }),
+            ],
         }
     }
 
-    fn render_ui(ctx: &Value) -> UiPage {
+    fn render_ui(&self, ctx: &Value) -> UiPage {
         let loc = resolve_locale(ctx);
         let enabled = ctx_bool(ctx, "enabled", false);
         let has_ax = ctx_bool(ctx, "has_accessibility", false);
@@ -147,19 +149,19 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                     title: Some(t(loc, "Status", &[("th", "สถานะ")]).into()),
                     info_text: None,
                     rows: vec![
-                        UiRow::StatusWithActions {
+(UiRow::StatusWithActions {
                             label: t(loc, "Accessibility", &[("th", "การช่วยการเข้าถึง")]).into(),
                             value: ax_value.into(),
                             is_warning: !has_ax,
                             actions: ax_actions,
-                        },
-                        UiRow::Status {
+                        }).into(),
+(UiRow::Status {
                             label: t(loc, "Last Conversion", &[("th", "การแปลงล่าสุด")]).into(),
                             value: last_label,
                             is_warning: false,
                             monospace: false,
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Layout & Behavior", &[("th", "แป้นพิมพ์และการทำงาน")]).into()),
@@ -172,7 +174,7 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                         .into(),
                     ),
                     rows: vec![
-                        UiRow::Picker {
+(UiRow::Picker {
                             id: "layout_pair".into(),
                             label: t(loc, "Layout Pair", &[("th", "คู่แป้นพิมพ์")]).into(),
                             value: layout_pair.into(),
@@ -199,8 +201,8 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                                     system_image: None,
                                 },
                             ],
-                        },
-                        UiRow::Picker {
+                        }).into(),
+(UiRow::Picker {
                             id: "direction".into(),
                             label: t(loc, "Direction", &[("th", "ทิศทาง")]).into(),
                             value: direction.into(),
@@ -222,8 +224,8 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                                     system_image: None,
                                 },
                             ],
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "switch_input_source".into(),
                             label: t(
                                 loc,
@@ -234,33 +236,34 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                             value: switch_input,
                             info_text: None,
                             path_preview: None,
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Quick Test", &[("th", "ทดสอบแปลงข้อความ")]).into()),
                     info_text: None,
                     rows: vec![
-                        UiRow::TextField {
+(UiRow::TextField {
                             id: "test_input".into(),
                             label: t(loc, "Input", &[("th", "ข้อความต้นฉบับ")]).into(),
                             value: test_input.into(),
                             placeholder: "l;ylfu".into(),
                             action_id: Some("convert_test".into()),
                             action_label: Some(t(loc, "Convert", &[("th", "แปลง")]).into()),
-                        },
-                        UiRow::Status {
+                        }).into(),
+(UiRow::Status {
                             label: t(loc, "Result", &[("th", "ผลลัพธ์")]).into(),
                             value: output_label,
                             is_warning: false,
                             monospace: false,
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Configuration", &[("th", "ไฟล์ตั้งค่า")]).into()),
                     info_text: None,
-                    rows: vec![UiRow::CompactDetail {
+                    rows: vec![
+(UiRow::CompactDetail {
                         title: t(loc, "Config file", &[("th", "ตำแหน่งไฟล์ตั้งค่า")]).into(),
                         value: config_path.into(),
                         caption: t(
@@ -273,13 +276,17 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                         secondary_label: Some(t(loc, "Reveal", &[("th", "แสดงใน Finder")]).into()),
                         primary_action_id: Some("open_config".into()),
                         primary_label: Some(t(loc, "Open", &[("th", "เปิด")]).into()),
-                    }],
+                    }).into(),
+],
                 },
             ],
         }
     }
 
-    fn handle_event(ctx: &Value, event: UiEvent) -> PluginActionResponse {
+    fn handle_event(&mut self, ctx: &Value, __envelope: maitils_plugin_sdk::UiEventEnvelope) -> PluginActionResponse {
+        let Some(event) = __envelope.as_standard_event() else {
+            return PluginActionResponse::none();
+        };
         match event {
             UiEvent::SetEnabled { value } => PluginActionResponse::single(HostEffect::SetField {
                 key: "enabled".into(),
@@ -300,15 +307,15 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                     let (converted, _) = convert_text(&value, pair, dir);
                     PluginActionResponse {
                         effects: vec![
-                            HostEffect::SetField {
+(HostEffect::SetField {
                                 key: "test_input".into(),
                                 value: json!(value),
-                            },
-                            HostEffect::SetField {
+                            }).into(),
+(HostEffect::SetField {
                                 key: "test_output".into(),
                                 value: json!(converted),
-                            },
-                        ],
+                            }).into(),
+],
                     }
                 } else {
                     PluginActionResponse::single(HostEffect::SetField {
@@ -336,19 +343,19 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                     );
                     PluginActionResponse {
                         effects: vec![
-                            HostEffect::SetField {
+(HostEffect::SetField {
                                 key: "test_input".into(),
                                 value: json!(input),
-                            },
-                            HostEffect::SetField {
+                            }).into(),
+(HostEffect::SetField {
                                 key: "test_output".into(),
                                 value: json!(converted),
-                            },
-                            HostEffect::SetField {
+                            }).into(),
+(HostEffect::SetField {
                                 key: "last_conversion".into(),
                                 value: json!(note),
-                            },
-                        ],
+                            }).into(),
+],
                     }
                 }
                 "request_accessibility" | "open_accessibility_settings" | "reveal_config"
@@ -373,19 +380,19 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                 );
                 PluginActionResponse {
                     effects: vec![
-                        HostEffect::SetField {
+(HostEffect::SetField {
                             key: "last_conversion".into(),
                             value: json!(note),
-                        },
-                        HostEffect::ReplaceSelectedText {
+                        }).into(),
+(HostEffect::ReplaceSelectedText {
                             text: converted,
                             switch_input_source: if switch_input {
                                 Some(target_lang.to_string())
                             } else {
                                 None
                             },
-                        },
-                    ],
+                        }).into(),
+],
                 }
             }
             UiEvent::ResetDefaults => PluginActionResponse::single(HostEffect::ResetDefaults),
@@ -402,10 +409,10 @@ mod tests {
 
     #[test]
     fn renders_english_and_thai_ui_via_sdk_locale() {
-        let en_page = LayoutFixerPlugin::render_ui(&json!({ "locale": "en" }));
+        let en_page = (LayoutFixerPlugin).render_ui(&json!({ "locale": "en" }));
         assert_eq!(en_page.title, "Layout Typo Fixer");
 
-        let th_page = LayoutFixerPlugin::render_ui(&json!({ "locale": "th" }));
+        let th_page = (LayoutFixerPlugin).render_ui(&json!({ "locale": "th" }));
         assert_eq!(th_page.title, "แก้คำผิดลืมสลับภาษา");
         assert_eq!(th_page.sections[0].title.as_deref(), Some("สถานะ"));
     }
@@ -417,33 +424,27 @@ mod tests {
             "direction": "auto",
             "switch_input_source": true
         });
-        let resp = LayoutFixerPlugin::handle_event(
-            &ctx,
-            UiEvent::TransformText {
+        let resp = (LayoutFixerPlugin).handle_event(&ctx, (UiEvent::TransformText {
                 id: "fix_layout".into(),
                 text: "l;ylfu".into(),
-            },
-        );
+            }).to_envelope());
         assert!(resp.effects.iter().any(|e| matches!(
-            e,
-            HostEffect::ReplaceSelectedText {
+            e.as_standard_effect(),
+            Some(HostEffect::ReplaceSelectedText {
                 text,
                 switch_input_source: Some(lang)
-            } if text == "สวัสดี" && lang == "th"
+            }) if text == "สวัสดี" && lang == "th"
         )));
     }
 
     #[test]
     fn convert_test_uses_sample_placeholder_when_input_is_empty() {
-        let resp = LayoutFixerPlugin::handle_event(
-            &json!({ "layout_pair": "en_th_kedmanee", "direction": "auto" }),
-            UiEvent::TriggerAction {
+        let resp = (LayoutFixerPlugin).handle_event(&json!({ "layout_pair": "en_th_kedmanee", "direction": "auto" }), (UiEvent::TriggerAction {
                 id: "convert_test".into(),
-            },
-        );
+            }).to_envelope());
         assert!(resp.effects.iter().any(|e| matches!(
-            e,
-            HostEffect::SetField { key, value } if key == "test_output" && value == "สวัสดี"
+            e.as_standard_effect(),
+            Some(HostEffect::SetField { key, value }) if key == "test_output" && value == "สวัสดี"
         )));
     }
 }

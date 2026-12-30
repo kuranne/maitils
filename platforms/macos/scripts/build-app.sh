@@ -35,7 +35,7 @@ BUNDLE_RESOURCES_DIR="$CONTENTS_DIR/Resources"
 PLUGINS_DIST_DIR="$ROOT_DIR/dist/plugins"
 ICON_BUNDLE="$MACOS_DIR/Resources/AppIcon.icon"
 APP_VERSION="$(plutil -extract CFBundleShortVersionString raw "$MACOS_DIR/Resources/Info.plist")"
-PLUGIN_API_VERSION="4"
+PLUGIN_API_VERSION="5"
 RELEASE_BASE_URL="${RELEASE_BASE_URL:-}"
 ARCH="$(uname -m)"
 
@@ -59,7 +59,7 @@ SIGN_IDENTITY="$(resolve_sign_identity)"
 echo "Using code-signing identity: $SIGN_IDENTITY"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi -p maitils-plugin-automation -p maitils-plugin-menu-action -p maitils-plugin-menu-bar -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-workspace-flow
+cargo build --release -p maitils-ffi -p maitils-plugin-automation -p maitils-plugin-audio-router -p maitils-plugin-drop-shelf -p maitils-plugin-menu-action -p maitils-plugin-menu-bar -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-screen-ocr -p maitils-plugin-window-layout -p maitils-plugin-workspace-flow
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
 
@@ -211,22 +211,56 @@ package_rust_plugin() {
     local manifest_json
     manifest_json="$(python3 -c '
 import ctypes, json, sys
+
+class MaitilsOwnedBuffer(ctypes.Structure):
+    _fields_ = [
+        ("ptr", ctypes.c_void_p),
+        ("len", ctypes.c_size_t),
+        ("free_fn", ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p)),
+        ("alloc_ctx", ctypes.c_void_p),
+    ]
+
+class MaitilsPluginFactoryV1(ctypes.Structure):
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("get_manifest_json", ctypes.CFUNCTYPE(MaitilsOwnedBuffer)),
+        ("create_plugin", ctypes.c_void_p),
+    ]
+
+class MaitilsPluginEntry(ctypes.Structure):
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_major", ctypes.c_uint32),
+        ("abi_minor", ctypes.c_uint32),
+        ("get_factory", ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_char_p)),
+    ]
+
 lib = ctypes.CDLL(sys.argv[1])
-lib.maitils_plugin_manifest_json.argtypes = []
-lib.maitils_plugin_manifest_json.restype = ctypes.c_void_p
-lib.maitils_plugin_free_string.argtypes = [ctypes.c_void_p]
-lib.maitils_plugin_free_string.restype = None
-ptr = lib.maitils_plugin_manifest_json()
-if not ptr:
-    raise RuntimeError("maitils_plugin_manifest_json returned NULL")
+lib.maitils_plugin_entry.argtypes = []
+lib.maitils_plugin_entry.restype = ctypes.POINTER(MaitilsPluginEntry)
+entry_ptr = lib.maitils_plugin_entry()
+if not entry_ptr:
+    raise RuntimeError("maitils_plugin_entry returned NULL")
+entry = entry_ptr.contents
+expected_ver = int(sys.argv[2])
+if entry.abi_major != expected_ver:
+    raise RuntimeError(f"Expected ABI major {expected_ver}, got {entry.abi_major}")
+factory_ptr = entry.get_factory(b"maitils.plugin.factory/1")
+if not factory_ptr:
+    raise RuntimeError("Plugin missing maitils.plugin.factory/1")
+factory = ctypes.cast(factory_ptr, ctypes.POINTER(MaitilsPluginFactoryV1)).contents
+buf = factory.get_manifest_json()
+if not buf.ptr or buf.len == 0:
+    raise RuntimeError("get_manifest_json returned empty buffer")
 try:
-    raw = ctypes.string_at(ptr).decode("utf-8")
+    raw = ctypes.string_at(buf.ptr, buf.len).decode("utf-8")
 finally:
-    lib.maitils_plugin_free_string(ptr)
+    if buf.free_fn:
+        buf.free_fn(buf.ptr, buf.len, buf.alloc_ctx)
 data = json.loads(raw)
 api_ver = data.get("plugin_api_version")
-if api_ver != int(sys.argv[2]):
-    raise RuntimeError(f"Expected plugin_api_version {sys.argv[2]}, got {api_ver}")
+if api_ver != expected_ver:
+    raise RuntimeError(f"Expected plugin_api_version {expected_ver}, got {api_ver}")
 print(json.dumps(data))
 ' "$built_dylib" "$PLUGIN_API_VERSION")"
 
@@ -284,7 +318,7 @@ print(json.dumps(data))
 EOF
 
     printf '%s' "$manifest_json" | python3 -c '
-import json, sys
+import json, sys, tomllib
 
 data = json.load(sys.stdin)
 data["library"] = sys.argv[1]
@@ -292,12 +326,20 @@ if not data.get("platforms"):
     data["platforms"] = ["macos"]
 data.pop("app_extension", None)
 
+def strip_none(v):
+    if isinstance(v, dict):
+        return {k: strip_none(val) for k, val in v.items() if val is not None}
+    if isinstance(v, list):
+        return [strip_none(x) for x in v if x is not None]
+    return v
+
 def toml_key(k):
-    if k and all(c.isalnum() or c in "_-" for c in k):
+    if k and all((c.isascii() and (c.isalnum() or c in "_-")) for c in k):
         return k
     return json.dumps(k, ensure_ascii=False)
 
 def toml_val(v):
+    v = strip_none(v)
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, (int, float)):
@@ -307,7 +349,7 @@ def toml_val(v):
     if isinstance(v, list):
         return "[" + ", ".join(toml_val(x) for x in v) + "]"
     if isinstance(v, dict):
-        items = ", ".join(f"{toml_key(k)} = {toml_val(val)}" for k, val in v.items() if val is not None)
+        items = ", ".join(f"{toml_key(k)} = {toml_val(val)}" for k, val in v.items())
         return "{ " + items + " }"
     raise TypeError(f"Unsupported TOML value: {type(v)}")
 
@@ -337,25 +379,14 @@ for k, items in array_tables:
     for item in items:
         lines.append("")
         lines.append(f"[[{toml_key(k)}]]")
-        subtables = []
         for ik, iv in item.items():
             if iv is None:
                 continue
-            if isinstance(iv, list) and iv and all(isinstance(x, dict) for x in iv):
-                subtables.append((ik, iv))
-            elif isinstance(iv, dict) and not iv:
-                continue
-            else:
-                lines.append(f"{toml_key(ik)} = {toml_val(iv)}")
-        for sk, sitems in subtables:
-            for si in sitems:
-                lines.append("")
-                lines.append(f"[[{toml_key(k)}.{toml_key(sk)}]]")
-                for sik, siv in si.items():
-                    if siv is not None:
-                        lines.append(f"{toml_key(sik)} = {toml_val(siv)}")
+            lines.append(f"{toml_key(ik)} = {toml_val(iv)}")
 
-print("\n".join(lines))
+out = "\n".join(lines)
+tomllib.loads(out)
+print(out)
 ' "$lib_file" > "$contents/Resources/manifest.toml"
 
     if [[ -n "$companion_script" ]]; then
@@ -417,11 +448,13 @@ print(json.dumps(record))
 
 PLUGIN_RECORDS=()
 package_rust_plugin "automation"      "maitils_plugin_automation"
+package_rust_plugin "audio-router"    "maitils_plugin_audio_router"
 package_rust_plugin "menu-action"     "maitils_plugin_menu_action"
 package_rust_plugin "menu-bar"        "maitils_plugin_menu_bar"
 package_rust_plugin "music-spotlight" "maitils_plugin_music_spotlight"
 package_rust_plugin "superkey"        "maitils_plugin_superkey"
 package_rust_plugin "clipboard"       "maitils_plugin_clipboard"
+package_rust_plugin "drop-shelf"      "maitils_plugin_drop_shelf"
 package_rust_plugin "keep-awake"      "maitils_plugin_keep_awake"
 package_rust_plugin "layout-fixer"    "maitils_plugin_layout_fixer"
 package_rust_plugin "agent-noti"      "maitils_plugin_agent_noti"
@@ -433,6 +466,8 @@ package_rust_plugin "quicklook"       "maitils_plugin_quicklook" \
     "MaitilsQuickLook" \
     "MaitilsQuickLookThumbnail.appex" \
     "$QL_THUMB_BUNDLE_ID"
+package_rust_plugin "screen-ocr"      "maitils_plugin_screen_ocr"
+package_rust_plugin "window-layout"   "maitils_plugin_window_layout"
 package_rust_plugin "workspace-flow"  "maitils_plugin_workspace_flow"
 
 python3 -c 'import json,sys; print(json.dumps({"plugin_api_version":int(sys.argv[1]),"plugins":[json.loads(x) for x in sys.argv[2:]]}, indent=2))' \

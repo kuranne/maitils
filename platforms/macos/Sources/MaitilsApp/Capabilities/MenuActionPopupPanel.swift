@@ -1,31 +1,33 @@
 import AppKit
+import Observation
 import SwiftUI
 
 /// Non-activating floating panel presenting fuzzy-searchable menu bar commands for the target app.
+@Observable
 @MainActor
-final class MenuActionPopupController: ObservableObject {
-    @Published var searchQuery: String = ""
-    @Published var displayedItems: [MenuBarActionItem] = []
-    @Published var recentIDs: Set<String> = []
-    @Published var selectedIndex: Int = 0
-    @Published var focusTrigger: UInt64 = 0
-    @Published var targetAppName: String = ""
-    @Published var targetAppIcon: NSImage?
-    @Published var copiedFlashID: String?
-    @Published var statusNote: String?
+final class MenuActionPopupController {
+    var searchQuery: String = ""
+    var displayedItems: [MenuBarActionItem] = []
+    var recentIDs: Set<String> = []
+    var selectedIndex: Int = 0
+    var focusTrigger: UInt64 = 0
+    var targetAppName: String = ""
+    var targetAppIcon: NSImage?
+    var copiedFlashID: String?
+    var statusNote: String?
 
     var isVisible: Bool { panel?.isVisible == true }
 
-    private var panel: MenuActionFloatingPanel?
-    private var keyMonitor: Any?
-    private var globalClickMonitor: Any?
-    private var copiedFlashTask: Task<Void, Never>?
+    @ObservationIgnored private var panel: MaitilsFloatingPanel?
+    @ObservationIgnored private var keyMonitor: Any?
+    @ObservationIgnored private var globalClickMonitor: Any?
+    @ObservationIgnored private var copiedFlashTask: Task<Void, Never>?
 
-    private var scannedItems: [ScannedMenuItem] = []
-    private var scannedByID: [String: ScannedMenuItem] = [:]
-    private var targetApp: NSRunningApplication?
-    private var lastExternalApp: NSRunningApplication?
-    private nonisolated(unsafe) var workspaceObserver: NSObjectProtocol?
+    @ObservationIgnored private var scannedItems: [ScannedMenuItem] = []
+    @ObservationIgnored private var scannedByID: [String: ScannedMenuItem] = [:]
+    @ObservationIgnored private var targetApp: NSRunningApplication?
+    @ObservationIgnored private var lastExternalApp: NSRunningApplication?
+    @ObservationIgnored private nonisolated(unsafe) var workspaceObserver: NSObjectProtocol?
 
     private let recentPathsProvider: (String) -> [String]
     private let includeDisabledProvider: () -> Bool
@@ -144,7 +146,7 @@ final class MenuActionPopupController: ObservableObject {
         if panel != nil {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let current = self.panel, !current.isVisible else { return }
-                current.contentView = nil
+                current.tearDown()
                 self.panel = nil
             }
         }
@@ -232,29 +234,19 @@ final class MenuActionPopupController: ObservableObject {
         }
     }
 
-    private func ensurePanel() -> MenuActionFloatingPanel {
+    private func ensurePanel() -> MaitilsFloatingPanel {
         if let existing = panel {
             return existing
         }
-        let created = MenuActionFloatingPanel(
+        let created = MaitilsFloatingPanel.make(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 420),
-            styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
+            styleMask: [.titled, .fullSizeContentView],
+            level: .floating,
+            acceptsKey: true,
+            hasShadow: true,
+            movableByBackground: true,
+            hideTitleBarChrome: true
         )
-        created.isFloatingPanel = true
-        created.level = .floating
-        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
-        created.titleVisibility = .hidden
-        created.titlebarAppearsTransparent = true
-        created.isMovableByWindowBackground = true
-        created.standardWindowButton(.closeButton)?.isHidden = true
-        created.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        created.standardWindowButton(.zoomButton)?.isHidden = true
-        created.backgroundColor = .clear
-        created.hasShadow = true
-        // Must stay false on a non-activating panel so it does not vanish while NSApp is inactive.
-        created.hidesOnDeactivate = false
         created.onResignKey = { [weak self] in
             self?.hide(restoreFocus: false)
         }
@@ -335,21 +327,8 @@ final class MenuActionPopupController: ObservableObject {
     }
 }
 
-/// Non-activating panel subclass allowed to become key so search typing works immediately.
-private final class MenuActionFloatingPanel: NSPanel {
-    var onResignKey: (() -> Void)?
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-
-    override func resignKey() {
-        super.resignKey()
-        onResignKey?()
-    }
-}
-
 private struct MenuActionPopupView: View {
-    @ObservedObject var popup: MenuActionPopupController
+    @Bindable var popup: MenuActionPopupController
     @FocusState private var searchFocused: Bool
 
     var body: some View {

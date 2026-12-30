@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Foundation
 import MaitilsBridge
+import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -9,8 +10,9 @@ import UniformTypeIdentifiers
 ///
 /// Owns `MenuBarManager` (single toggle `NSStatusItem` + native macOS 27 `MenuBarClientCore`
 /// allowlist assertions), a customizable global hotkey (`'MTMB'`), and ABI v4 `PluginBus` hooks.
+@Observable
 @MainActor
-final class MenuBarCapability: HostPluginCapability, ObservableObject {
+final class MenuBarCapability: HostPluginCapability {
     private static let excludedSystemBundleIDs: Set<String> = [
         "com.apple.controlcenter",
         "com.apple.systemuiserver",
@@ -21,11 +23,12 @@ final class MenuBarCapability: HostPluginCapability, ObservableObject {
 
     let id = "kuranne/menu-bar"
 
-    private let runtime: RustRuntime
-    private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4D42) // 'MTMB'
-    private let overlayController = OverlayListController()
-    private let subject = PassthroughSubject<Void, Never>()
-    private var manager: MenuBarManager!
+    @ObservationIgnored private let runtime: RustRuntime
+    @ObservationIgnored private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4D42) // 'MTMB'
+    @ObservationIgnored private let overlayController = OverlayListController()
+    @ObservationIgnored private let subject = PassthroughSubject<Void, Never>()
+    private(set) var stateRevision: UInt64 = 0
+    @ObservationIgnored private var manager: MenuBarManager!
     private var configPath: String = ""
     private var values: [String: Any] = [:]
     private var enabled: Bool = false
@@ -208,6 +211,10 @@ final class MenuBarCapability: HostPluginCapability, ObservableObject {
                 addHiddenApp(value)
             case .listRemove(let key, let value) where key == "hidden_apps":
                 removeHiddenApp(value)
+            case .listReplace(let key, let oldValue, let newValue) where key == "hidden_apps":
+                replaceHiddenApp(old: oldValue, new: newValue)
+            case .listMove(let key, let fromIndex, let toIndex) where key == "hidden_apps":
+                moveHiddenApp(fromIndex: fromIndex, toIndex: toIndex)
             case .capabilityAction(let action):
                 switch action {
                 case "toggle_visibility":
@@ -370,6 +377,43 @@ final class MenuBarCapability: HostPluginCapability, ObservableObject {
         notifyChanged()
     }
 
+    private func replaceHiddenApp(old: String, new raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let host = Bundle.main.bundleIdentifier, trimmed.caseInsensitiveCompare(host) == .orderedSame {
+            return
+        }
+        var current = hiddenApps
+        guard let idx = current.firstIndex(where: { $0.caseInsensitiveCompare(old) == .orderedSame }) else {
+            return
+        }
+        if current.enumerated().contains(where: {
+            $0.offset != idx && $0.element.caseInsensitiveCompare(trimmed) == .orderedSame
+        }) {
+            return
+        }
+        current[idx] = trimmed
+        values["hidden_apps"] = current
+        persistConfig()
+        manager.applySettings(currentSettings)
+        notifyChanged()
+    }
+
+    private func moveHiddenApp(fromIndex: Int, toIndex: Int) {
+        var current = hiddenApps
+        guard current.indices.contains(fromIndex),
+              current.indices.contains(toIndex),
+              fromIndex != toIndex else {
+            return
+        }
+        let item = current.remove(at: fromIndex)
+        current.insert(item, at: toIndex)
+        values["hidden_apps"] = current
+        persistConfig()
+        manager.applySettings(currentSettings)
+        notifyChanged()
+    }
+
     private func pickHiddenAppFromFinder() {
         NSApp.keyWindow?.makeFirstResponder(nil)
         let panel = NSOpenPanel()
@@ -469,16 +513,17 @@ final class MenuBarCapability: HostPluginCapability, ObservableObject {
     }
 
     private func notifyChanged() {
-        objectWillChange.send()
+        stateRevision &+= 1
         subject.send()
     }
 }
 
 /// Shortcut recorder section contributed to the host `Shortcuts` tab for `kuranne/menu-bar`.
 private struct MenuBarShortcutsSection: View {
-    @ObservedObject var capability: MenuBarCapability
+    let capability: MenuBarCapability
 
     var body: some View {
+        let _ = capability.stateRevision
         let isTH = AppLocale.effectiveLanguageCode() == "th"
 
         Section {

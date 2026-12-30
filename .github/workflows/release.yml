@@ -58,6 +58,7 @@ jobs:
               info_version = plistlib.load(f)["CFBundleShortVersionString"]
 
           core_manifests = [
+              "core/maitils-abi/Cargo.toml",
               "core/maitils-core/Cargo.toml",
               "core/maitils-ffi/Cargo.toml",
               "core/maitils-plugin-sdk/Cargo.toml",

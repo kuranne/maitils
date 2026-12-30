@@ -29,6 +29,10 @@ fn ctx_i64(ctx: &Value, key: &str, default: i64) -> i64 {
 }
 
 impl MaitilsPlugin for SuperKeyPlugin {
+    fn create(_host: maitils_plugin_sdk::HostHandle) -> Self {
+        Self
+    }
+
     fn manifest() -> PluginManifest {
         PluginManifest {
             id: "kuranne/superkey".into(),
@@ -49,10 +53,8 @@ impl MaitilsPlugin for SuperKeyPlugin {
                 reason: "Intercepts the configured trigger key via CGEventTap to emit Super modifier chords or tap actions.".into(),
             }],
             app_extension: None,
-            triggers: Vec::new(),
-            conditions: Vec::new(),
-            url_actions: Vec::new(),
-            automation_actions: vec![AutomationActionContribution {
+            contracts: vec![
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                 id: "kuranne/superkey.set_enabled".into(),
                 action: "set_enabled".into(),
                 label: "Enable / Disable Super Key".into(),
@@ -71,13 +73,12 @@ impl MaitilsPlugin for SuperKeyPlugin {
                     options: Vec::new(),
                     dynamic_source: None,
                 }],
-            }],
-            workspace_overrides: Vec::new(),
-            services: Vec::new(),
+            }),
+            ],
         }
     }
 
-    fn render_ui(ctx: &Value) -> UiPage {
+    fn render_ui(&self, ctx: &Value) -> UiPage {
         let enabled = ctx_bool(ctx, "enabled", false);
         let status_badge = ctx_str(ctx, "status_badge_text", "Stopped");
         let has_ax = ctx_bool(ctx, "has_accessibility", false);
@@ -130,7 +131,7 @@ impl MaitilsPlugin for SuperKeyPlugin {
             primary_label: Some("Open…".into()),
         }];
         if let Some(error) = last_config_error {
-            config_rows.push(UiRow::ErrorCaption { text: error });
+            config_rows.push((UiRow::ErrorCaption { text: error }).into());
         }
 
         UiPage {
@@ -145,26 +146,26 @@ impl MaitilsPlugin for SuperKeyPlugin {
                     title: Some("Status & Permissions".into()),
                     info_text: None,
                     rows: vec![
-                        UiRow::Status {
+(UiRow::Status {
                             label: "Event Tap".into(),
                             value: status_badge.clone(),
                             is_warning: enabled && status_badge != "Running",
                             monospace: false,
-                        },
-                        ax_row,
-                        UiRow::Status {
+                        }).into(),
+ax_row.into(),
+(UiRow::Status {
                             label: "Last Event".into(),
                             value: last_event,
                             is_warning: false,
                             monospace: false,
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some("Key Mapping".into()),
                     info_text: Some("Hold the trigger key with another key to send the active chord, or tap and release within Tap Threshold to send the quick-tap action.".into()),
                     rows: vec![
-                        UiRow::Picker {
+(UiRow::Picker {
                             id: "trigger_key".into(),
                             label: "Trigger Key".into(),
                             value: trigger_key,
@@ -176,21 +177,21 @@ impl MaitilsPlugin for SuperKeyPlugin {
                                 UiPickerOption { value: "left_control".into(), label: "Left Control (⌃)".into(), system_image: None },
                                 UiPickerOption { value: "caps_lock".into(), label: "Caps Lock (hidutil → F18)".into(), system_image: None },
                             ],
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "include_shift".into(),
                             label: "Include Shift (Hyper ⌃⌥⇧⌘)".into(),
                             value: include_shift,
                             info_text: None,
                             path_preview: None,
-                        },
-                        UiRow::Status {
+                        }).into(),
+(UiRow::Status {
                             label: "Active Chord".into(),
                             value: if include_shift { "⌃ ⌥ ⇧ ⌘".into() } else { "⌃ ⌥ ⌘".into() },
                             is_warning: false,
                             monospace: true,
-                        },
-                        UiRow::Picker {
+                        }).into(),
+(UiRow::Picker {
                             id: "tap_action".into(),
                             label: "Quick Tap Action".into(),
                             value: tap_action,
@@ -200,27 +201,30 @@ impl MaitilsPlugin for SuperKeyPlugin {
                                 UiPickerOption { value: "caps_lock".into(), label: "Caps Lock".into(), system_image: None },
                                 UiPickerOption { value: "none".into(), label: "None".into(), system_image: None },
                             ],
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "tap_timeout_ms".into(),
                             label: "Tap Threshold (ms)".into(),
                             value: tap_timeout_ms,
                             default_value: 250,
                             min: 50,
                             max: 1000,
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some("Configuration".into()),
                     info_text: None,
-                    rows: config_rows,
+                    rows: config_rows.into_iter().map(Into::into).collect(),
                 },
             ],
         }
     }
 
-    fn handle_event(_ctx: &Value, event: UiEvent) -> PluginActionResponse {
+    fn handle_event(&mut self, _ctx: &Value, __envelope: maitils_plugin_sdk::UiEventEnvelope) -> PluginActionResponse {
+        let Some(event) = __envelope.as_standard_event() else {
+            return PluginActionResponse::none();
+        };
         match event {
             UiEvent::SetEnabled { value } => PluginActionResponse::single(HostEffect::SetField {
                 key: "enabled".into(),
@@ -266,26 +270,23 @@ mod tests {
         assert_eq!(manifest.id, "kuranne/superkey");
         assert_eq!(manifest.plugin_api_version, PLUGIN_API_VERSION);
 
-        let page = SuperKeyPlugin::render_ui(&json!({
+        let page = (SuperKeyPlugin).render_ui(&json!({
             "enabled": true,
             "include_shift": true,
             "has_accessibility": false
         }));
         assert_eq!(page.sections.len(), 3);
 
-        let resp = SuperKeyPlugin::handle_event(
-            &json!({}),
-            UiEvent::SetInt {
+        let resp = (SuperKeyPlugin).handle_event(&json!({}), (UiEvent::SetInt {
                 id: "tap_timeout_ms".into(),
                 value: 5000,
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             resp.effects,
             vec![HostEffect::SetField {
                 key: "tap_timeout_ms".into(),
                 value: json!(1000)
-            }]
+            }.into()]
         );
     }
 }

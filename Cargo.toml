@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "core/maitils-abi",
     "core/maitils-plugin-sdk",
     "core/maitils-core",
     "core/maitils-ffi",
@@ -8,12 +9,16 @@ members = [
     "plugins/music-spotlight",
     "plugins/superkey",
     "plugins/clipboard",
+    "plugins/drop-shelf",
     "plugins/keep-awake",
     "plugins/layout-fixer",
     "plugins/agent-noti",
+    "plugins/audio-router",
     "plugins/menu-action",
     "plugins/menu-bar",
     "plugins/quicklook",
+    "plugins/screen-ocr",
+    "plugins/window-layout",
     "plugins/workspace-flow",
 ]
 

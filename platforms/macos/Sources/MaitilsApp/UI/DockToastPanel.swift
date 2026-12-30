@@ -1,5 +1,6 @@
 import AppKit
 import MaitilsBridge
+import Observation
 import SwiftUI
 
 /// Screen placement for `DockToastController`.
@@ -24,18 +25,19 @@ struct DockToastMessage: Equatable, Sendable {
 /// Reuses its `NSPanel` across rapid updates and releases the window and hosting view
 /// automatically after fading out. When `focusApp` is set, clicking the HUD activates
 /// that app (or opens it via bundle ID) and dismisses the HUD.
+@Observable
 @MainActor
-final class DockToastController: ObservableObject {
-    @Published var message: DockToastMessage?
-    @Published var isVisible: Bool = false
+final class DockToastController {
+    var message: DockToastMessage?
+    var isVisible: Bool = false
 
     private static let dockDomain = "com.apple.dock"
 
-    private var panel: DockToastPanel?
-    private var hostingView: NSHostingView<DockToastView>?
-    private var hideTimer: DispatchSourceTimer?
-    private var generation: UInt64 = 0
-    private var activePosition: DockToastPosition = .dock
+    @ObservationIgnored private var panel: MaitilsFloatingPanel?
+    @ObservationIgnored private var hostingView: NSHostingView<DockToastView>?
+    @ObservationIgnored private var hideTimer: DispatchSourceTimer?
+    @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var activePosition: DockToastPosition = .dock
 
     func show(_ message: DockToastMessage, duration: Double = 1.8) {
         generation &+= 1
@@ -139,8 +141,7 @@ final class DockToastController: ObservableObject {
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == expectedGen else { return }
-                current.orderOut(nil)
-                current.contentView = nil
+                current.tearDown()
                 if self.panel === current {
                     self.panel = nil
                     self.hostingView = nil
@@ -155,32 +156,25 @@ final class DockToastController: ObservableObject {
         generation &+= 1
         hideTimer?.cancel()
         hideTimer = nil
-        panel?.orderOut(nil)
-        panel?.contentView = nil
+        panel?.tearDown()
         panel = nil
         hostingView = nil
         message = nil
         isVisible = false
     }
 
-    private func ensurePanel() -> DockToastPanel {
+    private func ensurePanel() -> MaitilsFloatingPanel {
         if let existing = panel {
             return existing
         }
-        let created = DockToastPanel(
+        let created = MaitilsFloatingPanel.make(
             contentRect: NSRect(x: 0, y: 0, width: 200, height: 64),
-            styleMask: [.nonactivatingPanel, .borderless],
-            backing: .buffered,
-            defer: false
+            styleMask: [.borderless],
+            level: .statusBar,
+            acceptsKey: false,
+            hasShadow: false,
+            ignoresMouseEvents: true
         )
-        created.isFloatingPanel = true
-        created.level = .statusBar
-        created.hidesOnDeactivate = false
-        created.isOpaque = false
-        created.backgroundColor = .clear
-        created.hasShadow = false
-        created.ignoresMouseEvents = true
-        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
 
         let hosting = NSHostingView(rootView: DockToastView(controller: self))
         created.contentView = hosting
@@ -258,13 +252,8 @@ final class DockToastController: ObservableObject {
     }
 }
 
-private final class DockToastPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-}
-
 private struct DockToastView: View {
-    @ObservedObject var controller: DockToastController
+    let controller: DockToastController
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 

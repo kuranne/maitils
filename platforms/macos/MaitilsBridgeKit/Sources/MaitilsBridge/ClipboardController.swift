@@ -303,6 +303,31 @@ public final class ClipboardController: ObservableObject {
         persistNow(reconfigureHooks: false)
     }
 
+    /// Replaces an ignored app bundle ID in place while preserving list order and preventing duplicates.
+    public func replaceIgnoredApp(old: String, new raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let idx = ignoredApps.firstIndex(of: old) else { return }
+        if ignoredApps.enumerated().contains(where: {
+            $0.offset != idx && $0.element.caseInsensitiveCompare(trimmed) == .orderedSame
+        }) {
+            return
+        }
+        ignoredApps[idx] = trimmed
+        persistNow(reconfigureHooks: false)
+    }
+
+    /// Reorders an ignored app entry from `fromIndex` to `toIndex` and persists immediately.
+    public func moveIgnoredApp(fromIndex: Int, toIndex: Int) {
+        guard ignoredApps.indices.contains(fromIndex),
+              ignoredApps.indices.contains(toIndex),
+              fromIndex != toIndex else {
+            return
+        }
+        let item = ignoredApps.remove(at: fromIndex)
+        ignoredApps.insert(item, at: toIndex)
+        persistNow(reconfigureHooks: false)
+    }
+
     /// Pops and pastes the oldest unpasted item in FIFO order.
     public func pasteNextFIFO() {
         syncPasteboardNow()
@@ -314,6 +339,27 @@ public final class ClipboardController: ObservableObject {
     public func pasteEntry(id: UInt64) {
         guard let action = runtime.getClipboardEntry(id: id) else { return }
         handlePasteAction(action)
+    }
+
+    /// Fetches the full stored payload for `id` without modifying FIFO queue state.
+    public func entryPayload(id: UInt64) -> (payload: ClipboardPayloadDTO, resolvedImagePath: String?)? {
+        guard case .paste(let entry, let imagePath, _) = runtime.getClipboardEntry(id: id) else {
+            return nil
+        }
+        return (entry.payload, imagePath)
+    }
+
+    /// Copies the stored entry `id` to the system pasteboard without synthesizing ⌘V.
+    @discardableResult
+    public func copyEntryToPasteboardOnly(id: UInt64) -> Bool {
+        guard let (payload, imagePath) = entryPayload(id: id) else { return false }
+        let ok = writePayloadToPasteboard(payload, resolvedImagePath: imagePath)
+        if ok {
+            let current = NSPasteboard.general.changeCount
+            lastSelfWriteChangeCount = current
+            lastObservedChangeCount = current
+        }
+        return ok
     }
 
     /// Clears the pending Always-on FIFO/LIFO queue without deleting history.

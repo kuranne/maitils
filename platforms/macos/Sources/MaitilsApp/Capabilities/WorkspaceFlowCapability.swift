@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Foundation
 import MaitilsBridge
+import Observation
 import SwiftUI
 
 /// Shared registry exposing the active `WorkspaceFlowCapability` solely for the Dock context menu.
@@ -46,20 +47,22 @@ private final class WorkspaceFlowDockMenuTarget: NSObject {
 }
 
 /// Host capability backing the pure-Rust `kuranne/workspace-flow` plugin.
+@Observable
 @MainActor
-final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
+final class WorkspaceFlowCapability: HostPluginCapability {
     let id = "kuranne/workspace-flow"
 
-    private let runtime: RustRuntime
+    @ObservationIgnored private let runtime: RustRuntime
     let dockManager: DockManager
     let workspaceStore: WorkspaceStore
-    private let overlayController = OverlayListController()
-    private let dockToastController = DockToastController()
-    private lazy var dockMenuTarget = WorkspaceFlowDockMenuTarget(capability: self)
-    private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C57) // 'MTLW'
-    private let subject = PassthroughSubject<Void, Never>()
+    @ObservationIgnored private let overlayController = OverlayListController()
+    @ObservationIgnored private let dockToastController = DockToastController()
+    @ObservationIgnored private lazy var dockMenuTarget = WorkspaceFlowDockMenuTarget(capability: self)
+    @ObservationIgnored private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C57) // 'MTLW'
+    @ObservationIgnored private let subject = PassthroughSubject<Void, Never>()
+    private(set) var stateRevision: UInt64 = 0
     private var config: [String: Any] = [:]
-    private var suppressConfigDidSet = false
+    @ObservationIgnored private var suppressConfigDidSet = false
 
     var switcherHotkey: HotkeyBindingDTO = .unassigned {
         didSet {
@@ -128,7 +131,7 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
     }
 
     private func notifyChanged() {
-        objectWillChange.send()
+        stateRevision &+= 1
         subject.send()
     }
 
@@ -1288,6 +1291,72 @@ final class WorkspaceFlowCapability: HostPluginCapability, ObservableObject {
             lastActionNote = error.localizedDescription
         }
         notifyChanged()
+    }
+
+    @discardableResult
+    func renameWorkspace(oldID: String, to newName: String) -> String? {
+        guard !oldID.isEmpty else { return nil }
+        do {
+            let renamed = try workspaceStore.rename(oldID: oldID, to: newName)
+            let newID = renamed.id
+            if newID != oldID {
+                if activeWorkspaceID == oldID {
+                    activeWorkspaceID = newID
+                    config["active_workspace"] = newID
+                    persistConfig()
+                }
+                if let binding = itemHotkeys.removeValue(forKey: "workspace:\(oldID)") {
+                    itemHotkeys["workspace:\(newID)"] = binding
+                    persistHotkeys()
+                    syncHotkeys()
+                }
+            }
+            syncSelections()
+            statusIsWarning = false
+            lastActionNote = "Renamed workspace '\(oldID)' to '\(newID)'"
+            notifyChanged()
+            return newID
+        } catch {
+            statusIsWarning = true
+            lastActionNote = error.localizedDescription
+            notifyChanged()
+            return nil
+        }
+    }
+
+    @discardableResult
+    func renameDockProfile(oldID: String, to newName: String) -> String? {
+        guard !oldID.isEmpty else { return nil }
+        do {
+            let newID = try dockManager.renameProfile(oldID: oldID, to: newName)
+            if newID != oldID {
+                if activeDockProfile == oldID {
+                    activeDockProfile = newID
+                    config["active_dock_profile"] = newID
+                    persistConfig()
+                }
+                for wsID in workspaceStore.listIDs() {
+                    guard var ws = workspaceStore.load(id: wsID), ws.dockProfile == oldID else { continue }
+                    ws.dockProfile = newID
+                    try? workspaceStore.save(ws)
+                }
+                if let binding = itemHotkeys.removeValue(forKey: "dock:\(oldID)") {
+                    itemHotkeys["dock:\(newID)"] = binding
+                    persistHotkeys()
+                    syncHotkeys()
+                }
+            }
+            syncSelections()
+            statusIsWarning = false
+            lastActionNote = "Renamed Dock profile '\(oldID)' to '\(newID)'"
+            notifyChanged()
+            return newID
+        } catch {
+            statusIsWarning = true
+            lastActionNote = error.localizedDescription
+            notifyChanged()
+            return nil
+        }
     }
 
     func openWorkspaceTOML(id: String) {

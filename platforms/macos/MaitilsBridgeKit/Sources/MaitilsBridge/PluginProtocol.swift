@@ -4,8 +4,8 @@ import SwiftUI
 
 /// ABI constants shared between the Maitils host app and loadable pure-Rust `.maitilsplugin` bundles.
 public enum MaitilsPluginABI {
-    /// Must match `maitils_plugin_sdk::PLUGIN_API_VERSION`.
-    public static let currentVersion: Int = 4
+    /// Must match `maitils_abi::MAITILS_ABI_MAJOR` / `maitils_plugin_sdk::PLUGIN_API_VERSION`.
+    public static let currentVersion: Int = 5
 }
 
 /// Parsed canonical plugin URL (`maitils://<author>/<plugin>/<action>[/<arg>...]`).

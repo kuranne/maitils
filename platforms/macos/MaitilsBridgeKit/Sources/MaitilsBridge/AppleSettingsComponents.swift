@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Maps a manifest tint token name into a SwiftUI `Color`.
 public func settingsTintColor(for name: String) -> Color {
@@ -892,6 +893,13 @@ public struct SettingsCompactDetailRows: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
+                .contextMenu {
+                    let isTH = Locale.preferredLanguages.first?.lowercased().hasPrefix("th") == true
+                    Button(isTH ? "คัดลอก" : "Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(value, forType: .string)
+                    }
+                }
         }
 
         HStack(alignment: .center, spacing: 12) {
@@ -1007,16 +1015,185 @@ public struct SettingsCommitTextField: View {
     }
 }
 
-/// Bordered editable list box with inline double-click rename and a bottom `+ | −` action bar matching Apple System Settings.
+/// Single-line borderless AppKit text field restricted to Roman/ASCII keyboard layouts.
+///
+/// Automatically switches away from non-Roman input sources (e.g. Thai, CJK) while focused so
+/// URLs, bundle IDs, and command strings can be edited reliably without layout switching friction.
+public struct SettingsRomanTextField: NSViewRepresentable {
+    @Binding public var text: String
+    public var placeholder: String
+    public var onSubmit: () -> Void
+    public var onCancel: () -> Void
+
+    public init(
+        text: Binding<String>,
+        placeholder: String = "",
+        onSubmit: @escaping () -> Void = {},
+        onCancel: @escaping () -> Void = {}
+    ) {
+        self._text = text
+        self.placeholder = placeholder
+        self.onSubmit = onSubmit
+        self.onCancel = onCancel
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text, onSubmit: onSubmit, onCancel: onCancel)
+    }
+
+    public func makeNSView(context: Context) -> FocusRomanTextField {
+        let field = FocusRomanTextField()
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.isEditable = true
+        field.isSelectable = true
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byClipping
+        field.isAutomaticTextCompletionEnabled = false
+        field.font = NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize + 1, weight: .regular)
+        field.textColor = .labelColor
+        field.placeholderString = placeholder
+        field.stringValue = text
+        if let cell = field.cell as? NSTextFieldCell {
+            cell.isScrollable = true
+            cell.wraps = false
+            cell.allowedInputSourceLocales = [NSAllRomanInputSourcesLocaleIdentifier]
+        }
+        field.delegate = context.coordinator
+        field.onFirstWindowAttach = { [weak field] in
+            guard let field, let window = field.window else { return }
+            window.makeFirstResponder(field)
+            if let editor = field.currentEditor() {
+                editor.selectedRange = NSRange(location: 0, length: field.stringValue.utf16.count)
+            }
+        }
+        return field
+    }
+
+    public func updateNSView(_ nsView: FocusRomanTextField, context: Context) {
+        context.coordinator.text = $text
+        context.coordinator.onSubmit = onSubmit
+        context.coordinator.onCancel = onCancel
+        if nsView.stringValue != text {
+            nsView.stringValue = text
+        }
+        if nsView.placeholderString != placeholder {
+            nsView.placeholderString = placeholder
+        }
+    }
+
+    public final class FocusRomanTextField: NSTextField {
+        var onFirstWindowAttach: (() -> Void)?
+        private var didRequestFocus = false
+
+        public override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, !didRequestFocus else { return }
+            didRequestFocus = true
+            DispatchQueue.main.async { [weak self] in
+                self?.onFirstWindowAttach?()
+            }
+        }
+    }
+
+    public final class Coordinator: NSObject, NSTextFieldDelegate {
+        var text: Binding<String>
+        var onSubmit: () -> Void
+        var onCancel: () -> Void
+        private var didFinishWithAction = false
+
+        init(text: Binding<String>, onSubmit: @escaping () -> Void, onCancel: @escaping () -> Void) {
+            self.text = text
+            self.onSubmit = onSubmit
+            self.onCancel = onCancel
+        }
+
+        public func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            text.wrappedValue = field.stringValue
+        }
+
+        public func controlTextDidEndEditing(_ obj: Notification) {
+            guard !didFinishWithAction else {
+                didFinishWithAction = false
+                return
+            }
+            if let field = obj.object as? NSTextField {
+                text.wrappedValue = field.stringValue
+            }
+            onSubmit()
+        }
+
+        public func control(
+            _ control: NSControl,
+            textView: NSTextView,
+            doCommandBy commandSelector: Selector
+        ) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                didFinishWithAction = true
+                text.wrappedValue = control.stringValue
+                onSubmit()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                didFinishWithAction = true
+                onCancel()
+                return true
+            }
+            return false
+        }
+    }
+}
+
+private struct EditableListDropDelegate: DropDelegate {
+    let targetIndex: Int
+    @Binding var draggingIndex: Int?
+    @Binding var dropTargetIndex: Int?
+    let onMove: (Int, Int) -> Void
+
+    func dropEntered(info: DropInfo) {
+        if draggingIndex != nil && draggingIndex != targetIndex {
+            dropTargetIndex = targetIndex
+        }
+    }
+
+    func dropExited(info: DropInfo) {
+        if dropTargetIndex == targetIndex {
+            dropTargetIndex = nil
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        defer {
+            draggingIndex = nil
+            dropTargetIndex = nil
+        }
+        guard let from = draggingIndex, from != targetIndex else {
+            return false
+        }
+        onMove(from, targetIndex)
+        return true
+    }
+}
+
+/// Bordered editable list box with inline double-click edit, `Edit`/`Copy`/`Move`/`Delete` context menu,
+/// optional drag-to-reorder, optional ASCII-only Roman input, and a bottom `+ | −` action bar.
 public struct SettingsEditableListBox: View {
     public let items: [String]
     public let emptyPlaceholder: String
     public let iconName: String
     public let addPrompt: String
     public var extraButtonTitle: String?
+    public var asciiOnly: Bool
     public let onAdd: (String) -> Void
     public var onExtraAction: (() -> Void)?
     public var onEdit: ((String, String) -> Void)?
+    public var onMove: ((Int, Int) -> Void)?
     public let onRemove: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -1027,8 +1204,14 @@ public struct SettingsEditableListBox: View {
     @State private var editingIndex: Int?
     @State private var editingOriginal = ""
     @State private var editingDraft = ""
+    @State private var draggingIndex: Int?
+    @State private var dropTargetIndex: Int?
     @FocusState private var focusedEditIndex: Int?
     @FocusState private var isAddFieldFocused: Bool
+
+    private var isTH: Bool {
+        Locale.preferredLanguages.first?.lowercased().hasPrefix("th") == true
+    }
 
     public init(
         items: [String],
@@ -1036,9 +1219,11 @@ public struct SettingsEditableListBox: View {
         iconName: String,
         addPrompt: String,
         extraButtonTitle: String? = nil,
+        asciiOnly: Bool = false,
         onAdd: @escaping (String) -> Void,
         onExtraAction: (() -> Void)? = nil,
         onEdit: ((String, String) -> Void)? = nil,
+        onMove: ((Int, Int) -> Void)? = nil,
         onRemove: @escaping (String) -> Void
     ) {
         self.items = items
@@ -1046,9 +1231,11 @@ public struct SettingsEditableListBox: View {
         self.iconName = iconName
         self.addPrompt = addPrompt
         self.extraButtonTitle = extraButtonTitle
+        self.asciiOnly = asciiOnly
         self.onAdd = onAdd
         self.onExtraAction = onExtraAction
         self.onEdit = onEdit
+        self.onMove = onMove
         self.onRemove = onRemove
     }
 
@@ -1076,14 +1263,23 @@ public struct SettingsEditableListBox: View {
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .frame(width: 14)
-                                    TextField("", text: $editingDraft)
-                                        .labelsHidden()
-                                        .textFieldStyle(.plain)
-                                        .font(.system(.callout, design: .monospaced))
-                                        .foregroundStyle(.primary)
-                                        .focused($focusedEditIndex, equals: idx)
-                                        .onSubmit(commitEdit)
-                                        .onExitCommand(perform: cancelEdit)
+                                    if asciiOnly {
+                                        SettingsRomanTextField(
+                                            text: $editingDraft,
+                                            placeholder: addPrompt,
+                                            onSubmit: commitEdit,
+                                            onCancel: cancelEdit
+                                        )
+                                    } else {
+                                        TextField("", text: $editingDraft)
+                                            .labelsHidden()
+                                            .textFieldStyle(.plain)
+                                            .font(.system(.callout, design: .monospaced))
+                                            .foregroundStyle(.primary)
+                                            .focused($focusedEditIndex, equals: idx)
+                                            .onSubmit(commitEdit)
+                                            .onExitCommand(perform: cancelEdit)
+                                    }
                                 }
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
@@ -1096,47 +1292,7 @@ public struct SettingsEditableListBox: View {
                                         .stroke(Color.accentColor, lineWidth: 1.5)
                                 )
                             } else {
-                                HStack(spacing: 8) {
-                                    Image(systemName: iconName)
-                                        .font(.caption)
-                                        .foregroundStyle(isSelected ? .white : .secondary)
-                                        .frame(width: 14)
-                                    Text(item)
-                                        .font(.system(.callout, design: .monospaced).weight(isSelected ? .semibold : .regular))
-                                        .foregroundStyle(isSelected ? .white : .primary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(isSelected ? Color.accentColor : Color.clear)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    if editingIndex != nil {
-                                        commitEdit()
-                                    }
-                                    selection = item
-                                }
-                                .simultaneousGesture(
-                                    TapGesture(count: 2).onEnded {
-                                        startEditing(index: idx, item: item)
-                                    }
-                                )
-                                .contextMenu {
-                                    let isTH = Locale.preferredLanguages.first?.lowercased().hasPrefix("th") == true
-                                    Button(isTH ? "เปลี่ยนชื่อ" : "Rename") {
-                                        startEditing(index: idx, item: item)
-                                    }
-                                    Divider()
-                                    Button(isTH ? "ลบ" : "Delete", role: .destructive) {
-                                        cancelEdit()
-                                        onRemove(item)
-                                        if selection == item {
-                                            selection = nil
-                                        }
-                                    }
-                                }
+                                listItemRow(index: idx, item: item, isSelected: isSelected)
                             }
 
                             if !isEditing && !isSelected && (idx < items.count - 1 || isAdding) {
@@ -1152,14 +1308,23 @@ public struct SettingsEditableListBox: View {
                                     .font(.caption)
                                     .foregroundStyle(Color.accentColor)
                                     .frame(width: 14)
-                                TextField("", text: $draft, prompt: Text(addPrompt))
-                                    .labelsHidden()
-                                    .textFieldStyle(.plain)
-                                    .font(.system(.callout, design: .monospaced))
-                                    .foregroundStyle(.primary)
-                                    .focused($isAddFieldFocused)
-                                    .onSubmit(commitAdd)
-                                    .onExitCommand(perform: cancelAdd)
+                                if asciiOnly {
+                                    SettingsRomanTextField(
+                                        text: $draft,
+                                        placeholder: addPrompt,
+                                        onSubmit: commitAdd,
+                                        onCancel: cancelAdd
+                                    )
+                                } else {
+                                    TextField("", text: $draft, prompt: Text(addPrompt))
+                                        .labelsHidden()
+                                        .textFieldStyle(.plain)
+                                        .font(.system(.callout, design: .monospaced))
+                                        .foregroundStyle(.primary)
+                                        .focused($isAddFieldFocused)
+                                        .onSubmit(commitAdd)
+                                        .onExitCommand(perform: cancelAdd)
+                                }
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
@@ -1260,6 +1425,113 @@ public struct SettingsEditableListBox: View {
         }
     }
 
+    @ViewBuilder
+    private func listItemRow(index idx: Int, item: String, isSelected: Bool) -> some View {
+        let canReorder = (onMove != nil && editingIndex == nil && !isAdding && items.count > 1)
+        let rowView = HStack(spacing: 8) {
+            Image(systemName: iconName)
+                .font(.caption)
+                .foregroundStyle(isSelected ? .white : .secondary)
+                .frame(width: 14)
+            Text(item)
+                .font(.system(.callout, design: .monospaced).weight(isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? .white : .primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(isSelected ? Color.accentColor : Color.clear)
+        .overlay(alignment: .top) {
+            if dropTargetIndex == idx, let from = draggingIndex, from > idx {
+                Rectangle()
+                    .fill(Color.accentColor)
+                    .frame(height: 2)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if dropTargetIndex == idx, let from = draggingIndex, from < idx {
+                Rectangle()
+                    .fill(Color.accentColor)
+                    .frame(height: 2)
+            }
+        }
+        .opacity(draggingIndex == idx ? 0.55 : 1)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
+                startEditing(index: idx, item: item)
+            } else {
+                if editingIndex != nil {
+                    commitEdit()
+                }
+                selection = item
+            }
+        }
+        .contextMenu {
+            Button(isTH ? "แก้ไข" : "Edit") {
+                startEditing(index: idx, item: item)
+            }
+            Button(isTH ? "คัดลอก" : "Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(item, forType: .string)
+            }
+            if let onMove {
+                Divider()
+                Button(isTH ? "เลื่อนขึ้น" : "Move Up") {
+                    onMove(idx, idx - 1)
+                }
+                .disabled(idx == 0)
+                Button(isTH ? "เลื่อนลง" : "Move Down") {
+                    onMove(idx, idx + 1)
+                }
+                .disabled(idx >= items.count - 1)
+            }
+            Divider()
+            Button(isTH ? "ลบ" : "Delete", role: .destructive) {
+                cancelEdit()
+                onRemove(item)
+                if selection == item {
+                    selection = nil
+                }
+            }
+        }
+        .accessibilityAction(named: Text(isTH ? "แก้ไข" : "Edit")) {
+            startEditing(index: idx, item: item)
+        }
+        .accessibilityAction(named: Text(isTH ? "คัดลอก" : "Copy")) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(item, forType: .string)
+        }
+        .accessibilityAction(named: Text(isTH ? "ลบ" : "Delete")) {
+            cancelEdit()
+            onRemove(item)
+            if selection == item {
+                selection = nil
+            }
+        }
+
+        if canReorder, let onMove {
+            rowView
+                .onDrag {
+                    draggingIndex = idx
+                    return NSItemProvider(object: String(idx) as NSString)
+                }
+                .onDrop(
+                    of: [UTType.text],
+                    delegate: EditableListDropDelegate(
+                        targetIndex: idx,
+                        draggingIndex: $draggingIndex,
+                        dropTargetIndex: $dropTargetIndex,
+                        onMove: onMove
+                    )
+                )
+        } else {
+            rowView
+        }
+    }
+
     /// Starts inline adding at the bottom of the list box, committing any active edit first.
     private func startAdding() {
         if editingIndex != nil {
@@ -1267,8 +1539,10 @@ public struct SettingsEditableListBox: View {
         }
         draft = ""
         isAdding = true
-        Task { @MainActor in
-            isAddFieldFocused = true
+        if !asciiOnly {
+            Task { @MainActor in
+                isAddFieldFocused = true
+            }
         }
     }
 
@@ -1291,8 +1565,10 @@ public struct SettingsEditableListBox: View {
         editingIndex = index
         editingOriginal = item
         editingDraft = item
-        Task { @MainActor in
-            focusedEditIndex = index
+        if !asciiOnly {
+            Task { @MainActor in
+                focusedEditIndex = index
+            }
         }
     }
 
@@ -1791,5 +2067,28 @@ public struct SettingsDoubleField: View {
             return direct
         }
         return formatter.number(from: raw)?.doubleValue
+    }
+}
+
+/// Aligns form label columns dynamically across languages using hidden sibling measurements.
+public struct SettingsColumnLabel: View {
+    private let text: Text
+    private let column: [Text]
+
+    /// Creates a label sized to match the widest entry in `column` without hardcoding widths.
+    public init(_ text: Text, column: [Text]) {
+        self.text = text
+        self.column = column
+    }
+
+    public var body: some View {
+        ZStack(alignment: .leading) {
+            ForEach(column.indices, id: \.self) { index in
+                column[index]
+                    .hidden()
+                    .accessibilityHidden(true)
+            }
+            text
+        }
     }
 }

@@ -1,6 +1,6 @@
 # Plugin Guide
 
-All 11 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v4) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
+All 15 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
 
 ## Workspace Flow (`kuranne/workspace-flow`, `v0.5.0`)
 
@@ -47,8 +47,64 @@ General-purpose, sequential **`WHEN / IF / THEN-ELSE`** automation engine (`modu
   - **Power**: `system.power.ac`, `system.power.battery`, `system.power.wake` (`IOKit.ps` run-loop source started lazily).
 - **Plugin Triggers & Conditions**: Discovered dynamically from every installed plugin's manifest via `PluginBus` (`<author>/<plugin>.*`). Supports parameterized conditions (`evaluateCondition(id:value:)`) and lazy interest sets so idle plugins never spin up watchers unless referenced by an enabled rule.
 - **Built-in OS Conditions (`match_mode`: `all` | `any` | `expr`, supports `is` / `is not`)**: `system.app.running`, `system.app.frontmost`, `system.media.playing`, `system.browser.domain` (queried lazily via AppleScript / Gecko AX & sessionstore), `system.power.on_ac`, `system.app.property` (dynamic `/usr/bin/sdef` readable application properties, e.g. `com.spotify.client|player state|playing`), and grouped expressions such as `1 & (2 | 3)`.
-- **10 Sequential Step Kinds (`then_actions` / `else_actions`)**: `open_url`, `plugin_action` (typed ABI v4 params discovered from installed plugins via `PluginBus`), `open_app`, `quit_app`, `app_command` (dynamic `/usr/bin/sdef` commands and writable application properties, allowlist-validated and never auto-launching closed apps), `open_path`, `run_shortcut` (`/usr/bin/shortcuts run`), `notify` (`DockToastController` on Dock or Notch + sound), `wait` (seconds), and `shell` (`/bin/zsh -lc`, opt-in).
+- **10 Sequential Step Kinds (`then_actions` / `else_actions`)**: `open_url`, `plugin_action` (typed params discovered dynamically via `kuranne/automation.action/1` contracts on the Neutral `PluginBus`), `open_app`, `quit_app`, `app_command` (dynamic `/usr/bin/sdef` commands and writable application properties, allowlist-validated and never auto-launching closed apps), `open_path`, `run_shortcut` (`/usr/bin/shortcuts run`), `notify` (`DockToastController` on Dock or Notch + sound), `wait` (seconds), and `shell` (`/bin/zsh -lc`, opt-in).
 - **Execution & Safety**: Sequential async per-rule runner where re-triggering cancels any previous in-flight run. Defaults to continue-with-warning (`stop_on_error = false`). `allow_shell_commands` and `allow_url_triggers` both default to `false`, and `shell` steps are **unconditionally blocked** when triggered from an external URL. Non-destructively migrates legacy `url-hook.toml` (falling back to `music-hook.toml` / `music-action.toml` / `muactln.toml`) without deleting old files.
+
+## Audio Router (`kuranne/audio-router`, `v0.1.0`)
+
+Event-driven CoreAudio HAL router, Bluetooth HFP **Mic Guard**, and global microphone mute (`modules/kuranne/audio-router.toml`). Registers `AudioObjectAddPropertyListenerBlock` listeners only while enabled or subscribed on `PluginBus` (zero polling, zero idle overhead).
+
+- **Categories**: `Audio`, `Productivity`, `Automation`
+- **Quick Switcher & Hotkeys** (customizable in **Shortcuts**):
+  - `⌥A` — Non-activating floating Audio Switcher (`OverlayListController`) listing speakers, microphones, Mute/Unmute quick action, and Reapply Mic Priority.
+  - `⌥⇧M` — Toggle global microphone mute (uses `kAudioDevicePropertyMute` with `kAudioDevicePropertyVolumeScalar = 0.0` fallback and restores original mute/gain automatically on disable, unload, or quit).
+- **Mic Guard**: Maintains a drag-reorderable `mic_priority` list and optional `skip_bluetooth_mic` protection. Keeps temporary manual switches from the Quick Switcher until the device disconnects, a higher-priority mic connects, or the user reapplies priority. Explicit Bluetooth entries in `mic_priority` are honored, and Bluetooth mics stay allowed if no other microphone is connected.
+- **Contributions**:
+  - Triggers: `kuranne/audio-router.{output.changed,input.changed,device.connected,mic.muted,mic.unmuted}`.
+  - Conditions: `kuranne/audio-router.{output.is,input.is,mic.muted}`.
+  - Automation actions: `set_output`, `set_input` (using live `dynamic_source` device lists), `set_mic_mute`, `toggle_mic_mute`, `set_mic_guard`, `reapply_mic_guard`, `open_switcher`.
+  - Workspace Flow overrides: `kuranne/audio-router.{output,input}` (`snapshot_stack` with live `dynamic_source` picker and disconnected-device preservation), `mic_mute` (`temporary`, `keep` | `mute` | `unmute`), `mic_guard` (`temporary`, `keep` | `on` | `off`).
+  - URL actions: `maitils://kuranne/audio-router/switcher`, `output/<name-or-uid>`, `input/<name-or-uid>`, `mute`, `unmute`, `toggle-mute`, `reapply-guard` (gated by opt-in `allow_url_triggers = false`).
+  - Apple Shortcuts & Spotlight `AppIntents`: `Switch Audio Output`, `Switch Audio Input`, `Toggle Microphone Mute`, `Set Microphone Mute`, `Reapply Mic Guard`.
+- **Permissions**: None required.
+
+## Window Layout (`kuranne/window-layout`, `v0.1.0`)
+
+Window snapping/tiling and multi-display saved layout snapshots keyed by Display UUID (`modules/kuranne/window-layout.toml`). Uses macOS `AXUIElement` with temporary `AXEnhancedUserInterface` suspension for Electron/Chromium/Gecko apps and event-driven `CGDisplayRegisterReconfigurationCallback` monitoring (debounced `1.0s`, zero polling).
+
+- **Categories**: `Productivity`, `Utilities`, `Automation`
+- **Default Hotkeys** (customizable in **Shortcuts**, with Thirds/Quarters and per-layout slots optional):
+  - `⌥W` — Floating Window Layout Palette (`OverlayListController`) listing saved layouts, Capture Current Layout, and all 18 snap presets.
+  - `⌃⌥←` / `⌃⌥→` — Left / Right Half (with optional repeated-press cycling `50% → 66% → 33%`).
+  - `⌃⌥↑` / `⌃⌥↓` — Top / Bottom Half.
+  - `⌃⌥↩` Maximize, `⌃⌥C` Center, `⌃⌥Z` Undo last snap, `⌃⌥⌘←` / `⌃⌥⌘→` Move across displays.
+- **Saved Layouts (Master-Detail UI)**: Captures proportional (`0.0–1.0`) window frames per Display UUID (fallback by display index → primary). Supports inline double-click / right-click `Edit` rename, per-window removal, re-capture, configurable `gap_px`/`padding_px`, and optional auto-apply when a display setup reconnects.
+- **Contributions**:
+  - Triggers: `kuranne/window-layout.layout.applied`, `kuranne/window-layout.display.changed`.
+  - Conditions: `kuranne/window-layout.display.external_connected` (`bool`), `display.count` (`2`, `>=2`, `<=1`), `layout.active`.
+  - Automation actions: `apply_layout` (`dynamic_source`), `snap_frontmost`, `capture_layout`, `open_palette`.
+  - Workspace Flow override: `kuranne/window-layout.layout` (`snapshot_stack` with `dynamic_source` picker and live in-memory window snapshot restore on exit).
+  - URL actions: `maitils://kuranne/window-layout/palette`, `snap/<preset>`, `apply/<id>`, `capture/<name>`, `undo` (gated by opt-in `allow_url_triggers = false`).
+  - Apple Shortcuts & Spotlight `AppIntents`: `Apply Window Layout`, `Snap Frontmost Window`, `Capture Window Layout`, `Undo Window Snap`.
+- **Permissions**: Accessibility.
+
+## Screen OCR & QR (`kuranne/screen-ocr`, `v0.1.0`)
+
+Offline Thai/English text recognition and QR/barcode decoding powered by Apple Vision (`VNRecognizeTextRequest` + `VNDetectBarcodesRequest`) and in-process `ScreenCaptureKit` (`SCScreenshotManager`) with a native multi-display crosshair overlay (`modules/kuranne/screen-ocr.toml`). Zero subprocesses, zero temporary files on disk, and zero idle overhead.
+
+- **Categories**: `Utilities`, `Productivity`, `Automation`
+- **Features**:
+  - `⌥⇧O` (default, customizable in **Shortcuts**) opens a transparent 120Hz multi-display crosshair overlay with live dimensions pill; press `Esc` or right-click to cancel. Captures the selected region directly into memory at native Retina resolution.
+  - Smart mode checks QR/barcodes first, then runs OCR text recognition with Thai/CJK-aware line joining when **Keep Line Breaks** is turned off. Unsupported language tags are automatically filtered in `Fast` mode.
+  - Copies recognized text or barcode payloads straight to the clipboard with optional `DockToastController` HUD and sound feedback.
+  - **Auto-Open QR Web Links** (off by default) strictly allows `http://` and `https://` URLs with a non-empty host.
+  - Supports **Scan Clipboard Image** and **Scan Image File** via Settings, optional hotkeys, Automation, and URL actions.
+- **Contributions**:
+  - Triggers: `kuranne/screen-ocr.text.captured`, `kuranne/screen-ocr.qr.detected`.
+  - Conditions: `kuranne/screen-ocr.last.contains`, `kuranne/screen-ocr.last.is_url` (`bool`).
+  - Automation actions: `capture_screen`, `scan_clipboard`, `scan_image_file` (`smart` | `text_only` | `qr_only`).
+  - URL actions: `maitils://kuranne/screen-ocr/capture`, `capture-qr`, `clipboard`, `scan-file/<path>` (gated by opt-in `allow_url_triggers = false`).
+- **Permissions**: Screen Recording (required for interactive `ScreenCaptureKit` region capture — restart Maitils once after toggling; **Scan Clipboard** and **Scan Image File** require no extra permissions).
 
 ## Menu Action (`kuranne/menu-action`, `v0.1.0`)
 
@@ -80,6 +136,25 @@ Native macOS 27 menu bar manager (`modules/kuranne/menu-bar.toml`). Renders a si
   - URL actions: `maitils://kuranne/menu-bar/show|hide|toggle` (gated by opt-in `allow_url_triggers = false`).
 - **Permissions**: None required.
 
+## Drop Shelf (`kuranne/drop-shelf`, `v0.1.0`)
+
+Dropover-style temporary floating Liquid Glass shelf (`324×356pt`, non-activating) for staging files, images, text snippets, and links (`modules/kuranne/drop-shelf.toml`). Bidirectional zero-hardcoding integration with `kuranne/clipboard` over the Neutral `PluginBus` (`shelf.drop` ↔ `clipboard.history`).
+
+- **Categories**: `Productivity`, `Utilities`, `Input`
+- **Triggers & UX**:
+  - Shake the cursor horizontally while dragging any file/content (`DragShakeDetector` validates `NSPasteboard.Name.drag` to prevent false triggers when moving windows), or press `⌥S` (customizable in **Shortcuts**).
+  - Single compact floating Liquid Glass panel with **Pin** / **Close**, **Drag All (N)** handle, `Space` Quick Look preview (`QLPreviewPanel`), right-click Copy / Reveal / Remove, real downsampled image thumbnails, and auto-remove after successful `NSDraggingSession` drop-out + auto-hide when empty.
+  - Header **Clipboard** switch button jumps directly to the Clipboard popup (`⌥V`); Clipboard itself has a **Shelf** switch button, **Send to Shelf** context action, and native real-file drag-out for every row.
+- **Real-file Drag Export**: Original file references pass through without copying; text snippets export as `.<default_text_extension>` (default `txt`), images export as `.png`, and `http`/`https` links export as macOS `.webloc` files. Temporary exports are cleaned up on clear and quit. Dragging any row from the Clipboard popup (`⌥V`) without holding `⌘` uses the same exporter (`⌘+Drag` continues to reorder rows).
+- **Contributions**:
+  - Services: provides `shelf.drop`, consumes `clipboard.history`.
+  - Triggers: `kuranne/drop-shelf.item.added`, `kuranne/drop-shelf.cleared`.
+  - Conditions: `kuranne/drop-shelf.has_items` (`bool`), `kuranne/drop-shelf.item.count` (`1`, `>=2`, `<=5`).
+  - Automation actions: `toggle_shelf`, `show_shelf`, `add_file`, `add_text`, `clear_shelf`.
+  - URL actions: `maitils://kuranne/drop-shelf/toggle|show|add-file/<path>|add-text/<text>|clear` (gated by opt-in `allow_url_triggers = false`).
+  - Apple Shortcuts & Spotlight `AppIntents`: `Open Drop Shelf`, `Add File to Drop Shelf`, `Add Text to Drop Shelf`, `Clear Drop Shelf`.
+- **Permissions**: None required.
+
 ## Clipboard (`kuranne/clipboard`, `v0.5.0`)
 
 Non-activating floating history popup plus **always-on FIFO/LIFO sequential paste**.
@@ -92,6 +167,7 @@ Non-activating floating history popup plus **always-on FIFO/LIFO sequential past
 - **Storage & privacy**: Text inline (default 256 KB cap), file URLs stored by reference (zero copying), images saved under `$XDG_DATA_HOME/maitils/clipboard/blobs/` (default 5 MB cap, cleaned on delete/eviction), ignores concealed/transient pasteboard types and `ignored_apps`.
 - **Focus & Screen-Share pause**: Declares temporary override `kuranne/clipboard.capture` (`keep` | `pause`). Workspaces selecting `pause` temporarily halt recording in memory without modifying `clipboard.toml`.
 - **Text transform integration**: Consumes the `text.transform` service via `PluginBus` so any provider (e.g. `kuranne/layout-fixer`) can convert the selected text entry in place while the Clipboard popup is open.
+- **Direct real-file drag-out & Shelf bridge**: Drag any row out (without holding `⌘`) to export text as `.txt` (or Drop Shelf's configured `default_text_extension`), images as `.png`/`.jpg`, or files directly to Finder, Slack, Mail, or Drop Shelf. Consumes `shelf.drop` to show a **Shelf** switch button and **Send to Shelf** context action.
 - **Permissions**: Accessibility (for synthetic `⌘V` auto-paste).
 
 ## Super Key (`kuranne/superkey`, `v0.4.0`)

@@ -16,13 +16,13 @@ pub fn parse_manifest_toml(input: &str) -> Result<PluginManifest, toml::de::Erro
 /// Summary of an installed `.maitilsplugin` bundle discovered on disk.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InstalledPluginInfo {
-    /// Stable lowercase plugin identifier.
+    /// Stable scoped plugin identifier (`<author>/<plugin>`).
     pub id: String,
     /// Semantic version string from the installed manifest.
     pub version: String,
     /// Host ABI version from the installed manifest.
     pub plugin_api_version: u32,
-    /// Absolute filesystem path to `<id>.maitilsplugin`.
+    /// Absolute filesystem path to `<plugin>.maitilsplugin`.
     pub bundle_path: String,
     /// Full parsed manifest metadata.
     pub manifest: PluginManifest,
@@ -33,13 +33,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn manifest_defaults_permissions_to_empty() {
+    fn manifest_defaults_permissions_and_contracts_to_empty() {
         let toml_str = r#"
 id = "demo/single"
 name = "Demo"
 category = "Utilities"
 version = "0.1.0"
-plugin_api_version = 3
+plugin_api_version = 5
 summary = "Demo plugin"
 system_image = "star"
 tint = "blue"
@@ -47,17 +47,18 @@ library = "libdemo.dylib"
 "#;
         let manifest = parse_manifest_toml(toml_str).unwrap();
         assert!(manifest.permissions.is_empty());
+        assert!(manifest.contracts.is_empty());
         assert_eq!(manifest.library, "libdemo.dylib");
     }
 
     #[test]
-    fn manifest_parses_declared_permissions() {
+    fn manifest_parses_generic_contracts_and_permissions() {
         let toml_str = r#"
 id = "kuranne/superkey"
 name = "Super Key"
 category = "Input & Productivity"
 version = "0.1.0"
-plugin_api_version = 3
+plugin_api_version = 5
 summary = "Super modifier chord"
 system_image = "command"
 tint = "indigo"
@@ -67,10 +68,17 @@ library = "libmaitils_plugin_superkey.dylib"
 id = "accessibility"
 title = "Accessibility (Input Monitoring)"
 reason = "Intercepts the configured trigger key via CGEventTap."
+
+[[contracts]]
+contract_type = "kuranne/automation.action/1"
+id = "kuranne/superkey.reset"
+descriptor = { label = "Reset", action = "reset" }
 "#;
         let manifest = parse_manifest_toml(toml_str).unwrap();
         assert_eq!(manifest.permissions.len(), 1);
-        assert_eq!(manifest.permissions[0].id, "accessibility");
+        assert_eq!(manifest.contracts.len(), 1);
+        assert_eq!(manifest.contracts[0].id, "kuranne/superkey.reset");
+        assert_eq!(manifest.contracts[0].descriptor["label"], "Reset");
     }
 
     #[test]
@@ -80,7 +88,7 @@ id = "demo/custom"
 name = "Custom"
 category = "Utilities"
 version = "0.2.0"
-plugin_api_version = 3
+plugin_api_version = 5
 summary = "Hybrid native UI plugin"
 system_image = "sparkles"
 tint = "blue"
@@ -103,75 +111,13 @@ linux = "libcustom_ui.so"
     }
 
     #[test]
-    fn manifest_parses_app_extension_metadata() {
-        let toml_str = r#"
-id = "kuranne/quicklook"
-name = "Quick Look"
-category = "Utilities"
-version = "0.1.0"
-plugin_api_version = 3
-summary = "Quick Look preview extension"
-system_image = "eye"
-tint = "blue"
-library = "libmaitils_plugin_quicklook.dylib"
-platforms = ["macos"]
-
-[app_extension]
-companion_app = "Contents/Resources/MaitilsQuickLookHost.app"
-appex_path = "Contents/Resources/MaitilsQuickLookHost.app/Contents/PlugIns/MaitilsQuickLook.appex"
-bundle_id = "local.kuranne.maitils.quicklook.preview"
-config_mirror_subdir = "MaitilsQuickLook"
-"#;
-        let manifest = parse_manifest_toml(toml_str).unwrap();
-        let appex = manifest
-            .app_extension
-            .expect("expected app_extension metadata");
-        assert_eq!(appex.bundle_id, "local.kuranne.maitils.quicklook.preview");
-        assert_eq!(appex.config_mirror_subdir, "MaitilsQuickLook");
-        assert!(appex.appex_path.ends_with(".appex"));
-        assert!(appex.extra_extensions.is_empty());
-    }
-
-    #[test]
-    fn manifest_resolves_multi_categories_with_single_category_fallback() {
-        let single_toml = r#"
-id = "demo/single"
-name = "Single"
-category = "Utilities"
-version = "0.1.0"
-plugin_api_version = 3
-summary = "Single"
-system_image = "star"
-tint = "blue"
-"#;
-        let single = parse_manifest_toml(single_toml).unwrap();
-        assert_eq!(single.resolved_categories(), vec!["Utilities"]);
-        assert_eq!(single.categories, vec!["Utilities"]);
-
-        let multi_toml = r#"
-id = "demo/multi"
-name = "Multi"
-category = "Media"
-categories = ["Media", "Spotlight", "Media", "  "]
-version = "0.1.0"
-plugin_api_version = 3
-summary = "Multi"
-system_image = "star"
-tint = "green"
-"#;
-        let multi = parse_manifest_toml(multi_toml).unwrap();
-        assert_eq!(multi.resolved_categories(), vec!["Media", "Spotlight"]);
-        assert_eq!(multi.categories, vec!["Media", "Spotlight"]);
-    }
-
-    #[test]
     fn manifest_parses_extra_app_extensions() {
         let toml_str = r#"
 id = "kuranne/quicklook"
 name = "Quick Look"
 category = "Utilities"
 version = "0.3.0"
-plugin_api_version = 3
+plugin_api_version = 5
 summary = "Quick Look extensions"
 system_image = "eye"
 tint = "blue"

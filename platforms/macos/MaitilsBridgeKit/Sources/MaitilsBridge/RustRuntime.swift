@@ -92,127 +92,6 @@ public struct HookLinkDTO: Codable, Equatable, Sendable {
     }
 }
 
-/// Configuration for the `Muactln` (*Music activate link*) module.
-public struct MuactlnConfigDTO: Codable, Equatable, Sendable {
-    /// Whether `Muactln` is actively listening for media events.
-    public var enabled: Bool
-
-    /// Legacy single trigger URL opened when playback starts (used when `playLinks` is empty).
-    public var playURL: String
-
-    /// Legacy single trigger URL opened when playback pauses or stops (used when `pauseLinks` is empty).
-    public var pauseURL: String
-
-    /// Multiple trigger links opened on Play (with optional per-link delays in seconds).
-    public var playLinks: [HookLinkDTO]
-
-    /// Multiple trigger links opened on Pause (with optional per-link delays in seconds).
-    public var pauseLinks: [HookLinkDTO]
-
-    /// Base delay in seconds before firing Play links.
-    public var playDelay: Double
-
-    /// Base delay in seconds before firing Pause links.
-    public var pauseDelay: Double
-
-    /// Application bundle identifiers or localized names allowed to trigger links.
-    public var appWhitelist: [String]
-
-    /// Lowercased browser domain substrings allowed to trigger links.
-    public var websiteWhitelist: [String]
-
-    /// Optional watch list: triggers only fire if at least one listed app is currently running.
-    public var requiredRunningApps: [String]
-
-    /// Path to `mediaremote-adapter.pl`.
-    public var adapterScript: String
-
-    /// Path to `MediaRemoteAdapter.framework`.
-    public var adapterFramework: String
-
-    enum CodingKeys: String, CodingKey {
-        case enabled
-        case playURL = "play_url"
-        case pauseURL = "pause_url"
-        case playLinks = "play_links"
-        case pauseLinks = "pause_links"
-        case playDelay = "play_delay"
-        case pauseDelay = "pause_delay"
-        case appWhitelist = "app_whitelist"
-        case websiteWhitelist = "website_whitelist"
-        case requiredRunningApps = "required_running_apps"
-        case adapterScript = "adapter_script"
-        case adapterFramework = "adapter_framework"
-    }
-
-    /// Creates a `MuactlnConfigDTO`.
-    public init(
-        enabled: Bool,
-        playURL: String,
-        pauseURL: String,
-        playLinks: [HookLinkDTO] = [],
-        pauseLinks: [HookLinkDTO] = [],
-        playDelay: Double,
-        pauseDelay: Double,
-        appWhitelist: [String],
-        websiteWhitelist: [String],
-        requiredRunningApps: [String] = [],
-        adapterScript: String,
-        adapterFramework: String
-    ) {
-        self.enabled = enabled
-        self.playURL = playURL
-        self.pauseURL = pauseURL
-        self.playLinks = playLinks
-        self.pauseLinks = pauseLinks
-        self.playDelay = playDelay
-        self.pauseDelay = pauseDelay
-        self.appWhitelist = appWhitelist
-        self.websiteWhitelist = websiteWhitelist
-        self.requiredRunningApps = requiredRunningApps
-        self.adapterScript = adapterScript
-        self.adapterFramework = adapterFramework
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.enabled = try c.decode(Bool.self, forKey: .enabled)
-        self.playURL = try c.decodeIfPresent(String.self, forKey: .playURL) ?? ""
-        self.pauseURL = try c.decodeIfPresent(String.self, forKey: .pauseURL) ?? ""
-        self.playLinks = try c.decodeIfPresent([HookLinkDTO].self, forKey: .playLinks) ?? []
-        self.pauseLinks = try c.decodeIfPresent([HookLinkDTO].self, forKey: .pauseLinks) ?? []
-        self.playDelay = try c.decodeIfPresent(Double.self, forKey: .playDelay) ?? 3.0
-        self.pauseDelay = try c.decodeIfPresent(Double.self, forKey: .pauseDelay) ?? 3.0
-        self.appWhitelist = try c.decodeIfPresent([String].self, forKey: .appWhitelist) ?? []
-        self.websiteWhitelist = try c.decodeIfPresent([String].self, forKey: .websiteWhitelist) ?? []
-        self.requiredRunningApps = try c.decodeIfPresent([String].self, forKey: .requiredRunningApps) ?? []
-        self.adapterScript = try c.decodeIfPresent(String.self, forKey: .adapterScript) ?? ""
-        self.adapterFramework = try c.decodeIfPresent(String.self, forKey: .adapterFramework) ?? ""
-    }
-}
-
-/// Live runtime status reported by `MuactlnEngine` in Rust.
-public struct MuactlnStatusDTO: Codable, Equatable, Sendable {
-    /// Whether the module is enabled.
-    public let enabled: Bool
-
-    /// Display label of the most recent active or matched media source.
-    public let currentSourceLabel: String
-
-    /// Whether media playback is currently active.
-    public let isPlayingNow: Bool
-
-    /// Human-readable description of the latest event or action.
-    public let lastActionNote: String
-
-    enum CodingKeys: String, CodingKey {
-        case enabled
-        case currentSourceLabel = "current_source_label"
-        case isPlayingNow = "is_playing_now"
-        case lastActionNote = "last_action_note"
-    }
-}
-
 /// Configuration for the `Super Key` module stored in `modules/superkey.toml`.
 public struct SuperKeyConfigDTO: Codable, Equatable, Sendable {
     /// Whether `Super Key` actively intercepts keyboard events.
@@ -834,12 +713,14 @@ public struct WorkspaceOverrideContributionDTO: Codable, Equatable, Sendable, Id
     public let restoreMode: String
     public let defaultValue: String
     public let options: [LocalizedOptionDTO]
+    public let dynamicSource: String?
 
     enum CodingKeys: String, CodingKey {
         case id, label, labels, group, options
         case groupLabels = "group_labels"
         case restoreMode = "restore_mode"
         case defaultValue = "default_value"
+        case dynamicSource = "dynamic_source"
     }
 
     public func localizedLabel(for locale: String) -> String {
@@ -860,6 +741,7 @@ public struct WorkspaceOverrideContributionDTO: Codable, Equatable, Sendable, Id
         self.restoreMode = try c.decodeIfPresent(String.self, forKey: .restoreMode) ?? "temporary"
         self.defaultValue = try c.decodeIfPresent(String.self, forKey: .defaultValue) ?? "keep"
         self.options = try c.decodeIfPresent([LocalizedOptionDTO].self, forKey: .options) ?? []
+        self.dynamicSource = try c.decodeIfPresent(String.self, forKey: .dynamicSource)
     }
 }
 
@@ -947,6 +829,88 @@ public struct AutomationActionContributionDTO: Codable, Equatable, Sendable, Ide
     }
 }
 
+/// Standard contract schema IDs used across Maitils plugins on the Neutral `PluginBus`.
+public enum MaitilsContractTypes {
+    public static let automationTriggerV1 = "kuranne/automation.trigger/1"
+    public static let automationConditionV1 = "kuranne/automation.condition/1"
+    public static let automationActionV1 = "kuranne/automation.action/1"
+    public static let workspaceOverrideV1 = "kuranne/workspace-flow.override/1"
+    public static let urlActionV1 = "maitils.url.action/1"
+    public static let serviceV1 = "maitils.service/1"
+}
+
+/// Recursive lossless JSON value used for open `ContractEntry` descriptors and unknown envelopes.
+public enum RawJSONValueDTO: Codable, Equatable, Sendable {
+    case bool(Bool)
+    case int(Int)
+    case double(Double)
+    case string(String)
+    case array([RawJSONValueDTO])
+    case object([String: RawJSONValueDTO])
+    case null
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let i = try? c.decode(Int.self) { self = .int(i) }
+        else if let d = try? c.decode(Double.self) { self = .double(d) }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else if let a = try? c.decode([RawJSONValueDTO].self) { self = .array(a) }
+        else if let o = try? c.decode([String: RawJSONValueDTO].self) { self = .object(o) }
+        else { self = .null }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .bool(let b): try c.encode(b)
+        case .int(let i): try c.encode(i)
+        case .double(let d): try c.encode(d)
+        case .string(let s): try c.encode(s)
+        case .array(let a): try c.encode(a)
+        case .object(let o): try c.encode(o)
+        case .null: try c.encodeNil()
+        }
+    }
+}
+
+/// Generic domain-agnostic contract entry declared in `PluginManifest` or on the Neutral `PluginBus`.
+public struct ContractEntryDTO: Codable, Equatable, Sendable, Identifiable {
+    public let contractType: String
+    public let id: String
+    public let descriptor: RawJSONValueDTO
+
+    enum CodingKeys: String, CodingKey {
+        case contractType = "contract_type"
+        case id
+        case descriptor
+    }
+
+    public init(contractType: String, id: String, descriptor: RawJSONValueDTO = .object([:])) {
+        self.contractType = contractType
+        self.id = id
+        self.descriptor = descriptor
+    }
+
+    public func decodeDescriptor<T: Decodable>(as type: T.Type) -> T? {
+        guard let data = try? JSONEncoder().encode(descriptor) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+}
+
+/// Discovered contract entry returned by `RustRuntime.busDiscoverContracts(contractType:)`.
+public struct DiscoveredContractDTO: Equatable, Sendable {
+    public let contractType: String
+    public let entryID: String
+    public let ownerID: String
+    public let descriptorData: Data
+
+    public func decodeDescriptor<T: Decodable>(as type: T.Type) -> T? {
+        try? JSONDecoder().decode(type, from: descriptorData)
+    }
+}
+
 /// Metadata declared inside `<plugin>.maitilsplugin/Contents/Resources/manifest.toml` (or root `manifest.toml`).
 public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let id: String
@@ -963,12 +927,48 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
     public let nativeUI: [String: String]
     public let permissions: [PluginPermissionDTO]
     public let appExtension: AppExtensionManifestDTO?
-    public let triggers: [TriggerContributionDTO]
-    public let conditions: [ConditionContributionDTO]
-    public let urlActions: [UrlActionContributionDTO]
-    public let automationActions: [AutomationActionContributionDTO]
-    public let workspaceOverrides: [WorkspaceOverrideContributionDTO]
-    public let services: [ServiceContributionDTO]
+    public let contracts: [ContractEntryDTO]
+
+    /// Dynamic typed projections derived from generic `contracts`.
+    public var triggers: [TriggerContributionDTO] {
+        contracts
+            .filter { $0.contractType == MaitilsContractTypes.automationTriggerV1 }
+            .compactMap { $0.decodeDescriptor(as: TriggerContributionDTO.self) }
+    }
+
+    public var conditions: [ConditionContributionDTO] {
+        contracts
+            .filter { $0.contractType == MaitilsContractTypes.automationConditionV1 }
+            .compactMap { $0.decodeDescriptor(as: ConditionContributionDTO.self) }
+    }
+
+    public var urlActions: [UrlActionContributionDTO] {
+        contracts
+            .filter { $0.contractType == MaitilsContractTypes.urlActionV1 }
+            .compactMap { $0.decodeDescriptor(as: UrlActionContributionDTO.self) }
+    }
+
+    public var automationActions: [AutomationActionContributionDTO] {
+        contracts
+            .filter { $0.contractType == MaitilsContractTypes.automationActionV1 }
+            .compactMap { $0.decodeDescriptor(as: AutomationActionContributionDTO.self) }
+    }
+
+    public var workspaceOverrides: [WorkspaceOverrideContributionDTO] {
+        contracts
+            .filter { $0.contractType == MaitilsContractTypes.workspaceOverrideV1 }
+            .compactMap { $0.decodeDescriptor(as: WorkspaceOverrideContributionDTO.self) }
+    }
+
+    public var services: [ServiceContributionDTO] {
+        contracts
+            .filter { $0.contractType == MaitilsContractTypes.serviceV1 }
+            .compactMap { $0.decodeDescriptor(as: ServiceContributionDTO.self) }
+    }
+
+    public func hasPermission(_ permissionID: String) -> Bool {
+        permissions.contains { $0.id == permissionID }
+    }
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -985,12 +985,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         case nativeUI = "native_ui"
         case permissions
         case appExtension = "app_extension"
-        case triggers
-        case conditions
-        case urlActions = "url_actions"
-        case automationActions = "automation_actions"
-        case workspaceOverrides = "workspace_overrides"
-        case services
+        case contracts
     }
 
     /// Returns `true` when this manifest supports macOS (empty `platforms` means all OSes).
@@ -1025,12 +1020,7 @@ public struct PluginManifestDTO: Codable, Equatable, Sendable {
         self.nativeUI = try container.decodeIfPresent([String: String].self, forKey: .nativeUI) ?? [:]
         self.permissions = try container.decodeIfPresent([PluginPermissionDTO].self, forKey: .permissions) ?? []
         self.appExtension = try container.decodeIfPresent(AppExtensionManifestDTO.self, forKey: .appExtension)
-        self.triggers = try container.decodeIfPresent([TriggerContributionDTO].self, forKey: .triggers) ?? []
-        self.conditions = try container.decodeIfPresent([ConditionContributionDTO].self, forKey: .conditions) ?? []
-        self.urlActions = try container.decodeIfPresent([UrlActionContributionDTO].self, forKey: .urlActions) ?? []
-        self.automationActions = try container.decodeIfPresent([AutomationActionContributionDTO].self, forKey: .automationActions) ?? []
-        self.workspaceOverrides = try container.decodeIfPresent([WorkspaceOverrideContributionDTO].self, forKey: .workspaceOverrides) ?? []
-        self.services = try container.decodeIfPresent([ServiceContributionDTO].self, forKey: .services) ?? []
+        self.contracts = try container.decodeIfPresent([ContractEntryDTO].self, forKey: .contracts) ?? []
     }
 
     fileprivate static func resolveCategories(primary: String, list: [String]) -> [String] {
@@ -1095,7 +1085,7 @@ public struct PluginUiPickerOptionDTO: Identifiable, Codable, Equatable, Sendabl
     }
 }
 
-/// Declarative row emitted by a pure-Rust plugin's `render_ui`.
+/// Open Capability-ID declarative row emitted by a pure-Rust plugin's `render_ui`.
 public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
     case status(label: String, value: String, isWarning: Bool, monospace: Bool)
     case statusWithActions(label: String, value: String, isWarning: Bool, actions: [PluginUiActionButtonDTO])
@@ -1104,13 +1094,18 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
     case intField(id: String, label: String, value: Int, defaultValue: Int, min: Int, max: Int)
     case doubleField(id: String, label: String, value: Double, defaultValue: Double, min: Double)
     case picker(id: String, label: String, value: String, segmented: Bool, options: [PluginUiPickerOptionDTO])
-    case editableList(id: String, emptyPlaceholder: String, icon: String, addPrompt: String, extraActionID: String?, extraActionLabel: String?, items: [String])
+    case editableList(id: String, emptyPlaceholder: String, icon: String, addPrompt: String, extraActionID: String?, extraActionLabel: String?, asciiOnly: Bool, items: [String])
     case actionBar(leading: [PluginUiActionButtonDTO], trailing: [PluginUiActionButtonDTO])
     case compactDetail(title: String, value: String, caption: String, secondaryActionID: String?, secondaryLabel: String?, primaryActionID: String?, primaryLabel: String?)
     case errorCaption(text: String)
+    case unknown(kind: String, payload: RawJSONValueDTO)
 
-    enum CodingKeys: String, CodingKey {
-        case type, id, label, value, placeholder, options, segmented, items, icon, title, caption, text, leading, trailing, actions, min, max
+    enum EnvelopeKeys: String, CodingKey {
+        case kind, payload
+    }
+
+    enum PayloadKeys: String, CodingKey {
+        case id, label, value, placeholder, options, segmented, items, icon, title, caption, text, leading, trailing, actions, min, max
         case isWarning = "is_warning"
         case infoText = "info_text"
         case pathPreview = "path_preview"
@@ -1122,6 +1117,7 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
         case addPrompt = "add_prompt"
         case extraActionID = "extra_action_id"
         case extraActionLabel = "extra_action_label"
+        case asciiOnly = "ascii_only"
         case secondaryActionID = "secondary_action_id"
         case secondaryLabel = "secondary_label"
         case primaryActionID = "primary_action_id"
@@ -1129,24 +1125,29 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
     }
 
     public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        let type = try c.decode(String.self, forKey: .type)
-        switch type {
-        case "status":
+        let env = try decoder.container(keyedBy: EnvelopeKeys.self)
+        let kind = try env.decode(String.self, forKey: .kind)
+        guard let c = try? env.nestedContainer(keyedBy: PayloadKeys.self, forKey: .payload) else {
+            let raw = (try? env.decode(RawJSONValueDTO.self, forKey: .payload)) ?? .null
+            self = .unknown(kind: kind, payload: raw)
+            return
+        }
+        switch kind {
+        case "maitils.ui.status/1":
             self = .status(
                 label: try c.decode(String.self, forKey: .label),
                 value: try c.decode(String.self, forKey: .value),
                 isWarning: try c.decodeIfPresent(Bool.self, forKey: .isWarning) ?? false,
                 monospace: try c.decodeIfPresent(Bool.self, forKey: .monospace) ?? false
             )
-        case "status_with_actions":
+        case "maitils.ui.status_with_actions/1":
             self = .statusWithActions(
                 label: try c.decode(String.self, forKey: .label),
                 value: try c.decode(String.self, forKey: .value),
                 isWarning: try c.decodeIfPresent(Bool.self, forKey: .isWarning) ?? false,
                 actions: try c.decode([PluginUiActionButtonDTO].self, forKey: .actions)
             )
-        case "toggle":
+        case "maitils.ui.toggle/1":
             self = .toggle(
                 id: try c.decode(String.self, forKey: .id),
                 label: try c.decode(String.self, forKey: .label),
@@ -1154,7 +1155,7 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
                 infoText: try c.decodeIfPresent(String.self, forKey: .infoText),
                 pathPreview: try c.decodeIfPresent(String.self, forKey: .pathPreview)
             )
-        case "text_field":
+        case "maitils.ui.text_field/1":
             self = .textField(
                 id: try c.decode(String.self, forKey: .id),
                 label: try c.decode(String.self, forKey: .label),
@@ -1163,7 +1164,7 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
                 actionID: try c.decodeIfPresent(String.self, forKey: .actionID),
                 actionLabel: try c.decodeIfPresent(String.self, forKey: .actionLabel)
             )
-        case "int_field":
+        case "maitils.ui.int_field/1":
             self = .intField(
                 id: try c.decode(String.self, forKey: .id),
                 label: try c.decode(String.self, forKey: .label),
@@ -1172,7 +1173,7 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
                 min: try c.decode(Int.self, forKey: .min),
                 max: try c.decode(Int.self, forKey: .max)
             )
-        case "double_field":
+        case "maitils.ui.double_field/1":
             self = .doubleField(
                 id: try c.decode(String.self, forKey: .id),
                 label: try c.decode(String.self, forKey: .label),
@@ -1180,7 +1181,7 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
                 defaultValue: try c.decode(Double.self, forKey: .defaultValue),
                 min: try c.decode(Double.self, forKey: .min)
             )
-        case "picker":
+        case "maitils.ui.picker/1":
             self = .picker(
                 id: try c.decode(String.self, forKey: .id),
                 label: try c.decode(String.self, forKey: .label),
@@ -1188,7 +1189,7 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
                 segmented: try c.decodeIfPresent(Bool.self, forKey: .segmented) ?? false,
                 options: try c.decode([PluginUiPickerOptionDTO].self, forKey: .options)
             )
-        case "editable_list":
+        case "maitils.ui.editable_list/1":
             self = .editableList(
                 id: try c.decode(String.self, forKey: .id),
                 emptyPlaceholder: try c.decode(String.self, forKey: .emptyPlaceholder),
@@ -1196,14 +1197,15 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
                 addPrompt: try c.decode(String.self, forKey: .addPrompt),
                 extraActionID: try c.decodeIfPresent(String.self, forKey: .extraActionID),
                 extraActionLabel: try c.decodeIfPresent(String.self, forKey: .extraActionLabel),
+                asciiOnly: try c.decodeIfPresent(Bool.self, forKey: .asciiOnly) ?? false,
                 items: try c.decode([String].self, forKey: .items)
             )
-        case "action_bar":
+        case "maitils.ui.action_bar/1":
             self = .actionBar(
                 leading: try c.decode([PluginUiActionButtonDTO].self, forKey: .leading),
                 trailing: try c.decode([PluginUiActionButtonDTO].self, forKey: .trailing)
             )
-        case "compact_detail":
+        case "maitils.ui.compact_detail/1":
             self = .compactDetail(
                 title: try c.decode(String.self, forKey: .title),
                 value: try c.decode(String.self, forKey: .value),
@@ -1213,14 +1215,11 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
                 primaryActionID: try c.decodeIfPresent(String.self, forKey: .primaryActionID),
                 primaryLabel: try c.decodeIfPresent(String.self, forKey: .primaryLabel)
             )
-        case "error_caption":
+        case "maitils.ui.error_caption/1":
             self = .errorCaption(text: try c.decode(String.self, forKey: .text))
         default:
-            throw DecodingError.dataCorruptedError(
-                forKey: .type,
-                in: c,
-                debugDescription: "Unknown declarative UI row type: \(type)"
-            )
+            let raw = (try? env.decode(RawJSONValueDTO.self, forKey: .payload)) ?? .null
+            self = .unknown(kind: kind, payload: raw)
         }
     }
 }
@@ -1752,14 +1751,16 @@ extension RustRuntime {
     /// Validates a grouped boolean condition expression (e.g. `"1 & (2 | 3)"`) using `maitils-core`.
     /// Returns `nil` when valid, or a concise human-readable error message.
     public static func validateAutomationConditionExpr(_ expr: String, conditionCount: Int) -> String? {
-        expr.withCString { exprPtr in
-            guard let resPtr = maitils_automation_validate_expr(exprPtr, UInt32(max(0, conditionCount))) else {
-                return "Validation failed"
+        getAutomationExt { ext in
+            expr.withCString { exprPtr in
+                guard let resPtr = ext.pointee.validate_expr?(exprPtr, UInt32(max(0, conditionCount))) else {
+                    return "Validation failed"
+                }
+                defer { maitils_string_free(resPtr) }
+                let message = String(cString: resPtr)
+                return message.isEmpty ? nil : message
             }
-            defer { maitils_string_free(resPtr) }
-            let message = String(cString: resPtr)
-            return message.isEmpty ? nil : message
-        }
+        } ?? "Automation extension unavailable"
     }
 }
 
@@ -2014,7 +2015,7 @@ public struct PluginConfigEnvelopeDTO: Codable, Equatable, Sendable {
     public let error: String?
 }
 
-/// Declarative event sent from the native host renderer to a pure-Rust plugin.
+/// Open Capability-ID event sent from the native host renderer to a pure-Rust plugin.
 public enum PluginUiEventDTO: Encodable, Sendable {
     case setEnabled(Bool)
     case setBool(id: String, value: Bool)
@@ -2023,6 +2024,8 @@ public enum PluginUiEventDTO: Encodable, Sendable {
     case setDouble(id: String, value: Double)
     case addListItem(id: String, value: String)
     case removeListItem(id: String, value: String)
+    case editListItem(id: String, oldValue: String, newValue: String)
+    case moveListItem(id: String, fromIndex: Int, toIndex: Int)
     case triggerAction(id: String)
     case selectOverlayItem(id: String)
     case transformText(id: String, text: String)
@@ -2031,60 +2034,79 @@ public enum PluginUiEventDTO: Encodable, Sendable {
     case savePosition(x: Double, y: Double)
     case resetDefaults
 
-    enum CodingKeys: String, CodingKey {
-        case type, id, value, text, source, used, limit, delta, x, y, state, title, subtitle
+    enum EnvelopeKeys: String, CodingKey {
+        case kind, payload
+    }
+
+    enum PayloadKeys: String, CodingKey {
+        case id, value, text, source, used, limit, delta, x, y, state, title, subtitle
         case targetApp = "target_app"
         case isForeground = "is_foreground"
+        case oldValue = "old_value"
+        case newValue = "new_value"
+        case fromIndex = "from_index"
+        case toIndex = "to_index"
     }
 
     public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
+        var env = encoder.container(keyedBy: EnvelopeKeys.self)
+        var c = env.nestedContainer(keyedBy: PayloadKeys.self, forKey: .payload)
         switch self {
         case .setEnabled(let value):
-            try c.encode("set_enabled", forKey: .type)
+            try env.encode("maitils.event.set_enabled/1", forKey: .kind)
             try c.encode(value, forKey: .value)
         case .setBool(let id, let value):
-            try c.encode("set_bool", forKey: .type)
+            try env.encode("maitils.event.set_bool/1", forKey: .kind)
             try c.encode(id, forKey: .id)
             try c.encode(value, forKey: .value)
         case .setString(let id, let value):
-            try c.encode("set_string", forKey: .type)
+            try env.encode("maitils.event.set_string/1", forKey: .kind)
             try c.encode(id, forKey: .id)
             try c.encode(value, forKey: .value)
         case .setInt(let id, let value):
-            try c.encode("set_int", forKey: .type)
+            try env.encode("maitils.event.set_int/1", forKey: .kind)
             try c.encode(id, forKey: .id)
             try c.encode(value, forKey: .value)
         case .setDouble(let id, let value):
-            try c.encode("set_double", forKey: .type)
+            try env.encode("maitils.event.set_double/1", forKey: .kind)
             try c.encode(id, forKey: .id)
             try c.encode(value, forKey: .value)
         case .addListItem(let id, let value):
-            try c.encode("add_list_item", forKey: .type)
+            try env.encode("maitils.event.add_list_item/1", forKey: .kind)
             try c.encode(id, forKey: .id)
             try c.encode(value, forKey: .value)
         case .removeListItem(let id, let value):
-            try c.encode("remove_list_item", forKey: .type)
+            try env.encode("maitils.event.remove_list_item/1", forKey: .kind)
             try c.encode(id, forKey: .id)
             try c.encode(value, forKey: .value)
+        case .editListItem(let id, let oldValue, let newValue):
+            try env.encode("maitils.event.edit_list_item/1", forKey: .kind)
+            try c.encode(id, forKey: .id)
+            try c.encode(oldValue, forKey: .oldValue)
+            try c.encode(newValue, forKey: .newValue)
+        case .moveListItem(let id, let fromIndex, let toIndex):
+            try env.encode("maitils.event.move_list_item/1", forKey: .kind)
+            try c.encode(id, forKey: .id)
+            try c.encode(fromIndex, forKey: .fromIndex)
+            try c.encode(toIndex, forKey: .toIndex)
         case .triggerAction(let id):
-            try c.encode("trigger_action", forKey: .type)
+            try env.encode("maitils.event.trigger_action/1", forKey: .kind)
             try c.encode(id, forKey: .id)
         case .selectOverlayItem(let id):
-            try c.encode("select_overlay_item", forKey: .type)
+            try env.encode("maitils.event.select_overlay_item/1", forKey: .kind)
             try c.encode(id, forKey: .id)
         case .transformText(let id, let text):
-            try c.encode("transform_text", forKey: .type)
+            try env.encode("maitils.event.transform_text/1", forKey: .kind)
             try c.encode(id, forKey: .id)
             try c.encode(text, forKey: .text)
         case .meterUpdate(let source, let used, let limit, let delta):
-            try c.encode("meter_update", forKey: .type)
+            try env.encode("maitils.event.meter_update/1", forKey: .kind)
             try c.encode(source, forKey: .source)
             try c.encode(used, forKey: .used)
             try c.encode(limit, forKey: .limit)
             try c.encode(delta, forKey: .delta)
         case .agentSignal(let source, let state, let title, let subtitle, let targetApp, let isForeground):
-            try c.encode("agent_signal", forKey: .type)
+            try env.encode("maitils.event.agent_signal/1", forKey: .kind)
             try c.encode(source, forKey: .source)
             try c.encode(state, forKey: .state)
             try c.encodeIfPresent(title, forKey: .title)
@@ -2092,11 +2114,11 @@ public enum PluginUiEventDTO: Encodable, Sendable {
             try c.encodeIfPresent(targetApp, forKey: .targetApp)
             try c.encode(isForeground, forKey: .isForeground)
         case .savePosition(let x, let y):
-            try c.encode("save_position", forKey: .type)
+            try env.encode("maitils.event.save_position/1", forKey: .kind)
             try c.encode(x, forKey: .x)
             try c.encode(y, forKey: .y)
         case .resetDefaults:
-            try c.encode("reset_defaults", forKey: .type)
+            try env.encode("maitils.event.reset_defaults/1", forKey: .kind)
         }
     }
 }
@@ -2131,11 +2153,13 @@ public enum PluginJSONValueDTO: Codable, Equatable, Sendable {
     }
 }
 
-/// Declarative effect returned by a pure-Rust plugin's `handle_event`.
+/// Open Capability-ID effect returned by a pure-Rust plugin's `handle_event`.
 public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
     case setField(key: String, value: PluginJSONValueDTO)
     case listAdd(key: String, value: String)
     case listRemove(key: String, value: String)
+    case listReplace(key: String, oldValue: String, newValue: String)
+    case listMove(key: String, fromIndex: Int, toIndex: Int)
     case capabilityAction(action: String)
     case showOverlayList(list: PluginUiOverlayListDTO)
     case openUrl(url: String)
@@ -2156,46 +2180,72 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
     case playSound(name: String)
     case copyText(text: String)
     case resetDefaults
+    case unknown(kind: String, payload: RawJSONValueDTO)
 
-    enum CodingKeys: String, CodingKey {
-        case type, key, value, action, list, url, path, active, minutes, text, ring, toast, name
+    enum EnvelopeKeys: String, CodingKey {
+        case kind, payload
+    }
+
+    enum PayloadKeys: String, CodingKey {
+        case key, value, action, list, url, path, active, minutes, text, ring, toast, name
         case allowDisplaySleep = "allow_display_sleep"
         case preventLidSleep = "prevent_lid_sleep"
         case onlyOnACPower = "only_on_ac_power"
         case lowBatteryCutoff = "low_battery_cutoff"
         case switchInputSource = "switch_input_source"
+        case oldValue = "old_value"
+        case newValue = "new_value"
+        case fromIndex = "from_index"
+        case toIndex = "to_index"
     }
 
     public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        let type = try c.decode(String.self, forKey: .type)
-        switch type {
-        case "set_field":
+        let env = try decoder.container(keyedBy: EnvelopeKeys.self)
+        let kind = try env.decode(String.self, forKey: .kind)
+        guard let c = try? env.nestedContainer(keyedBy: PayloadKeys.self, forKey: .payload) else {
+            let raw = (try? env.decode(RawJSONValueDTO.self, forKey: .payload)) ?? .null
+            self = .unknown(kind: kind, payload: raw)
+            return
+        }
+        switch kind {
+        case "maitils.effect.set_field/1":
             self = .setField(
                 key: try c.decode(String.self, forKey: .key),
                 value: try c.decode(PluginJSONValueDTO.self, forKey: .value)
             )
-        case "list_add":
+        case "maitils.effect.list_add/1":
             self = .listAdd(
                 key: try c.decode(String.self, forKey: .key),
                 value: try c.decode(String.self, forKey: .value)
             )
-        case "list_remove":
+        case "maitils.effect.list_remove/1":
             self = .listRemove(
                 key: try c.decode(String.self, forKey: .key),
                 value: try c.decode(String.self, forKey: .value)
             )
-        case "capability_action":
+        case "maitils.effect.list_replace/1":
+            self = .listReplace(
+                key: try c.decode(String.self, forKey: .key),
+                oldValue: try c.decode(String.self, forKey: .oldValue),
+                newValue: try c.decode(String.self, forKey: .newValue)
+            )
+        case "maitils.effect.list_move/1":
+            self = .listMove(
+                key: try c.decode(String.self, forKey: .key),
+                fromIndex: try c.decode(Int.self, forKey: .fromIndex),
+                toIndex: try c.decode(Int.self, forKey: .toIndex)
+            )
+        case "maitils.effect.capability_action/1":
             self = .capabilityAction(action: try c.decode(String.self, forKey: .action))
-        case "show_overlay_list":
+        case "maitils.effect.show_overlay_list/1":
             self = .showOverlayList(list: try c.decode(PluginUiOverlayListDTO.self, forKey: .list))
-        case "open_url":
+        case "maitils.effect.open_url/1":
             self = .openUrl(url: try c.decode(String.self, forKey: .url))
-        case "open_path":
+        case "maitils.effect.open_path/1":
             self = .openPath(path: try c.decode(String.self, forKey: .path))
-        case "reveal_path":
+        case "maitils.effect.reveal_path/1":
             self = .revealPath(path: try c.decode(String.self, forKey: .path))
-        case "keep_awake":
+        case "maitils.effect.keep_awake/1":
             self = .keepAwake(
                 active: try c.decode(Bool.self, forKey: .active),
                 minutes: try c.decodeIfPresent(Int.self, forKey: .minutes),
@@ -2204,29 +2254,26 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
                 onlyOnACPower: try c.decodeIfPresent(Bool.self, forKey: .onlyOnACPower) ?? false,
                 lowBatteryCutoff: try c.decodeIfPresent(Int.self, forKey: .lowBatteryCutoff) ?? 0
             )
-        case "replace_selected_text":
+        case "maitils.effect.replace_selected_text/1":
             self = .replaceSelectedText(
                 text: try c.decode(String.self, forKey: .text),
                 switchInputSource: try c.decodeIfPresent(String.self, forKey: .switchInputSource)
             )
-        case "show_floating_ring":
+        case "maitils.effect.show_floating_ring/1":
             self = .showFloatingRing(ring: try c.decode(PluginUiFloatingRingDTO.self, forKey: .ring))
-        case "hide_floating_ring":
+        case "maitils.effect.hide_floating_ring/1":
             self = .hideFloatingRing
-        case "show_toast":
+        case "maitils.effect.show_toast/1":
             self = .showToast(toast: try c.decode(PluginUiToastDTO.self, forKey: .toast))
-        case "play_sound":
+        case "maitils.effect.play_sound/1":
             self = .playSound(name: try c.decode(String.self, forKey: .name))
-        case "copy_text":
+        case "maitils.effect.copy_text/1":
             self = .copyText(text: try c.decode(String.self, forKey: .text))
-        case "reset_defaults":
+        case "maitils.effect.reset_defaults/1":
             self = .resetDefaults
         default:
-            throw DecodingError.dataCorruptedError(
-                forKey: .type,
-                in: c,
-                debugDescription: "Unknown host effect type: \(type)"
-            )
+            let raw = (try? env.decode(RawJSONValueDTO.self, forKey: .payload)) ?? .null
+            self = .unknown(kind: kind, payload: raw)
         }
     }
 }
@@ -2444,11 +2491,10 @@ public struct PluginCatalogDTO: Codable, Equatable, Sendable {
     }
 }
 
-/// Full runtime snapshot serialized by `maitils-ffi`.
+/// Full runtime snapshot serialized by `maitils-ffi` (ABI v5).
 public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
     public let configDir: String
     public let generalConfigPath: String
-    public let muactlnConfigPath: String
     public let superKeyConfigPath: String
     public let clipboardConfigPath: String
     public let pluginsDir: String
@@ -2460,8 +2506,6 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
     public let lastConfigError: String?
     public let lastSavedUnixMs: UInt64?
     public let descriptors: [ModuleDescriptorDTO]
-    public let muactlnConfig: MuactlnConfigDTO
-    public let muactlnStatus: MuactlnStatusDTO
     public let superKeyConfig: SuperKeyConfigDTO
     public let superKeyStatus: SuperKeyStatusDTO
     public let clipboardConfig: ClipboardConfigDTO
@@ -2470,7 +2514,6 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case configDir = "config_dir"
         case generalConfigPath = "general_config_path"
-        case muactlnConfigPath = "muactln_config_path"
         case superKeyConfigPath = "superkey_config_path"
         case clipboardConfigPath = "clipboard_config_path"
         case pluginsDir = "plugins_dir"
@@ -2482,8 +2525,6 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         case lastConfigError = "last_config_error"
         case lastSavedUnixMs = "last_saved_unix_ms"
         case descriptors
-        case muactlnConfig = "muactln_config"
-        case muactlnStatus = "muactln_status"
         case superKeyConfig = "superkey_config"
         case superKeyStatus = "superkey_status"
         case clipboardConfig = "clipboard_config"
@@ -2494,7 +2535,6 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.configDir = try c.decode(String.self, forKey: .configDir)
         self.generalConfigPath = try c.decode(String.self, forKey: .generalConfigPath)
-        self.muactlnConfigPath = try c.decode(String.self, forKey: .muactlnConfigPath)
         self.superKeyConfigPath = try c.decode(String.self, forKey: .superKeyConfigPath)
         self.clipboardConfigPath = try c.decode(String.self, forKey: .clipboardConfigPath)
         self.pluginsDir = try c.decode(String.self, forKey: .pluginsDir)
@@ -2507,8 +2547,6 @@ public struct RuntimeStateSnapshot: Codable, Equatable, Sendable {
         self.lastConfigError = try c.decodeIfPresent(String.self, forKey: .lastConfigError)
         self.lastSavedUnixMs = try c.decodeIfPresent(UInt64.self, forKey: .lastSavedUnixMs)
         self.descriptors = try c.decode([ModuleDescriptorDTO].self, forKey: .descriptors)
-        self.muactlnConfig = try c.decode(MuactlnConfigDTO.self, forKey: .muactlnConfig)
-        self.muactlnStatus = try c.decode(MuactlnStatusDTO.self, forKey: .muactlnStatus)
         self.superKeyConfig = try c.decode(SuperKeyConfigDTO.self, forKey: .superKeyConfig)
         self.superKeyStatus = try c.decode(SuperKeyStatusDTO.self, forKey: .superKeyStatus)
         self.clipboardConfig = try c.decode(ClipboardConfigDTO.self, forKey: .clipboardConfig)
@@ -2521,22 +2559,16 @@ public struct OperationResultDTO: Codable, Equatable, Sendable {
     public let ok: Bool
     public let changed: Bool
     public let error: String?
-    public let adapterRestartNeeded: Bool
     public let superKeyReconfigureNeeded: Bool
     public let clipboardReconfigureNeeded: Bool
-    public let browserLookupBundleID: String?
-    public let decision: MuactlnDecisionDTO?
     public let state: RuntimeStateSnapshot
 
     enum CodingKeys: String, CodingKey {
         case ok
         case changed
         case error
-        case adapterRestartNeeded = "adapter_restart_needed"
         case superKeyReconfigureNeeded = "superkey_reconfigure_needed"
         case clipboardReconfigureNeeded = "clipboard_reconfigure_needed"
-        case browserLookupBundleID = "browser_lookup_bundle_id"
-        case decision
         case state
     }
 }
@@ -2550,7 +2582,6 @@ public struct BrowserLookupDTO: Codable, Equatable, Sendable {
     }
 }
 
-/// Action decision returned by Rust `MuactlnEngine`.
 /// Single normalized trigger link scheduled at a specific millisecond delay.
 public struct ScheduledHookLinkDTO: Codable, Equatable, Sendable {
     public let url: String
@@ -2567,76 +2598,174 @@ public struct ScheduledHookLinkDTO: Codable, Equatable, Sendable {
     }
 }
 
-public enum MuactlnDecisionDTO: Codable, Equatable, Sendable {
-    case noOp
-    case cancel(note: String)
-    case schedule(url: String, delayMs: UInt64, links: [ScheduledHookLinkDTO], label: String, requiresAnyRunningApps: [String])
-    case error(note: String)
+/// Outcome of a synchronous Neutral `PluginBus` RPC call.
+public enum BusRpcResult: Equatable, Sendable {
+    case ok(payload: Data, contentType: String)
+    case failure(String)
+}
 
-    enum CodingKeys: String, CodingKey {
-        case kind
-        case note
-        case url
-        case delayMs = "delay_ms"
-        case links
-        case label
-        case requiresAnyRunningApps = "requires_any_running_apps"
+private final class BusEventBox: @unchecked Sendable {
+    let handler: @Sendable (String, Data, String) -> Void
+    init(_ handler: @escaping @Sendable (String, Data, String) -> Void) {
+        self.handler = handler
     }
+}
 
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let kind = try container.decode(String.self, forKey: .kind)
-        switch kind {
-        case "no_op":
-            self = .noOp
-        case "cancel":
-            self = .cancel(note: try container.decode(String.self, forKey: .note))
-        case "schedule":
-            let url = try container.decode(String.self, forKey: .url)
-            let delayMs = try container.decode(UInt64.self, forKey: .delayMs)
-            let decodedLinks = try container.decodeIfPresent([ScheduledHookLinkDTO].self, forKey: .links) ?? []
-            let links = decodedLinks.isEmpty ? [ScheduledHookLinkDTO(url: url, delayMs: delayMs)] : decodedLinks
-            self = .schedule(
-                url: url,
-                delayMs: delayMs,
-                links: links,
-                label: try container.decode(String.self, forKey: .label),
-                requiresAnyRunningApps: try container.decodeIfPresent([String].self, forKey: .requiresAnyRunningApps) ?? []
-            )
-        case "error":
-            self = .error(note: try container.decode(String.self, forKey: .note))
-        default:
-            self = .error(note: "Unknown decision kind: \(kind)")
+private final class BusRpcBox: @unchecked Sendable {
+    let handler: @Sendable (String, Data, String) -> BusRpcResult
+    init(_ handler: @escaping @Sendable (String, Data, String) -> BusRpcResult) {
+        self.handler = handler
+    }
+}
+
+private final class BusTopologyBox: @unchecked Sendable {
+    let handler: @Sendable () -> Void
+    init(_ handler: @escaping @Sendable () -> Void) {
+        self.handler = handler
+    }
+}
+
+private final class BusReplyCapture: @unchecked Sendable {
+    var result: BusRpcResult = .failure("RPC handler did not invoke reply_fn")
+}
+
+private final class BusDiscoverCapture: @unchecked Sendable {
+    var items: [DiscoveredContractDTO] = []
+}
+
+private func busEventTrampoline(
+    topicPtr: UnsafePointer<CChar>?,
+    payload: MaitilsByteSlice,
+    contentTypePtr: UnsafePointer<CChar>?,
+    ext: UnsafePointer<MaitilsExtHeader>?,
+    userData: UnsafeMutableRawPointer?
+) {
+    guard let topicPtr, let userData else { return }
+    let box = Unmanaged<BusEventBox>.fromOpaque(userData).takeUnretainedValue()
+    let topic = String(cString: topicPtr)
+    let data = (payload.ptr != nil && payload.len > 0) ? Data(bytes: payload.ptr!, count: payload.len) : Data()
+    let ct = contentTypePtr.map { String(cString: $0) } ?? "application/json"
+    box.handler(topic, data, ct)
+}
+
+private func busRpcTrampoline(
+    endpointPtr: UnsafePointer<CChar>?,
+    req: MaitilsByteSlice,
+    contentTypePtr: UnsafePointer<CChar>?,
+    ext: UnsafePointer<MaitilsExtHeader>?,
+    replyFn: MaitilsBusReplyFn?,
+    replyCtx: UnsafeMutableRawPointer?,
+    userData: UnsafeMutableRawPointer?
+) {
+    guard let endpointPtr, let userData else { return }
+    let box = Unmanaged<BusRpcBox>.fromOpaque(userData).takeUnretainedValue()
+    let endpoint = String(cString: endpointPtr)
+    let reqData = (req.ptr != nil && req.len > 0) ? Data(bytes: req.ptr!, count: req.len) : Data()
+    let ct = contentTypePtr.map { String(cString: $0) } ?? "application/json"
+    let reply = box.handler(endpoint, reqData, ct)
+    guard let replyFn else { return }
+    switch reply {
+    case .ok(let data, let respCT):
+        data.withUnsafeBytes { rawBuf in
+            let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress
+            let slice = MaitilsByteSlice(ptr: ptr, len: data.count)
+            respCT.withCString { ctPtr in
+                replyFn(true, slice, ctPtr, nil, replyCtx)
+            }
         }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        switch self {
-        case .noOp:
-            try container.encode("no_op", forKey: .kind)
-        case .cancel(let note):
-            try container.encode("cancel", forKey: .kind)
-            try container.encode(note, forKey: .note)
-        case .schedule(let url, let delayMs, let links, let label, let requiresAnyRunningApps):
-            try container.encode("schedule", forKey: .kind)
-            try container.encode(url, forKey: .url)
-            try container.encode(delayMs, forKey: .delayMs)
-            try container.encode(links, forKey: .links)
-            try container.encode(label, forKey: .label)
-            try container.encode(requiresAnyRunningApps, forKey: .requiresAnyRunningApps)
-        case .error(let note):
-            try container.encode("error", forKey: .kind)
-            try container.encode(note, forKey: .note)
+    case .failure(let message):
+        let empty = MaitilsByteSlice(ptr: nil, len: 0)
+        message.withCString { errPtr in
+            replyFn(false, empty, nil, errPtr, replyCtx)
         }
     }
 }
 
-/// Thread-safe Swift wrapper around the Rust `MaitilsRuntime` C ABI handle.
+private func busReplyTrampoline(
+    ok: Bool,
+    payload: MaitilsByteSlice,
+    contentTypePtr: UnsafePointer<CChar>?,
+    errorPtr: UnsafePointer<CChar>?,
+    userData: UnsafeMutableRawPointer?
+) {
+    guard let userData else { return }
+    let cap = Unmanaged<BusReplyCapture>.fromOpaque(userData).takeUnretainedValue()
+    if ok {
+        let data = (payload.ptr != nil && payload.len > 0) ? Data(bytes: payload.ptr!, count: payload.len) : Data()
+        let ct = contentTypePtr.map { String(cString: $0) } ?? "application/json"
+        cap.result = .ok(payload: data, contentType: ct)
+    } else {
+        let err = errorPtr.map { String(cString: $0) } ?? "RPC error"
+        cap.result = .failure(err)
+    }
+}
+
+private func busDiscoverTrampoline(
+    contractTypePtr: UnsafePointer<CChar>?,
+    entryIDPtr: UnsafePointer<CChar>?,
+    ownerIDPtr: UnsafePointer<CChar>?,
+    descriptor: MaitilsByteSlice,
+    userData: UnsafeMutableRawPointer?
+) {
+    guard let contractTypePtr, let entryIDPtr, let ownerIDPtr, let userData else { return }
+    let cap = Unmanaged<BusDiscoverCapture>.fromOpaque(userData).takeUnretainedValue()
+    let data = (descriptor.ptr != nil && descriptor.len > 0) ? Data(bytes: descriptor.ptr!, count: descriptor.len) : Data()
+    cap.items.append(DiscoveredContractDTO(
+        contractType: String(cString: contractTypePtr),
+        entryID: String(cString: entryIDPtr),
+        ownerID: String(cString: ownerIDPtr),
+        descriptorData: data
+    ))
+}
+
+private func busTopologyTrampoline(userData: UnsafeMutableRawPointer?) {
+    guard let userData else { return }
+    let box = Unmanaged<BusTopologyBox>.fromOpaque(userData).takeUnretainedValue()
+    box.handler()
+}
+
+/// Thread-safe Swift wrapper around the QueryInterface-first Rust `MaitilsRuntime` C ABI (v5).
 public final class RustRuntime: @unchecked Sendable {
     private let handle: OpaquePointer
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
+
+    // Cached `struct_size`-validated Core extension vtables.
+    private let busExt: UnsafePointer<MaitilsCoreBusV1>
+    private let pluginsExt: UnsafePointer<MaitilsCorePluginsV1>
+    private let configExt: UnsafePointer<MaitilsCoreConfigV1>
+    private let superkeyExt: UnsafePointer<MaitilsCoreSuperKeyV1>
+    private let clipboardExt: UnsafePointer<MaitilsCoreClipboardV1>
+    private let automationExt: UnsafePointer<MaitilsCoreAutomationV1>
+    private let workspaceExt: UnsafePointer<MaitilsCoreWorkspaceV1>
+
+    // Retained C-ABI callback boxes released strictly on unregister / deinit BEFORE runtime free.
+    private let callbackLock = NSLock()
+    private var eventBoxes: [UInt64: Unmanaged<BusEventBox>] = [:]
+    private var rpcBoxes: [String: Unmanaged<BusRpcBox>] = [:]
+    private var topologyBoxes: [UInt64: Unmanaged<BusTopologyBox>] = [:]
+
+    private static let staticExtLock = NSLock()
+    private nonisolated(unsafe) static var sharedAutomationExt: UnsafePointer<MaitilsCoreAutomationV1>?
+    private nonisolated(unsafe) static var sharedWorkspaceExt: UnsafePointer<MaitilsCoreWorkspaceV1>?
+
+    private static func queryExt<T>(_ rt: OpaquePointer, capID: String) -> UnsafePointer<T>? {
+        capID.withCString { ptr in
+            guard let raw = maitils_runtime_get_extension(rt, ptr) else { return nil }
+            let size = raw.load(as: UInt32.self)
+            guard Int(size) >= MemoryLayout<T>.size else { return nil }
+            return raw.assumingMemoryBound(to: T.self)
+        }
+    }
+
+    private static func withStatelessRuntime<R>(_ body: (OpaquePointer) -> R) -> R? {
+        let probeDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("maitils-vtable-probe-\(getpid())", isDirectory: true)
+            .path
+        guard let rt = probeDir.withCString({ maitils_runtime_new($0) }) else { return nil }
+        defer { maitils_runtime_free(rt) }
+        return body(rt)
+    }
 
     /// Opens a Rust runtime rooted at `configDir`, or the default XDG directory when nil.
     public init?(configDir: String? = nil) {
@@ -2647,186 +2776,329 @@ public final class RustRuntime: @unchecked Sendable {
             ptr = maitils_runtime_new(nil)
         }
         guard let ptr else { return nil }
+        guard let bus: UnsafePointer<MaitilsCoreBusV1> = Self.queryExt(ptr, capID: MAITILS_CAP_CORE_BUS_V1),
+              let plugins: UnsafePointer<MaitilsCorePluginsV1> = Self.queryExt(ptr, capID: MAITILS_CAP_CORE_PLUGINS_V1),
+              let config: UnsafePointer<MaitilsCoreConfigV1> = Self.queryExt(ptr, capID: MAITILS_CAP_CORE_CONFIG_V1),
+              let superkey: UnsafePointer<MaitilsCoreSuperKeyV1> = Self.queryExt(ptr, capID: MAITILS_CAP_CORE_SUPERKEY_V1),
+              let clipboard: UnsafePointer<MaitilsCoreClipboardV1> = Self.queryExt(ptr, capID: MAITILS_CAP_CORE_CLIPBOARD_V1),
+              let automation: UnsafePointer<MaitilsCoreAutomationV1> = Self.queryExt(ptr, capID: MAITILS_CAP_CORE_AUTOMATION_V1),
+              let workspace: UnsafePointer<MaitilsCoreWorkspaceV1> = Self.queryExt(ptr, capID: MAITILS_CAP_CORE_WORKSPACE_V1) else {
+            maitils_runtime_free(ptr)
+            return nil
+        }
         self.handle = ptr
+        self.busExt = bus
+        self.pluginsExt = plugins
+        self.configExt = config
+        self.superkeyExt = superkey
+        self.clipboardExt = clipboard
+        self.automationExt = automation
+        self.workspaceExt = workspace
+        Self.staticExtLock.lock()
+        Self.sharedAutomationExt = automation
+        Self.sharedWorkspaceExt = workspace
+        Self.staticExtLock.unlock()
     }
 
     deinit {
+        callbackLock.lock()
+        let subs = eventBoxes
+        let rpcs = rpcBoxes
+        let topos = topologyBoxes
+        eventBoxes.removeAll()
+        rpcBoxes.removeAll()
+        topologyBoxes.removeAll()
+        callbackLock.unlock()
+
+        for (subID, box) in subs {
+            busExt.pointee.unsubscribe?(handle, subID)
+            box.release()
+        }
+        for (ep, box) in rpcs {
+            ep.withCString { busExt.pointee.unregister_rpc?(handle, $0) }
+            box.release()
+        }
+        for (watchID, box) in topos {
+            busExt.pointee.unwatch_topology?(handle, watchID)
+            box.release()
+        }
         maitils_runtime_free(handle)
     }
 
-    /// Fetches the current runtime snapshot from Rust.
+    /// Queries raw Core extension capability support directly for tests and diagnostics.
+    public func hasExtension(capabilityID: String) -> Bool {
+        capabilityID.withCString { maitils_runtime_get_extension(handle, $0) != nil }
+    }
+
+    // MARK: - Neutral Dynamic PluginBus (`maitils.core.bus/1`)
+
+    public func busSubscribe(
+        topicPattern: String,
+        handler: @escaping @Sendable (String, Data, String) -> Void
+    ) -> UInt64 {
+        let unmanaged = Unmanaged.passRetained(BusEventBox(handler))
+        let subID = topicPattern.withCString { ptr in
+            busExt.pointee.subscribe?(handle, ptr, busEventTrampoline, unmanaged.toOpaque()) ?? 0
+        }
+        guard subID != 0 else {
+            unmanaged.release()
+            return 0
+        }
+        callbackLock.lock()
+        eventBoxes[subID] = unmanaged
+        callbackLock.unlock()
+        return subID
+    }
+
+    public func busUnsubscribe(_ subID: UInt64) {
+        guard subID != 0 else { return }
+        busExt.pointee.unsubscribe?(handle, subID)
+        callbackLock.lock()
+        let box = eventBoxes.removeValue(forKey: subID)
+        callbackLock.unlock()
+        box?.release()
+    }
+
+    @discardableResult
+    public func busPublish(topic: String, payload: Data, contentType: String = "application/json") -> Bool {
+        topic.withCString { topicPtr in
+            contentType.withCString { ctPtr in
+                payload.withUnsafeBytes { rawBuf in
+                    let slice = MaitilsByteSlice(
+                        ptr: rawBuf.bindMemory(to: UInt8.self).baseAddress,
+                        len: payload.count
+                    )
+                    return busExt.pointee.publish?(handle, topicPtr, slice, ctPtr, nil) ?? false
+                }
+            }
+        }
+    }
+
+    public func busSubscriberCount(topic: String) -> UInt32 {
+        topic.withCString { busExt.pointee.subscriber_count?(handle, $0) ?? 0 }
+    }
+
+    @discardableResult
+    public func busRegisterRpc(
+        endpoint: String,
+        handler: @escaping @Sendable (String, Data, String) -> BusRpcResult
+    ) -> Bool {
+        let unmanaged = Unmanaged.passRetained(BusRpcBox(handler))
+        let ok = endpoint.withCString { ptr in
+            busExt.pointee.register_rpc?(handle, ptr, busRpcTrampoline, unmanaged.toOpaque()) ?? false
+        }
+        guard ok else {
+            unmanaged.release()
+            return false
+        }
+        callbackLock.lock()
+        let previous = rpcBoxes.updateValue(unmanaged, forKey: endpoint)
+        callbackLock.unlock()
+        previous?.release()
+        return true
+    }
+
+    public func busUnregisterRpc(endpoint: String) {
+        endpoint.withCString { busExt.pointee.unregister_rpc?(handle, $0) }
+        callbackLock.lock()
+        let box = rpcBoxes.removeValue(forKey: endpoint)
+        callbackLock.unlock()
+        box?.release()
+    }
+
+    public func busCallRpc(
+        endpoint: String,
+        request: Data,
+        contentType: String = "application/json"
+    ) -> BusRpcResult {
+        let capture = BusReplyCapture()
+        let unmanaged = Unmanaged.passUnretained(capture)
+        let _ = endpoint.withCString { epPtr in
+            contentType.withCString { ctPtr in
+                request.withUnsafeBytes { rawBuf in
+                    let slice = MaitilsByteSlice(
+                        ptr: rawBuf.bindMemory(to: UInt8.self).baseAddress,
+                        len: request.count
+                    )
+                    return busExt.pointee.call_rpc?(
+                        handle,
+                        epPtr,
+                        slice,
+                        ctPtr,
+                        busReplyTrampoline,
+                        unmanaged.toOpaque(),
+                        nil
+                    ) ?? false
+                }
+            }
+        }
+        return capture.result
+    }
+
+    @discardableResult
+    public func busAdvertiseContract(
+        contractType: String,
+        entryID: String,
+        descriptorJSON: Data
+    ) -> Bool {
+        contractType.withCString { ctPtr in
+            entryID.withCString { idPtr in
+                descriptorJSON.withUnsafeBytes { rawBuf in
+                    let slice = MaitilsByteSlice(
+                        ptr: rawBuf.bindMemory(to: UInt8.self).baseAddress,
+                        len: descriptorJSON.count
+                    )
+                    return busExt.pointee.advertise_contract?(handle, ctPtr, idPtr, slice) ?? false
+                }
+            }
+        }
+    }
+
+    public func busWithdrawContract(contractType: String, entryID: String) {
+        contractType.withCString { ctPtr in
+            entryID.withCString { idPtr in
+                busExt.pointee.withdraw_contract?(handle, ctPtr, idPtr)
+            }
+        }
+    }
+
+    public func busDiscoverContracts(contractType: String) -> [DiscoveredContractDTO] {
+        let capture = BusDiscoverCapture()
+        let unmanaged = Unmanaged.passUnretained(capture)
+        contractType.withCString { ctPtr in
+            busExt.pointee.discover_contracts?(handle, ctPtr, busDiscoverTrampoline, unmanaged.toOpaque())
+        }
+        return capture.items
+    }
+
+    public func busWatchTopology(handler: @escaping @Sendable () -> Void) -> UInt64 {
+        let unmanaged = Unmanaged.passRetained(BusTopologyBox(handler))
+        let watchID = busExt.pointee.watch_topology?(handle, busTopologyTrampoline, unmanaged.toOpaque()) ?? 0
+        guard watchID != 0 else {
+            unmanaged.release()
+            return 0
+        }
+        callbackLock.lock()
+        topologyBoxes[watchID] = unmanaged
+        callbackLock.unlock()
+        return watchID
+    }
+
+    public func busUnwatchTopology(_ watchID: UInt64) {
+        guard watchID != 0 else { return }
+        busExt.pointee.unwatch_topology?(handle, watchID)
+        callbackLock.lock()
+        let box = topologyBoxes.removeValue(forKey: watchID)
+        callbackLock.unlock()
+        box?.release()
+    }
+
+    // MARK: - Config (`maitils.core.config/1`)
+
     public func getState() -> RuntimeStateSnapshot? {
-        decodeJSON(maitils_get_state_json(handle), as: RuntimeStateSnapshot.self)
+        decodeJSON(configExt.pointee.get_state_json?(handle), as: RuntimeStateSnapshot.self)
     }
 
-    /// Reloads all per-module TOML files from disk inside Rust.
     public func reloadConfig() -> OperationResultDTO? {
-        decodeJSON(maitils_reload_config(handle), as: OperationResultDTO.self)
+        decodeJSON(configExt.pointee.reload_config?(handle), as: OperationResultDTO.self)
     }
 
-    /// Saves a `MuactlnConfigDTO` through Rust's atomic per-module TOML store.
-    public func saveMuactlnConfig(_ config: MuactlnConfigDTO) -> OperationResultDTO? {
+    public func saveGeneralConfig(_ config: GeneralConfigDTO) -> OperationResultDTO? {
         encodeAndCall(config) { json in
-            json.withCString { maitils_save_muactln_config_json(handle, $0) }
+            json.withCString { configExt.pointee.save_general_config_json?(handle, $0) }
         }
     }
 
-    /// Adds an app whitelist entry via Rust and saves `modules/muactln.toml`.
-    public func addApp(_ entry: String) -> OperationResultDTO? {
-        entry.withCString { decodeJSON(maitils_muactln_add_app(handle, $0), as: OperationResultDTO.self) }
+    public func searchModules(query: String) -> [ModuleDescriptorDTO] {
+        query.withCString { queryPtr in
+            decodeJSON(configExt.pointee.search_modules_json?(handle, queryPtr), as: [ModuleDescriptorDTO].self) ?? []
+        }
     }
 
-    /// Removes an app whitelist entry via Rust and saves `modules/muactln.toml`.
-    public func removeApp(_ entry: String) -> OperationResultDTO? {
-        entry.withCString { decodeJSON(maitils_muactln_remove_app(handle, $0), as: OperationResultDTO.self) }
+    public func readPluginConfig(id: String) -> (path: String, config: [String: Any])? {
+        let envelope = id.withCString { idPtr in
+            decodeJSON(configExt.pointee.plugin_config_read_json?(handle, idPtr), as: PluginConfigEnvelopeDTO.self)
+        }
+        guard let envelope, envelope.ok else { return nil }
+        guard let data = envelope.config.data(using: .utf8),
+              let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return (envelope.path, [:])
+        }
+        return (envelope.path, dict)
     }
 
-    /// Normalizes and adds a website whitelist entry via Rust and saves `modules/muactln.toml`.
-    public func addWebsite(_ entry: String) -> OperationResultDTO? {
-        entry.withCString { decodeJSON(maitils_muactln_add_website(handle, $0), as: OperationResultDTO.self) }
-    }
-
-    /// Removes a website whitelist entry via Rust and saves `modules/muactln.toml`.
-    public func removeWebsite(_ entry: String) -> OperationResultDTO? {
-        entry.withCString { decodeJSON(maitils_muactln_remove_website(handle, $0), as: OperationResultDTO.self) }
-    }
-
-    /// Restores default `Muactln` settings (preserving `enabled`) via Rust.
-    public func resetDefaults() -> OperationResultDTO? {
-        decodeJSON(maitils_muactln_reset_defaults(handle), as: OperationResultDTO.self)
-    }
-
-    /// Requests an immediate manual play/pause decision from Rust.
-    public func prepareManualTrigger(isPlay: Bool) -> MuactlnDecisionDTO? {
-        decodeJSON(maitils_muactln_prepare_manual_trigger(handle, isPlay), as: MuactlnDecisionDTO.self)
-    }
-
-    /// Checks whether the OS shell needs to inspect an active browser tab URL for `rawMediaJSON`.
-    public func checkBrowserLookup(rawMediaJSON: String, localizedNames: [String]) -> BrowserLookupDTO? {
-        let namesJSON = encodeStringArray(localizedNames)
-        return rawMediaJSON.withCString { mediaPtr in
-            namesJSON.withCString { namesPtr in
-                decodeJSON(maitils_muactln_check_browser_lookup(handle, mediaPtr, namesPtr), as: BrowserLookupDTO.self)
+    @discardableResult
+    public func writePluginConfig(id: String, config: [String: Any]) -> Bool {
+        guard JSONSerialization.isValidJSONObject(config),
+              let data = try? JSONSerialization.data(withJSONObject: config),
+              let json = String(data: data, encoding: .utf8) else {
+            return false
+        }
+        let envelope = id.withCString { idPtr in
+            json.withCString { jsonPtr in
+                decodeJSON(configExt.pointee.plugin_config_write_json?(handle, idPtr, jsonPtr), as: PluginConfigEnvelopeDTO.self)
             }
         }
+        return envelope?.ok ?? false
     }
 
-    /// Evaluates a raw media JSON line and returns the resulting decision.
-    public func processMediaLine(
-        rawMediaJSON: String,
-        localizedNames: [String],
-        browserTabURL: String?
-    ) -> MuactlnDecisionDTO? {
-        let namesJSON = encodeStringArray(localizedNames)
-        return rawMediaJSON.withCString { mediaPtr in
-            namesJSON.withCString { namesPtr in
-                if let browserTabURL {
-                    return browserTabURL.withCString { tabPtr in
-                        decodeJSON(
-                            maitils_muactln_process_media_line(handle, mediaPtr, namesPtr, tabPtr),
-                            as: MuactlnDecisionDTO.self
-                        )
-                    }
-                }
-                return decodeJSON(
-                    maitils_muactln_process_media_line(handle, mediaPtr, namesPtr, nil),
-                    as: MuactlnDecisionDTO.self
-                )
-            }
-        }
-    }
+    // MARK: - Super Key (`maitils.core.superkey/1`)
 
-    /// Re-evaluates the cached media event immediately using a freshly queried browser tab URL.
-    public func reevaluateWithBrowserTab(_ browserTabURL: String?) -> MuactlnDecisionDTO? {
-        if let browserTabURL {
-            return browserTabURL.withCString { tabPtr in
-                decodeJSON(maitils_muactln_reevaluate_with_browser_tab(handle, tabPtr), as: MuactlnDecisionDTO.self)
-            }
-        }
-        return decodeJSON(maitils_muactln_reevaluate_with_browser_tab(handle, nil), as: MuactlnDecisionDTO.self)
-    }
-
-    /// Reports the OS outcome of opening (or skipping) a scheduled trigger link back to Rust.
-    public func recordTriggerOutcome(
-        url: String,
-        label: String,
-        errorMessage: String?,
-        skippedNotRunning: Bool
-    ) {
-        url.withCString { urlPtr in
-            label.withCString { labelPtr in
-                if let errorMessage {
-                    errorMessage.withCString { errPtr in
-                        maitils_muactln_record_trigger_outcome(handle, urlPtr, labelPtr, errPtr, skippedNotRunning)
-                    }
-                } else {
-                    maitils_muactln_record_trigger_outcome(handle, urlPtr, labelPtr, nil, skippedNotRunning)
-                }
-            }
-        }
-    }
-
-    /// Processes a single Super Key event synchronously with zero heap allocation.
     public func handleSuperKeyEvent(_ kind: SuperKeyEventKind, timestampMs: UInt64) -> SuperKeyAction {
-        let raw = maitils_superkey_handle_key(handle, kind.rawValue, timestampMs)
+        let raw = superkeyExt.pointee.handle_key?(handle, kind.rawValue, timestampMs)
+            ?? MaitilsSuperKeyAction(kind: 0, modifier_mask: 0, tap_key_code: 0)
         return SuperKeyAction(raw: raw)
     }
 
-    /// Clears any stuck Super Key hold/chord state inside Rust.
     public func resetSuperKeyState() {
-        maitils_superkey_reset_state(handle)
+        superkeyExt.pointee.reset_state?(handle)
     }
 
-    /// Saves a `SuperKeyConfigDTO` through Rust's atomic per-module TOML store.
     public func saveSuperKeyConfig(_ config: SuperKeyConfigDTO) -> OperationResultDTO? {
         encodeAndCall(config) { json in
-            json.withCString { maitils_save_superkey_config_json(handle, $0) }
+            json.withCString { superkeyExt.pointee.save_config_json?(handle, $0) }
         }
     }
 
-    /// Restores default `Super Key` settings (preserving `enabled`) via Rust.
     public func resetSuperKeyDefaults() -> OperationResultDTO? {
-        decodeJSON(maitils_superkey_reset_defaults(handle), as: OperationResultDTO.self)
+        decodeJSON(superkeyExt.pointee.reset_defaults?(handle), as: OperationResultDTO.self)
     }
 
-    /// Saves a `ClipboardConfigDTO` through Rust's atomic per-module TOML store.
+    // MARK: - Clipboard (`maitils.core.clipboard/1`)
+
     public func saveClipboardConfig(_ config: ClipboardConfigDTO) -> OperationResultDTO? {
         encodeAndCall(config) { json in
-            json.withCString { maitils_save_clipboard_config_json(handle, $0) }
+            json.withCString { clipboardExt.pointee.save_config_json?(handle, $0) }
         }
     }
 
-    /// Restores default `Clipboard` settings (preserving `enabled`) via Rust.
     public func resetClipboardDefaults() -> OperationResultDTO? {
-        decodeJSON(maitils_clipboard_reset_defaults(handle), as: OperationResultDTO.self)
+        decodeJSON(clipboardExt.pointee.reset_defaults?(handle), as: OperationResultDTO.self)
     }
 
-    /// Records plain text into clipboard history and the Always-on FIFO queue.
     public func recordClipboardText(text: String, sourceApp: String?, nowMs: UInt64) -> ClipboardRecordResultDTO? {
         text.withCString { textPtr in
             if let sourceApp {
                 return sourceApp.withCString { srcPtr in
-                    decodeJSON(maitils_clipboard_record_text(handle, textPtr, srcPtr, nowMs), as: ClipboardRecordResultDTO.self)
+                    decodeJSON(clipboardExt.pointee.record_text?(handle, textPtr, srcPtr, nowMs), as: ClipboardRecordResultDTO.self)
                 }
             }
-            return decodeJSON(maitils_clipboard_record_text(handle, textPtr, nil, nowMs), as: ClipboardRecordResultDTO.self)
+            return decodeJSON(clipboardExt.pointee.record_text?(handle, textPtr, nil, nowMs), as: ClipboardRecordResultDTO.self)
         }
     }
 
-    /// Records zero-copy file URL references into clipboard history and FIFO queue.
     public func recordClipboardFiles(paths: [String], sourceApp: String?, nowMs: UInt64) -> ClipboardRecordResultDTO? {
         let pathsJSON = encodeStringArray(paths)
         return pathsJSON.withCString { pathsPtr in
             if let sourceApp {
                 return sourceApp.withCString { srcPtr in
-                    decodeJSON(maitils_clipboard_record_files_json(handle, pathsPtr, srcPtr, nowMs), as: ClipboardRecordResultDTO.self)
+                    decodeJSON(clipboardExt.pointee.record_files_json?(handle, pathsPtr, srcPtr, nowMs), as: ClipboardRecordResultDTO.self)
                 }
             }
-            return decodeJSON(maitils_clipboard_record_files_json(handle, pathsPtr, nil, nowMs), as: ClipboardRecordResultDTO.self)
+            return decodeJSON(clipboardExt.pointee.record_files_json?(handle, pathsPtr, nil, nowMs), as: ClipboardRecordResultDTO.self)
         }
     }
 
-    /// Records capped image bytes into `blobs/` when enabled and within size cap.
     public func recordClipboardImage(
         data: Data,
         mime: String,
@@ -2841,13 +3113,13 @@ public final class RustRuntime: @unchecked Sendable {
                     if let sourceApp {
                         return sourceApp.withCString { srcPtr in
                             decodeJSON(
-                                maitils_clipboard_record_image(handle, bytePtr, data.count, mimePtr, extPtr, srcPtr, nowMs),
+                                clipboardExt.pointee.record_image?(handle, bytePtr, data.count, mimePtr, extPtr, srcPtr, nowMs),
                                 as: ClipboardRecordResultDTO.self
                             )
                         }
                     }
                     return decodeJSON(
-                        maitils_clipboard_record_image(handle, bytePtr, data.count, mimePtr, extPtr, nil, nowMs),
+                        clipboardExt.pointee.record_image?(handle, bytePtr, data.count, mimePtr, extPtr, nil, nowMs),
                         as: ClipboardRecordResultDTO.self
                     )
                 }
@@ -2855,90 +3127,72 @@ public final class RustRuntime: @unchecked Sendable {
         }
     }
 
-    /// Searches clipboard history entries inside Rust.
     public func searchClipboard(query: String) -> [ClipboardEntryViewDTO] {
         query.withCString { queryPtr in
-            decodeJSON(maitils_clipboard_search_json(handle, queryPtr), as: [ClipboardEntryViewDTO].self) ?? []
+            decodeJSON(clipboardExt.pointee.search_json?(handle, queryPtr), as: [ClipboardEntryViewDTO].self) ?? []
         }
     }
 
-    /// Pops and returns the oldest queued unpasted item in FIFO order.
     public func fifoPasteNext() -> ClipboardActionDTO? {
-        decodeJSON(maitils_clipboard_fifo_next_json(handle), as: ClipboardActionDTO.self)
+        decodeJSON(clipboardExt.pointee.fifo_next_json?(handle), as: ClipboardActionDTO.self)
     }
 
-    /// Clears the pending Always-on FIFO queue without deleting history.
     public func clearClipboardFIFO() -> ClipboardStatusDTO? {
-        decodeJSON(maitils_clipboard_clear_fifo(handle), as: ClipboardStatusDTO.self)
+        decodeJSON(clipboardExt.pointee.clear_fifo?(handle), as: ClipboardStatusDTO.self)
     }
 
-    /// Moves `sourceID` to `targetID`'s slot in both history order and sequential paste queue.
     public func moveClipboardEntry(sourceID: UInt64, targetID: UInt64) -> ClipboardReorderResultDTO? {
-        decodeJSON(maitils_clipboard_move_entry(handle, sourceID, targetID), as: ClipboardReorderResultDTO.self)
+        decodeJSON(clipboardExt.pointee.move_entry?(handle, sourceID, targetID), as: ClipboardReorderResultDTO.self)
     }
 
-    /// Promotes `ids` to `#1, #2, ...` in the sequential paste queue and to the top of history.
     public func setClipboardCustomOrder(ids: [UInt64]) -> ClipboardReorderResultDTO? {
         guard let data = try? encoder.encode(ids),
               let json = String(data: data, encoding: .utf8) else {
             return nil
         }
         return json.withCString { ptr in
-            decodeJSON(maitils_clipboard_set_custom_order_json(handle, ptr), as: ClipboardReorderResultDTO.self)
+            decodeJSON(clipboardExt.pointee.set_custom_order_json?(handle, ptr), as: ClipboardReorderResultDTO.self)
         }
     }
 
-    /// Looks up a single clipboard entry by ID for pasting.
     public func getClipboardEntry(id: UInt64) -> ClipboardActionDTO? {
-        decodeJSON(maitils_clipboard_get_entry_json(handle, id), as: ClipboardActionDTO.self)
+        decodeJSON(clipboardExt.pointee.get_entry_json?(handle, id), as: ClipboardActionDTO.self)
     }
 
-    /// Updates a clipboard text entry in place while preserving its ID, pin state, and queue order.
     public func updateClipboardEntryText(id: UInt64, text: String) -> ClipboardReorderResultDTO? {
         text.withCString { ptr in
-            decodeJSON(maitils_clipboard_update_text(handle, id, ptr), as: ClipboardReorderResultDTO.self)
+            decodeJSON(clipboardExt.pointee.update_text?(handle, id, ptr), as: ClipboardReorderResultDTO.self)
         }
     }
 
-    /// Toggles pin state for `id`.
     public func toggleClipboardPin(id: UInt64) -> ClipboardStatusDTO? {
-        decodeJSON(maitils_clipboard_toggle_pin(handle, id), as: ClipboardStatusDTO.self)
+        decodeJSON(clipboardExt.pointee.toggle_pin?(handle, id), as: ClipboardStatusDTO.self)
     }
 
-    /// Deletes a single entry from history and FIFO queue.
     public func deleteClipboardEntry(id: UInt64) -> ClipboardStatusDTO? {
-        decodeJSON(maitils_clipboard_delete_entry(handle, id), as: ClipboardStatusDTO.self)
+        decodeJSON(clipboardExt.pointee.delete_entry?(handle, id), as: ClipboardStatusDTO.self)
     }
 
-    /// Clears clipboard history (keeping pinned items when `keepPinned` is true).
     public func clearClipboardHistory(keepPinned: Bool) -> ClipboardStatusDTO? {
-        decodeJSON(maitils_clipboard_clear_history(handle, keepPinned), as: ClipboardStatusDTO.self)
+        decodeJSON(clipboardExt.pointee.clear_history?(handle, keepPinned), as: ClipboardStatusDTO.self)
     }
 
-    /// Flushes dirty clipboard history metadata to disk.
     public func flushClipboard() {
-        maitils_clipboard_flush(handle)
+        clipboardExt.pointee.flush?(handle)
     }
 
-    /// Searches built-in module descriptors inside Rust.
-    public func searchModules(query: String) -> [ModuleDescriptorDTO] {
-        query.withCString { queryPtr in
-            decodeJSON(maitils_search_modules_json(handle, queryPtr), as: [ModuleDescriptorDTO].self) ?? []
-        }
-    }
+    // MARK: - Plugins (`maitils.core.plugins/1`)
 
-    /// Lists plugins quarantined after a previous Maitils crash during load or native UI init.
     public func listQuarantinedPlugins() -> [QuarantinedPluginDTO] {
-        decodeJSON(maitils_plugins_quarantined_json(handle), as: [QuarantinedPluginDTO].self) ?? []
+        decodeJSON(pluginsExt.pointee.quarantined_json?(handle), as: [QuarantinedPluginDTO].self) ?? []
     }
 
-    /// Writes an atomic in-flight crash-guard marker before risky native plugin operations.
     @discardableResult
     public func beginPluginCrashGuard(id: String, phase: String) -> Bool {
         let res = id.withCString { idPtr in
             phase.withCString { phasePtr in
                 decodeJSON(
-                    maitils_plugin_crash_guard_begin_json(handle, idPtr, phasePtr),
+                    pluginsExt.pointee.crash_guard_begin_json?(handle, idPtr, phasePtr),
                     as: NativePluginCallResultDTO.self
                 )
             }
@@ -2946,36 +3200,32 @@ public final class RustRuntime: @unchecked Sendable {
         return res?.ok ?? false
     }
 
-    /// Clears the in-flight crash-guard marker after a plugin operation completes cleanly.
     @discardableResult
     public func endPluginCrashGuard(id: String) -> Bool {
         let res = id.withCString { idPtr in
             decodeJSON(
-                maitils_plugin_crash_guard_end_json(handle, idPtr),
+                pluginsExt.pointee.crash_guard_end_json?(handle, idPtr),
                 as: NativePluginCallResultDTO.self
             )
         }
         return res?.ok ?? false
     }
 
-    /// Clears crash quarantine for `id` so the user can retry loading it.
     @discardableResult
     public func clearPluginQuarantine(id: String) -> Bool {
         let res = id.withCString { idPtr in
             decodeJSON(
-                maitils_plugin_clear_quarantine_json(handle, idPtr),
+                pluginsExt.pointee.clear_quarantine_json?(handle, idPtr),
                 as: NativePluginCallResultDTO.self
             )
         }
         return res?.ok ?? false
     }
 
-    /// Lists all installed `.maitilsplugin` bundles discovered on disk by Rust.
     public func listInstalledPlugins() -> [InstalledPluginDTO] {
-        decodeJSON(maitils_plugins_list_installed_json(handle), as: [InstalledPluginDTO].self) ?? []
+        decodeJSON(pluginsExt.pointee.list_installed_json?(handle), as: [InstalledPluginDTO].self) ?? []
     }
 
-    /// Verifies SHA-256, extracts, and installs a `.tar.gz` plugin archive via Rust.
     public func installPluginArchive(
         id: String,
         archivePath: String,
@@ -2985,7 +3235,7 @@ public final class RustRuntime: @unchecked Sendable {
             archivePath.withCString { archivePtr in
                 expectedSHA256.withCString { shaPtr in
                     decodeJSON(
-                        maitils_plugins_install_archive_json(handle, idPtr, archivePtr, shaPtr),
+                        pluginsExt.pointee.install_archive_json?(handle, idPtr, archivePtr, shaPtr),
                         as: PluginOperationResultDTO.self
                     )
                 }
@@ -2993,33 +3243,29 @@ public final class RustRuntime: @unchecked Sendable {
         }
     }
 
-    /// Uninstalls `<id>.maitilsplugin` from disk while preserving user TOML config files.
     public func uninstallPlugin(id: String) -> PluginOperationResultDTO? {
         id.withCString { idPtr in
-            decodeJSON(maitils_plugins_uninstall_json(handle, idPtr), as: PluginOperationResultDTO.self)
+            decodeJSON(pluginsExt.pointee.uninstall_json?(handle, idPtr), as: PluginOperationResultDTO.self)
         }
     }
 
-    /// Loads an installed pure-Rust `cdylib` plugin via Rust `libloading`.
     public func loadNativePlugin(id: String) -> NativePluginCallResultDTO? {
         id.withCString { idPtr in
-            decodeJSON(maitils_plugin_load_json(handle, idPtr), as: NativePluginCallResultDTO.self)
+            decodeJSON(pluginsExt.pointee.load_json?(handle, idPtr), as: NativePluginCallResultDTO.self)
         }
     }
 
-    /// Unloads a previously loaded pure-Rust `cdylib` plugin handle.
     public func unloadNativePlugin(id: String) -> NativePluginCallResultDTO? {
         id.withCString { idPtr in
-            decodeJSON(maitils_plugin_unload_json(handle, idPtr), as: NativePluginCallResultDTO.self)
+            decodeJSON(pluginsExt.pointee.unload_json?(handle, idPtr), as: NativePluginCallResultDTO.self)
         }
     }
 
-    /// Calls `maitils_plugin_render_ui_json` and decodes the declarative native UI page.
     public func renderPluginUI(id: String, contextJSON: String) -> Result<PluginUiPageDTO, PluginBridgeError> {
         let envelope = id.withCString { idPtr in
             contextJSON.withCString { ctxPtr in
                 decodeJSON(
-                    maitils_plugin_render_ui_json(handle, idPtr, ctxPtr),
+                    pluginsExt.pointee.render_ui_json?(handle, idPtr, ctxPtr),
                     as: NativePluginCallResultDTO.self
                 )
             }
@@ -3037,7 +3283,6 @@ public final class RustRuntime: @unchecked Sendable {
         }
     }
 
-    /// Calls `maitils_plugin_handle_event_json` and decodes returned declarative host effects.
     public func handlePluginEvent(
         id: String,
         contextJSON: String,
@@ -3050,7 +3295,6 @@ public final class RustRuntime: @unchecked Sendable {
         return handlePluginEventJSON(id: id, contextJSON: contextJSON, eventJSON: eventJSON)
     }
 
-    /// Calls `maitils_plugin_handle_event_json` directly with pre-encoded event JSON (used by native UI bridges).
     public func handlePluginEventJSON(
         id: String,
         contextJSON: String,
@@ -3060,7 +3304,7 @@ public final class RustRuntime: @unchecked Sendable {
             contextJSON.withCString { ctxPtr in
                 eventJSON.withCString { evPtr in
                     decodeJSON(
-                        maitils_plugin_handle_event_json(handle, idPtr, ctxPtr, evPtr),
+                        pluginsExt.pointee.handle_event_json?(handle, idPtr, ctxPtr, evPtr),
                         as: NativePluginCallResultDTO.self
                     )
                 }
@@ -3080,84 +3324,75 @@ public final class RustRuntime: @unchecked Sendable {
         }
     }
 
-    /// Saves `GeneralConfigDTO` (including multiple plugin registries) to `general.toml`.
-    public func saveGeneralConfig(_ config: GeneralConfigDTO) -> OperationResultDTO? {
-        encodeAndCall(config) { json in
-            json.withCString { ptr in
-                maitils_save_general_config_json(handle, ptr)
-            }
-        }
-    }
+    // MARK: - Stateless Workspace & Automation Vtable Helpers
 
-    /// Reads generic per-plugin TOML storage (`modules/<id>.toml`) as a path and dictionary.
-    public func readPluginConfig(id: String) -> (path: String, config: [String: Any])? {
-        let envelope = id.withCString { idPtr in
-            decodeJSON(maitils_plugin_config_read_json(handle, idPtr), as: PluginConfigEnvelopeDTO.self)
-        }
-        guard let envelope, envelope.ok else { return nil }
-        guard let data = envelope.config.data(using: .utf8),
-              let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            return (envelope.path, [:])
-        }
-        return (envelope.path, dict)
-    }
-
-    /// Atomically writes a generic plugin config dictionary into `modules/<id>.toml`.
-    @discardableResult
-    public func writePluginConfig(id: String, config: [String: Any]) -> Bool {
-        guard JSONSerialization.isValidJSONObject(config),
-              let data = try? JSONSerialization.data(withJSONObject: config),
-              let json = String(data: data, encoding: .utf8) else {
-            return false
-        }
-        let envelope = id.withCString { idPtr in
-            json.withCString { jsonPtr in
-                decodeJSON(maitils_plugin_config_write_json(handle, idPtr, jsonPtr), as: PluginConfigEnvelopeDTO.self)
-            }
-        }
-        return envelope?.ok ?? false
-    }
-
-    /// Sanitizes a raw Workspace or Dock profile name using `maitils-core`.
-    public static func sanitizeWorkspaceID(_ raw: String) -> String? {
-        struct Envelope: Decodable { let id: String? }
-        return raw.withCString { ptr in
-            guard let resPtr = maitils_workspace_sanitize_id(ptr) else { return nil }
-            defer { maitils_string_free(resPtr) }
-            guard let data = String(cString: resPtr).data(using: .utf8),
-                  let env = try? JSONDecoder().decode(Envelope.self, from: data) else {
+    private static func getWorkspaceExt<R>(_ body: (UnsafePointer<MaitilsCoreWorkspaceV1>) -> R) -> R? {
+        staticExtLock.lock()
+        let cached = sharedWorkspaceExt
+        staticExtLock.unlock()
+        if let cached { return body(cached) }
+        return withStatelessRuntime { rt in
+            guard let ext: UnsafePointer<MaitilsCoreWorkspaceV1> = queryExt(rt, capID: MAITILS_CAP_CORE_WORKSPACE_V1) else {
                 return nil
             }
-            return env.id
-        }
+            return body(ext)
+        } ?? nil
     }
 
-    /// Parses and sanitizes a Workspace Flow TOML profile via `maitils-core`.
+    private static func getAutomationExt<R>(_ body: (UnsafePointer<MaitilsCoreAutomationV1>) -> R) -> R? {
+        staticExtLock.lock()
+        let cached = sharedAutomationExt
+        staticExtLock.unlock()
+        if let cached { return body(cached) }
+        return withStatelessRuntime { rt in
+            guard let ext: UnsafePointer<MaitilsCoreAutomationV1> = queryExt(rt, capID: MAITILS_CAP_CORE_AUTOMATION_V1) else {
+                return nil
+            }
+            return body(ext)
+        } ?? nil
+    }
+
+    public static func sanitizeWorkspaceID(_ raw: String) -> String? {
+        struct Envelope: Decodable { let id: String? }
+        return getWorkspaceExt { ext in
+            raw.withCString { ptr in
+                guard let resPtr = ext.pointee.sanitize_id?(ptr) else { return nil }
+                defer { maitils_string_free(resPtr) }
+                guard let data = String(cString: resPtr).data(using: .utf8),
+                      let env = try? JSONDecoder().decode(Envelope.self, from: data) else {
+                    return nil
+                }
+                return env.id
+            }
+        } ?? nil
+    }
+
     public static func parseWorkspaceTOML(_ raw: String, fallbackID: String) -> Result<WorkspaceProfileDTO, Error> {
         struct Envelope: Decodable {
             let ok: Bool
             let profile: WorkspaceProfileDTO?
             let error: String?
         }
-        return raw.withCString { tomlPtr in
-            fallbackID.withCString { fallbackPtr in
-                guard let resPtr = maitils_workspace_parse_toml_json(tomlPtr, fallbackPtr) else {
-                    return .failure(Self.bridgeError("Rust workspace TOML parser returned null."))
+        return getWorkspaceExt { ext in
+            raw.withCString { tomlPtr in
+                fallbackID.withCString { fallbackPtr in
+                    guard let resPtr = ext.pointee.parse_toml_json?(tomlPtr, fallbackPtr) else {
+                        return .failure(Self.bridgeError("Rust workspace TOML parser returned null."))
+                    }
+                    defer { maitils_string_free(resPtr) }
+                    guard let data = String(cString: resPtr).data(using: .utf8),
+                          let env = try? JSONDecoder().decode(Envelope.self, from: data) else {
+                        return .failure(Self.bridgeError("Failed to decode workspace TOML response."))
+                    }
+                    if env.ok, let profile = env.profile {
+                        return .success(profile)
+                    }
+                    return .failure(Self.bridgeError(env.error ?? "Invalid workspace TOML."))
                 }
-                defer { maitils_string_free(resPtr) }
-                guard let data = String(cString: resPtr).data(using: .utf8),
-                      let env = try? JSONDecoder().decode(Envelope.self, from: data) else {
-                    return .failure(Self.bridgeError("Failed to decode workspace TOML response."))
-                }
-                if env.ok, let profile = env.profile {
-                    return .success(profile)
-                }
-                return .failure(Self.bridgeError(env.error ?? "Invalid workspace TOML."))
             }
-        }
+        } ?? .failure(Self.bridgeError("Workspace extension unavailable."))
     }
 
-    /// Serializes a `WorkspaceProfileDTO` into formatted TOML via `maitils-core`.
     public static func serializeWorkspaceTOML(_ profile: WorkspaceProfileDTO) -> Result<String, Error> {
         struct Envelope: Decodable {
             let ok: Bool
@@ -3168,23 +3403,24 @@ public final class RustRuntime: @unchecked Sendable {
               let json = String(data: encoded, encoding: .utf8) else {
             return .failure(Self.bridgeError("Failed to encode workspace profile JSON."))
         }
-        return json.withCString { jsonPtr in
-            guard let resPtr = maitils_workspace_serialize_toml_json(jsonPtr) else {
-                return .failure(Self.bridgeError("Rust workspace TOML serializer returned null."))
+        return getWorkspaceExt { ext in
+            json.withCString { jsonPtr in
+                guard let resPtr = ext.pointee.serialize_toml_json?(jsonPtr) else {
+                    return .failure(Self.bridgeError("Rust workspace TOML serializer returned null."))
+                }
+                defer { maitils_string_free(resPtr) }
+                guard let data = String(cString: resPtr).data(using: .utf8),
+                      let env = try? JSONDecoder().decode(Envelope.self, from: data) else {
+                    return .failure(Self.bridgeError("Failed to decode workspace serialize response."))
+                }
+                if env.ok, let toml = env.toml {
+                    return .success(toml)
+                }
+                return .failure(Self.bridgeError(env.error ?? "Failed to serialize workspace TOML."))
             }
-            defer { maitils_string_free(resPtr) }
-            guard let data = String(cString: resPtr).data(using: .utf8),
-                  let env = try? JSONDecoder().decode(Envelope.self, from: data) else {
-                return .failure(Self.bridgeError("Failed to decode workspace serialize response."))
-            }
-            if env.ok, let toml = env.toml {
-                return .success(toml)
-            }
-            return .failure(Self.bridgeError(env.error ?? "Failed to serialize workspace TOML."))
-        }
+        } ?? .failure(Self.bridgeError("Workspace extension unavailable."))
     }
 
-    /// Evaluates `AutomationConfigDTO` against one event and context snapshot inside `maitils-core`.
     public static func evaluateAutomation(
         config: AutomationConfigDTO,
         event: AutomationEventDTO,
@@ -3200,36 +3436,38 @@ public final class RustRuntime: @unchecked Sendable {
               let ctxStr = String(data: ctxData, encoding: .utf8) else {
             return []
         }
-        return cfgStr.withCString { cfgPtr in
-            evStr.withCString { evPtr in
-                ctxStr.withCString { ctxPtr in
-                    guard let resPtr = maitils_automation_evaluate_json(cfgPtr, evPtr, ctxPtr) else {
-                        return []
+        return getAutomationExt { ext in
+            cfgStr.withCString { cfgPtr in
+                evStr.withCString { evPtr in
+                    ctxStr.withCString { ctxPtr in
+                        guard let resPtr = ext.pointee.evaluate_json?(cfgPtr, evPtr, ctxPtr) else {
+                            return []
+                        }
+                        defer { maitils_string_free(resPtr) }
+                        guard let data = String(cString: resPtr).data(using: .utf8) else {
+                            return []
+                        }
+                        return (try? dec.decode([AutomationPlanDTO].self, from: data)) ?? []
                     }
-                    defer { maitils_string_free(resPtr) }
-                    guard let data = String(cString: resPtr).data(using: .utf8) else {
-                        return []
-                    }
-                    return (try? dec.decode([AutomationPlanDTO].self, from: data)) ?? []
                 }
             }
-        }
+        } ?? []
     }
 
-    /// Reads legacy `url-hook.toml` / `music-hook.toml` / `music-action.toml` / `muactln.toml` without deleting them
-    /// and returns a migrated `AutomationConfigDTO` if one exists.
     public static func migrateLegacyAutomationConfig(configDir: String) -> AutomationConfigDTO? {
-        configDir.withCString { dirPtr in
-            guard let resPtr = maitils_automation_migrate_legacy_json(dirPtr) else {
-                return nil
+        getAutomationExt { ext in
+            configDir.withCString { dirPtr in
+                guard let resPtr = ext.pointee.migrate_legacy_json?(dirPtr) else {
+                    return nil
+                }
+                defer { maitils_string_free(resPtr) }
+                let raw = String(cString: resPtr)
+                guard !raw.isEmpty, let data = raw.data(using: .utf8) else {
+                    return nil
+                }
+                return try? JSONDecoder().decode(AutomationConfigDTO.self, from: data)
             }
-            defer { maitils_string_free(resPtr) }
-            let raw = String(cString: resPtr)
-            guard !raw.isEmpty, let data = raw.data(using: .utf8) else {
-                return nil
-            }
-            return try? JSONDecoder().decode(AutomationConfigDTO.self, from: data)
-        }
+        } ?? nil
     }
 
     private static func bridgeError(_ message: String) -> NSError {
@@ -3240,7 +3478,6 @@ public final class RustRuntime: @unchecked Sendable {
         )
     }
 
-    /// Encodes a config DTO as JSON and forwards it to a Rust C-ABI save function.
     private func encodeAndCall<T: Encodable>(
         _ value: T,
         _ body: (String) -> UnsafeMutablePointer<CChar>?
@@ -3252,7 +3489,6 @@ public final class RustRuntime: @unchecked Sendable {
         return decodeJSON(body(json), as: OperationResultDTO.self)
     }
 
-    /// Encodes string arrays as JSON.
     private func encodeStringArray(_ items: [String]) -> String {
         guard let data = try? encoder.encode(items),
               let string = String(data: data, encoding: .utf8) else {
@@ -3261,7 +3497,6 @@ public final class RustRuntime: @unchecked Sendable {
         return string
     }
 
-    /// Copies, frees, and JSON-decodes a heap-allocated C string returned by Rust.
     private func decodeJSON<T: Decodable>(_ ptr: UnsafeMutablePointer<CChar>?, as type: T.Type) -> T? {
         guard let ptr else { return nil }
         defer { maitils_string_free(ptr) }
