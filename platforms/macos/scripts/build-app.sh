@@ -59,7 +59,7 @@ SIGN_IDENTITY="$(resolve_sign_identity)"
 echo "Using code-signing identity: $SIGN_IDENTITY"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi -p maitils-plugin-automation -p maitils-plugin-audio-router -p maitils-plugin-menu-action -p maitils-plugin-menu-bar -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-screen-ocr -p maitils-plugin-window-layout -p maitils-plugin-workspace-flow
+cargo build --release -p maitils-ffi -p maitils-plugin-automation -p maitils-plugin-audio-router -p maitils-plugin-drop-shelf -p maitils-plugin-menu-action -p maitils-plugin-menu-bar -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-screen-ocr -p maitils-plugin-window-layout -p maitils-plugin-workspace-flow
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
 
@@ -454,6 +454,7 @@ package_rust_plugin "menu-bar"        "maitils_plugin_menu_bar"
 package_rust_plugin "music-spotlight" "maitils_plugin_music_spotlight"
 package_rust_plugin "superkey"        "maitils_plugin_superkey"
 package_rust_plugin "clipboard"       "maitils_plugin_clipboard"
+package_rust_plugin "drop-shelf"      "maitils_plugin_drop_shelf"
 package_rust_plugin "keep-awake"      "maitils_plugin_keep_awake"
 package_rust_plugin "layout-fixer"    "maitils_plugin_layout_fixer"
 package_rust_plugin "agent-noti"      "maitils_plugin_agent_noti"

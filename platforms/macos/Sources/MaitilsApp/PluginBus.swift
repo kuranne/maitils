@@ -460,7 +460,20 @@ final class PluginBus {
         action: String,
         payload: [String: Any] = [:]
     ) -> Any? {
-        for pluginID in providerIDs(for: capability) {
+        let declared = providerIDs(for: capability)
+        for pluginID in declared {
+            if let result = capabilities[pluginID]?.value?.handleServiceCall(
+                capability: capability,
+                action: action,
+                payload: payload
+            ) {
+                refreshHandlers[pluginID]?()
+                return result
+            }
+        }
+        // Fallback for older installed plugin bundles whose manifest.toml predates a newly added service.
+        let declaredSet = Set(declared)
+        for pluginID in capabilities.keys.sorted() where !declaredSet.contains(pluginID) {
             if let result = capabilities[pluginID]?.value?.handleServiceCall(
                 capability: capability,
                 action: action,

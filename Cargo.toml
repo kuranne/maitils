@@ -9,6 +9,7 @@ members = [
     "plugins/music-spotlight",
     "plugins/superkey",
     "plugins/clipboard",
+    "plugins/drop-shelf",
     "plugins/keep-awake",
     "plugins/layout-fixer",
     "plugins/agent-noti",

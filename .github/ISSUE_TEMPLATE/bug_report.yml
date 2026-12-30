@@ -25,6 +25,7 @@ body:
         - Menu Action (kuranne/menu-action)
         - Menu Bar (kuranne/menu-bar)
         - Clipboard (kuranne/clipboard)
+        - Drop Shelf (kuranne/drop-shelf)
         - Super Key (kuranne/superkey)
         - Layout Typo Fixer (kuranne/layout-fixer)
         - Keep Awake (kuranne/keep-awake)

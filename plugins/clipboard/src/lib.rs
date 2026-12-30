@@ -54,7 +54,7 @@ impl MaitilsPlugin for ClipboardPlugin {
             categories: vec!["Input".into(), "Productivity".into()],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
-            summary: "Maccy-style searchable history with FIFO/LIFO sequential paste and Command-hold reordering.".into(),
+            summary: "Maccy-style searchable history with FIFO/LIFO sequential paste, Command-hold reordering, and direct real-file drag-out.".into(),
             system_image: "doc.on.clipboard".into(),
             tint: "cyan".into(),
             library: platform_library_filename("maitils_plugin_clipboard"),
@@ -128,6 +128,27 @@ impl MaitilsPlugin for ClipboardPlugin {
                 capability: "text.transform".into(),
                 role: ServiceRole::Consumer,
                 actions: vec!["is_available".into(), "hotkey".into(), "transform".into()],
+            }),
+                maitils_plugin_sdk::ContractEntry::service("kuranne/clipboard", ServiceContribution {
+                capability: "clipboard.history".into(),
+                role: ServiceRole::Provider,
+                actions: vec![
+                    "is_available".into(),
+                    "list".into(),
+                    "get_payload".into(),
+                    "copy_item".into(),
+                    "open_popup".into(),
+                ],
+            }),
+                maitils_plugin_sdk::ContractEntry::service("kuranne/clipboard", ServiceContribution {
+                capability: "shelf.drop".into(),
+                role: ServiceRole::Consumer,
+                actions: vec![
+                    "is_available".into(),
+                    "default_text_extension".into(),
+                    "open".into(),
+                    "add_item".into(),
+                ],
             }),
             ],
         }
