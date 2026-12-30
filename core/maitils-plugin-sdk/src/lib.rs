@@ -1148,6 +1148,44 @@ impl HostEffect {
         let payload = split_tag_and_payload(serde_json::to_value(&self).unwrap_or(Value::Null));
         HostEffectEnvelope::custom(kind, payload)
     }
+
+    /// Decodes a standard open [`HostEffectEnvelope`] back into a typed [`HostEffect`].
+    pub fn from_envelope(env: &HostEffectEnvelope) -> Option<Self> {
+        let tag = match env.kind.as_str() {
+            effect_kinds::SET_FIELD => "set_field",
+            effect_kinds::LIST_ADD => "list_add",
+            effect_kinds::LIST_REMOVE => "list_remove",
+            effect_kinds::LIST_REPLACE => "list_replace",
+            effect_kinds::LIST_MOVE => "list_move",
+            effect_kinds::CAPABILITY_ACTION => "capability_action",
+            effect_kinds::SHOW_OVERLAY_LIST => "show_overlay_list",
+            effect_kinds::OPEN_URL => "open_url",
+            effect_kinds::OPEN_PATH => "open_path",
+            effect_kinds::REVEAL_PATH => "reveal_path",
+            effect_kinds::KEEP_AWAKE => "keep_awake",
+            effect_kinds::REPLACE_SELECTED_TEXT => "replace_selected_text",
+            effect_kinds::SHOW_FLOATING_RING => "show_floating_ring",
+            effect_kinds::HIDE_FLOATING_RING => "hide_floating_ring",
+            effect_kinds::SHOW_TOAST => "show_toast",
+            effect_kinds::PLAY_SOUND => "play_sound",
+            effect_kinds::COPY_TEXT => "copy_text",
+            effect_kinds::RESET_DEFAULTS => "reset_defaults",
+            _ => return None,
+        };
+        let mut obj = match &env.payload {
+            Value::Object(map) => map.clone(),
+            _ => serde_json::Map::new(),
+        };
+        obj.insert("type".to_string(), Value::String(tag.to_string()));
+        serde_json::from_value(Value::Object(obj)).ok()
+    }
+}
+
+impl HostEffectEnvelope {
+    /// Decodes this envelope into a standard typed [`HostEffect`], returning `None` for custom/unknown kinds.
+    pub fn as_standard_effect(&self) -> Option<HostEffect> {
+        HostEffect::from_envelope(self)
+    }
 }
 
 impl From<HostEffect> for HostEffectEnvelope {
