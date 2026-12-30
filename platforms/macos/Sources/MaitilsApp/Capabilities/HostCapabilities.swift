@@ -103,143 +103,6 @@ private func encodeContextDict(_ dict: [String: Any]) -> String {
     return string
 }
 
-/// Host capability backing the pure-Rust `music-hook` plugin.
-@MainActor
-final class MusicActionCapability: HostPluginCapability {
-    let id: String
-    private let controller: MuactlnController
-    private let subject = PassthroughSubject<Void, Never>()
-    private var cancellable: AnyCancellable?
-
-    var isEnabled: Bool {
-        get { controller.isEnabled }
-        set { controller.isEnabled = newValue }
-    }
-
-    var needsAttention: Bool { false }
-
-    var stateChangedPublisher: AnyPublisher<Void, Never> {
-        subject.eraseToAnyPublisher()
-    }
-
-    init(id: String = "music-hook", runtime: RustRuntime) {
-        self.id = id
-        self.controller = MuactlnController(
-            runtime: runtime,
-            autoStartStream: true,
-            watchConfigFiles: false
-        )
-        cancellable = controller.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.subject.send() }
-    }
-
-    func contextJSON() -> String {
-        var dict: [String: Any] = [
-            "enabled": controller.isEnabled,
-            "is_playing_now": controller.isPlayingNow,
-            "current_source_label": controller.currentSourceLabel,
-            "is_stream_running": controller.isStreamRunning,
-            "required_running_apps": controller.requiredRunningApps,
-            "active_watched_apps": controller.activeWatchedApps,
-            "last_action_note": controller.lastActionNote,
-            "play_url": controller.playURL,
-            "pause_url": controller.pauseURL,
-            "play_links": controller.effectivePlayLinkEntries,
-            "pause_links": controller.effectivePauseLinkEntries,
-            "play_delay": controller.playDelay,
-            "pause_delay": controller.pauseDelay,
-            "app_whitelist": controller.appWhitelist,
-            "website_whitelist": controller.websiteWhitelist,
-            "config_path": controller.muactlnConfigPath,
-        ]
-        if let err = controller.lastConfigError {
-            dict["last_config_error"] = err
-        }
-        return encodeContextDict(dict)
-    }
-
-    func applyEffects(_ effects: [PluginHostEffectDTO]) {
-        for effect in effects {
-            switch effect {
-            case .setField(let key, let value):
-                switch (key, value) {
-                case ("enabled", .bool(let v)): controller.isEnabled = v
-                case ("play_url", .string(let v)):
-                    controller.playURL = v
-                    controller.commitPendingEditsImmediately()
-                case ("pause_url", .string(let v)):
-                    controller.pauseURL = v
-                    controller.commitPendingEditsImmediately()
-                case ("play_delay", .double(let v)):
-                    controller.playDelay = v
-                    controller.commitPendingEditsImmediately()
-                case ("play_delay", .int(let v)):
-                    controller.playDelay = Double(v)
-                    controller.commitPendingEditsImmediately()
-                case ("pause_delay", .double(let v)):
-                    controller.pauseDelay = v
-                    controller.commitPendingEditsImmediately()
-                case ("pause_delay", .int(let v)):
-                    controller.pauseDelay = Double(v)
-                    controller.commitPendingEditsImmediately()
-                default: break
-                }
-            case .listAdd(let key, let value):
-                switch key {
-                case "play_links": controller.addPlayLink(value)
-                case "pause_links": controller.addPauseLink(value)
-                case "required_running_apps": controller.addRequiredRunningApp(value)
-                case "app_whitelist": controller.addApp(value)
-                case "website_whitelist": controller.addWebsite(value)
-                default: break
-                }
-            case .listRemove(let key, let value):
-                switch key {
-                case "play_links": controller.removePlayLink(value)
-                case "pause_links": controller.removePauseLink(value)
-                case "required_running_apps": controller.removeRequiredRunningApp(value)
-                case "app_whitelist": controller.removeApp(value)
-                case "website_whitelist": controller.removeWebsite(value)
-                default: break
-                }
-            case .listReplace, .listMove:
-                break
-            case .capabilityAction(let action):
-                switch action {
-                case "test_play": controller.applyNow(play: true)
-                case "test_pause": controller.applyNow(play: false)
-                case "pick_watch_app": controller.pickAppForWatchList()
-                case "pick_whitelist_app": controller.pickAppForWhitelist()
-                case "reveal_config": controller.revealMuactlnConfigInFinder()
-                case "open_config": controller.openMuactlnConfigFile()
-                default: break
-                }
-            case .resetDefaults:
-                controller.resetDefaults()
-            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing, .showToast, .playSound, .copyText:
-                break
-            }
-        }
-        subject.send()
-    }
-
-    func makeShortcutsSectionView() -> AnyView? { nil }
-    func makeToolbarActionView() -> AnyView? { nil }
-
-    func applyExternalReload(_ result: OperationResultDTO) {
-        controller.applyExternalReload(result)
-    }
-
-    func refreshPermissionStatus() {
-        controller.refreshStatus()
-    }
-
-    func shutdown() {
-        controller.shutdown()
-    }
-}
-
 /// Host capability backing the pure-Rust `kuranne/superkey` plugin.
 @MainActor
 final class SuperKeyCapability: HostPluginCapability {
@@ -312,7 +175,7 @@ final class SuperKeyCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
-            case .listAdd, .listRemove, .listReplace, .listMove, .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing, .showToast, .playSound, .copyText:
+            case .listAdd, .listRemove, .listReplace, .listMove, .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing, .showToast, .playSound, .copyText, .unknown:
                 break
             }
         }
@@ -519,7 +382,7 @@ final class ClipboardCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
-            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing, .showToast, .playSound, .copyText:
+            case .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing, .showToast, .playSound, .copyText, .unknown:
                 break
             }
         }
@@ -1037,6 +900,8 @@ final class GenericPureRustCapability: HostPluginCapability {
                 default:
                     break
                 }
+            case .unknown:
+                break
             }
         }
         if dirty {

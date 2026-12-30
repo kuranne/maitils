@@ -534,21 +534,27 @@ private struct PermissionDetailRow: View {
         case "media_remote": return "waveform"
         case "automation": return "gearshape"
         case "clipboard": return "doc.on.clipboard"
+        case "bus.publish_any": return "exclamationmark.shield"
         default: return "lock.shield"
         }
+    }
+
+    private var isElevated: Bool {
+        permission.id.lowercased() == "bus.publish_any"
     }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: iconName)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(isElevated ? Color.orange : Color.secondary)
                 .frame(width: 20, alignment: .center)
                 .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(permission.title)
                     .font(.body.weight(.medium))
+                    .foregroundStyle(isElevated ? Color.orange : Color.primary)
                 Text(permission.reason)
                     .font(.caption)
                     .foregroundStyle(.secondary)
