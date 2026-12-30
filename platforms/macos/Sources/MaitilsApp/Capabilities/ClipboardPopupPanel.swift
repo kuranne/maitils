@@ -1,45 +1,7 @@
 import AppKit
-import ImageIO
 import MaitilsBridge
 import Observation
 import SwiftUI
-
-/// Bounded downsampled thumbnail cache so large clipboard screenshots never load full bitmaps into RAM.
-@MainActor
-private enum ClipboardThumbnailLoader {
-    private static let cache: NSCache<NSString, NSImage> = {
-        let c = NSCache<NSString, NSImage>()
-        c.countLimit = 40
-        return c
-    }()
-
-    static func loadThumbnail(atPath path: String, maxPixelSize: Int = 64) -> NSImage? {
-        let key = path as NSString
-        if let cached = cache.object(forKey: key) {
-            return cached
-        }
-        let url = URL(fileURLWithPath: path)
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
-            return nil
-        }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-            kCGImageSourceShouldCache: false,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-        ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return nil
-        }
-        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-        cache.setObject(image, forKey: key)
-        return image
-    }
-
-    static func clearCache() {
-        cache.removeAllObjects()
-    }
-}
 
 /// Non-activating floating Maccy-style panel presenting searchable clipboard history and FIFO badges.
 @Observable
@@ -58,6 +20,7 @@ final class ClipboardPopupController {
     var recentlyTransformedID: UInt64? = nil
 
     @ObservationIgnored var skipNextSearchReset: Bool = false
+    @ObservationIgnored var isDraggingOut: Bool = false
     var isVisible: Bool { panel?.isVisible == true }
 
     let clipboard: ClipboardController
@@ -88,7 +51,7 @@ final class ClipboardPopupController {
                 guard let self, let app else { return }
                 if app.bundleIdentifier != Bundle.main.bundleIdentifier {
                     self.lastExternalApp = app
-                    if self.panel?.isVisible == true {
+                    if self.panel?.isVisible == true && !self.isDraggingOut {
                         self.hide(restoreFocus: false)
                     }
                 }
@@ -140,6 +103,7 @@ final class ClipboardPopupController {
         isCommandHeld = false
         cmdPickedIDs.removeAll()
         draggingItemID = nil
+        isDraggingOut = false
         isLayoutFixerAvailable = (PluginBus.shared.invokeService(capability: "text.transform", action: "is_available") as? Bool) ?? false
         layoutFixerHotkeyDisplay = PluginBus.shared.invokeService(capability: "text.transform", action: "hotkey") as? String
         isShelfAvailable = (PluginBus.shared.invokeService(capability: "shelf.drop", action: "is_available") as? Bool) ?? false
@@ -162,8 +126,9 @@ final class ClipboardPopupController {
         isCommandHeld = false
         cmdPickedIDs.removeAll()
         draggingItemID = nil
+        isDraggingOut = false
         items.removeAll()
-        ClipboardThumbnailLoader.clearCache()
+        MaitilsThumbnailLoader.clearCache()
         if let panel, panel.isVisible {
             panel.orderOut(nil)
         }
@@ -321,6 +286,49 @@ final class ClipboardPopupController {
         _ = PluginBus.shared.invokeService(capability: "shelf.drop", action: "open")
     }
 
+    /// Materializes a clipboard entry into real file URLs for native drag-out.
+    func exportURLs(for item: ClipboardEntryViewDTO) -> [URL] {
+        guard let (payload, imagePath) = clipboard.entryPayload(id: item.id) else { return [] }
+        let ext = (PluginBus.shared.invokeService(
+            capability: "shelf.drop",
+            action: "default_text_extension"
+        ) as? String) ?? "txt"
+        return ShelfFileExporter.materializeClipboardEntry(
+            payload: payload,
+            resolvedImagePath: imagePath,
+            preview: item.preview,
+            defaultTextExtension: ext
+        )
+    }
+
+    /// Returns a crisp preview image for an active Clipboard drag session.
+    func dragPreviewImage(for item: ClipboardEntryViewDTO) -> NSImage? {
+        if item.kindLabel == "image", let path = item.imagePath {
+            return MaitilsThumbnailLoader.loadThumbnail(
+                forFileURL: URL(fileURLWithPath: path),
+                maxPixelSize: 96,
+                requireImageExtension: false
+            )
+        }
+        if item.kindLabel == "files", let firstPath = item.filePaths.first {
+            let url = URL(fileURLWithPath: firstPath)
+            return MaitilsThumbnailLoader.loadThumbnail(
+                forFileURL: url,
+                maxPixelSize: 96,
+                requireImageExtension: true
+            ) ?? NSWorkspace.shared.icon(forFile: firstPath)
+        }
+        return NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)
+    }
+
+    /// Finishes an external drag-out session, dismissing the popup only if dropped successfully.
+    func handleDragEnded(succeeded: Bool) {
+        isDraggingOut = false
+        if succeeded {
+            hide(restoreFocus: false)
+        }
+    }
+
     /// Lazily constructs the non-activating floating `MaitilsFloatingPanel`.
     private func ensurePanel() -> MaitilsFloatingPanel {
         if let existing = panel {
@@ -338,7 +346,8 @@ final class ClipboardPopupController {
             hideTitleBarChrome: true
         )
         created.onResignKey = { [weak self] in
-            self?.hide(restoreFocus: false)
+            guard let self, !self.isDraggingOut else { return }
+            self.hide(restoreFocus: false)
         }
 
         let rootView = ClipboardPopupView(popup: self, clipboard: clipboard)
@@ -438,7 +447,7 @@ final class ClipboardPopupController {
 
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, let panel = self.panel, panel.isVisible else { return }
+                guard let self, let panel = self.panel, panel.isVisible, !self.isDraggingOut else { return }
                 if !panel.frame.contains(NSEvent.mouseLocation) {
                     self.hide(restoreFocus: false)
                 }
@@ -576,37 +585,51 @@ private struct ClipboardPopupView: View {
                     ScrollView {
                         LazyVStack(spacing: 2) {
                             ForEach(Array(popup.items.enumerated()), id: \.element.id) { index, item in
-                                ClipboardPopupRow(
-                                    item: item,
-                                    shortcutNumber: index < 9 ? index + 1 : nil,
-                                    isSelected: index == popup.selectedIndex,
-                                    isCommandHeld: popup.isCommandHeld,
-                                    isCmdPicked: popup.cmdPickedIDs.contains(item.id),
-                                    isDragging: popup.draggingItemID == item.id,
-                                    isRecentlyTransformed: popup.recentlyTransformedID == item.id,
-                                    layoutFixerHotkey: popup.layoutFixerHotkeyDisplay,
-                                    onFixLayout: (popup.isLayoutFixerAvailable && item.kindLabel == "text") ? {
-                                        popup.fixLayout(for: item.id)
-                                    } : nil,
-                                    onSendToShelf: popup.isShelfAvailable ? {
-                                        popup.sendToShelf(id: item.id)
-                                    } : nil,
-                                    onTap: {
-                                        if popup.isCommandHeld || NSEvent.modifierFlags.contains(.command) {
-                                            popup.commandClickItem(id: item.id)
+                                ShelfDragSourceView(
+                                    isDragEnabled: !popup.isCommandHeld,
+                                    fillsWidth: true,
+                                    urlsProvider: { popup.exportURLs(for: item) },
+                                    previewImageProvider: { popup.dragPreviewImage(for: item) },
+                                    onDragStarted: { popup.isDraggingOut = true },
+                                    onDragEnded: { ok in popup.handleDragEnded(succeeded: ok) },
+                                    onTap: { popup.pasteItem(at: index) }
+                                ) {
+                                    ClipboardPopupRow(
+                                        item: item,
+                                        shortcutNumber: index < 9 ? index + 1 : nil,
+                                        isSelected: index == popup.selectedIndex,
+                                        isCommandHeld: popup.isCommandHeld,
+                                        isCmdPicked: popup.cmdPickedIDs.contains(item.id),
+                                        isDragging: popup.draggingItemID == item.id,
+                                        isRecentlyTransformed: popup.recentlyTransformedID == item.id
+                                    )
+                                }
+                                .contextMenu {
+                                    if popup.isLayoutFixerAvailable && item.kindLabel == "text" {
+                                        if let layoutFixerHotkey = popup.layoutFixerHotkeyDisplay {
+                                            Button("Fix Layout (\(layoutFixerHotkey))") {
+                                                popup.fixLayout(for: item.id)
+                                            }
                                         } else {
-                                            popup.pasteItem(at: index)
+                                            Button("Fix Layout") {
+                                                popup.fixLayout(for: item.id)
+                                            }
                                         }
-                                    },
-                                    onPin: {
+                                    }
+                                    if popup.isShelfAvailable {
+                                        Button("Send to Shelf") {
+                                            popup.sendToShelf(id: item.id)
+                                        }
+                                    }
+                                    Button(item.pinned ? "Unpin" : "Pin") {
                                         clipboard.togglePin(id: item.id)
                                         popup.refreshItems()
-                                    },
-                                    onDelete: {
+                                    }
+                                    Button("Delete", role: .destructive) {
                                         clipboard.deleteEntry(id: item.id)
                                         popup.refreshItems()
                                     }
-                                )
+                                }
                                 .background(
                                     GeometryReader { geo in
                                         Color.clear.preference(
@@ -630,6 +653,12 @@ private struct ClipboardPopupView: View {
                                         },
                                     including: popup.isCommandHeld ? .all : .none
                                 )
+                                .simultaneousGesture(
+                                    TapGesture().onEnded {
+                                        popup.commandClickItem(id: item.id)
+                                    },
+                                    including: popup.isCommandHeld ? .all : .none
+                                )
                                 .id(item.id)
                             }
                         }
@@ -651,7 +680,7 @@ private struct ClipboardPopupView: View {
             Divider()
 
             // Compact shortcut footer (adapts when holding Command)
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 if popup.isCommandHeld {
                     Text("⌘ Reorder — Drag or ⌘↑↓ to move • Click to pick #1, #2… • ⌘M FIFO/LIFO")
                         .foregroundStyle(Color.accentColor)
@@ -659,6 +688,7 @@ private struct ClipboardPopupView: View {
                     Spacer()
                 } else {
                     Text("↵ Paste")
+                    Text("Drag as File")
                     if let hotkey = popup.layoutFixerHotkeyDisplay {
                         Text("\(hotkey) Layout")
                     }
@@ -670,6 +700,7 @@ private struct ClipboardPopupView: View {
                 }
             }
             .font(.caption2)
+            .lineLimit(1)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -704,12 +735,6 @@ private struct ClipboardPopupRow: View {
     let isCmdPicked: Bool
     let isDragging: Bool
     let isRecentlyTransformed: Bool
-    let layoutFixerHotkey: String?
-    let onFixLayout: (() -> Void)?
-    let onSendToShelf: (() -> Void)?
-    let onTap: () -> Void
-    let onPin: () -> Void
-    let onDelete: () -> Void
 
     @State private var isHovered = false
 
@@ -796,28 +821,29 @@ private struct ClipboardPopupRow: View {
         .onHover { hovering in
             isHovered = hovering
         }
-        .onTapGesture(perform: onTap)
-        .contextMenu {
-            if let onFixLayout {
-                if let layoutFixerHotkey {
-                    Button("Fix Layout (\(layoutFixerHotkey))", action: onFixLayout)
-                } else {
-                    Button("Fix Layout", action: onFixLayout)
-                }
-            }
-            if let onSendToShelf {
-                Button("Send to Shelf", action: onSendToShelf)
-            }
-            Button(item.pinned ? "Unpin" : "Pin", action: onPin)
-            Button("Delete", role: .destructive, action: onDelete)
-        }
     }
 
     @ViewBuilder
     private var rowIcon: some View {
         if item.kindLabel == "image",
            let path = item.imagePath,
-           let nsImage = ClipboardThumbnailLoader.loadThumbnail(atPath: path) {
+           let nsImage = MaitilsThumbnailLoader.loadThumbnail(
+               forFileURL: URL(fileURLWithPath: path),
+               maxPixelSize: 64,
+               requireImageExtension: false
+           ) {
+            Image(nsImage: nsImage)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: 24, height: 24)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        } else if item.kindLabel == "files",
+                  let first = item.filePaths.first,
+                  let nsImage = MaitilsThumbnailLoader.loadThumbnail(
+                      forFileURL: URL(fileURLWithPath: first),
+                      maxPixelSize: 64,
+                      requireImageExtension: true
+                  ) {
             Image(nsImage: nsImage)
                 .resizable()
                 .aspectRatio(contentMode: .fill)

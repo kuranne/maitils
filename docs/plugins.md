@@ -143,9 +143,9 @@ Dropover-style temporary floating Liquid Glass shelf (`324×356pt`, non-activati
 - **Categories**: `Productivity`, `Utilities`, `Input`
 - **Triggers & UX**:
   - Shake the cursor horizontally while dragging any file/content (`DragShakeDetector` validates `NSPasteboard.Name.drag` to prevent false triggers when moving windows), or press `⌥S` (customizable in **Shortcuts**).
-  - Single compact floating Liquid Glass panel with **Pin** / **Close**, **Drag All (N)** handle, `Space` Quick Look preview (`QLPreviewPanel`), right-click Copy / Reveal / Remove, and auto-remove after successful `NSDraggingSession` drop-out + auto-hide when empty.
-  - Native **Shelf | Clipboard** segmented tab inside the Shelf (when Clipboard is enabled) plus a **Shelf** switch button & **Send to Shelf** context action inside the Clipboard popup (`⌥V`).
-- **Real-file Drag Export**: Original file references pass through without copying; text snippets export as `.<default_text_extension>` (default `txt`), images export as `.png`, and `http`/`https` links export as macOS `.webloc` files. Temporary exports are cleaned up on clear and quit.
+  - Single compact floating Liquid Glass panel with **Pin** / **Close**, **Drag All (N)** handle, `Space` Quick Look preview (`QLPreviewPanel`), right-click Copy / Reveal / Remove, real downsampled image thumbnails, and auto-remove after successful `NSDraggingSession` drop-out + auto-hide when empty.
+  - Header **Clipboard** switch button jumps directly to the Clipboard popup (`⌥V`); Clipboard itself has a **Shelf** switch button, **Send to Shelf** context action, and native real-file drag-out for every row.
+- **Real-file Drag Export**: Original file references pass through without copying; text snippets export as `.<default_text_extension>` (default `txt`), images export as `.png`, and `http`/`https` links export as macOS `.webloc` files. Temporary exports are cleaned up on clear and quit. Dragging any row from the Clipboard popup (`⌥V`) without holding `⌘` uses the same exporter (`⌘+Drag` continues to reorder rows).
 - **Contributions**:
   - Services: provides `shelf.drop`, consumes `clipboard.history`.
   - Triggers: `kuranne/drop-shelf.item.added`, `kuranne/drop-shelf.cleared`.
@@ -167,6 +167,7 @@ Non-activating floating history popup plus **always-on FIFO/LIFO sequential past
 - **Storage & privacy**: Text inline (default 256 KB cap), file URLs stored by reference (zero copying), images saved under `$XDG_DATA_HOME/maitils/clipboard/blobs/` (default 5 MB cap, cleaned on delete/eviction), ignores concealed/transient pasteboard types and `ignored_apps`.
 - **Focus & Screen-Share pause**: Declares temporary override `kuranne/clipboard.capture` (`keep` | `pause`). Workspaces selecting `pause` temporarily halt recording in memory without modifying `clipboard.toml`.
 - **Text transform integration**: Consumes the `text.transform` service via `PluginBus` so any provider (e.g. `kuranne/layout-fixer`) can convert the selected text entry in place while the Clipboard popup is open.
+- **Direct real-file drag-out & Shelf bridge**: Drag any row out (without holding `⌘`) to export text as `.txt` (or Drop Shelf's configured `default_text_extension`), images as `.png`/`.jpg`, or files directly to Finder, Slack, Mail, or Drop Shelf. Consumes `shelf.drop` to show a **Shelf** switch button and **Send to Shelf** context action.
 - **Permissions**: Accessibility (for synthetic `⌘V` auto-paste).
 
 ## Super Key (`kuranne/superkey`, `v0.4.0`)

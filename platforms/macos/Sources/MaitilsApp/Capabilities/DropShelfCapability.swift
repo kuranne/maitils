@@ -113,7 +113,7 @@ final class DropShelfCapability: HostPluginCapability {
         self.panelController = DropShelfPanelController(capability: self)
         self.shakeDetector.onShakeDetected = { [weak self] in
             guard let self, self.enabled, self.shakeToShow else { return }
-            self.panelController.show(nearCursor: true, tab: .shelf)
+            self.panelController.show(nearCursor: true)
         }
 
         DropShelfRegistry.shared.active = self
@@ -241,9 +241,11 @@ final class DropShelfCapability: HostPluginCapability {
         switch action {
         case "is_available":
             return enabled
+        case "default_text_extension":
+            return defaultTextExtension
         case "open":
             guard enabled else { return false }
-            panelController.show(nearCursor: true, tab: .shelf)
+            panelController.show(nearCursor: true)
             return true
         case "toggle":
             guard enabled else { return false }
@@ -299,21 +301,21 @@ final class DropShelfCapability: HostPluginCapability {
             panelController.toggle()
             return .success("Toggled Drop Shelf")
         case "show_shelf":
-            panelController.show(nearCursor: true, tab: .shelf)
+            panelController.show(nearCursor: true)
             return .success("Opened Drop Shelf")
         case "add_file":
             guard case .string(let path) = params["path"], !path.isEmpty else {
                 return .failure(PluginBridgeError("Missing string parameter 'path'"))
             }
             addFile(path: path)
-            panelController.show(nearCursor: true, tab: .shelf)
+            panelController.show(nearCursor: true)
             return .success("Added file to Shelf")
         case "add_text":
             guard case .string(let text) = params["text"], !text.isEmpty else {
                 return .failure(PluginBridgeError("Missing string parameter 'text'"))
             }
             addText(text)
-            panelController.show(nearCursor: true, tab: .shelf)
+            panelController.show(nearCursor: true)
             return .success("Added text to Shelf")
         case "clear_shelf":
             clearAll()
@@ -338,17 +340,17 @@ final class DropShelfCapability: HostPluginCapability {
             panelController.toggle()
             return true
         case "show":
-            panelController.show(nearCursor: true, tab: .shelf)
+            panelController.show(nearCursor: true)
             return true
         case "add-file":
             guard !arg.isEmpty else { return false }
             addFile(path: arg)
-            panelController.show(nearCursor: true, tab: .shelf)
+            panelController.show(nearCursor: true)
             return true
         case "add-text":
             guard !arg.isEmpty else { return false }
             addText(arg)
-            panelController.show(nearCursor: true, tab: .shelf)
+            panelController.show(nearCursor: true)
             return true
         case "clear":
             clearAll()
@@ -361,7 +363,7 @@ final class DropShelfCapability: HostPluginCapability {
     // MARK: - Shelf Item Operations
 
     func openShelf() {
-        panelController.show(nearCursor: true, tab: .shelf)
+        panelController.show(nearCursor: true)
     }
 
     func addFile(path: String) {

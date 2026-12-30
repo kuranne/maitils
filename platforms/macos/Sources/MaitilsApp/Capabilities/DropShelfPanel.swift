@@ -1,17 +1,8 @@
 import AppKit
-import ImageIO
 import MaitilsBridge
 import Observation
 import Quartz
 import SwiftUI
-
-/// Segmented tabs inside the floating Drop Shelf window.
-enum DropShelfTab: String, CaseIterable, Identifiable {
-    case shelf
-    case clipboard
-
-    var id: String { rawValue }
-}
 
 /// Quick Look preview data source for items staged on the Shelf.
 @MainActor
@@ -40,7 +31,7 @@ private final class ShelfQuickLookHelper: NSObject, QLPreviewPanelDataSource, QL
     }
 }
 
-/// AppKit drop-accepting container wrapping the SwiftUI Shelf so Finder/Safari/Mail drops
+/// AppKit drop-accepting container wrapping the SwiftUI Shelf so Finder/Safari/Mail/Clipboard drops
 /// read `draggingPasteboard` deterministically and ignore self-drags from the Shelf itself.
 private final class DropAcceptingContainerView: NSView {
     var onDropTargetedChanged: ((Bool) -> Void)?
@@ -59,7 +50,6 @@ private final class DropAcceptingContainerView: NSView {
 
     private func shouldReject(_ sender: any NSDraggingInfo) -> Bool {
         if isSelfDraggingProvider?() == true { return true }
-        if sender.draggingSource != nil { return true }
         return false
     }
 
@@ -91,7 +81,12 @@ private final class DropAcceptingContainerView: NSView {
 
 /// AppKit drag-source wrapper enabling true multi-file `NSDraggingSession` drag-out with exact
 /// completion callbacks (`succeeded = operation != []`).
-private struct ShelfDragSourceView<Content: View>: NSViewRepresentable {
+///
+/// When `isDragEnabled` is `false`, mouse events pass through to SwiftUI so gestures like
+/// `⌘+Drag` reordering and `⌘+Click` multi-selection remain unhindered.
+struct ShelfDragSourceView<Content: View>: NSViewRepresentable {
+    var isDragEnabled: Bool = true
+    var fillsWidth: Bool = true
     let urlsProvider: @MainActor () -> [URL]
     let previewImageProvider: @MainActor () -> NSImage?
     let onDragStarted: @MainActor () -> Void
@@ -102,6 +97,7 @@ private struct ShelfDragSourceView<Content: View>: NSViewRepresentable {
     func makeNSView(context: Context) -> DragSourceHostView<Content> {
         let view = DragSourceHostView<Content>(rootView: content())
         view.updateCallbacks(
+            isDragEnabled: isDragEnabled,
             urlsProvider: urlsProvider,
             previewImageProvider: previewImageProvider,
             onDragStarted: onDragStarted,
@@ -114,6 +110,7 @@ private struct ShelfDragSourceView<Content: View>: NSViewRepresentable {
     func updateNSView(_ nsView: DragSourceHostView<Content>, context: Context) {
         nsView.updateRootView(content())
         nsView.updateCallbacks(
+            isDragEnabled: isDragEnabled,
             urlsProvider: urlsProvider,
             previewImageProvider: previewImageProvider,
             onDragStarted: onDragStarted,
@@ -121,10 +118,19 @@ private struct ShelfDragSourceView<Content: View>: NSViewRepresentable {
             onTap: onTap
         )
     }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: DragSourceHostView<Content>, context: Context) -> CGSize? {
+        let fitting = nsView.fittingSize
+        if fillsWidth {
+            return CGSize(width: proposal.width ?? fitting.width, height: fitting.height)
+        }
+        return fitting
+    }
 }
 
-private final class DragSourceHostView<Content: View>: NSView, NSDraggingSource {
+final class DragSourceHostView<Content: View>: NSView, NSDraggingSource {
     private let hosting: NSHostingView<Content>
+    private var isDragEnabled: Bool = true
     private var urlsProvider: (@MainActor () -> [URL])?
     private var previewImageProvider: (@MainActor () -> NSImage?)?
     private var onDragStarted: (@MainActor () -> Void)?
@@ -151,17 +157,24 @@ private final class DragSourceHostView<Content: View>: NSView, NSDraggingSource 
         nil
     }
 
+    override var fittingSize: NSSize {
+        hosting.fittingSize
+    }
+
     func updateRootView(_ view: Content) {
         hosting.rootView = view
+        invalidateIntrinsicContentSize()
     }
 
     func updateCallbacks(
+        isDragEnabled: Bool,
         urlsProvider: @escaping @MainActor () -> [URL],
         previewImageProvider: @escaping @MainActor () -> NSImage?,
         onDragStarted: @escaping @MainActor () -> Void,
         onDragEnded: @escaping @MainActor (Bool) -> Void,
         onTap: (@MainActor () -> Void)?
     ) {
+        self.isDragEnabled = isDragEnabled
         self.urlsProvider = urlsProvider
         self.previewImageProvider = previewImageProvider
         self.onDragStarted = onDragStarted
@@ -170,11 +183,19 @@ private final class DragSourceHostView<Content: View>: NSView, NSDraggingSource 
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard isDragEnabled else {
+            super.mouseDown(with: event)
+            return
+        }
         mouseDownPoint = convert(event.locationInWindow, from: nil)
         startedDrag = false
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard isDragEnabled else {
+            super.mouseDragged(with: event)
+            return
+        }
         guard !startedDrag, let start = mouseDownPoint else { return }
         let current = convert(event.locationInWindow, from: nil)
         let dist = hypot(current.x - start.x, current.y - start.y)
@@ -187,10 +208,10 @@ private final class DragSourceHostView<Content: View>: NSView, NSDraggingSource 
         let dragItems: [NSDraggingItem] = urls.enumerated().map { idx, url in
             let item = NSDraggingItem(pasteboardWriter: url as NSURL)
             let frame = NSRect(
-                x: current.x - 18 + CGFloat(idx * 3),
-                y: current.y - 18 - CGFloat(idx * 3),
-                width: 36,
-                height: 36
+                x: current.x - 20 + CGFloat(idx * 3),
+                y: current.y - 20 - CGFloat(idx * 3),
+                width: 40,
+                height: 40
             )
             item.setDraggingFrame(frame, contents: icon)
             return item
@@ -201,6 +222,10 @@ private final class DragSourceHostView<Content: View>: NSView, NSDraggingSource 
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard isDragEnabled else {
+            super.mouseUp(with: event)
+            return
+        }
         if !startedDrag {
             onTap?()
         }
@@ -219,15 +244,12 @@ private final class DragSourceHostView<Content: View>: NSView, NSDraggingSource 
     }
 }
 
-/// Non-activating Liquid Glass floating controller for `Drop Shelf` with bidirectional Clipboard tab.
+/// Non-activating Liquid Glass floating controller for `Drop Shelf`.
 @Observable
 @MainActor
 final class DropShelfPanelController {
-    var activeTab: DropShelfTab = .shelf
     var isPinned: Bool = false
     var isClipboardAvailable: Bool = false
-    var clipboardQuery: String = ""
-    var clipboardItems: [ClipboardEntryViewDTO] = []
     var selectedItemID: UUID?
     var isDropTargeted: Bool = false
 
@@ -247,31 +269,10 @@ final class DropShelfPanelController {
     func refreshClipboardAvailability() {
         let available = (PluginBus.shared.invokeService(capability: "clipboard.history", action: "is_available") as? Bool) ?? false
         isClipboardAvailable = available
-        if !available && activeTab == .clipboard {
-            activeTab = .shelf
-        }
     }
 
-    func refreshClipboardItems() {
-        guard isClipboardAvailable else {
-            clipboardItems = []
-            return
-        }
-        let payload: [String: Any] = ["query": clipboardQuery, "limit": 30]
-        if let result = PluginBus.shared.invokeService(capability: "clipboard.history", action: "list", payload: payload) as? [ClipboardEntryViewDTO] {
-            clipboardItems = result
-        }
-    }
-
-    func show(nearCursor: Bool = true, tab: DropShelfTab? = nil) {
+    func show(nearCursor: Bool = true) {
         refreshClipboardAvailability()
-        if let tab {
-            activeTab = (tab == .clipboard && !isClipboardAvailable) ? .shelf : tab
-        }
-        if activeTab == .clipboard {
-            refreshClipboardItems()
-        }
-
         let panel = ensurePanel()
         if nearCursor || !panel.isVisible {
             positionNearCursor(panel)
@@ -296,7 +297,7 @@ final class DropShelfPanelController {
         }
     }
 
-    func openFullClipboardPopup() {
+    func openClipboardPopup() {
         hide()
         _ = PluginBus.shared.invokeService(capability: "clipboard.history", action: "open_popup")
     }
@@ -315,57 +316,10 @@ final class DropShelfPanelController {
         guard succeeded else { return }
         if capability.autoRemoveAfterDrag {
             capability.removeItems(ids: Set(itemIDs))
-            if capability.items.isEmpty && capability.autoHideWhenEmpty && !isPinned && activeTab == .shelf {
+            if capability.items.isEmpty && capability.autoHideWhenEmpty && !isPinned {
                 hide()
             }
         }
-    }
-
-    func exportURLs(for clipboardEntry: ClipboardEntryViewDTO) -> [URL] {
-        guard let fetched = PluginBus.shared.invokeService(
-            capability: "clipboard.history",
-            action: "get_payload",
-            payload: ["id": clipboardEntry.id]
-        ) as? (payload: ClipboardPayloadDTO, resolvedImagePath: String?) else {
-            return []
-        }
-        return ShelfFileExporter.materializeClipboardEntry(
-            payload: fetched.payload,
-            resolvedImagePath: fetched.resolvedImagePath,
-            preview: clipboardEntry.preview,
-            defaultTextExtension: capability.defaultTextExtension
-        )
-    }
-
-    func addClipboardEntryToShelf(_ entry: ClipboardEntryViewDTO) {
-        guard let fetched = PluginBus.shared.invokeService(
-            capability: "clipboard.history",
-            action: "get_payload",
-            payload: ["id": entry.id]
-        ) as? (payload: ClipboardPayloadDTO, resolvedImagePath: String?) else {
-            return
-        }
-        switch fetched.payload {
-        case .text(let content, _):
-            capability.addText(content)
-        case .files(let paths):
-            for path in paths {
-                capability.addFile(path: path)
-            }
-        case .image(_, _, _):
-            if let path = fetched.resolvedImagePath {
-                capability.addImage(fromPath: path, suggestedName: entry.preview)
-            }
-        }
-        activeTab = .shelf
-    }
-
-    func copyClipboardEntry(_ entry: ClipboardEntryViewDTO) {
-        _ = PluginBus.shared.invokeService(
-            capability: "clipboard.history",
-            action: "copy_item",
-            payload: ["id": entry.id]
-        )
     }
 
     // MARK: - Private Panel Construction
@@ -392,15 +346,12 @@ final class DropShelfPanelController {
         }
         container.onDropPasteboard = { [weak self] pb in
             guard let self else { return false }
-            let added = self.capability.ingestPasteboard(pb)
-            if added {
-                self.activeTab = .shelf
-            }
-            return added
+            return self.capability.ingestPasteboard(pb)
         }
 
         let hosting = NSHostingView(rootView: DropShelfPopupView(controller: self, capability: capability))
         hosting.sizingOptions = []
+        hosting.safeAreaRegions = []
         hosting.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(hosting)
         NSLayoutConstraint.activate([
@@ -436,7 +387,7 @@ final class DropShelfPanelController {
                 self.hide()
                 return nil
             }
-            if event.keyCode == 49 && self.activeTab == .shelf && !(self.panel?.firstResponder is NSTextView) {
+            if event.keyCode == 49 && !(self.panel?.firstResponder is NSTextView) {
                 self.previewSelectedItem()
                 return nil
             }
@@ -460,14 +411,12 @@ private struct DropShelfPopupView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+                .fixedSize(horizontal: false, vertical: true)
             Divider()
-            if controller.activeTab == .clipboard && controller.isClipboardAvailable {
-                clipboardBody
-            } else {
-                shelfBody
-            }
+            shelfBody
         }
-        .frame(width: 324, height: 356)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
         .background {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.clear)
@@ -481,33 +430,38 @@ private struct DropShelfPopupView: View {
                 )
         )
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .onChange(of: controller.activeTab) { _, next in
-            if next == .clipboard {
-                controller.refreshClipboardItems()
-            }
-        }
     }
 
     private var header: some View {
         HStack(spacing: 8) {
-            if controller.isClipboardAvailable {
-                Picker("", selection: $controller.activeTab) {
-                    Text("Shelf").tag(DropShelfTab.shelf)
-                    Text("Clipboard").tag(DropShelfTab.clipboard)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 168)
-            } else {
-                HStack(spacing: 6) {
-                    Image(systemName: "tray.and.arrow.down.fill")
-                        .foregroundStyle(Color.accentColor)
-                    Text("Drop Shelf")
-                        .font(.callout.weight(.semibold))
-                }
+            HStack(spacing: 6) {
+                Image(systemName: "tray.and.arrow.down.fill")
+                    .foregroundStyle(Color.accentColor)
+                Text("Drop Shelf")
+                    .font(.callout.weight(.semibold))
             }
 
             Spacer(minLength: 4)
+
+            if controller.isClipboardAvailable {
+                Button {
+                    controller.openClipboardPopup()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 8, weight: .bold))
+                        Text("Clipboard")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.secondary.opacity(0.16))
+                    .foregroundStyle(.primary)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Switch to Clipboard")
+            }
 
             Button {
                 controller.isPinned.toggle()
@@ -563,6 +517,7 @@ private struct DropShelfPopupView: View {
                     }
                     .padding(8)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
             }
 
@@ -570,6 +525,7 @@ private struct DropShelfPopupView: View {
                 Divider()
                 HStack(spacing: 8) {
                     ShelfDragSourceView(
+                        fillsWidth: false,
                         urlsProvider: {
                             capability.items.compactMap {
                                 ShelfFileExporter.materializeURL(for: $0, defaultTextExtension: capability.defaultTextExtension)
@@ -599,7 +555,6 @@ private struct DropShelfPopupView: View {
                         .foregroundStyle(Color.accentColor)
                         .clipShape(Capsule())
                     }
-                    .frame(height: 26)
 
                     Spacer()
 
@@ -620,7 +575,8 @@ private struct DropShelfPopupView: View {
                     .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.vertical, 10)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -628,6 +584,7 @@ private struct DropShelfPopupView: View {
     private func shelfRow(_ item: ShelfItem) -> some View {
         let isSelected = controller.selectedItemID == item.id
         return ShelfDragSourceView(
+            fillsWidth: true,
             urlsProvider: {
                 if let url = ShelfFileExporter.materializeURL(for: item, defaultTextExtension: capability.defaultTextExtension) {
                     return [url]
@@ -645,7 +602,7 @@ private struct DropShelfPopupView: View {
                 controller.selectedItemID = item.id
             }
         ) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 itemThumbnailView(item)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.displayName)
@@ -673,7 +630,6 @@ private struct DropShelfPopupView: View {
                     .fill(isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.04))
             )
         }
-        .frame(height: 44)
         .contextMenu {
             Button("Copy to Clipboard") {
                 capability.copyItemToClipboard(item)
@@ -694,146 +650,77 @@ private struct DropShelfPopupView: View {
         }
     }
 
-    private var clipboardBody: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                TextField("Search Clipboard…", text: $controller.clipboardQuery)
-                    .textFieldStyle(.plain)
-                    .font(.callout)
-                    .onChange(of: controller.clipboardQuery) { _, _ in
-                        controller.refreshClipboardItems()
-                    }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-
-            Divider()
-
-            if controller.clipboardItems.isEmpty {
-                VStack(spacing: 6) {
-                    Spacer()
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.title2)
-                        .foregroundStyle(.tertiary)
-                    Text("No clipboard entries")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        ForEach(controller.clipboardItems) { entry in
-                            clipboardRow(entry)
-                        }
-                    }
-                    .padding(8)
-                }
-                .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
-            }
-
-            Divider()
-
-            HStack {
-                Text("Drag row to export as file (.\(capability.defaultTextExtension))")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                Spacer()
-                Button("Open Popup") {
-                    controller.openFullClipboardPopup()
-                }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-        }
-    }
-
-    private func clipboardRow(_ entry: ClipboardEntryViewDTO) -> some View {
-        ShelfDragSourceView(
-            urlsProvider: { controller.exportURLs(for: entry) },
-            previewImageProvider: {
-                if entry.kindLabel == "image", let path = entry.imagePath {
-                    return NSImage(contentsOfFile: path)
-                }
-                return NSImage(systemSymbolName: entry.kindLabel == "files" ? "doc" : "doc.text", accessibilityDescription: nil)
-            },
-            onDragStarted: { controller.isSelfDragging = true },
-            onDragEnded: { _ in controller.isSelfDragging = false },
-            onTap: {
-                controller.copyClipboardEntry(entry)
-            }
-        ) {
-            HStack(spacing: 8) {
-                Image(systemName: entry.kindLabel == "files" ? "doc" : (entry.kindLabel == "image" ? "photo" : "text.alignleft"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .background(Color.secondary.opacity(0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(entry.preview)
-                        .font(.callout)
-                        .lineLimit(1)
-                    Text(entry.kindLabel == "text" ? "Exports as .\(capability.defaultTextExtension)" : entry.kindLabel)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 4)
-                Button {
-                    controller.addClipboardEntryToShelf(entry)
-                } label: {
-                    Image(systemName: "plus.circle")
-                        .font(.caption)
-                        .foregroundStyle(Color.accentColor)
-                }
-                .buttonStyle(.plain)
-                .help("Send to Shelf")
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.04))
-            )
-        }
-        .frame(height: 44)
-    }
-
     @ViewBuilder
     private func itemThumbnailView(_ item: ShelfItem) -> some View {
-        if let nsImage = thumbnailImage(for: item) {
-            Image(nsImage: nsImage)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .frame(width: 26, height: 26)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        } else {
-            Image(systemName: item.systemImage)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 26, height: 26)
-                .background(Color.secondary.opacity(0.12))
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        switch item.kind {
+        case .file(let url):
+            if let thumb = MaitilsThumbnailLoader.loadThumbnail(
+                forFileURL: url,
+                maxPixelSize: 96,
+                requireImageExtension: true
+            ) {
+                Image(nsImage: thumb)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 36, height: 36)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                    )
+            } else {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 36, height: 36)
+            }
+        case .image(let data, _):
+            if let thumb = MaitilsThumbnailLoader.loadThumbnail(
+                forData: data,
+                cacheKey: item.id.uuidString,
+                maxPixelSize: 96
+            ) {
+                Image(nsImage: thumb)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 36, height: 36)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                    )
+            } else {
+                symbolBadge(item.systemImage)
+            }
+        case .text, .url:
+            symbolBadge(item.systemImage)
         }
+    }
+
+    private func symbolBadge(_ systemImage: String) -> some View {
+        Image(systemName: systemImage)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .frame(width: 36, height: 36)
+            .background(Color.secondary.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     private func thumbnailImage(for item: ShelfItem) -> NSImage? {
         switch item.kind {
         case .file(let url):
-            return NSWorkspace.shared.icon(forFile: url.path)
+            return MaitilsThumbnailLoader.loadThumbnail(
+                forFileURL: url,
+                maxPixelSize: 96,
+                requireImageExtension: true
+            ) ?? NSWorkspace.shared.icon(forFile: url.path)
         case .image(let data, _):
-            return NSImage(data: data)
-        case .text:
-            return nil
-        case .url:
+            return MaitilsThumbnailLoader.loadThumbnail(
+                forData: data,
+                cacheKey: item.id.uuidString,
+                maxPixelSize: 96
+            )
+        case .text, .url:
             return nil
         }
     }

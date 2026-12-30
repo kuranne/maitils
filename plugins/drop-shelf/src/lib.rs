@@ -188,7 +188,7 @@ impl MaitilsPlugin for DropShelfPlugin {
             ],
             version: env!("CARGO_PKG_VERSION").into(),
             plugin_api_version: PLUGIN_API_VERSION,
-            summary: "Dropover-style floating Liquid Glass shelf for files, images, text, and links — shake while dragging or press ⌥S, with seamless Clipboard switching and real-file drag-out.".into(),
+            summary: "Dropover-style floating Liquid Glass shelf for files, images, text, and links — shake while dragging or press ⌥S, with quick switching to Clipboard and real-file drag-out.".into(),
             system_image: "tray.and.arrow.down.fill".into(),
             tint: "indigo".into(),
             library: platform_library_filename("maitils_plugin_drop_shelf"),
@@ -205,6 +205,7 @@ impl MaitilsPlugin for DropShelfPlugin {
                         role: ServiceRole::Provider,
                         actions: vec![
                             "is_available".into(),
+                            "default_text_extension".into(),
                             "open".into(),
                             "toggle".into(),
                             "add_item".into(),
@@ -219,9 +220,6 @@ impl MaitilsPlugin for DropShelfPlugin {
                         role: ServiceRole::Consumer,
                         actions: vec![
                             "is_available".into(),
-                            "list".into(),
-                            "get_payload".into(),
-                            "copy_item".into(),
                             "open_popup".into(),
                         ],
                     },
@@ -412,8 +410,8 @@ impl MaitilsPlugin for DropShelfPlugin {
             tint: "indigo".into(),
             help_text: t(
                 loc,
-                "Shake the pointer horizontally while dragging any file, or press ⌥S (customizable in Shortcuts) to open the Shelf. Switch to the Clipboard tab to drag text snippets out as .txt files, images as .png, or files directly. Press Space to Quick Look the selected item.",
-                &[("th", "เขย่าเมาส์ซ้าย-ขวาขณะลากไฟล์ หรือกด ⌥S (ปรับได้ในหน้า Shortcuts) เพื่อเปิด Shelf สลับไปแท็บ Clipboard เพื่อลากข้อความออกเป็นไฟล์ .txt หรือรูปเป็น .png ได้ทันที กด Space เพื่อดู Quick Look")],
+                "Shake the pointer horizontally while dragging any file, or press ⌥S (customizable in Shortcuts) to open the Shelf. Use the Clipboard button in the header to jump to Clipboard history, where rows can also be dragged out directly as real files (.txt default for text, .png for images). Press Space to Quick Look the selected item.",
+                &[("th", "เขย่าเมาส์ซ้าย-ขวาขณะลากไฟล์ หรือกด ⌥S (ปรับได้ในหน้า Shortcuts) เพื่อเปิด Shelf กดปุ่ม Clipboard บนหัวหน้าต่างเพื่อสลับไปยังประวัติ Clipboard ซึ่งสามารถลากแต่ละรายการออกเป็นไฟล์จริงได้ทันที (.txt สำหรับข้อความ, .png สำหรับรูป) กด Space เพื่อดู Quick Look")],
             )
             .into(),
             enabled,

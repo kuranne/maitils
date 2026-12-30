@@ -1,6 +1,78 @@
 import AppKit
 import Foundation
+import ImageIO
 import MaitilsBridge
+import UniformTypeIdentifiers
+
+/// Shared bounded downsampled thumbnail cache so large images never load full bitmaps into RAM.
+@MainActor
+enum MaitilsThumbnailLoader {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 64
+        return c
+    }()
+
+    static func isImageFile(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else {
+            return false
+        }
+        return type.conforms(to: .image)
+    }
+
+    static func loadThumbnail(
+        forFileURL url: URL,
+        maxPixelSize: Int = 96,
+        requireImageExtension: Bool = true
+    ) -> NSImage? {
+        if requireImageExtension && !isImageFile(url) {
+            return nil
+        }
+        let key = "file:\(url.path):\(maxPixelSize)" as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = makeThumbnail(from: source, maxPixelSize: maxPixelSize) else {
+            return nil
+        }
+        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        cache.setObject(image, forKey: key)
+        return image
+    }
+
+    static func loadThumbnail(
+        forData data: Data,
+        cacheKey: String,
+        maxPixelSize: Int = 96
+    ) -> NSImage? {
+        let key = "data:\(cacheKey):\(maxPixelSize)" as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cgImage = makeThumbnail(from: source, maxPixelSize: maxPixelSize) else {
+            return nil
+        }
+        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        cache.setObject(image, forKey: key)
+        return image
+    }
+
+    static func clearCache() {
+        cache.removeAllObjects()
+    }
+
+    private static func makeThumbnail(from source: CGImageSource, maxPixelSize: Int) -> CGImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCache: false,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+}
 
 /// Payload kind staged inside `Drop Shelf`.
 enum ShelfItemKind: Equatable, Sendable {
