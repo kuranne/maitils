@@ -24,7 +24,7 @@ struct SettingsView: View {
     }
 
     private var versionString: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.8.0"
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return isDevChannel ? "\(short)-dev (\(build))" : "\(short) (\(build))"
     }
@@ -637,7 +637,7 @@ struct SettingsView: View {
     }
 
     private func buildDiagnosticsMarkdown() -> String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.8.0"
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         let entries = plugins.installedInfo.values.map { info in
             MaitilsDiagnosticsPluginEntry(

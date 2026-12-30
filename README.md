@@ -56,7 +56,7 @@ Instant, sandboxed, read-only Finder previews and document thumbnails for format
 Most macOS power-user setups end up running a dozen separate background apps — each burning RAM, duplicating hotkeys, and crowding the menu bar. Maitils consolidates them into one lean native host:
 
 - **Native macOS 27 Liquid Glass UI**: Single-window host styled after Apple System Settings. Closing the window tears down the Settings view tree and hides from the Dock by default (with an optional Dock right-click menu).
-- **Dynamic Pure-Rust Plugins (`PluginBus`, ABI v4)**: Every plugin compiles to an independent `.maitilsplugin` bundle with its own SemVer and SHA-256 verification. Plugins declare `triggers`, `conditions`, `url_actions`, `automation_actions`, `workspace_overrides`, and `services` in their manifest — composing dynamically at runtime without hardcoding each other.
+- **Dynamic Pure-Rust Plugins (`PluginBus`, ABI v5)**: Every plugin compiles to an independent `.maitilsplugin` bundle with its own SemVer and SHA-256 verification. Plugins declare `triggers`, `conditions`, `url_actions`, `automation_actions`, `workspace_overrides`, and `services` in their manifest — composing dynamically at runtime without hardcoding each other.
 - **Zero Idle Overhead**: Built on event-driven OS primitives (`NSWorkspace`, `DispatchSource`, `IOKit.ps`, `CGEventTap`). Disabled plugins immediately release all listeners, timers, assertions, and helpers; crash-guard quarantine isolates misbehaving plugins automatically.
 - **Plain XDG TOML & Live Reload**: Human-readable configs live in `~/.config/maitils/` and hot-reload on save from either the UI or your editor. Localized for English & Thai (`en`, `th`), with an isolated `Maitils Dev` channel.
 
@@ -78,9 +78,10 @@ Maitils requests **zero permissions out of the box**. You only grant permissions
 
 | Permission | Used By | Purpose |
 | --- | --- | --- |
-| **None** | Host App, `Menu Bar`, `Keep Awake` (standard), `Agent Noti` | Runs with zero privacy prompts |
+| **None** | Host App, `Audio Router`, `Drop Shelf`, `Menu Bar`, `Keep Awake` (standard), `Agent Noti` | Runs with zero privacy prompts |
 | **Quick Look Extension** | `Quick Look` | One-time toggle in **System Settings → Login Items & Extensions → Quick Look** |
-| **Accessibility** | `Clipboard`, `Super Key`, `Layout Typo Fixer`, `Menu Action`, `Workspace Flow` (Dock/Menu Bar toggles) | `CGEventTap` hotkeys, synthetic `⌘V` auto-paste, `AXMenuBar` scanning |
+| **Screen Recording** | `Screen OCR & QR` | In-process `ScreenCaptureKit` region capture (Clipboard/file scans need no permission) |
+| **Accessibility** | `Clipboard`, `Super Key`, `Layout Typo Fixer`, `Menu Action`, `Window Layout`, `Workspace Flow` (Dock/Menu Bar toggles) | `CGEventTap` hotkeys, synthetic `⌘V` auto-paste, `AXUIElement` window layout & `AXMenuBar` scanning |
 | **Automation (Apple Events)** | `Music Spotlight`, `Automation` (`sdef` App Commands & browser domain) | Non-OAuth app control & scriptable property queries |
 | **Admin / Scoped `sudoers`** *(optional)* | `Keep Awake` (Closed-Lid Mode only) | Runs `/usr/bin/pmset -a disablesleep 0/1` with automatic crash & low-battery recovery |
 
@@ -108,7 +109,7 @@ open /Applications/Maitils.app
 > [!NOTE]
 > **Gatekeeper & Accessibility**: GitHub Release builds are not yet notarized with an Apple Developer ID, so the `xattr` command above is required on first install. If you update an ad-hoc/unsigned build later, macOS may require re-toggling Maitils in **System Settings → Privacy & Security → Accessibility**.
 
-4. Open Maitils and visit the **Store** tab to install any of the 11 official plugins with one click (verified via SHA-256 checksums).
+4. Open Maitils and visit the **Store** tab to install any of the 15 official plugins with one click (verified via SHA-256 checksums).
 
 ### Option 2: Build from Source
 
@@ -136,17 +137,21 @@ open dist/Maitils.app
 
 ## Official Plugins
 
-All 11 official plugins live under `plugins/` as standalone pure-Rust crates (ABI v4) and can be installed, updated, or removed independently from the in-app **Store**. See the [Plugin Guide](docs/plugins.md) for defaults, hotkeys, URL schemes, and storage paths.
+All 15 official plugins live under `plugins/` as standalone pure-Rust crates (ABI v5) and can be installed, updated, or removed independently from the in-app **Store**. See the [Plugin Guide](docs/plugins.md) for defaults, hotkeys, URL schemes, and storage paths.
 
 | Category | Plugin | Version | Highlights |
 | --- | --- | :---: | --- |
 | **Automation** | **Automation** (`kuranne/automation`) | `0.5.0` | Sequential `WHEN / IF / THEN-ELSE` engine with 10 step kinds (`sdef` App Commands, typed plugin actions, URLs, apps, files, Shortcuts, notify, wait, opt-in shell), `system.app.property` conditions, grouped expressions `1 & (2 \| 3)`, and Apple Shortcuts trigger |
 | **Productivity** | **Workspace Flow** (`kuranne/workspace-flow`) | `0.5.0` | Decoupled Dock Profiles + Bunch-style TOML Workspaces, dynamic manifest-driven `[plugin_overrides]`, switcher HUD, Dock right-click menu, Apple Shortcuts, and `maitils://` URLs |
 | **Productivity** | **Menu Action** (`kuranne/menu-action`) | `0.1.0` | Floating fuzzy menu bar command popup (`⌥M`), `⌘C` canonical path copy, per-app Recent items, and `PluginBus` click / checked / enabled hooks |
+| **Productivity** | **Window Layout** (`kuranne/window-layout`) | `0.1.0` | Window snapping/tiling (18 presets, `50→66→33%` cycling), multi-display saved layouts keyed by Display UUID, live Workspace Flow restore & `AXUIElement` palette (`⌥W`) |
+| **Productivity** | **Drop Shelf** (`kuranne/drop-shelf`) | `0.1.0` | Dropover-style floating Liquid Glass shelf (`⌥S` or shake-while-dragging) with image thumbnails, Quick Look (`Space`), real-file export (`.txt`/`.png`/`.webloc`) & Clipboard bridge |
+| **Utilities** | **Screen OCR & QR** (`kuranne/screen-ocr`) | `0.1.0` | Offline Thai/English Vision OCR & QR/barcode decoder (`⌥⇧O`) using in-process `ScreenCaptureKit` with 120Hz multi-display crosshair overlay |
+| **Audio** | **Audio Router** (`kuranne/audio-router`) | `0.1.0` | Event-driven CoreAudio router (`⌥A`), Bluetooth HFP Mic Guard priority list, global mic mute (`⌥⇧M`) & Workspace Flow `dynamic_source` overrides |
 | **Utilities** | **Quick Look** (`kuranne/quicklook`) | `0.3.0` | Sandboxed Finder previews & thumbnails for Markdown, code, JSON, TOML/YAML, binary `.plist`, archives (`zip`/`rar`/`tar.*`/`zst`), folders & executables |
 | **System** | **Menu Bar** (`kuranne/menu-bar`) | `0.1.0` | Native macOS 27 menu bar hiding behind a single arrow (`MenuBarClientCore` allowlist) with hover reveal, swipe down/up gestures, smart auto re-hide, and Automation/Workspace hooks (zero permissions) |
 | **System** | **Keep Awake** (`kuranne/keep-awake`) | `0.5.0` | Native `IOPMAssertion` sleep prevention + Closed-Lid Mode with low-battery auto-stop, multi-owner `power.keep_awake` lease service & `snapshot_stack` workspace override |
-| **Input** | **Clipboard** (`kuranne/clipboard`) | `0.5.0` | Searchable floating popup (`⌥V`), always-on FIFO/LIFO sequential paste (`⌥⇧V`), `⌘`-hold reorder, screen-share pause override & inline `text.transform` integration |
+| **Input** | **Clipboard** (`kuranne/clipboard`) | `0.5.0` | Searchable floating popup (`⌥V`), always-on FIFO/LIFO sequential paste (`⌥⇧V`), `⌘`-hold reorder, direct real-file drag-out, screen-share pause override & inline `text.transform` integration |
 | **Input** | **Super Key** (`kuranne/superkey`) | `0.4.0` | Zero-allocation Rust `CGEventTap` state machine: hold Right Option (or Caps Lock) for `⌃⌥⌘` Super chord; quick-tap for Escape |
 | **Input** | **Layout Typo Fixer** (`kuranne/layout-fixer`) | `0.4.0` | Instant EN QWERTY ↔ TH Kedmanee/Pattachote text conversion (mixed EN+TH Auto mode) + `text.transform` service provider for Clipboard |
 | **Media** | **Music Spotlight** (`kuranne/music-spotlight`) | `0.3.0` | Non-OAuth Spotify Now Playing snippet & playback controls in Spotlight / Apple Shortcuts, plus `maitils://kuranne/music-spotlight/...` URL actions |
@@ -156,8 +161,8 @@ All 11 official plugins live under `plugins/` as standalone pure-Rust crates (AB
 
 ## Documentation
 
-- [Architecture & Configuration](docs/architecture.md) — Workspace layout, ABI v4 & `PluginBus`, 2-level XDG TOML, live reload
-- [Plugin Guide](docs/plugins.md) — Detailed reference, hotkeys, permissions & storage paths for all 11 plugins
+- [Architecture & Configuration](docs/architecture.md) — Workspace layout, ABI v5 & `PluginBus`, 2-level XDG TOML, live reload
+- [Plugin Guide](docs/plugins.md) — Detailed reference, hotkeys, permissions & storage paths for all 15 plugins
 - [Development & Build](docs/development.md) — Manual build commands, Xcode project, signing, `AppIntents` & TCC notes
 - [App Icon & Assets](docs/app-icon.md) — SVGs, Liquid Glass layers, Icon Composer bundle & `actool` pipeline
 - [Contributing](CONTRIBUTING.md) — Fork workflow, coding standards, plugin authoring & release promotion
