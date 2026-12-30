@@ -31,7 +31,7 @@ final class DockToastController: ObservableObject {
 
     private static let dockDomain = "com.apple.dock"
 
-    private var panel: DockToastPanel?
+    private var panel: MaitilsFloatingPanel?
     private var hostingView: NSHostingView<DockToastView>?
     private var hideTimer: DispatchSourceTimer?
     private var generation: UInt64 = 0
@@ -139,8 +139,7 @@ final class DockToastController: ObservableObject {
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == expectedGen else { return }
-                current.orderOut(nil)
-                current.contentView = nil
+                current.tearDown()
                 if self.panel === current {
                     self.panel = nil
                     self.hostingView = nil
@@ -155,32 +154,25 @@ final class DockToastController: ObservableObject {
         generation &+= 1
         hideTimer?.cancel()
         hideTimer = nil
-        panel?.orderOut(nil)
-        panel?.contentView = nil
+        panel?.tearDown()
         panel = nil
         hostingView = nil
         message = nil
         isVisible = false
     }
 
-    private func ensurePanel() -> DockToastPanel {
+    private func ensurePanel() -> MaitilsFloatingPanel {
         if let existing = panel {
             return existing
         }
-        let created = DockToastPanel(
+        let created = MaitilsFloatingPanel.make(
             contentRect: NSRect(x: 0, y: 0, width: 200, height: 64),
-            styleMask: [.nonactivatingPanel, .borderless],
-            backing: .buffered,
-            defer: false
+            styleMask: [.borderless],
+            level: .statusBar,
+            acceptsKey: false,
+            hasShadow: false,
+            ignoresMouseEvents: true
         )
-        created.isFloatingPanel = true
-        created.level = .statusBar
-        created.hidesOnDeactivate = false
-        created.isOpaque = false
-        created.backgroundColor = .clear
-        created.hasShadow = false
-        created.ignoresMouseEvents = true
-        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
 
         let hosting = NSHostingView(rootView: DockToastView(controller: self))
         created.contentView = hosting
@@ -256,11 +248,6 @@ final class DockToastController: ObservableObject {
         timer.resume()
         hideTimer = timer
     }
-}
-
-private final class DockToastPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
 }
 
 private struct DockToastView: View {

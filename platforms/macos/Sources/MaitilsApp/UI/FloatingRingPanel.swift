@@ -17,7 +17,7 @@ final class FloatingRingController: ObservableObject {
     private static let notchExpandedHeight: CGFloat = 104
     private static let notchTopGap: CGFloat = 6
 
-    private var panel: FloatingRingPanel?
+    private var panel: MaitilsFloatingPanel?
     private var moveObserver: NSObjectProtocol?
     private var hideTimer: DispatchSourceTimer?
     private var isProgrammaticMove = false
@@ -156,8 +156,7 @@ final class FloatingRingController: ObservableObject {
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                current.orderOut(nil)
-                current.contentView = nil
+                current.tearDown()
                 if self.panel === current {
                     self.panel = nil
                 }
@@ -174,8 +173,7 @@ final class FloatingRingController: ObservableObject {
         isHovering = false
         isExpanded = false
         removeMoveObserver()
-        panel?.orderOut(nil)
-        panel?.contentView = nil
+        panel?.tearDown()
         panel = nil
         ring = nil
         isAppearing = false
@@ -189,25 +187,19 @@ final class FloatingRingController: ObservableObject {
         return NSSize(width: Self.ringSize, height: Self.ringSize)
     }
 
-    private func ensurePanel() -> FloatingRingPanel {
+    private func ensurePanel() -> MaitilsFloatingPanel {
         if let existing = panel {
             return existing
         }
         let initialSize = currentPanelSize(expanded: false)
-        let created = FloatingRingPanel(
+        let created = MaitilsFloatingPanel.make(
             contentRect: NSRect(origin: .zero, size: initialSize),
-            styleMask: [.nonactivatingPanel, .borderless],
-            backing: .buffered,
-            defer: false
+            styleMask: [.borderless],
+            level: .statusBar,
+            acceptsKey: false,
+            hasShadow: true,
+            movableByBackground: true
         )
-        created.isFloatingPanel = true
-        created.level = .statusBar
-        created.hidesOnDeactivate = false
-        created.isOpaque = false
-        created.backgroundColor = .clear
-        created.hasShadow = true
-        created.isMovableByWindowBackground = true
-        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         let hosting = NSHostingView(rootView: FloatingRingView(controller: self))
         hosting.sizingOptions = []
         created.contentView = hosting
@@ -287,11 +279,6 @@ final class FloatingRingController: ObservableObject {
             self.moveObserver = nil
         }
     }
-}
-
-private final class FloatingRingPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
 }
 
 private struct FloatingRingView: View {

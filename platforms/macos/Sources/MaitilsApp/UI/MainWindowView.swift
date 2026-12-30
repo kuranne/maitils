@@ -97,7 +97,6 @@ struct MainWindowView: View {
                     .help(L10n.tr("Reload Config Files"))
                 }
             }
-            .frame(minWidth: 780, minHeight: 500)
     }
 
     @ViewBuilder

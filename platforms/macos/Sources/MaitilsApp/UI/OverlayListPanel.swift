@@ -9,7 +9,7 @@ final class OverlayListController: ObservableObject {
     @Published var query: String = ""
     @Published var selectedIndex: Int = 0
 
-    private var panel: NSPanel?
+    private var panel: MaitilsFloatingPanel?
     private var keyMonitor: Any?
     private var globalClickMonitor: Any?
     private var onSelect: ((String) -> Void)?
@@ -32,22 +32,16 @@ final class OverlayListController: ObservableObject {
         self.onSelect = onSelect
 
         if panel == nil {
-            let created = OverlayKeyablePanel(
+            let created = MaitilsFloatingPanel.make(
                 contentRect: NSRect(x: 0, y: 0, width: 460, height: 340),
-                styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
-                backing: .buffered,
-                defer: false
+                styleMask: [.titled, .fullSizeContentView],
+                level: .floating,
+                acceptsKey: true,
+                hasShadow: true,
+                movableByBackground: true,
+                hideTitleBarChrome: true,
+                collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
             )
-            created.isFloatingPanel = true
-            created.level = .floating
-            created.hidesOnDeactivate = false
-            created.titleVisibility = .hidden
-            created.titlebarAppearsTransparent = true
-            created.isOpaque = false
-            created.backgroundColor = .clear
-            created.hasShadow = true
-            created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-            created.isMovableByWindowBackground = true
             let hosting = NSHostingView(rootView: OverlayListPopupView(controller: self))
             hosting.sizingOptions = []
             created.contentView = hosting
@@ -79,7 +73,7 @@ final class OverlayListController: ObservableObject {
         if panel != nil {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let current = self.panel, !current.isVisible else { return }
-                current.contentView = nil
+                current.tearDown()
                 self.panel = nil
             }
         }
@@ -142,11 +136,6 @@ final class OverlayListController: ObservableObject {
             self.globalClickMonitor = nil
         }
     }
-}
-
-private final class OverlayKeyablePanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
 }
 
 private struct OverlayListPopupView: View {

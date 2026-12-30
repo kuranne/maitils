@@ -29,12 +29,20 @@ final class AppModel: ObservableObject {
     /// Most recent error returned by `SMAppService`, if any.
     @Published var launchAtLoginError: String?
 
-    /// Controls whether the heavy Settings view tree is mounted (torn down while hidden in background).
+    /// Controls whether the main Settings window is currently presented.
     @Published var isMainWindowVisible: Bool = true
 
     /// Whether closing the main window keeps the Maitils icon visible in the macOS Dock.
     @Published var keepDockIconWhenClosed: Bool = false
 
+    /// Invoked when a background plugin or shortcut requests presenting the main window.
+    var onRequestShowMainWindow: (() -> Void)? {
+        didSet {
+            showWindowBox.handler = onRequestShowMainWindow
+        }
+    }
+
+    private let showWindowBox = MainWindowRequestBox()
     private var configWatcher: ConfigFileWatcher?
 
     /// Creates the application graph backed by the Rust runtime core and dynamic plugin host.
@@ -49,15 +57,18 @@ final class AppModel: ObservableObject {
             fatalError("Failed to initialize Maitils Rust runtime core")
         }
         let settingsRouter = SettingsRouter()
+        let requestBox = showWindowBox
         self.runtime = rustRuntime
         self.router = settingsRouter
         self.plugins = PluginHostManager(
             runtime: rustRuntime,
-            openFeatureSheet: { [weak settingsRouter] id in
+            openFeatureSheet: { [weak settingsRouter, weak requestBox] id in
                 settingsRouter?.openFeatureSheet(id)
+                requestBox?.handler?()
             },
-            openPluginShortcuts: { [weak settingsRouter] id in
+            openPluginShortcuts: { [weak settingsRouter, weak requestBox] id in
                 settingsRouter?.openPluginShortcuts(id)
+                requestBox?.handler?()
             }
         )
 
@@ -116,8 +127,10 @@ final class AppModel: ObservableObject {
 
     /// Updates `NSApp` activation policy when the main window is closed based on `keepDockIconWhenClosed`.
     func syncDockActivationPolicy() {
-        guard !isMainWindowVisible else { return }
-        let target: NSApplication.ActivationPolicy = keepDockIconWhenClosed ? .regular : .accessory
+        let target = MaitilsWindowPolicy.activationPolicy(
+            isMainWindowVisible: isMainWindowVisible,
+            keepDockIconWhenClosed: keepDockIconWhenClosed
+        )
         if NSApp.activationPolicy() != target {
             NSApp.setActivationPolicy(target)
         }
@@ -158,36 +171,29 @@ final class AppModel: ObservableObject {
 }
 
 /// Manages background lifetime, dynamic Dock visibility when closed, reopen, and graceful shutdown.
+/// Lightweight reference box forwarding background window-show requests without pre-init `self` capture.
+@MainActor
+private final class MainWindowRequestBox {
+    var handler: (() -> Void)?
+}
+
+/// Manages AppKit lifecycle, main menu, main window controller, Dock visibility, reopen, and shutdown.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    weak var appModel: AppModel?
-    var reopenMainWindow: (() -> Void)?
-    private nonisolated(unsafe) var windowCloseObserver: NSObjectProtocol?
+    private var appModel: AppModel!
+    private var mainWindowController: MainWindowController!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        windowCloseObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            guard let closingWindow = note.object as? NSWindow,
-                  !(closingWindow is NSPanel) else {
-                return
-            }
-            Task { @MainActor [weak self] in
-                guard self != nil else { return }
-                await Task.yield()
-                let hasVisibleMainWindow = NSApp.windows.contains {
-                    !($0 is NSPanel) && $0.sheetParent == nil && $0.isVisible && $0.canBecomeMain
-                }
-                if !hasVisibleMainWindow {
-                    self?.appModel?.isMainWindowVisible = false
-                    if self?.appModel?.keepDockIconWhenClosed != true && NSApp.activationPolicy() != .accessory {
-                        NSApp.setActivationPolicy(.accessory)
-                    }
-                }
-            }
+        let model = AppModel()
+        let windowController = MainWindowController(appModel: model)
+        model.onRequestShowMainWindow = { [weak windowController] in
+            windowController?.showAndActivate()
         }
+        self.appModel = model
+        self.mainWindowController = windowController
+
+        NSApp.mainMenu = MainMenuBuilder.build(target: self)
+        windowController.showAndActivate()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -195,16 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        appModel?.isMainWindowVisible = true
-        if sender.activationPolicy() != .regular {
-            sender.setActivationPolicy(.regular)
-        }
-        if !flag {
-            reopenMainWindow?()
-        }
-        DispatchQueue.main.async {
-            sender.activate(ignoringOtherApps: true)
-        }
+        mainWindowController?.showAndActivate()
         return true
     }
 
@@ -227,74 +224,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        if let windowCloseObserver {
-            NotificationCenter.default.removeObserver(windowCloseObserver)
-            self.windowCloseObserver = nil
-        }
+        mainWindowController?.tearDownWindow()
         appModel?.shutdown()
     }
+
+    // MARK: - Main Menu Actions
+
+    @objc func openSettingsPane(_ sender: Any?) {
+        appModel?.router.navigate(to: .general)
+        mainWindowController?.showAndActivate()
+    }
+
+    @objc func navigateBack(_ sender: Any?) {
+        appModel?.router.goBack()
+    }
+
+    @objc func navigateForward(_ sender: Any?) {
+        appModel?.router.goForward()
+    }
+
+    @objc func reloadAllConfigs(_ sender: Any?) {
+        appModel?.reloadAllConfigs()
+    }
 }
 
-/// Entry point for the Maitils macOS utility host application.
+/// Entry point for the Maitils macOS utility host application backed by AppKit lifecycle ownership.
 @main
-struct MaitilsApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var appModel = AppModel()
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some Scene {
-        Window("Maitils", id: "main") {
-            Group {
-                if appModel.isMainWindowVisible {
-                    MainWindowView(
-                        appModel: appModel,
-                        router: appModel.router,
-                        plugins: appModel.plugins
-                    )
-                } else {
-                    Color.clear
-                }
-            }
-            .frame(minWidth: 780, minHeight: 500)
-            .background(WindowMinSizeConfigurator(minSize: NSSize(width: 780, height: 500)))
-            .onAppear {
-                appModel.isMainWindowVisible = true
-                if NSApp.activationPolicy() != .regular {
-                    NSApp.setActivationPolicy(.regular)
-                }
-                appDelegate.appModel = appModel
-                appDelegate.reopenMainWindow = {
-                    appModel.isMainWindowVisible = true
-                    openWindow(id: "main")
-                }
-            }
-        }
-        .defaultSize(width: 820, height: 580)
-        .windowResizability(.contentMinSize)
-        .windowToolbarStyle(.unified)
-        .commands {
-            CommandGroup(replacing: .newItem) {}
-        }
-    }
-}
-
-/// Locks the hosting `NSWindow` minimum size to the full unified toolbar width (Activity Monitor style).
-private struct WindowMinSizeConfigurator: NSViewRepresentable {
-    let minSize: NSSize
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            guard let window = view.window else { return }
-            window.contentMinSize = minSize
-            window.toolbar?.allowsUserCustomization = false
-        }
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        if let window = nsView.window, window.contentMinSize != minSize {
-            window.contentMinSize = minSize
+struct MaitilsApp {
+    @MainActor
+    static func main() {
+        let application = NSApplication.shared
+        let delegate = AppDelegate()
+        application.delegate = delegate
+        withExtendedLifetime(delegate) {
+            application.run()
         }
     }
 }
