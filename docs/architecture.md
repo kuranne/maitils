@@ -9,9 +9,10 @@ utils/
 ├── Cargo.toml                  # Rust workspace root
 ├── Run.toml                    # Declarative tasks for run (https://github.com/kuranne/run.git)
 ├── core/
-│   ├── maitils-plugin-sdk/     # Pure-Rust plugin trait, UI schema & C-ABI export macros
-│   ├── maitils-core/           # XDG TOML config store, migrations, registry, core engines
-│   └── maitils-ffi/            # Panic-safe C ABI (staticlib/cdylib) + include/maitils.h
+│   ├── maitils-abi/            # Zero-dep #[repr(C)] ABI v5 + include/maitils_abi.h (QueryInterface)
+│   ├── maitils-plugin-sdk/     # Stateful plugin trait, open UI/effect builders & export macro
+│   ├── maitils-core/           # Neutral PluginBus, v5 loader, XDG TOML store, migrations, engines
+│   └── maitils-ffi/            # QueryInterface-first C ABI (`maitils_runtime_get_extension`)
 ├── plugins/                    # 11 standalone pure-Rust cdylib plugins (independent SemVer)
 │   ├── agent-noti/
 │   ├── automation/
@@ -37,19 +38,19 @@ utils/
 - **Windows (planned)**: C# .NET shell linking `maitils_ffi.dll`.
 - **Linux (planned)**: Native Rust shell using `maitils-core` directly.
 
-## Plugin Architecture (ABI v4)
+## Plugin Architecture (ABI v5)
 
 Each plugin compiles to a standalone pure-Rust `cdylib` identified by a scoped ID (`<author>/<plugin>`, e.g. `kuranne/automation`) and packaged as `<author>--<plugin>-<version>-macos-<arch>.tar.gz` containing `<plugin>.maitilsplugin`.
 
-- **Single Source of Truth**: Every plugin exports `maitils_plugin_manifest_json()` returning its full `PluginManifest` JSON (validated against ABI v4 and contribution ID ownership on load). `build-app.sh` extracts `manifest.toml` and `catalog.json` directly from the compiled `.dylib`s.
-- **True Plugin-to-Plugin Bus (`PluginBus`)**: Plugins never import or hardcode each other's IDs. Instead, manifests declare 6 generic contribution types consumed dynamically by the host router and peer plugins (`Automation`, `Workspace Flow`, `Clipboard`, `Agent Noti`):
-  1. `triggers` — Event IDs (`<author>/<plugin>.<key>`) pushed lazily via `PluginBus.emitTrigger` only when subscribed.
-  2. `conditions` — Read-only predicate IDs (`bool` or `string`) evaluated lazily when a triggered rule inspects them.
-  3. `url_actions` — Canonical `maitils://<author>/<plugin>/<action>[/<arg>]` routes (`maitils-dev://` on Dev) powering generic **"Insert Plugin Action…"** menus.
-  4. `automation_actions` — Typed sequential actions with parameter specs (`text`, `int`, `double`, `bool`, `select`, `dynamic_select`) discovered dynamically by `kuranne/automation`.
-  5. `workspace_overrides` — Per-workspace settings (`temporary` in-memory or `snapshot_stack` bounded 3-slot restore) discovered automatically by `Workspace Flow`.
-  6. `services` — Generic capability `provider`/`consumer` bindings (e.g. `power.keep_awake`, `text.transform`).
-- **Declarative Native UI**: Plugins implement `maitils_plugin_sdk::MaitilsPlugin` and emit JSON UI trees (`UiPage`, `UiSection`, `UiRow`, `UiOverlayList`, `UiFloatingRing`). User actions return `UiEvent` values and receive `HostEffect` commands executed by the native shell.
+- **Zero-Dependency Interface Crate (`core/maitils-abi`)**: Pure `#[repr(C)]` ABI contract mirroring `include/maitils_abi.h`. Every versioned vtable starts with `uint32_t struct_size`, and optional extensions chain via `MaitilsExtHeader` (`type_id` = 64-bit FNV-1a hash, `struct_size`, `flags` incl. `MUST_UNDERSTAND`, `next`).
+- **Single Export & Bidirectional `QueryInterface`**: Plugins export a single C symbol (`maitils_plugin_entry()`) returning a factory (`maitils.plugin.factory/1`) that instantiates a stateful `MaitilsPlugin` (`init` / `start` / `stop` / `destroy` / `get_extension`) bound to a verified, plugin-scoped `MaitilsHost`. Core FFI (`maitils.h`) is likewise QueryInterface-first via `maitils_runtime_get_extension(runtime, cap_id)` (`maitils.core.{bus,plugins,config,superkey,clipboard,automation,workspace}/1`).
+- **Neutral Dynamic `PluginBus` (`core/maitils-core/src/bus/`)**: Domain-agnostic Rust broker exposed to both plugins (`maitils.host.bus/1`) and native OS shells (`maitils.core.bus/1`). Provides 3 generic primitives with zero core domain coupling:
+  1. **Pub/Sub Event Mesh**: `subscribe` / `publish` (`MaitilsByteSlice` + `content_type`, JSON or raw binary e.g. `image/png`) + lazy `watch_interest` counts (`0 <-> >0`) for zero idle overhead.
+  2. **Dynamic RPC**: `register_rpc` / `call_rpc` with lock-free callback invocation and strict teardown before `dlclose`.
+  3. **Generic Contract Registry**: `PluginManifest.contracts: Vec<ContractEntry { contract_type, id, descriptor }>` plus runtime `advertise_contract` / `discover_contracts`. Standard plugin-defined contract schemas include `kuranne/automation.{trigger,condition,action}/1`, `kuranne/workspace-flow.override/1`, `maitils.url.action/1`, and `maitils.service/1`.
+- **Scoped Bus Security**: `publish`, `register_rpc`, and `advertise_contract` (`id`) require the `<author>/<plugin>.` prefix stamped onto the bound `MaitilsHost`; cross-namespace publishing requires the explicit opt-in `bus.publish_any` manifest permission reviewed in the Store consent sheet.
+- **Open Capability-ID UI & Effects**: Wire format uses `{ kind, payload, ext? }` envelopes (`maitils.ui.*/1`, `maitils.event.*/1`, `maitils.effect.*/1`) backed by ergonomic typed builders in `maitils-plugin-sdk`. Hosts gracefully fall back/skip unknown `kind` values instead of failing to decode.
+- **Single Source of Truth**: `build-app.sh` invokes `maitils_plugin_entry()->get_factory("maitils.plugin.factory/1")->get_manifest_json()` to emit validated `manifest.toml` and `catalog.json` directly from the compiled `.dylib`s.
 - **Stateless manifest localization**: Contribution descriptors carry an EN `label` default plus optional `labels` map (e.g. `{"th": "..."}`) resolved at render time without re-querying plugins.
 - **Optional native OS UI + fallback**: Plugins may expose a per-OS C-ABI native view controller (`NSViewController` on macOS) with automatic fallback to `DeclarativePluginView`.
 - **Crash-guard quarantine**: Persistent tracking at `<plugins_dir>/.crash-guard.json` isolates crashing plugins so Maitils can recover safely.

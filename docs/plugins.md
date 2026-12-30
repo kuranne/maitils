@@ -1,6 +1,6 @@
 # Plugin Guide
 
-All 11 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v4) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
+All 11 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
 
 ## Workspace Flow (`kuranne/workspace-flow`, `v0.5.0`)
 
@@ -47,7 +47,7 @@ General-purpose, sequential **`WHEN / IF / THEN-ELSE`** automation engine (`modu
   - **Power**: `system.power.ac`, `system.power.battery`, `system.power.wake` (`IOKit.ps` run-loop source started lazily).
 - **Plugin Triggers & Conditions**: Discovered dynamically from every installed plugin's manifest via `PluginBus` (`<author>/<plugin>.*`). Supports parameterized conditions (`evaluateCondition(id:value:)`) and lazy interest sets so idle plugins never spin up watchers unless referenced by an enabled rule.
 - **Built-in OS Conditions (`match_mode`: `all` | `any` | `expr`, supports `is` / `is not`)**: `system.app.running`, `system.app.frontmost`, `system.media.playing`, `system.browser.domain` (queried lazily via AppleScript / Gecko AX & sessionstore), `system.power.on_ac`, `system.app.property` (dynamic `/usr/bin/sdef` readable application properties, e.g. `com.spotify.client|player state|playing`), and grouped expressions such as `1 & (2 | 3)`.
-- **10 Sequential Step Kinds (`then_actions` / `else_actions`)**: `open_url`, `plugin_action` (typed ABI v4 params discovered from installed plugins via `PluginBus`), `open_app`, `quit_app`, `app_command` (dynamic `/usr/bin/sdef` commands and writable application properties, allowlist-validated and never auto-launching closed apps), `open_path`, `run_shortcut` (`/usr/bin/shortcuts run`), `notify` (`DockToastController` on Dock or Notch + sound), `wait` (seconds), and `shell` (`/bin/zsh -lc`, opt-in).
+- **10 Sequential Step Kinds (`then_actions` / `else_actions`)**: `open_url`, `plugin_action` (typed params discovered dynamically via `kuranne/automation.action/1` contracts on the Neutral `PluginBus`), `open_app`, `quit_app`, `app_command` (dynamic `/usr/bin/sdef` commands and writable application properties, allowlist-validated and never auto-launching closed apps), `open_path`, `run_shortcut` (`/usr/bin/shortcuts run`), `notify` (`DockToastController` on Dock or Notch + sound), `wait` (seconds), and `shell` (`/bin/zsh -lc`, opt-in).
 - **Execution & Safety**: Sequential async per-rule runner where re-triggering cancels any previous in-flight run. Defaults to continue-with-warning (`stop_on_error = false`). `allow_shell_commands` and `allow_url_triggers` both default to `false`, and `shell` steps are **unconditionally blocked** when triggered from an external URL. Non-destructively migrates legacy `url-hook.toml` (falling back to `music-hook.toml` / `music-action.toml` / `muactln.toml`) without deleting old files.
 
 ## Menu Action (`kuranne/menu-action`, `v0.1.0`)
