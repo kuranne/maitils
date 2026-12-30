@@ -272,6 +272,7 @@ impl MaitilsPlugin for MenuBarPlugin {
                             .into(),
                             extra_action_id: Some("pick_hidden_app".into()),
                             extra_action_label: Some(t(loc, "Pick App…", &[("th", "เลือกแอพ…")]).into()),
+                            ascii_only: true,
                             items: hidden_apps,
                         },
                         UiRow::ActionBar {
@@ -484,6 +485,31 @@ impl MaitilsPlugin for MenuBarPlugin {
             UiEvent::RemoveListItem { id, value } if id == "hidden_apps" => {
                 PluginActionResponse::single(HostEffect::ListRemove { key: id, value })
             }
+            UiEvent::EditListItem {
+                id,
+                old_value,
+                new_value,
+            } if id == "hidden_apps" => {
+                let trimmed = new_value.trim();
+                if trimmed.is_empty() {
+                    PluginActionResponse::none()
+                } else {
+                    PluginActionResponse::single(HostEffect::ListReplace {
+                        key: id,
+                        old_value,
+                        new_value: trimmed.to_string(),
+                    })
+                }
+            }
+            UiEvent::MoveListItem {
+                id,
+                from_index,
+                to_index,
+            } if id == "hidden_apps" => PluginActionResponse::single(HostEffect::ListMove {
+                key: id,
+                from_index,
+                to_index,
+            }),
             UiEvent::TriggerAction { id }
                 if matches!(
                     id.as_str(),
@@ -556,6 +582,38 @@ mod tests {
             vec![HostEffect::ListRemove {
                 key: "hidden_apps".into(),
                 value: "com.spotify.client".into(),
+            }]
+        );
+        assert_eq!(
+            MenuBarPlugin::handle_event(
+                &json!({}),
+                UiEvent::EditListItem {
+                    id: "hidden_apps".into(),
+                    old_value: "com.old.app".into(),
+                    new_value: "  com.new.app  ".into(),
+                },
+            )
+            .effects,
+            vec![HostEffect::ListReplace {
+                key: "hidden_apps".into(),
+                old_value: "com.old.app".into(),
+                new_value: "com.new.app".into(),
+            }]
+        );
+        assert_eq!(
+            MenuBarPlugin::handle_event(
+                &json!({}),
+                UiEvent::MoveListItem {
+                    id: "hidden_apps".into(),
+                    from_index: 1,
+                    to_index: 0,
+                },
+            )
+            .effects,
+            vec![HostEffect::ListMove {
+                key: "hidden_apps".into(),
+                from_index: 1,
+                to_index: 0,
             }]
         );
         assert_eq!(

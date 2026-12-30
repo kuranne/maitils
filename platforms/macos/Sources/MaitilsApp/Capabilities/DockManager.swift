@@ -105,6 +105,44 @@ final class DockManager: @unchecked Sendable {
         }
     }
 
+    func renameProfile(oldID: String, to newName: String) throws -> String {
+        guard oldID != Self.originalProfileID else {
+            throw NSError(
+                domain: "WorkspaceFlowDock",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Cannot rename original Dock backup."]
+            )
+        }
+        guard let newID = Self.sanitizeID(newName) else {
+            throw NSError(
+                domain: "WorkspaceFlowDock",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid Dock profile name."]
+            )
+        }
+        if newID == oldID {
+            return oldID
+        }
+        let sourceURL = profileURL(for: oldID)
+        let targetURL = profileURL(for: newID)
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else {
+            throw NSError(
+                domain: "WorkspaceFlowDock",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "Dock profile '\(oldID)' not found."]
+            )
+        }
+        if FileManager.default.fileExists(atPath: targetURL.path) {
+            throw NSError(
+                domain: "WorkspaceFlowDock",
+                code: 5,
+                userInfo: [NSLocalizedDescriptionKey: "Dock profile '\(newID)' already exists."]
+            )
+        }
+        try FileManager.default.moveItem(at: sourceURL, to: targetURL)
+        return newID
+    }
+
     /// Reads a saved Dock profile `.plist` into a lightweight display summary.
     func summarizeProfile(id: String) -> DockProfileSummary? {
         let url = profileURL(for: id)

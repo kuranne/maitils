@@ -203,6 +203,8 @@ final class MusicActionCapability: HostPluginCapability {
                 case "website_whitelist": controller.removeWebsite(value)
                 default: break
                 }
+            case .listReplace, .listMove:
+                break
             case .capabilityAction(let action):
                 switch action {
                 case "test_play": controller.applyNow(play: true)
@@ -310,7 +312,7 @@ final class SuperKeyCapability: HostPluginCapability {
                 }
             case .resetDefaults:
                 controller.resetDefaults()
-            case .listAdd, .listRemove, .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing, .showToast, .playSound, .copyText:
+            case .listAdd, .listRemove, .listReplace, .listMove, .showOverlayList, .openUrl, .openPath, .revealPath, .keepAwake, .replaceSelectedText, .showFloatingRing, .hideFloatingRing, .showToast, .playSound, .copyText:
                 break
             }
         }
@@ -494,6 +496,14 @@ final class ClipboardCapability: HostPluginCapability {
             case .listRemove(let key, let value):
                 if key == "ignored_apps" {
                     controller.removeIgnoredApp(value)
+                }
+            case .listReplace(let key, let oldValue, let newValue):
+                if key == "ignored_apps" {
+                    controller.replaceIgnoredApp(old: oldValue, new: newValue)
+                }
+            case .listMove(let key, let fromIndex, let toIndex):
+                if key == "ignored_apps" {
+                    controller.moveIgnoredApp(fromIndex: fromIndex, toIndex: toIndex)
                 }
             case .capabilityAction(let action):
                 switch action {
@@ -899,6 +909,22 @@ final class GenericPureRustCapability: HostPluginCapability {
                 list.removeAll { $0 == value }
                 values[key] = list
                 dirty = true
+            case .listReplace(let key, let oldValue, let newValue):
+                var list = values[key] as? [String] ?? []
+                if let idx = list.firstIndex(of: oldValue),
+                   !list.enumerated().contains(where: { $0.offset != idx && $0.element == newValue }) {
+                    list[idx] = newValue
+                    values[key] = list
+                    dirty = true
+                }
+            case .listMove(let key, let fromIndex, let toIndex):
+                var list = values[key] as? [String] ?? []
+                if list.indices.contains(fromIndex), list.indices.contains(toIndex), fromIndex != toIndex {
+                    let item = list.remove(at: fromIndex)
+                    list.insert(item, at: toIndex)
+                    values[key] = list
+                    dirty = true
+                }
             case .showOverlayList(let list):
                 overlayController.show(list: list) { [weak self] itemID in
                     Task { @MainActor [weak self] in

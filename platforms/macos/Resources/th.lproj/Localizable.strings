@@ -155,3 +155,12 @@
 "Version, platform info, dual MIT OR Apache-2.0 license, and GitHub links." = "เวอร์ชัน ข้อมูลแพลตฟอร์ม สัญญาอนุญาต MIT OR Apache-2.0 และลิงก์ GitHub";
 "Stops all background plugins and exits Maitils." = "หยุดปลั๊กอินเบื้องหลังทั้งหมดและออกจาก Maitils";
 "Maitils requests zero permissions out of the box. You only grant permissions required by the plugins you enable." = "Maitils ไม่ขอสิทธิ์ใดๆ ล่วงหน้า จะขอเฉพาะสิทธิ์ที่จำเป็นสำหรับปลั๊กอินที่คุณเปิดใช้งานเท่านั้น";
+"Edit" = "แก้ไข";
+"Move Up" = "เลื่อนขึ้น";
+"Move Down" = "เลื่อนลง";
+"Copy URL" = "คัดลอก URL";
+"Duplicate" = "ทำซ้ำ";
+"Switch to Workspace" = "สลับไป Workspace นี้";
+"Open TOML" = "เปิดไฟล์ TOML";
+"Apply" = "ใช้งาน";
+"Update from Current Dock" = "อัปเดตจาก Dock ปัจจุบัน";

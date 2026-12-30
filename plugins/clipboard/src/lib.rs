@@ -327,6 +327,7 @@ impl MaitilsPlugin for ClipboardPlugin {
                         add_prompt: "e.g. com.1password.1password".into(),
                         extra_action_id: None,
                         extra_action_label: None,
+                        ascii_only: true,
                         items: ignored_apps,
                     }],
                 },
@@ -372,6 +373,31 @@ impl MaitilsPlugin for ClipboardPlugin {
             UiEvent::RemoveListItem { id, value } => {
                 PluginActionResponse::single(HostEffect::ListRemove { key: id, value })
             }
+            UiEvent::EditListItem {
+                id,
+                old_value,
+                new_value,
+            } => {
+                let trimmed = new_value.trim();
+                if trimmed.is_empty() {
+                    PluginActionResponse::none()
+                } else {
+                    PluginActionResponse::single(HostEffect::ListReplace {
+                        key: id,
+                        old_value,
+                        new_value: trimmed.to_string(),
+                    })
+                }
+            }
+            UiEvent::MoveListItem {
+                id,
+                from_index,
+                to_index,
+            } => PluginActionResponse::single(HostEffect::ListMove {
+                key: id,
+                from_index,
+                to_index,
+            }),
             UiEvent::TriggerAction { id } => {
                 PluginActionResponse::single(HostEffect::CapabilityAction { action: id })
             }

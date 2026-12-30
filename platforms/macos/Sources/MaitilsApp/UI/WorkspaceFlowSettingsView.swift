@@ -53,6 +53,9 @@ struct WorkspaceFlowSettingsView: View {
     @State private var workspaceTab: WorkspaceSubTab = .general
     @State private var createModalMode: CreateModalMode?
     @State private var createDraftName: String = ""
+    @State private var editingSidebarItem: SidebarSelection?
+    @State private var editingSidebarDraft: String = ""
+    @FocusState private var isSidebarEditFocused: Bool
 
     private var isTH: Bool { AppLocale.effectiveLanguageCode() == "th" }
 
@@ -165,19 +168,60 @@ struct WorkspaceFlowSettingsView: View {
                     } else {
                         ForEach(workspaces.map { (key: "workspace:\($0.id)", ws: $0) }, id: \.key) { entry in
                             let ws = entry.ws
+                            let item = SidebarSelection.workspace(ws.id)
                             let isActive = (ws.id == capability.activeWorkspaceID)
-                            let isSelected = (!showingSettings && selection == .workspace(ws.id))
-                            sidebarRow(
-                                item: .workspace(ws.id),
-                                title: ws.name,
-                                subtitle: isActive ? (isTH ? "กำลังใช้งาน" : "Active") : (ws.dockProfile.isEmpty ? nil : ws.dockProfile),
-                                systemImage: "rectangle.3.group",
-                                isActive: isActive,
-                                isSelected: isSelected
-                            ) {
-                                NSApp.keyWindow?.makeFirstResponder(nil)
-                                showingSettings = false
-                                selection = .workspace(ws.id)
+                            let isSelected = (!showingSettings && selection == item)
+                            let scheme = Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true ? "maitils-dev" : "maitils"
+                            let wsURL = "\(scheme)://kuranne/workspace-flow/enter/\(ws.id)"
+                            if editingSidebarItem == item {
+                                sidebarEditRow(systemImage: "rectangle.3.group")
+                            } else {
+                                sidebarRow(
+                                    item: item,
+                                    title: ws.name,
+                                    subtitle: isActive ? (isTH ? "กำลังใช้งาน" : "Active") : (ws.dockProfile.isEmpty ? nil : ws.dockProfile),
+                                    systemImage: "rectangle.3.group",
+                                    isActive: isActive,
+                                    isSelected: isSelected,
+                                    onDoubleClick: {
+                                        startSidebarRename(item: item, initialName: ws.name)
+                                    }
+                                ) {
+                                    NSApp.keyWindow?.makeFirstResponder(nil)
+                                    showingSettings = false
+                                    selection = item
+                                }
+                                .contextMenu {
+                                    Button(isTH ? "แก้ไข" : "Edit") {
+                                        startSidebarRename(item: item, initialName: ws.name)
+                                    }
+                                    Button(isTH ? "สลับไป Workspace นี้" : "Switch to Workspace") {
+                                        capability.activateWorkspace(id: ws.id, toggleIfActive: false)
+                                    }
+                                    Button(isTH ? "คัดลอก URL" : "Copy URL") {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(wsURL, forType: .string)
+                                    }
+                                    Button(isTH ? "เปิดไฟล์ TOML" : "Open TOML") {
+                                        NSWorkspace.shared.open(capability.workspaceStore.fileURL(for: ws.id))
+                                    }
+                                    Divider()
+                                    Button(isTH ? "ลบ" : "Delete", role: .destructive) {
+                                        capability.deleteWorkspace(id: ws.id)
+                                        if selection == item {
+                                            selection = nil
+                                        }
+                                    }
+                                }
+                                .accessibilityAction(named: Text(isTH ? "แก้ไข" : "Edit")) {
+                                    startSidebarRename(item: item, initialName: ws.name)
+                                }
+                                .accessibilityAction(named: Text(isTH ? "ลบ" : "Delete")) {
+                                    capability.deleteWorkspace(id: ws.id)
+                                    if selection == item {
+                                        selection = nil
+                                    }
+                                }
                             }
                         }
                     }
@@ -193,19 +237,61 @@ struct WorkspaceFlowSettingsView: View {
                     } else {
                         ForEach(dockProfiles.map { (key: "dock:\($0)", id: $0) }, id: \.key) { entry in
                             let profileID = entry.id
+                            let item = SidebarSelection.dock(profileID)
                             let isActive = (profileID == capability.activeDockProfile)
-                            let isSelected = (!showingSettings && selection == .dock(profileID))
-                            sidebarRow(
-                                item: .dock(profileID),
-                                title: profileID,
-                                subtitle: isActive ? (isTH ? "กำลังใช้งาน" : "Active") : nil,
-                                systemImage: "dock.rectangle",
-                                isActive: isActive,
-                                isSelected: isSelected
-                            ) {
-                                NSApp.keyWindow?.makeFirstResponder(nil)
-                                showingSettings = false
-                                selection = .dock(profileID)
+                            let isSelected = (!showingSettings && selection == item)
+                            let isOriginal = (profileID == DockManager.originalProfileID)
+                            let scheme = Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true ? "maitils-dev" : "maitils"
+                            let dockURL = "\(scheme)://kuranne/workspace-flow/dock/\(profileID)"
+                            if editingSidebarItem == item {
+                                sidebarEditRow(systemImage: "dock.rectangle")
+                            } else {
+                                sidebarRow(
+                                    item: item,
+                                    title: profileID,
+                                    subtitle: isActive ? (isTH ? "กำลังใช้งาน" : "Active") : nil,
+                                    systemImage: "dock.rectangle",
+                                    isActive: isActive,
+                                    isSelected: isSelected,
+                                    onDoubleClick: isOriginal ? nil : {
+                                        startSidebarRename(item: item, initialName: profileID)
+                                    }
+                                ) {
+                                    NSApp.keyWindow?.makeFirstResponder(nil)
+                                    showingSettings = false
+                                    selection = item
+                                }
+                                .contextMenu {
+                                    if !isOriginal {
+                                        Button(isTH ? "แก้ไข" : "Edit") {
+                                            startSidebarRename(item: item, initialName: profileID)
+                                        }
+                                    }
+                                    Button(isTH ? "ใช้งาน" : "Apply") {
+                                        capability.applyDockProfile(id: profileID)
+                                    }
+                                    if !isOriginal {
+                                        Button(isTH ? "อัปเดตจาก Dock ปัจจุบัน" : "Update from Current Dock") {
+                                            capability.updateDockProfile(id: profileID)
+                                        }
+                                    }
+                                    Button(isTH ? "คัดลอก URL" : "Copy URL") {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(dockURL, forType: .string)
+                                    }
+                                    if !isOriginal {
+                                        Divider()
+                                        Button(isTH ? "ลบ" : "Delete", role: .destructive) {
+                                            capability.deleteDockProfile(id: profileID)
+                                            if selection == item {
+                                                selection = nil
+                                            }
+                                        }
+                                    }
+                                }
+                                .accessibilityAction(named: Text(isTH ? "ใช้งาน" : "Apply")) {
+                                    capability.applyDockProfile(id: profileID)
+                                }
                             }
                         }
                     }
@@ -219,6 +305,72 @@ struct WorkspaceFlowSettingsView: View {
             sidebarBottomBar
         }
         .settingsPaneCard()
+        .onChange(of: isSidebarEditFocused) { _, focused in
+            if editingSidebarItem != nil && !focused {
+                commitSidebarRename()
+            }
+        }
+    }
+
+    private func sidebarEditRow(systemImage: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 20)
+            TextField("", text: $editingSidebarDraft)
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .font(.callout)
+                .focused($isSidebarEditFocused)
+                .onSubmit(commitSidebarRename)
+                .onExitCommand(perform: cancelSidebarRename)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color(nsColor: .textBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(Color.accentColor, lineWidth: 1.5)
+        )
+    }
+
+    private func startSidebarRename(item: SidebarSelection, initialName: String) {
+        showingSettings = false
+        selection = item
+        editingSidebarItem = item
+        editingSidebarDraft = initialName
+        Task { @MainActor in
+            isSidebarEditFocused = true
+        }
+    }
+
+    private func cancelSidebarRename() {
+        editingSidebarItem = nil
+        editingSidebarDraft = ""
+        isSidebarEditFocused = false
+    }
+
+    private func commitSidebarRename() {
+        guard let item = editingSidebarItem else { return }
+        let trimmed = editingSidebarDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        editingSidebarItem = nil
+        editingSidebarDraft = ""
+        isSidebarEditFocused = false
+        guard !trimmed.isEmpty else { return }
+        switch item {
+        case .workspace(let oldID):
+            if let newID = capability.renameWorkspace(oldID: oldID, to: trimmed) {
+                selection = .workspace(newID)
+            }
+        case .dock(let oldID):
+            if let newID = capability.renameDockProfile(oldID: oldID, to: trimmed) {
+                selection = .dock(newID)
+            }
+        }
     }
 
     private func sidebarSectionHeader(_ title: String) -> some View {
@@ -237,46 +389,51 @@ struct WorkspaceFlowSettingsView: View {
         systemImage: String,
         isActive: Bool,
         isSelected: Bool,
+        onDoubleClick: (() -> Void)? = nil,
         action: @escaping () -> Void
     ) -> some View {
         let isHovered = (!isSelected && hoveredSidebarItem == item)
-        return Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isSelected ? .white : (isActive ? Color.accentColor : .secondary))
-                    .frame(width: 20)
+        return HStack(spacing: 8) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isSelected ? .white : (isActive ? Color.accentColor : .secondary))
+                .frame(width: 20)
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.callout.weight(isSelected ? .bold : (isActive ? .semibold : .regular)))
-                        .foregroundStyle(isSelected ? .white : .primary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.callout.weight(isSelected ? .bold : (isActive ? .semibold : .regular)))
+                    .foregroundStyle(isSelected ? .white : .primary)
+                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.85) : .secondary)
                         .lineLimit(1)
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.caption2)
-                            .foregroundStyle(isSelected ? Color.white.opacity(0.85) : .secondary)
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer(minLength: 2)
-
-                if isActive {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(isSelected ? .white : Color.accentColor)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.06) : Color.clear))
-            )
-            .contentShape(Rectangle())
+
+            Spacer(minLength: 2)
+
+            if isActive {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(isSelected ? .white : Color.accentColor)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.06) : Color.clear))
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if (NSApp.currentEvent?.clickCount ?? 1) >= 2, let onDoubleClick {
+                onDoubleClick()
+            } else {
+                action()
+            }
+        }
         .onHover { hovering in
             if hovering {
                 hoveredSidebarItem = item
@@ -751,6 +908,9 @@ struct WorkspaceFlowSettingsView: View {
                     onEdit: { old, new in
                         capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.openApps, old: old, new: new) }
                     },
+                    onMove: { from, to in
+                        capability.updateWorkspace(id: ws.id) { moveItem(in: &$0.openApps, from: from, to: to) }
+                    },
                     onRemove: { item in
                         capability.updateWorkspace(id: ws.id) { $0.openApps.removeAll { $0 == item } }
                     }
@@ -778,6 +938,9 @@ struct WorkspaceFlowSettingsView: View {
                     onEdit: { old, new in
                         capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.quitApps, old: old, new: new) }
                     },
+                    onMove: { from, to in
+                        capability.updateWorkspace(id: ws.id) { moveItem(in: &$0.quitApps, from: from, to: to) }
+                    },
                     onRemove: { item in
                         capability.updateWorkspace(id: ws.id) { $0.quitApps.removeAll { $0 == item } }
                     }
@@ -801,6 +964,9 @@ struct WorkspaceFlowSettingsView: View {
                     onEdit: { old, new in
                         capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.openURLs, old: old, new: new) }
                     },
+                    onMove: { from, to in
+                        capability.updateWorkspace(id: ws.id) { moveItem(in: &$0.openURLs, from: from, to: to) }
+                    },
                     onRemove: { item in
                         capability.updateWorkspace(id: ws.id) { $0.openURLs.removeAll { $0 == item } }
                     }
@@ -819,6 +985,9 @@ struct WorkspaceFlowSettingsView: View {
                     },
                     onEdit: { old, new in
                         capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.openPaths, old: old, new: new) }
+                    },
+                    onMove: { from, to in
+                        capability.updateWorkspace(id: ws.id) { moveItem(in: &$0.openPaths, from: from, to: to) }
                     },
                     onRemove: { item in
                         capability.updateWorkspace(id: ws.id) { $0.openPaths.removeAll { $0 == item } }
@@ -844,6 +1013,9 @@ struct WorkspaceFlowSettingsView: View {
                     onEdit: { old, new in
                         capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onEnterURLs, old: old, new: new) }
                     },
+                    onMove: { from, to in
+                        capability.updateWorkspace(id: ws.id) { moveItem(in: &$0.onEnterURLs, from: from, to: to) }
+                    },
                     onRemove: { item in
                         capability.updateWorkspace(id: ws.id) { $0.onEnterURLs.removeAll { $0 == item } }
                     }
@@ -863,6 +1035,9 @@ struct WorkspaceFlowSettingsView: View {
                     },
                     onEdit: { old, new in
                         capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onExitURLs, old: old, new: new) }
+                    },
+                    onMove: { from, to in
+                        capability.updateWorkspace(id: ws.id) { moveItem(in: &$0.onExitURLs, from: from, to: to) }
                     },
                     onRemove: { item in
                         capability.updateWorkspace(id: ws.id) { $0.onExitURLs.removeAll { $0 == item } }
@@ -887,6 +1062,9 @@ struct WorkspaceFlowSettingsView: View {
                     onEdit: { old, new in
                         capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onEnterShell, old: old, new: new) }
                     },
+                    onMove: { from, to in
+                        capability.updateWorkspace(id: ws.id) { moveItem(in: &$0.onEnterShell, from: from, to: to) }
+                    },
                     onRemove: { item in
                         capability.updateWorkspace(id: ws.id) { $0.onEnterShell.removeAll { $0 == item } }
                     }
@@ -905,6 +1083,9 @@ struct WorkspaceFlowSettingsView: View {
                     },
                     onEdit: { old, new in
                         capability.updateWorkspace(id: ws.id) { replaceItem(in: &$0.onExitShell, old: old, new: new) }
+                    },
+                    onMove: { from, to in
+                        capability.updateWorkspace(id: ws.id) { moveItem(in: &$0.onExitShell, from: from, to: to) }
                     },
                     onRemove: { item in
                         capability.updateWorkspace(id: ws.id) { $0.onExitShell.removeAll { $0 == item } }
@@ -937,6 +1118,12 @@ struct WorkspaceFlowSettingsView: View {
         list[idx] = new
     }
 
+    private func moveItem(in list: inout [String], from: Int, to: Int) {
+        guard list.indices.contains(from), list.indices.contains(to), from != to else { return }
+        let item = list.remove(at: from)
+        list.insert(item, at: to)
+    }
+
     private func editableListCard(
         title: String,
         items: [String],
@@ -945,9 +1132,11 @@ struct WorkspaceFlowSettingsView: View {
         prompt: String,
         extraButtonTitle: String? = nil,
         showPluginActionPicker: Bool = false,
+        asciiOnly: Bool = true,
         onAdd: @escaping (String) -> Void,
         onExtraAction: (() -> Void)? = nil,
         onEdit: ((String, String) -> Void)? = nil,
+        onMove: ((Int, Int) -> Void)? = nil,
         onRemove: @escaping (String) -> Void
     ) -> some View {
         return VStack(alignment: .leading, spacing: 6) {
@@ -966,9 +1155,11 @@ struct WorkspaceFlowSettingsView: View {
                 iconName: icon,
                 addPrompt: prompt,
                 extraButtonTitle: extraButtonTitle,
+                asciiOnly: asciiOnly,
                 onAdd: onAdd,
                 onExtraAction: onExtraAction,
                 onEdit: onEdit,
+                onMove: onMove,
                 onRemove: onRemove
             )
         }

@@ -211,6 +211,10 @@ final class MenuBarCapability: HostPluginCapability {
                 addHiddenApp(value)
             case .listRemove(let key, let value) where key == "hidden_apps":
                 removeHiddenApp(value)
+            case .listReplace(let key, let oldValue, let newValue) where key == "hidden_apps":
+                replaceHiddenApp(old: oldValue, new: newValue)
+            case .listMove(let key, let fromIndex, let toIndex) where key == "hidden_apps":
+                moveHiddenApp(fromIndex: fromIndex, toIndex: toIndex)
             case .capabilityAction(let action):
                 switch action {
                 case "toggle_visibility":
@@ -367,6 +371,43 @@ final class MenuBarCapability: HostPluginCapability {
     private func removeHiddenApp(_ raw: String) {
         var current = hiddenApps
         current.removeAll { $0.caseInsensitiveCompare(raw) == .orderedSame }
+        values["hidden_apps"] = current
+        persistConfig()
+        manager.applySettings(currentSettings)
+        notifyChanged()
+    }
+
+    private func replaceHiddenApp(old: String, new raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let host = Bundle.main.bundleIdentifier, trimmed.caseInsensitiveCompare(host) == .orderedSame {
+            return
+        }
+        var current = hiddenApps
+        guard let idx = current.firstIndex(where: { $0.caseInsensitiveCompare(old) == .orderedSame }) else {
+            return
+        }
+        if current.enumerated().contains(where: {
+            $0.offset != idx && $0.element.caseInsensitiveCompare(trimmed) == .orderedSame
+        }) {
+            return
+        }
+        current[idx] = trimmed
+        values["hidden_apps"] = current
+        persistConfig()
+        manager.applySettings(currentSettings)
+        notifyChanged()
+    }
+
+    private func moveHiddenApp(fromIndex: Int, toIndex: Int) {
+        var current = hiddenApps
+        guard current.indices.contains(fromIndex),
+              current.indices.contains(toIndex),
+              fromIndex != toIndex else {
+            return
+        }
+        let item = current.remove(at: fromIndex)
+        current.insert(item, at: toIndex)
         values["hidden_apps"] = current
         persistConfig()
         manager.applySettings(currentSettings)
