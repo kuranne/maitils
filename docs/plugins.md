@@ -1,6 +1,6 @@
 # Plugin Guide
 
-All 14 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
+All 15 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
 
 ## Workspace Flow (`kuranne/workspace-flow`, `v0.5.0`)
 
@@ -134,6 +134,25 @@ Native macOS 27 menu bar manager (`modules/kuranne/menu-bar.toml`). Renders a si
   - Automation actions: `kuranne/menu-bar.show`, `kuranne/menu-bar.hide`, `kuranne/menu-bar.toggle`.
   - Workspace Flow override: `kuranne/menu-bar.visibility` (`temporary`, `keep` | `hide` | `show`).
   - URL actions: `maitils://kuranne/menu-bar/show|hide|toggle` (gated by opt-in `allow_url_triggers = false`).
+- **Permissions**: None required.
+
+## Drop Shelf (`kuranne/drop-shelf`, `v0.1.0`)
+
+Dropover-style temporary floating Liquid Glass shelf (`324×356pt`, non-activating) for staging files, images, text snippets, and links (`modules/kuranne/drop-shelf.toml`). Bidirectional zero-hardcoding integration with `kuranne/clipboard` over the Neutral `PluginBus` (`shelf.drop` ↔ `clipboard.history`).
+
+- **Categories**: `Productivity`, `Utilities`, `Input`
+- **Triggers & UX**:
+  - Shake the cursor horizontally while dragging any file/content (`DragShakeDetector` validates `NSPasteboard.Name.drag` to prevent false triggers when moving windows), or press `⌥S` (customizable in **Shortcuts**).
+  - Single compact floating Liquid Glass panel with **Pin** / **Close**, **Drag All (N)** handle, `Space` Quick Look preview (`QLPreviewPanel`), right-click Copy / Reveal / Remove, and auto-remove after successful `NSDraggingSession` drop-out + auto-hide when empty.
+  - Native **Shelf | Clipboard** segmented tab inside the Shelf (when Clipboard is enabled) plus a **Shelf** switch button & **Send to Shelf** context action inside the Clipboard popup (`⌥V`).
+- **Real-file Drag Export**: Original file references pass through without copying; text snippets export as `.<default_text_extension>` (default `txt`), images export as `.png`, and `http`/`https` links export as macOS `.webloc` files. Temporary exports are cleaned up on clear and quit.
+- **Contributions**:
+  - Services: provides `shelf.drop`, consumes `clipboard.history`.
+  - Triggers: `kuranne/drop-shelf.item.added`, `kuranne/drop-shelf.cleared`.
+  - Conditions: `kuranne/drop-shelf.has_items` (`bool`), `kuranne/drop-shelf.item.count` (`1`, `>=2`, `<=5`).
+  - Automation actions: `toggle_shelf`, `show_shelf`, `add_file`, `add_text`, `clear_shelf`.
+  - URL actions: `maitils://kuranne/drop-shelf/toggle|show|add-file/<path>|add-text/<text>|clear` (gated by opt-in `allow_url_triggers = false`).
+  - Apple Shortcuts & Spotlight `AppIntents`: `Open Drop Shelf`, `Add File to Drop Shelf`, `Add Text to Drop Shelf`, `Clear Drop Shelf`.
 - **Permissions**: None required.
 
 ## Clipboard (`kuranne/clipboard`, `v0.5.0`)
