@@ -39,6 +39,10 @@ fn ctx_str_vec(ctx: &Value, key: &str) -> Vec<String> {
 }
 
 impl MaitilsPlugin for WorkspaceFlowPlugin {
+    fn create(_host: maitils_plugin_sdk::HostHandle) -> Self {
+        Self
+    }
+
     fn manifest() -> PluginManifest {
         PluginManifest {
             id: "kuranne/workspace-flow".into(),
@@ -59,8 +63,8 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                 reason: "Reads and updates native macOS Dock layout preferences, toggles appearance/desktop/menu bar settings, launches or gently quits apps, and runs your configured workspace hooks.".into(),
             }],
             app_extension: None,
-            triggers: vec![
-                TriggerContribution {
+            contracts: vec![
+                maitils_plugin_sdk::ContractEntry::automation_trigger(TriggerContribution {
                     id: "kuranne/workspace-flow.enter".into(),
                     label: "Workspace Entered".into(),
                     labels: BTreeMap::from([("th".into(), "เข้า Workspace".into())]),
@@ -70,8 +74,8 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     supports_target: true,
                     target_placeholder: Some("Optional Workspace ID (blank = any)".into()),
                     target_placeholders: BTreeMap::from([("th".into(), "กรองตาม Workspace ID (ว่าง = ทุกอัน)".into())]),
-                },
-                TriggerContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_trigger(TriggerContribution {
                     id: "kuranne/workspace-flow.exit".into(),
                     label: "Workspace Exited".into(),
                     labels: BTreeMap::from([("th".into(), "ออก Workspace".into())]),
@@ -81,8 +85,8 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     supports_target: true,
                     target_placeholder: Some("Optional Workspace ID (blank = any)".into()),
                     target_placeholders: BTreeMap::from([("th".into(), "กรองตาม Workspace ID (ว่าง = ทุกอัน)".into())]),
-                },
-                TriggerContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_trigger(TriggerContribution {
                     id: "kuranne/workspace-flow.dock.switch".into(),
                     label: "Dock Profile Switched".into(),
                     labels: BTreeMap::from([("th".into(), "เปลี่ยน Dock Profile".into())]),
@@ -92,47 +96,43 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     supports_target: true,
                     target_placeholder: Some("Optional Dock profile ID (blank = any)".into()),
                     target_placeholders: BTreeMap::from([("th".into(), "กรองตาม Dock Profile ID (ว่าง = ทุกอัน)".into())]),
-                },
-            ],
-            conditions: vec![ConditionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_condition(ConditionContribution {
                 id: "kuranne/workspace-flow.active".into(),
                 label: "Active Workspace".into(),
                 labels: BTreeMap::from([("th".into(), "Workspace ที่ใช้งานอยู่".into())]),
                 value_kind: ConditionValueKind::String,
                 value_placeholder: Some("coding".into()),
-            }],
-            url_actions: vec![
-                UrlActionContribution {
+            }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/workspace-flow", UrlActionContribution {
                     action: "enter".into(),
                     label: "Enter Workspace".into(),
                     labels: BTreeMap::from([("th".into(), "เข้า Workspace".into())]),
                     arg_placeholder: Some("workspace-id".into()),
                     example: "maitils://kuranne/workspace-flow/enter/coding".into(),
-                },
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/workspace-flow", UrlActionContribution {
                     action: "toggle".into(),
                     label: "Toggle Workspace".into(),
                     labels: BTreeMap::from([("th".into(), "สลับ Workspace".into())]),
                     arg_placeholder: Some("workspace-id".into()),
                     example: "maitils://kuranne/workspace-flow/toggle/coding".into(),
-                },
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/workspace-flow", UrlActionContribution {
                     action: "dock".into(),
                     label: "Switch Dock Profile".into(),
                     labels: BTreeMap::from([("th".into(), "เปลี่ยน Dock Profile".into())]),
                     arg_placeholder: Some("profile-id".into()),
                     example: "maitils://kuranne/workspace-flow/dock/dev".into(),
-                },
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/workspace-flow", UrlActionContribution {
                     action: "switcher".into(),
                     label: "Open Switcher".into(),
                     labels: BTreeMap::from([("th".into(), "เปิด Switcher".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/workspace-flow/switcher".into(),
-                },
-            ],
-            automation_actions: vec![
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/workspace-flow.enter_workspace".into(),
                     action: "enter_workspace".into(),
                     label: "Enter Workspace".into(),
@@ -151,8 +151,8 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                         options: Vec::new(),
                         dynamic_source: Some("kuranne/workspace-flow.workspaces".into()),
                     }],
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/workspace-flow.toggle_workspace".into(),
                     action: "toggle_workspace".into(),
                     label: "Toggle Workspace".into(),
@@ -171,8 +171,8 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                         options: Vec::new(),
                         dynamic_source: Some("kuranne/workspace-flow.workspaces".into()),
                     }],
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/workspace-flow.apply_dock".into(),
                     action: "apply_dock".into(),
                     label: "Apply Dock Profile".into(),
@@ -191,22 +191,20 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                         options: Vec::new(),
                         dynamic_source: Some("kuranne/workspace-flow.dock_profiles".into()),
                     }],
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/workspace-flow.restore_dock".into(),
                     action: "restore_dock".into(),
                     label: "Restore Original Dock".into(),
                     labels: BTreeMap::from([("th".into(), "คืนค่า Dock เดิม".into())]),
                     system_image: "arrow.uturn.backward".into(),
                     params: Vec::new(),
-                },
+                }),
             ],
-            workspace_overrides: Vec::new(),
-            services: Vec::new(),
         }
     }
 
-    fn render_ui(ctx: &Value) -> UiPage {
+    fn render_ui(&self, ctx: &Value) -> UiPage {
         let loc = resolve_locale(ctx);
         let enabled = ctx_bool(ctx, "enabled", true);
         let active_dock = ctx_str(ctx, "active_dock_profile", t(loc, "Original / Unmanaged", &[("th", "ค่าเดิมของระบบ")]));
@@ -391,7 +389,7 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
             ]);
         }
 
-        workspace_rows.push(UiRow::ActionBar {
+        workspace_rows.push((UiRow::ActionBar {
             leading: vec![
                 UiActionButton {
                     id: "apply_workspace".into(),
@@ -426,7 +424,7 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     disabled: false,
                 },
             ],
-        });
+        }).into());
 
         UiPage {
             title: "Workspace Flow".into(),
@@ -453,25 +451,25 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     title: Some(t(loc, "Status", &[("th", "สถานะ")]).into()),
                     info_text: None,
                     rows: vec![
-                        UiRow::Status {
+(UiRow::Status {
                             label: t(loc, "Active Dock Profile", &[("th", "Dock Profile ที่ใช้อยู่")]).into(),
                             value: active_dock,
                             is_warning: false,
                             monospace: false,
-                        },
-                        UiRow::Status {
+                        }).into(),
+(UiRow::Status {
                             label: t(loc, "Active Workspace", &[("th", "Workspace ที่เปิดอยู่")]).into(),
                             value: active_workspace,
                             is_warning: false,
                             monospace: false,
-                        },
-                        UiRow::Status {
+                        }).into(),
+(UiRow::Status {
                             label: t(loc, "Last Action", &[("th", "การทำงานล่าสุด")]).into(),
                             value: last_action,
                             is_warning: status_is_warning,
                             monospace: false,
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Dock Profiles", &[("th", "Dock Profiles")]).into()),
@@ -487,22 +485,22 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                         .into(),
                     ),
                     rows: vec![
-                        UiRow::TextField {
+(UiRow::TextField {
                             id: "new_dock_profile_name".into(),
                             label: t(loc, "New Profile", &[("th", "สร้างโปรไฟล์ใหม่")]).into(),
                             value: new_dock_name,
                             placeholder: "e.g. coding, focus".into(),
                             action_id: Some("capture_dock_profile".into()),
                             action_label: Some(t(loc, "Capture", &[("th", "บันทึก Dock")]).into()),
-                        },
-                        UiRow::Picker {
+                        }).into(),
+(UiRow::Picker {
                             id: "selected_dock_profile".into(),
                             label: t(loc, "Saved Profile", &[("th", "โปรไฟล์ที่บันทึกไว้")]).into(),
                             value: if has_selected_dock { selected_dock } else { dock_options[0].value.clone() },
                             segmented: false,
                             options: dock_options,
-                        },
-                        UiRow::ActionBar {
+                        }).into(),
+(UiRow::ActionBar {
                             leading: vec![
                                 UiActionButton {
                                     id: "apply_dock_profile".into(),
@@ -532,8 +530,8 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                                     disabled: !has_original_backup,
                                 },
                             ],
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Workspaces", &[("th", "Workspaces")]).into()),
@@ -548,13 +546,13 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                         )
                         .into(),
                     ),
-                    rows: workspace_rows,
+                    rows: workspace_rows.into_iter().map(Into::into).collect(),
                 },
                 UiSection {
                     title: Some(t(loc, "Behavior & Notifications", &[("th", "พฤติกรรมและการแจ้งเตือน")]).into()),
                     info_text: None,
                     rows: vec![
-                        UiRow::Toggle {
+(UiRow::Toggle {
                             id: "allow_url_triggers".into(),
                             label: t(loc, "Allow URL Scheme Triggers", &[("th", "อนุญาตการสั่งงานผ่านลิงก์ URL")]).into(),
                             value: allow_url_triggers,
@@ -570,8 +568,8 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "allow_shell_hooks".into(),
                             label: t(loc, "Allow Shell Hooks", &[("th", "อนุญาตการรัน Shell Hooks")]).into(),
                             value: allow_shell_hooks,
@@ -587,8 +585,8 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "show_switch_hud".into(),
                             label: t(loc, "Show HUD Above Dock", &[("th", "แสดงแถบแจ้งเตือนเหนือ Dock")]).into(),
                             value: show_switch_hud,
@@ -601,14 +599,17 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                    ],
+                        }).into(),
+],
                 },
             ],
         }
     }
 
-    fn handle_event(_ctx: &Value, event: UiEvent) -> PluginActionResponse {
+    fn handle_event(&mut self, _ctx: &Value, __envelope: maitils_plugin_sdk::UiEventEnvelope) -> PluginActionResponse {
+        let Some(event) = __envelope.as_standard_event() else {
+            return PluginActionResponse::none();
+        };
         match event {
             UiEvent::SetEnabled { value } => PluginActionResponse::single(HostEffect::SetField {
                 key: "enabled".into(),
@@ -687,7 +688,7 @@ mod tests {
 
     #[test]
     fn renders_dock_profiles_and_workspaces_and_routes_actions() {
-        let page = WorkspaceFlowPlugin::render_ui(&json!({
+        let page = (WorkspaceFlowPlugin).render_ui(&json!({
             "enabled": true,
             "dock_profiles": ["coding", "focus"],
             "selected_dock_profile": "coding",
@@ -699,133 +700,117 @@ mod tests {
         assert_eq!(page.title, "Workspace Flow");
         assert_eq!(page.sections.len(), 4);
 
-        let resp = WorkspaceFlowPlugin::handle_event(
-            &json!({}),
-            UiEvent::TriggerAction {
+        let resp = (WorkspaceFlowPlugin).handle_event(&json!({}), (UiEvent::TriggerAction {
                 id: "trigger_workspace".into(),
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             resp.effects,
             vec![HostEffect::CapabilityAction {
                 action: "trigger_workspace".into(),
-            }]
+            }.into()]
         );
 
-        let hud_resp = WorkspaceFlowPlugin::handle_event(
-            &json!({}),
-            UiEvent::SetBool {
+        let hud_resp = (WorkspaceFlowPlugin).handle_event(&json!({}), (UiEvent::SetBool {
                 id: "show_switch_hud".into(),
                 value: false,
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             hud_resp.effects,
             vec![HostEffect::SetField {
                 key: "show_switch_hud".into(),
                 value: json!(false),
-            }]
+            }.into()]
         );
 
-        let hook_resp = WorkspaceFlowPlugin::handle_event(
-            &json!({}),
-            UiEvent::SetBool {
+        let hook_resp = (WorkspaceFlowPlugin).handle_event(&json!({}), (UiEvent::SetBool {
                 id: "allow_shell_hooks".into(),
                 value: true,
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             hook_resp.effects,
             vec![HostEffect::SetField {
                 key: "allow_shell_hooks".into(),
                 value: json!(true),
-            }]
+            }.into()]
         );
 
-        let url_resp = WorkspaceFlowPlugin::handle_event(
-            &json!({}),
-            UiEvent::SetBool {
+        let url_resp = (WorkspaceFlowPlugin).handle_event(&json!({}), (UiEvent::SetBool {
                 id: "allow_url_triggers".into(),
                 value: true,
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             url_resp.effects,
             vec![HostEffect::SetField {
                 key: "allow_url_triggers".into(),
                 value: json!(true),
-            }]
+            }.into()]
         );
 
-        let has_menubar_picker = page.sections[2].rows.iter().any(|r| match r {
-            UiRow::Picker { id, options, segmented, .. } if id == "workspace_menubar_autohide" => {
-                !segmented && options.len() == 5
-            }
-            _ => false,
+        let has_menubar_picker = page.sections[2].rows.iter().any(|r| {
+            r.kind == maitils_plugin_sdk::ui_kinds::PICKER
+                && r.payload["id"] == "workspace_menubar_autohide"
+                && r.payload["segmented"] == false
+                && r.payload["options"].as_array().map(|a| a.len()) == Some(5)
         });
         assert!(has_menubar_picker);
 
-        let mb_resp = WorkspaceFlowPlugin::handle_event(
-            &json!({}),
-            UiEvent::SetString {
+        let mb_resp = (WorkspaceFlowPlugin).handle_event(&json!({}), (UiEvent::SetString {
                 id: "workspace_menubar_autohide".into(),
                 value: "fullscreen_only".into(),
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             mb_resp.effects,
             vec![HostEffect::SetField {
                 key: "workspace_menubar_autohide".into(),
                 value: json!("fullscreen_only"),
-            }]
+            }.into()]
         );
 
-        let has_keep_awake_picker = page.sections[2].rows.iter().any(|r| match r {
-            UiRow::Picker { id, options, segmented, .. } if id == "workspace_keep_awake" => {
-                !segmented && options.len() == 4
-            }
-            _ => false,
+        let has_keep_awake_picker = page.sections[2].rows.iter().any(|r| {
+            r.kind == maitils_plugin_sdk::ui_kinds::PICKER
+                && r.payload["id"] == "workspace_keep_awake"
+                && r.payload["segmented"] == false
+                && r.payload["options"].as_array().map(|a| a.len()) == Some(4)
         });
         assert!(has_keep_awake_picker);
 
-        let ka_resp = WorkspaceFlowPlugin::handle_event(
-            &json!({}),
-            UiEvent::SetString {
+        let ka_resp = (WorkspaceFlowPlugin).handle_event(&json!({}), (UiEvent::SetString {
                 id: "workspace_keep_awake".into(),
                 value: "on_closed_lid".into(),
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             ka_resp.effects,
             vec![HostEffect::SetField {
                 key: "workspace_keep_awake".into(),
                 value: json!("on_closed_lid"),
-            }]
+            }.into()]
         );
 
         let action_ids: Vec<String> = page.sections[2]
             .rows
             .iter()
-            .filter_map(|r| match r {
-                UiRow::ActionBar { leading, trailing } => {
-                    let mut ids: Vec<String> = leading.iter().map(|b| b.id.clone()).collect();
-                    ids.extend(trailing.iter().map(|b| b.id.clone()));
-                    Some(ids)
+            .filter(|r| r.kind == maitils_plugin_sdk::ui_kinds::ACTION_BAR)
+            .flat_map(|r| {
+                let mut ids = Vec::new();
+                for k in ["leading", "trailing"] {
+                    if let Some(arr) = r.payload[k].as_array() {
+                        for b in arr {
+                            if let Some(id) = b["id"].as_str() {
+                                ids.push(id.to_string());
+                            }
+                        }
+                    }
                 }
-                _ => None,
+                ids
             })
-            .flatten()
             .collect();
         assert!(action_ids.contains(&"apply_workspace".to_string()));
         assert!(action_ids.contains(&"update_workspace_from_current".to_string()));
         assert!(action_ids.contains(&"close_active_workspace".to_string()));
 
         for act in ["apply_workspace", "update_workspace_from_current", "close_active_workspace"] {
-            let r = WorkspaceFlowPlugin::handle_event(
-                &json!({}),
-                UiEvent::TriggerAction { id: act.into() },
-            );
-            assert_eq!(r.effects, vec![HostEffect::CapabilityAction { action: act.into() }]);
+            let r = (WorkspaceFlowPlugin).handle_event(&json!({}), (UiEvent::TriggerAction { id: act.into() }).to_envelope());
+            assert_eq!(r.effects, vec![HostEffect::CapabilityAction { action: act.into() }.into()]);
         }
     }
 }

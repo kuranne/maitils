@@ -51,6 +51,10 @@ fn normalize_icon_style(raw: &str) -> &'static str {
 }
 
 impl MaitilsPlugin for MenuBarPlugin {
+    fn create(_host: maitils_plugin_sdk::HostHandle) -> Self {
+        Self
+    }
+
     fn manifest() -> PluginManifest {
         PluginManifest {
             id: "kuranne/menu-bar".into(),
@@ -71,64 +75,60 @@ impl MaitilsPlugin for MenuBarPlugin {
             native_ui: Default::default(),
             permissions: Vec::new(),
             app_extension: None,
-            triggers: Vec::new(),
-            conditions: vec![ConditionContribution {
+            contracts: vec![
+                maitils_plugin_sdk::ContractEntry::automation_condition(ConditionContribution {
                 id: "kuranne/menu-bar.state.hidden".into(),
                 label: "Menu Bar Items Hidden".into(),
                 labels: BTreeMap::from([("th".into(), "ไอคอน Menu Bar ถูกซ่อนอยู่".into())]),
                 value_kind: ConditionValueKind::Bool,
                 value_placeholder: None,
-            }],
-            url_actions: vec![
-                UrlActionContribution {
+            }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/menu-bar", UrlActionContribution {
                     action: "show".into(),
                     label: "Show Hidden Menu Bar Items".into(),
                     labels: BTreeMap::from([("th".into(), "แสดงไอคอน Menu Bar ที่ซ่อนอยู่".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/menu-bar/show".into(),
-                },
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/menu-bar", UrlActionContribution {
                     action: "hide".into(),
                     label: "Hide Menu Bar Items".into(),
                     labels: BTreeMap::from([("th".into(), "ซ่อนไอคอน Menu Bar".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/menu-bar/hide".into(),
-                },
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/menu-bar", UrlActionContribution {
                     action: "toggle".into(),
                     label: "Toggle Menu Bar Items".into(),
                     labels: BTreeMap::from([("th".into(), "สลับซ่อน/แสดงไอคอน Menu Bar".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/menu-bar/toggle".into(),
-                },
-            ],
-            automation_actions: vec![
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/menu-bar.show".into(),
                     action: "show".into(),
                     label: "Show Hidden Items".into(),
                     labels: BTreeMap::from([("th".into(), "แสดงไอคอนที่ซ่อนอยู่".into())]),
                     system_image: "eye".into(),
                     params: Vec::new(),
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/menu-bar.hide".into(),
                     action: "hide".into(),
                     label: "Hide Items".into(),
                     labels: BTreeMap::from([("th".into(), "ซ่อนไอคอน Menu Bar".into())]),
                     system_image: "eye.slash".into(),
                     params: Vec::new(),
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/menu-bar.toggle".into(),
                     action: "toggle".into(),
                     label: "Toggle Hidden Items".into(),
                     labels: BTreeMap::from([("th".into(), "สลับซ่อน/แสดงไอคอน".into())]),
                     system_image: "menubar.dock.rectangle".into(),
                     params: Vec::new(),
-                },
-            ],
-            workspace_overrides: vec![WorkspaceOverrideContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::workspace_override(WorkspaceOverrideContribution {
                 id: "kuranne/menu-bar.visibility".into(),
                 label: "Menu Bar Icons".into(),
                 labels: BTreeMap::from([("th".into(), "ไอคอนบน Menu Bar".into())]),
@@ -141,12 +141,12 @@ impl MaitilsPlugin for MenuBarPlugin {
                     LocalizedOption::with_th("hide", "Hide Icons", "ซ่อนไอคอน"),
                     LocalizedOption::with_th("show", "Show All Icons", "แสดงทั้งหมด"),
                 ],
-            }],
-            services: Vec::new(),
+            }),
+            ],
         }
     }
 
-    fn render_ui(ctx: &Value) -> UiPage {
+    fn render_ui(&self, ctx: &Value) -> UiPage {
         let loc = resolve_locale(ctx);
         let enabled = ctx_bool(ctx, "enabled", false);
         let native_available = ctx_bool(ctx, "native_hiding_available", true);
@@ -222,27 +222,27 @@ impl MaitilsPlugin for MenuBarPlugin {
                     title: Some(t(loc, "Status", &[("th", "สถานะ")]).into()),
                     info_text: None,
                     rows: vec![
-                        UiRow::Status {
+(UiRow::Status {
                             label: t(loc, "State", &[("th", "สถานะปัจจุบัน")]).into(),
                             value: status_text,
                             is_warning: status_warning,
                             monospace: false,
-                        },
-                        UiRow::Status {
+                        }).into(),
+(UiRow::Status {
                             label: t(loc, "Last Action", &[("th", "การทำงานล่าสุด")]).into(),
                             value: last_label,
                             is_warning: false,
                             monospace: false,
-                        },
-                        UiRow::ActionBar {
+                        }).into(),
+(UiRow::ActionBar {
                             leading: vec![UiActionButton {
                                 id: "toggle_visibility".into(),
                                 label: toggle_label.into(),
                                 disabled: !enabled || !native_available || hidden_apps.is_empty(),
                             }],
                             trailing: vec![],
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Hidden Apps", &[("th", "แอพที่ซ่อน")]).into()),
@@ -255,7 +255,7 @@ impl MaitilsPlugin for MenuBarPlugin {
                         .into(),
                     ),
                     rows: vec![
-                        UiRow::EditableList {
+(UiRow::EditableList {
                             id: "hidden_apps".into(),
                             empty_placeholder: t(
                                 loc,
@@ -274,36 +274,36 @@ impl MaitilsPlugin for MenuBarPlugin {
                             extra_action_label: Some(t(loc, "Pick App…", &[("th", "เลือกแอพ…")]).into()),
                             ascii_only: true,
                             items: hidden_apps,
-                        },
-                        UiRow::ActionBar {
+                        }).into(),
+(UiRow::ActionBar {
                             leading: vec![UiActionButton {
                                 id: "pick_running_app".into(),
                                 label: t(loc, "Add Running App…", &[("th", "เพิ่มแอพที่กำลังเปิด…")]).into(),
                                 disabled: false,
                             }],
                             trailing: vec![],
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Triggers & Appearance", &[("th", "การเรียกแสดงและรูปแบบ")]).into()),
                     info_text: None,
                     rows: vec![
-                        UiRow::Toggle {
+(UiRow::Toggle {
                             id: "show_on_hover".into(),
                             label: t(loc, "Show on Hover", &[("th", "ชี้เมาส์เพื่อแสดง")]).into(),
                             value: show_on_hover,
                             info_text: None,
                             path_preview: None,
-                        },
-                        UiRow::DoubleField {
+                        }).into(),
+(UiRow::DoubleField {
                             id: "hover_delay_secs".into(),
                             label: t(loc, "Hover Delay (seconds)", &[("th", "หน่วงเวลา Hover (วินาที)")]).into(),
                             value: hover_delay_secs,
                             default_value: 0.2,
                             min: 0.0,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "show_on_scroll".into(),
                             label: t(
                                 loc,
@@ -314,8 +314,8 @@ impl MaitilsPlugin for MenuBarPlugin {
                             value: show_on_scroll,
                             info_text: None,
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "invert_scroll_direction".into(),
                             label: t(
                                 loc,
@@ -326,8 +326,8 @@ impl MaitilsPlugin for MenuBarPlugin {
                             value: invert_scroll_direction,
                             info_text: None,
                             path_preview: None,
-                        },
-                        UiRow::Picker {
+                        }).into(),
+(UiRow::Picker {
                             id: "icon_style".into(),
                             label: t(loc, "Toggle Icon Style", &[("th", "รูปแบบไอคอนปุ่มหลัก")]).into(),
                             value: icon_style.into(),
@@ -337,8 +337,8 @@ impl MaitilsPlugin for MenuBarPlugin {
                                 UiPickerOption::new("dot", t(loc, "Dot", &[("th", "จุด")])),
                                 UiPickerOption::new("line", t(loc, "Line", &[("th", "ขีด")])),
                             ],
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Auto Re-Hide", &[("th", "ซ่อนกลับอัตโนมัติ")]).into()),
@@ -351,28 +351,28 @@ impl MaitilsPlugin for MenuBarPlugin {
                         .into(),
                     ),
                     rows: vec![
-                        UiRow::Toggle {
+(UiRow::Toggle {
                             id: "auto_rehide".into(),
                             label: t(loc, "Auto Re-Hide After Leaving", &[("th", "ซ่อนกลับเมื่อเลื่อนเมาส์ออก")]).into(),
                             value: auto_rehide,
                             info_text: None,
                             path_preview: None,
-                        },
-                        UiRow::DoubleField {
+                        }).into(),
+(UiRow::DoubleField {
                             id: "auto_rehide_delay_secs".into(),
                             label: t(loc, "Re-Hide Delay (seconds)", &[("th", "หน่วงเวลาซ่อนกลับ (วินาที)")]).into(),
                             value: auto_rehide_delay_secs,
                             default_value: 3.0,
                             min: 0.5,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "rehide_on_click_outside".into(),
                             label: t(loc, "Re-Hide When Clicking Outside", &[("th", "ซ่อนกลับเมื่อคลิกนอก Menu Bar")]).into(),
                             value: rehide_on_click_outside,
                             info_text: None,
                             path_preview: None,
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Security & Opt-In", &[("th", "ความปลอดภัย")]).into()),
@@ -384,18 +384,21 @@ impl MaitilsPlugin for MenuBarPlugin {
                         )
                         .into(),
                     ),
-                    rows: vec![UiRow::Toggle {
+                    rows: vec![
+(UiRow::Toggle {
                         id: "allow_url_triggers".into(),
                         label: t(loc, "Allow URL Scheme Triggers", &[("th", "อนุญาตการสั่งงานผ่าน URL Scheme")]).into(),
                         value: allow_url_triggers,
                         info_text: None,
                         path_preview: None,
-                    }],
+                    }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Configuration", &[("th", "ไฟล์ตั้งค่า")]).into()),
                     info_text: None,
-                    rows: vec![UiRow::StatusWithActions {
+                    rows: vec![
+(UiRow::StatusWithActions {
                         label: "menu-bar.toml".into(),
                         value: if config_path.is_empty() {
                             "—".into()
@@ -415,13 +418,17 @@ impl MaitilsPlugin for MenuBarPlugin {
                                 disabled: config_path.is_empty(),
                             },
                         ],
-                    }],
+                    }).into(),
+],
                 },
             ],
         }
     }
 
-    fn handle_event(_ctx: &Value, event: UiEvent) -> PluginActionResponse {
+    fn handle_event(&mut self, _ctx: &Value, __envelope: maitils_plugin_sdk::UiEventEnvelope) -> PluginActionResponse {
+        let Some(event) = __envelope.as_standard_event() else {
+            return PluginActionResponse::none();
+        };
         match event {
             UiEvent::SetEnabled { value } => PluginActionResponse::single(HostEffect::SetField {
                 key: "enabled".into(),
@@ -540,12 +547,24 @@ mod tests {
         assert_eq!(m.id, "kuranne/menu-bar");
         assert_eq!(m.plugin_api_version, PLUGIN_API_VERSION);
         assert!(m.permissions.is_empty());
-        assert_eq!(m.conditions.len(), 1);
-        assert_eq!(m.url_actions.len(), 3);
-        assert_eq!(m.automation_actions.len(), 3);
-        assert_eq!(m.workspace_overrides.len(), 1);
+        assert_eq!(
+            m.contracts.iter().filter(|c| c.contract_type == maitils_plugin_sdk::contracts::AUTOMATION_CONDITION_V1).count(),
+            1
+        );
+        assert_eq!(
+            m.contracts.iter().filter(|c| c.contract_type == maitils_plugin_sdk::contracts::URL_ACTION_V1).count(),
+            3
+        );
+        assert_eq!(
+            m.contracts.iter().filter(|c| c.contract_type == maitils_plugin_sdk::contracts::AUTOMATION_ACTION_V1).count(),
+            3
+        );
+        assert_eq!(
+            m.contracts.iter().filter(|c| c.contract_type == maitils_plugin_sdk::contracts::WORKSPACE_OVERRIDE_V1).count(),
+            1
+        );
 
-        let en = MenuBarPlugin::render_ui(&json!({
+        let en = (MenuBarPlugin).render_ui(&json!({
             "enabled": true,
             "is_hidden": true,
             "hidden_apps": ["com.cloudflare.1dot1dot1dot1.macos"],
@@ -553,94 +572,76 @@ mod tests {
             "locale": "en"
         }));
         assert!(en.enabled);
-        let th = MenuBarPlugin::render_ui(&json!({ "enabled": false, "locale": "th" }));
+        let th = (MenuBarPlugin).render_ui(&json!({ "enabled": false, "locale": "th" }));
         assert!(!th.enabled);
 
         assert_eq!(
-            MenuBarPlugin::handle_event(
-                &json!({}),
-                UiEvent::AddListItem {
+            (MenuBarPlugin).handle_event(&json!({}), (UiEvent::AddListItem {
                     id: "hidden_apps".into(),
                     value: "  com.spotify.client  ".into(),
-                },
-            )
+                }).to_envelope())
             .effects,
             vec![HostEffect::ListAdd {
                 key: "hidden_apps".into(),
                 value: "com.spotify.client".into(),
-            }]
+            }.into()]
         );
         assert_eq!(
-            MenuBarPlugin::handle_event(
-                &json!({}),
-                UiEvent::RemoveListItem {
+            (MenuBarPlugin).handle_event(&json!({}), (UiEvent::RemoveListItem {
                     id: "hidden_apps".into(),
                     value: "com.spotify.client".into(),
-                },
-            )
+                }).to_envelope())
             .effects,
             vec![HostEffect::ListRemove {
                 key: "hidden_apps".into(),
                 value: "com.spotify.client".into(),
-            }]
+            }.into()]
         );
         assert_eq!(
-            MenuBarPlugin::handle_event(
-                &json!({}),
-                UiEvent::EditListItem {
+            (MenuBarPlugin).handle_event(&json!({}), (UiEvent::EditListItem {
                     id: "hidden_apps".into(),
                     old_value: "com.old.app".into(),
                     new_value: "  com.new.app  ".into(),
-                },
-            )
+                }).to_envelope())
             .effects,
             vec![HostEffect::ListReplace {
                 key: "hidden_apps".into(),
                 old_value: "com.old.app".into(),
                 new_value: "com.new.app".into(),
-            }]
+            }.into()]
         );
         assert_eq!(
-            MenuBarPlugin::handle_event(
-                &json!({}),
-                UiEvent::MoveListItem {
+            (MenuBarPlugin).handle_event(&json!({}), (UiEvent::MoveListItem {
                     id: "hidden_apps".into(),
                     from_index: 1,
                     to_index: 0,
-                },
-            )
+                }).to_envelope())
             .effects,
             vec![HostEffect::ListMove {
                 key: "hidden_apps".into(),
                 from_index: 1,
                 to_index: 0,
-            }]
+            }.into()]
         );
         assert_eq!(
-            MenuBarPlugin::handle_event(
-                &json!({}),
-                UiEvent::TriggerAction {
+            (MenuBarPlugin).handle_event(&json!({}), (UiEvent::TriggerAction {
                     id: "pick_running_app".into(),
-                },
-            )
+                }).to_envelope())
             .effects,
             vec![HostEffect::CapabilityAction {
                 action: "pick_running_app".into(),
-            }]
+            }.into()]
         );
         assert_eq!(
-            MenuBarPlugin::handle_event(
-                &json!({}),
-                UiEvent::SetDouble {
+            (MenuBarPlugin).handle_event(&json!({}), (UiEvent::SetDouble {
                     id: "hover_delay_secs".into(),
                     value: 9.0,
-                },
-            )
+                }).to_envelope())
             .effects,
             vec![HostEffect::SetField {
                 key: "hover_delay_secs".into(),
                 value: json!(2.0),
-            }]
+            }.into()]
         );
     }
 }

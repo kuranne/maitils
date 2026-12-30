@@ -51,7 +51,7 @@ fn keep_awake_effect(
     prevent_lid_sleep: bool,
     only_on_ac_power: bool,
     low_battery_cutoff: i64,
-) -> HostEffect {
+) -> maitils_plugin_sdk::HostEffectEnvelope {
     let opt_minutes = if minutes > 0 {
         Some(minutes as u64)
     } else {
@@ -65,6 +65,7 @@ fn keep_awake_effect(
         only_on_ac_power,
         low_battery_cutoff: low_battery_cutoff.clamp(0, 95) as u8,
     }
+    .into()
 }
 
 fn build_quick_picker(loc: &str) -> UiOverlayList {
@@ -163,6 +164,10 @@ fn build_quick_picker(loc: &str) -> UiOverlayList {
 }
 
 impl MaitilsPlugin for KeepAwakePlugin {
+    fn create(_host: maitils_plugin_sdk::HostHandle) -> Self {
+        Self
+    }
+
     fn manifest() -> PluginManifest {
         PluginManifest {
             id: "kuranne/keep-awake".into(),
@@ -183,40 +188,36 @@ impl MaitilsPlugin for KeepAwakePlugin {
                 reason: "Creates a macOS IOPMAssertion to keep your Mac awake, and optionally requests admin privileges for closed-lid pmset disablesleep.".into(),
             }],
             app_extension: None,
-            triggers: Vec::new(),
-            conditions: Vec::new(),
-            url_actions: vec![
-                UrlActionContribution {
+            contracts: vec![
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/keep-awake", UrlActionContribution {
                     action: "on".into(),
                     label: "Keep Awake On".into(),
                     labels: BTreeMap::from([("th".into(), "เปิด Keep Awake".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/keep-awake/on".into(),
-                },
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/keep-awake", UrlActionContribution {
                     action: "off".into(),
                     label: "Keep Awake Off".into(),
                     labels: BTreeMap::from([("th".into(), "ปิด Keep Awake".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/keep-awake/off".into(),
-                },
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/keep-awake", UrlActionContribution {
                     action: "toggle".into(),
                     label: "Toggle Keep Awake".into(),
                     labels: BTreeMap::from([("th".into(), "สลับ Keep Awake".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/keep-awake/toggle".into(),
-                },
-                UrlActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/keep-awake", UrlActionContribution {
                     action: "closed-lid".into(),
                     label: "Keep Awake + Closed-Lid".into(),
                     labels: BTreeMap::from([("th".into(), "เปิด Keep Awake + โหมดปิดฝา".into())]),
                     arg_placeholder: None,
                     example: "maitils://kuranne/keep-awake/closed-lid".into(),
-                },
-            ],
-            automation_actions: vec![
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/keep-awake.set_mode".into(),
                     action: "set_mode".into(),
                     label: "Set Keep Awake Mode".into(),
@@ -242,17 +243,16 @@ impl MaitilsPlugin for KeepAwakePlugin {
                         ],
                         dynamic_source: None,
                     }],
-                },
-                AutomationActionContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                     id: "kuranne/keep-awake.off".into(),
                     action: "off".into(),
                     label: "Turn Keep Awake Off".into(),
                     labels: BTreeMap::from([("th".into(), "ปิด Keep Awake".into())]),
                     system_image: "cup.and.saucer".into(),
                     params: Vec::new(),
-                },
-            ],
-            workspace_overrides: vec![WorkspaceOverrideContribution {
+                }),
+                maitils_plugin_sdk::ContractEntry::workspace_override(WorkspaceOverrideContribution {
                 id: "kuranne/keep-awake.mode".into(),
                 label: "Keep Awake".into(),
                 labels: BTreeMap::from([("th".into(), "กันเครื่องหลับ (Keep Awake)".into())]),
@@ -266,16 +266,17 @@ impl MaitilsPlugin for KeepAwakePlugin {
                     LocalizedOption::with_th("on", "On", "เปิด"),
                     LocalizedOption::with_th("on_closed_lid", "On + Closed-Lid", "เปิด + โหมดปิดฝา"),
                 ],
-            }],
-            services: vec![ServiceContribution {
+            }),
+                maitils_plugin_sdk::ContractEntry::service("kuranne/keep-awake", ServiceContribution {
                 capability: "power.keep_awake".into(),
                 role: ServiceRole::Provider,
                 actions: vec!["acquire".into(), "release".into(), "current".into()],
-            }],
+            }),
+            ],
         }
     }
 
-    fn render_ui(ctx: &Value) -> UiPage {
+    fn render_ui(&self, ctx: &Value) -> UiPage {
         let loc = resolve_locale(ctx);
         let active = ctx_bool(ctx, "keep_awake_active", ctx_bool(ctx, "enabled", false));
         let status_summary = ctx_str(
@@ -385,19 +386,19 @@ impl MaitilsPlugin for KeepAwakePlugin {
                     title: Some(t(loc, "Status", &[("th", "สถานะ")]).into()),
                     info_text: None,
                     rows: vec![
-                        UiRow::Status {
+(UiRow::Status {
                             label: t(loc, "Power Assertion", &[("th", "การกันหลับ")]).into(),
                             value: status_summary,
                             is_warning: false,
                             monospace: false,
-                        },
-                        UiRow::StatusWithActions {
+                        }).into(),
+(UiRow::StatusWithActions {
                             label: t(loc, "Closed-Lid Sleep", &[("th", "โหมดปิดฝา")]).into(),
                             value: closed_lid_status,
                             is_warning: closed_lid_is_warning,
                             actions: lid_actions,
-                        },
-                        UiRow::ActionBar {
+                        }).into(),
+(UiRow::ActionBar {
                             leading: vec![UiActionButton {
                                 id: "open_quick_picker".into(),
                                 label: t(loc, "Quick Duration…", &[("th", "เลือกเวลาด่วน…")]).into(),
@@ -408,8 +409,8 @@ impl MaitilsPlugin for KeepAwakePlugin {
                                 label: t(loc, "Turn Off", &[("th", "ปิด")]).into(),
                                 disabled: !active,
                             }],
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Behavior", &[("th", "การทำงาน")]).into()),
@@ -422,14 +423,14 @@ impl MaitilsPlugin for KeepAwakePlugin {
                         .into(),
                     ),
                     rows: vec![
-                        UiRow::Toggle {
+(UiRow::Toggle {
                             id: "allow_display_sleep".into(),
                             label: t(loc, "Allow Display Sleep", &[("th", "อนุญาตให้จอหลับ")]).into(),
                             value: allow_display_sleep,
                             info_text: None,
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "allow_url_triggers".into(),
                             label: t(
                                 loc,
@@ -450,8 +451,8 @@ impl MaitilsPlugin for KeepAwakePlugin {
                                 .into(),
                             ),
                             path_preview: None,
-                        },
-                        UiRow::Picker {
+                        }).into(),
+(UiRow::Picker {
                             id: "duration_preset".into(),
                             label: t(loc, "Duration Preset", &[("th", "ระยะเวลาสำเร็จรูป")]).into(),
                             value: duration_preset,
@@ -488,8 +489,8 @@ impl MaitilsPlugin for KeepAwakePlugin {
                                     system_image: None,
                                 },
                             ],
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "duration_minutes".into(),
                             label: t(
                                 loc,
@@ -501,8 +502,8 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             default_value: 0,
                             min: 0,
                             max: 1440,
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Closed-Lid Mode", &[("th", "โหมดปิดฝา (Closed-Lid)")]).into()),
@@ -515,7 +516,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
                         .into(),
                     ),
                     rows: vec![
-                        UiRow::Toggle {
+(UiRow::Toggle {
                             id: "prevent_lid_sleep".into(),
                             label: t(
                                 loc,
@@ -526,8 +527,8 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             value: prevent_lid_sleep,
                             info_text: None,
                             path_preview: None,
-                        },
-                        UiRow::Toggle {
+                        }).into(),
+(UiRow::Toggle {
                             id: "only_on_ac_power".into(),
                             label: t(
                                 loc,
@@ -538,8 +539,8 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             value: only_on_ac_power,
                             info_text: None,
                             path_preview: None,
-                        },
-                        UiRow::IntField {
+                        }).into(),
+(UiRow::IntField {
                             id: "low_battery_cutoff".into(),
                             label: t(
                                 loc,
@@ -551,19 +552,20 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             default_value: DEFAULT_LOW_BATTERY_CUTOFF,
                             min: 0,
                             max: 95,
-                        },
-                        UiRow::StatusWithActions {
+                        }).into(),
+(UiRow::StatusWithActions {
                             label: t(loc, "Authorization", &[("th", "สิทธิ์รัน pmset")]).into(),
                             value: auth_value,
                             is_warning: !has_passwordless_pmset && prevent_lid_sleep,
                             actions: auth_actions,
-                        },
-                    ],
+                        }).into(),
+],
                 },
                 UiSection {
                     title: Some(t(loc, "Configuration", &[("th", "ไฟล์ตั้งค่า")]).into()),
                     info_text: None,
-                    rows: vec![UiRow::CompactDetail {
+                    rows: vec![
+(UiRow::CompactDetail {
                         title: "keep-awake.toml".into(),
                         value: config_path,
                         caption: t(
@@ -576,13 +578,17 @@ impl MaitilsPlugin for KeepAwakePlugin {
                         secondary_label: Some(t(loc, "Reveal", &[("th", "แสดงใน Finder")]).into()),
                         primary_action_id: Some("open_config".into()),
                         primary_label: Some(t(loc, "Open…", &[("th", "เปิด…")]).into()),
-                    }],
+                    }).into(),
+],
                 },
             ],
         }
     }
 
-    fn handle_event(ctx: &Value, event: UiEvent) -> PluginActionResponse {
+    fn handle_event(&mut self, ctx: &Value, __envelope: maitils_plugin_sdk::UiEventEnvelope) -> PluginActionResponse {
+        let Some(event) = __envelope.as_standard_event() else {
+            return PluginActionResponse::none();
+        };
         let loc = resolve_locale(ctx);
         let active = ctx_bool(ctx, "keep_awake_active", ctx_bool(ctx, "enabled", false));
         let minutes = ctx_i64(ctx, "duration_minutes", 0).clamp(0, 1440);
@@ -596,11 +602,11 @@ impl MaitilsPlugin for KeepAwakePlugin {
         match event {
             UiEvent::SetEnabled { value } => PluginActionResponse {
                 effects: vec![
-                    HostEffect::SetField {
+(HostEffect::SetField {
                         key: "enabled".into(),
                         value: json!(value),
-                    },
-                    keep_awake_effect(
+                    }).into(),
+keep_awake_effect(
                         value,
                         minutes,
                         allow_display_sleep,
@@ -608,7 +614,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
                         only_on_ac_power,
                         low_battery_cutoff,
                     ),
-                ],
+],
             },
             UiEvent::SetBool { id, value } => match id.as_str() {
                 "allow_url_triggers" => PluginActionResponse::single(HostEffect::SetField {
@@ -617,11 +623,11 @@ impl MaitilsPlugin for KeepAwakePlugin {
                 }),
                 "allow_display_sleep" => PluginActionResponse {
                     effects: vec![
-                        HostEffect::SetField {
+(HostEffect::SetField {
                             key: id,
                             value: json!(value),
-                        },
-                        keep_awake_effect(
+                        }).into(),
+keep_awake_effect(
                             active,
                             minutes,
                             value,
@@ -629,15 +635,15 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             only_on_ac_power,
                             low_battery_cutoff,
                         ),
-                    ],
+],
                 },
                 "prevent_lid_sleep" => PluginActionResponse {
                     effects: vec![
-                        HostEffect::SetField {
+(HostEffect::SetField {
                             key: id,
                             value: json!(value),
-                        },
-                        keep_awake_effect(
+                        }).into(),
+keep_awake_effect(
                             active,
                             minutes,
                             allow_display_sleep,
@@ -645,15 +651,15 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             only_on_ac_power,
                             low_battery_cutoff,
                         ),
-                    ],
+],
                 },
                 "only_on_ac_power" => PluginActionResponse {
                     effects: vec![
-                        HostEffect::SetField {
+(HostEffect::SetField {
                             key: id,
                             value: json!(value),
-                        },
-                        keep_awake_effect(
+                        }).into(),
+keep_awake_effect(
                             active,
                             minutes,
                             allow_display_sleep,
@@ -661,7 +667,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             value,
                             low_battery_cutoff,
                         ),
-                    ],
+],
                 },
                 _ => PluginActionResponse::none(),
             },
@@ -669,15 +675,15 @@ impl MaitilsPlugin for KeepAwakePlugin {
                 let next_minutes = value.parse::<i64>().unwrap_or(0).clamp(0, 1440);
                 PluginActionResponse {
                     effects: vec![
-                        HostEffect::SetField {
+(HostEffect::SetField {
                             key: "duration_preset".into(),
                             value: json!(value),
-                        },
-                        HostEffect::SetField {
+                        }).into(),
+(HostEffect::SetField {
                             key: "duration_minutes".into(),
                             value: json!(next_minutes),
-                        },
-                        keep_awake_effect(
+                        }).into(),
+keep_awake_effect(
                             active,
                             next_minutes,
                             allow_display_sleep,
@@ -685,7 +691,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             only_on_ac_power,
                             low_battery_cutoff,
                         ),
-                    ],
+],
                 }
             }
             UiEvent::SetInt { id, value } => match id.as_str() {
@@ -694,15 +700,15 @@ impl MaitilsPlugin for KeepAwakePlugin {
                     let preset = duration_minutes_to_preset(clamped);
                     PluginActionResponse {
                         effects: vec![
-                            HostEffect::SetField {
+(HostEffect::SetField {
                                 key: "duration_minutes".into(),
                                 value: json!(clamped),
-                            },
-                            HostEffect::SetField {
+                            }).into(),
+(HostEffect::SetField {
                                 key: "duration_preset".into(),
                                 value: json!(preset),
-                            },
-                            keep_awake_effect(
+                            }).into(),
+keep_awake_effect(
                                 active,
                                 clamped,
                                 allow_display_sleep,
@@ -710,18 +716,18 @@ impl MaitilsPlugin for KeepAwakePlugin {
                                 only_on_ac_power,
                                 low_battery_cutoff,
                             ),
-                        ],
+],
                     }
                 }
                 "low_battery_cutoff" => {
                     let clamped = value.clamp(0, 95);
                     PluginActionResponse {
                         effects: vec![
-                            HostEffect::SetField {
+(HostEffect::SetField {
                                 key: "low_battery_cutoff".into(),
                                 value: json!(clamped),
-                            },
-                            keep_awake_effect(
+                            }).into(),
+keep_awake_effect(
                                 active,
                                 minutes,
                                 allow_display_sleep,
@@ -729,7 +735,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
                                 only_on_ac_power,
                                 clamped,
                             ),
-                        ],
+],
                     }
                 }
                 _ => PluginActionResponse::none(),
@@ -740,11 +746,11 @@ impl MaitilsPlugin for KeepAwakePlugin {
                 }),
                 "turn_off" => PluginActionResponse {
                     effects: vec![
-                        HostEffect::SetField {
+(HostEffect::SetField {
                             key: "enabled".into(),
                             value: json!(false),
-                        },
-                        keep_awake_effect(
+                        }).into(),
+keep_awake_effect(
                             false,
                             minutes,
                             allow_display_sleep,
@@ -752,7 +758,7 @@ impl MaitilsPlugin for KeepAwakePlugin {
                             only_on_ac_power,
                             low_battery_cutoff,
                         ),
-                    ],
+],
                 },
                 "install_pmset_sudoers" | "remove_pmset_sudoers" | "restore_sleep_disabled" => {
                     PluginActionResponse::single(HostEffect::CapabilityAction { action: id })
@@ -769,11 +775,11 @@ impl MaitilsPlugin for KeepAwakePlugin {
                 if id == "off" {
                     PluginActionResponse {
                         effects: vec![
-                            HostEffect::SetField {
+(HostEffect::SetField {
                                 key: "enabled".into(),
                                 value: json!(false),
-                            },
-                            keep_awake_effect(
+                            }).into(),
+keep_awake_effect(
                                 false,
                                 minutes,
                                 allow_display_sleep,
@@ -781,26 +787,26 @@ impl MaitilsPlugin for KeepAwakePlugin {
                                 only_on_ac_power,
                                 low_battery_cutoff,
                             ),
-                        ],
+],
                     }
                 } else {
                     let next_minutes = id.parse::<i64>().unwrap_or(0).clamp(0, 1440);
                     let preset = duration_minutes_to_preset(next_minutes);
                     PluginActionResponse {
                         effects: vec![
-                            HostEffect::SetField {
+(HostEffect::SetField {
                                 key: "enabled".into(),
                                 value: json!(true),
-                            },
-                            HostEffect::SetField {
+                            }).into(),
+(HostEffect::SetField {
                                 key: "duration_minutes".into(),
                                 value: json!(next_minutes),
-                            },
-                            HostEffect::SetField {
+                            }).into(),
+(HostEffect::SetField {
                                 key: "duration_preset".into(),
                                 value: json!(preset),
-                            },
-                            keep_awake_effect(
+                            }).into(),
+keep_awake_effect(
                                 true,
                                 next_minutes,
                                 allow_display_sleep,
@@ -808,15 +814,15 @@ impl MaitilsPlugin for KeepAwakePlugin {
                                 only_on_ac_power,
                                 low_battery_cutoff,
                             ),
-                        ],
+],
                     }
                 }
             }
             UiEvent::ResetDefaults => PluginActionResponse {
                 effects: vec![
-                    HostEffect::ResetDefaults,
-                    keep_awake_effect(false, 0, true, false, false, DEFAULT_LOW_BATTERY_CUTOFF),
-                ],
+(HostEffect::ResetDefaults).into(),
+keep_awake_effect(false, 0, true, false, false, DEFAULT_LOW_BATTERY_CUTOFF),
+],
             },
             _ => PluginActionResponse::none(),
         }
@@ -837,7 +843,7 @@ mod tests {
         assert_eq!(manifest.resolved_categories(), vec!["System", "Power"]);
         assert_eq!(manifest.plugin_api_version, PLUGIN_API_VERSION);
 
-        let page = KeepAwakePlugin::render_ui(&json!({
+        let page = (KeepAwakePlugin).render_ui(&json!({
             "locale": "en",
             "keep_awake_active": true,
             "keep_awake_status": "Active · 30 min left",
@@ -848,29 +854,23 @@ mod tests {
         assert!(page.enabled);
         assert_eq!(page.sections.len(), 4);
 
-        let th_page = KeepAwakePlugin::render_ui(&json!({ "locale": "th" }));
+        let th_page = (KeepAwakePlugin).render_ui(&json!({ "locale": "th" }));
         assert_eq!(th_page.sections[2].title.as_deref(), Some("โหมดปิดฝา (Closed-Lid)"));
 
-        let picker_resp = KeepAwakePlugin::handle_event(
-            &json!({}),
-            UiEvent::TriggerAction {
+        let picker_resp = (KeepAwakePlugin).handle_event(&json!({}), (UiEvent::TriggerAction {
                 id: "open_quick_picker".into(),
-            },
-        );
+            }).to_envelope());
         assert!(matches!(
-            picker_resp.effects.first(),
+            picker_resp.effects.first().and_then(|e| e.as_standard_effect()),
             Some(HostEffect::ShowOverlayList { list }) if list.items.len() == 7
         ));
 
-        let pick_resp = KeepAwakePlugin::handle_event(
-            &json!({
+        let pick_resp = (KeepAwakePlugin).handle_event(&json!({
                 "allow_display_sleep": false,
                 "prevent_lid_sleep": true,
                 "only_on_ac_power": true,
                 "low_battery_cutoff": 25
-            }),
-            UiEvent::SelectOverlayItem { id: "60".into() },
-        );
+            }), (UiEvent::SelectOverlayItem { id: "60".into() }).to_envelope());
         assert!(pick_resp.effects.contains(&HostEffect::KeepAwake {
             active: true,
             minutes: Some(60),
@@ -878,22 +878,19 @@ mod tests {
             prevent_lid_sleep: true,
             only_on_ac_power: true,
             low_battery_cutoff: 25,
-        }));
+        }.into()));
     }
 
     #[test]
     fn clamps_low_battery_cutoff_and_routes_pmset_actions() {
-        let clamped = KeepAwakePlugin::handle_event(
-            &json!({ "keep_awake_active": true, "prevent_lid_sleep": true }),
-            UiEvent::SetInt {
+        let clamped = (KeepAwakePlugin).handle_event(&json!({ "keep_awake_active": true, "prevent_lid_sleep": true }), (UiEvent::SetInt {
                 id: "low_battery_cutoff".into(),
                 value: 150,
-            },
-        );
+            }).to_envelope());
         assert!(clamped.effects.contains(&HostEffect::SetField {
             key: "low_battery_cutoff".into(),
             value: json!(95),
-        }));
+        }.into()));
         assert!(clamped.effects.contains(&HostEffect::KeepAwake {
             active: true,
             minutes: None,
@@ -901,38 +898,32 @@ mod tests {
             prevent_lid_sleep: true,
             only_on_ac_power: false,
             low_battery_cutoff: 95,
-        }));
+        }.into()));
 
         for action in [
             "install_pmset_sudoers",
             "remove_pmset_sudoers",
             "restore_sleep_disabled",
         ] {
-            let resp = KeepAwakePlugin::handle_event(
-                &json!({}),
-                UiEvent::TriggerAction { id: action.into() },
-            );
+            let resp = (KeepAwakePlugin).handle_event(&json!({}), (UiEvent::TriggerAction { id: action.into() }).to_envelope());
             assert_eq!(
                 resp.effects,
                 vec![HostEffect::CapabilityAction {
                     action: action.into()
-                }]
+                }.into()]
             );
         }
 
-        let url_resp = KeepAwakePlugin::handle_event(
-            &json!({}),
-            UiEvent::SetBool {
+        let url_resp = (KeepAwakePlugin).handle_event(&json!({}), (UiEvent::SetBool {
                 id: "allow_url_triggers".into(),
                 value: true,
-            },
-        );
+            }).to_envelope());
         assert_eq!(
             url_resp.effects,
             vec![HostEffect::SetField {
                 key: "allow_url_triggers".into(),
                 value: json!(true),
-            }]
+            }.into()]
         );
     }
 }

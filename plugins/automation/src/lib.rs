@@ -18,6 +18,10 @@ use serde_json::{json, Value};
 pub struct AutomationPlugin;
 
 impl MaitilsPlugin for AutomationPlugin {
+    fn create(_host: maitils_plugin_sdk::HostHandle) -> Self {
+        Self
+    }
+
     fn manifest() -> PluginManifest {
         PluginManifest {
             id: "kuranne/automation".into(),
@@ -45,16 +49,15 @@ impl MaitilsPlugin for AutomationPlugin {
                 },
             ],
             app_extension: None,
-            triggers: Vec::new(),
-            conditions: Vec::new(),
-            url_actions: vec![UrlActionContribution {
+            contracts: vec![
+                maitils_plugin_sdk::ContractEntry::url_action("kuranne/automation", UrlActionContribution {
                 action: "run".into(),
                 label: "Run Automation Rule".into(),
                 labels: BTreeMap::from([("th".into(), "รันกฎ Automation".into())]),
                 arg_placeholder: Some("rule-id".into()),
                 example: "maitils://kuranne/automation/run/my-rule".into(),
-            }],
-            automation_actions: vec![AutomationActionContribution {
+            }),
+                maitils_plugin_sdk::ContractEntry::automation_action(AutomationActionContribution {
                 id: "kuranne/automation.run_rule".into(),
                 action: "run_rule".into(),
                 label: "Run Automation Rule".into(),
@@ -73,13 +76,12 @@ impl MaitilsPlugin for AutomationPlugin {
                     options: Vec::new(),
                     dynamic_source: Some("kuranne/automation.rules".into()),
                 }],
-            }],
-            workspace_overrides: Vec::new(),
-            services: Vec::new(),
+            }),
+            ],
         }
     }
 
-    fn render_ui(ctx: &Value) -> UiPage {
+    fn render_ui(&self, ctx: &Value) -> UiPage {
         let loc = resolve_locale(ctx);
         let enabled = ctx.get("enabled").and_then(Value::as_bool).unwrap_or(false);
         let rule_count = ctx.get("rule_count").and_then(Value::as_u64).unwrap_or(0);
@@ -103,17 +105,22 @@ impl MaitilsPlugin for AutomationPlugin {
             sections: vec![UiSection {
                 title: Some(t(loc, "Status", &[("th", "สถานะ")]).into()),
                 info_text: None,
-                rows: vec![UiRow::Status {
+                rows: vec![
+(UiRow::Status {
                     label: t(loc, "Rules", &[("th", "จำนวนกฎ")]).into(),
                     value: rule_count.to_string(),
                     is_warning: false,
                     monospace: false,
-                }],
+                }).into(),
+],
             }],
         }
     }
 
-    fn handle_event(_ctx: &Value, event: UiEvent) -> PluginActionResponse {
+    fn handle_event(&mut self, _ctx: &Value, __envelope: maitils_plugin_sdk::UiEventEnvelope) -> PluginActionResponse {
+        let Some(event) = __envelope.as_standard_event() else {
+            return PluginActionResponse::none();
+        };
         match event {
             UiEvent::SetEnabled { value } => PluginActionResponse::single(HostEffect::SetField {
                 key: "enabled".into(),
@@ -137,9 +144,14 @@ mod tests {
         assert_eq!(m.id, "kuranne/automation");
         assert_eq!(m.name, "Automation");
         assert_eq!(m.plugin_api_version, PLUGIN_API_VERSION);
-        assert_eq!(m.automation_actions.len(), 1);
-        assert_eq!(m.automation_actions[0].id, "kuranne/automation.run_rule");
-        let page = AutomationPlugin::render_ui(&json!({ "enabled": true, "rule_count": 3 }));
+        let actions: Vec<_> = m
+            .contracts
+            .iter()
+            .filter(|c| c.contract_type == maitils_plugin_sdk::contracts::AUTOMATION_ACTION_V1)
+            .collect();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].id, "kuranne/automation.run_rule");
+        let page = (AutomationPlugin).render_ui(&json!({ "enabled": true, "rule_count": 3 }));
         assert!(page.enabled);
     }
 }
