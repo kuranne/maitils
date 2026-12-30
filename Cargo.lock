@@ -432,6 +432,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "maitils-plugin-window-layout"
+version = "0.1.0"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "maitils-plugin-workspace-flow"
 version = "0.5.0"
 dependencies = [

@@ -59,7 +59,7 @@ SIGN_IDENTITY="$(resolve_sign_identity)"
 echo "Using code-signing identity: $SIGN_IDENTITY"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi -p maitils-plugin-automation -p maitils-plugin-audio-router -p maitils-plugin-menu-action -p maitils-plugin-menu-bar -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-workspace-flow
+cargo build --release -p maitils-ffi -p maitils-plugin-automation -p maitils-plugin-audio-router -p maitils-plugin-menu-action -p maitils-plugin-menu-bar -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-window-layout -p maitils-plugin-workspace-flow
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
 
@@ -465,6 +465,7 @@ package_rust_plugin "quicklook"       "maitils_plugin_quicklook" \
     "MaitilsQuickLook" \
     "MaitilsQuickLookThumbnail.appex" \
     "$QL_THUMB_BUNDLE_ID"
+package_rust_plugin "window-layout"   "maitils_plugin_window_layout"
 package_rust_plugin "workspace-flow"  "maitils_plugin_workspace_flow"
 
 python3 -c 'import json,sys; print(json.dumps({"plugin_api_version":int(sys.argv[1]),"plugins":[json.loads(x) for x in sys.argv[2:]]}, indent=2))' \

@@ -1,6 +1,6 @@
 # Plugin Guide
 
-All 12 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
+All 13 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
 
 ## Workspace Flow (`kuranne/workspace-flow`, `v0.5.0`)
 
@@ -67,6 +67,26 @@ Event-driven CoreAudio HAL router, Bluetooth HFP **Mic Guard**, and global micro
   - URL actions: `maitils://kuranne/audio-router/switcher`, `output/<name-or-uid>`, `input/<name-or-uid>`, `mute`, `unmute`, `toggle-mute`, `reapply-guard` (gated by opt-in `allow_url_triggers = false`).
   - Apple Shortcuts & Spotlight `AppIntents`: `Switch Audio Output`, `Switch Audio Input`, `Toggle Microphone Mute`, `Set Microphone Mute`, `Reapply Mic Guard`.
 - **Permissions**: None required.
+
+## Window Layout (`kuranne/window-layout`, `v0.1.0`)
+
+Window snapping/tiling and multi-display saved layout snapshots keyed by Display UUID (`modules/kuranne/window-layout.toml`). Uses macOS `AXUIElement` with temporary `AXEnhancedUserInterface` suspension for Electron/Chromium/Gecko apps and event-driven `CGDisplayRegisterReconfigurationCallback` monitoring (debounced `1.0s`, zero polling).
+
+- **Categories**: `Productivity`, `Utilities`, `Automation`
+- **Default Hotkeys** (customizable in **Shortcuts**, with Thirds/Quarters and per-layout slots optional):
+  - `⌥W` — Floating Window Layout Palette (`OverlayListController`) listing saved layouts, Capture Current Layout, and all 18 snap presets.
+  - `⌃⌥←` / `⌃⌥→` — Left / Right Half (with optional repeated-press cycling `50% → 66% → 33%`).
+  - `⌃⌥↑` / `⌃⌥↓` — Top / Bottom Half.
+  - `⌃⌥↩` Maximize, `⌃⌥C` Center, `⌃⌥Z` Undo last snap, `⌃⌥⌘←` / `⌃⌥⌘→` Move across displays.
+- **Saved Layouts (Master-Detail UI)**: Captures proportional (`0.0–1.0`) window frames per Display UUID (fallback by display index → primary). Supports inline double-click / right-click `Edit` rename, per-window removal, re-capture, configurable `gap_px`/`padding_px`, and optional auto-apply when a display setup reconnects.
+- **Contributions**:
+  - Triggers: `kuranne/window-layout.layout.applied`, `kuranne/window-layout.display.changed`.
+  - Conditions: `kuranne/window-layout.display.external_connected` (`bool`), `display.count` (`2`, `>=2`, `<=1`), `layout.active`.
+  - Automation actions: `apply_layout` (`dynamic_source`), `snap_frontmost`, `capture_layout`, `open_palette`.
+  - Workspace Flow override: `kuranne/window-layout.layout` (`snapshot_stack` with `dynamic_source` picker and live in-memory window snapshot restore on exit).
+  - URL actions: `maitils://kuranne/window-layout/palette`, `snap/<preset>`, `apply/<id>`, `capture/<name>`, `undo` (gated by opt-in `allow_url_triggers = false`).
+  - Apple Shortcuts & Spotlight `AppIntents`: `Apply Window Layout`, `Snap Frontmost Window`, `Capture Window Layout`, `Undo Window Snap`.
+- **Permissions**: Accessibility.
 
 ## Menu Action (`kuranne/menu-action`, `v0.1.0`)
 
