@@ -26,6 +26,7 @@ final class ScreenOCRCapability: HostPluginCapability {
     @ObservationIgnored private let subject = PassthroughSubject<Void, Never>()
 
     private(set) var stateRevision: UInt64 = 0
+    private(set) var hasScreenRecording: Bool = VisionOCRService.hasScreenRecordingPermission()
     private var configPath: String = ""
     private var values: [String: Any] = [:]
     private var enabled: Bool = false
@@ -52,7 +53,7 @@ final class ScreenOCRCapability: HostPluginCapability {
         }
     }
 
-    var needsAttention: Bool { false }
+    var needsAttention: Bool { enabled && !hasScreenRecording }
 
     var stateChangedPublisher: AnyPublisher<Void, Never> {
         subject.eraseToAnyPublisher()
@@ -149,6 +150,7 @@ final class ScreenOCRCapability: HostPluginCapability {
     func contextJSON() -> String {
         let dict: [String: Any] = [
             "enabled": enabled,
+            "has_screen_recording": hasScreenRecording,
             "last_result": lastResult,
             "last_kind": lastKind,
             "last_safe_url": lastSafeURL?.absoluteString ?? "",
@@ -256,7 +258,13 @@ final class ScreenOCRCapability: HostPluginCapability {
         }
     }
 
-    func refreshPermissionStatus() {}
+    func refreshPermissionStatus() {
+        let granted = VisionOCRService.hasScreenRecordingPermission()
+        if granted != hasScreenRecording {
+            hasScreenRecording = granted
+            notifyChanged()
+        }
+    }
 
     func shutdown() {
         activeTask?.cancel()
@@ -346,6 +354,18 @@ final class ScreenOCRCapability: HostPluginCapability {
 
     func startScreenCapture(mode: OCRScanMode = .smart) {
         guard enabled, !isCaptureInProgress else { return }
+        refreshPermissionStatus()
+        guard hasScreenRecording else {
+            VisionOCRService.requestScreenRecordingPermission()
+            refreshPermissionStatus()
+            presentToast(
+                title: "Screen Recording Required",
+                subtitle: "Enable Maitils in Privacy & Security → Screen Recording, then restart",
+                systemImage: "exclamationmark.triangle.fill",
+                tint: "orange"
+            )
+            return
+        }
         isCaptureInProgress = true
         let opts = currentScanOptions(mode: mode)
 
@@ -453,6 +473,15 @@ final class ScreenOCRCapability: HostPluginCapability {
 
     private func handleCapabilityAction(_ action: String) {
         switch action {
+        case "request_screen_recording":
+            VisionOCRService.requestScreenRecordingPermission()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.refreshPermissionStatus()
+            }
+        case "open_screen_recording_settings":
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                NSWorkspace.shared.open(url)
+            }
         case "capture_screen":
             startScreenCapture(mode: .smart)
         case "scan_clipboard":

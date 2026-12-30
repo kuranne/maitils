@@ -12,8 +12,8 @@ use maitils_plugin_sdk::{
     export_maitils_plugin, platform_library_filename, resolve_locale, t,
     AutomationActionContribution, AutomationParamKind, AutomationParamSpec, ConditionContribution,
     ConditionValueKind, ContractEntry, HostEffect, LocalizedOption, MaitilsPlugin,
-    PluginActionResponse, PluginManifest, TriggerContribution, UiActionButton, UiEvent,
-    UiEventEnvelope, UiPage, UiPickerOption, UiRow, UiSection, UrlActionContribution,
+    PluginActionResponse, PluginManifest, PluginPermission, TriggerContribution, UiActionButton,
+    UiEvent, UiEventEnvelope, UiPage, UiPickerOption, UiRow, UiSection, UrlActionContribution,
     PLUGIN_API_VERSION,
 };
 use serde_json::{json, Value};
@@ -191,7 +191,11 @@ impl MaitilsPlugin for ScreenOCRPlugin {
             library: platform_library_filename("maitils_plugin_screen_ocr"),
             platforms: vec!["macos".into()],
             native_ui: Default::default(),
-            permissions: vec![],
+            permissions: vec![PluginPermission {
+                id: "screen-recording".into(),
+                title: "Screen Recording".into(),
+                reason: "Captures selected screen regions for offline OCR and QR decoding. Clipboard and file scanning require no extra permissions.".into(),
+            }],
             app_extension: None,
             contracts: vec![
                 // Triggers
@@ -326,6 +330,7 @@ impl MaitilsPlugin for ScreenOCRPlugin {
     fn render_ui(&self, ctx: &Value) -> UiPage {
         let loc = resolve_locale(ctx);
         let enabled = ctx_bool(ctx, "enabled", false);
+        let has_screen_recording = ctx_bool(ctx, "has_screen_recording", false);
         let last_result = ctx_str(ctx, "last_result", "");
         let last_kind = ctx_str(ctx, "last_kind", "");
         let last_safe_url = ctx_str(ctx, "last_safe_url", "");
@@ -371,8 +376,8 @@ impl MaitilsPlugin for ScreenOCRPlugin {
             tint: "purple".into(),
             help_text: t(
                 loc,
-                "Press ⌥⇧O (customizable in Shortcuts) to select any screen area with the native macOS crosshair. Press Space to pick a window or Esc to cancel. No Screen Recording permission is required.",
-                &[("th", "กด ⌥⇧O (ปรับได้ในหน้า Shortcuts) เพื่อลากคลุมพื้นที่หน้าจอด้วย crosshair ของ macOS กด Space เพื่อเลือกหน้าต่างหรือ Esc เพื่อยกเลิก โดยไม่ต้องขอสิทธิ์ Screen Recording")],
+                "Press ⌥⇧O (customizable in Shortcuts) to select any screen area with the native macOS crosshair. Press Space to pick a window or Esc to cancel. Screen region capture requires Screen Recording permission (restart Maitils once after granting); Scan Clipboard works without extra permissions.",
+                &[("th", "กด ⌥⇧O (ปรับได้ในหน้า Shortcuts) เพื่อลากคลุมพื้นที่หน้าจอด้วย crosshair ของ macOS กด Space เพื่อเลือกหน้าต่างหรือ Esc เพื่อยกเลิก การจับภาพหน้าจอต้องอนุญาตสิทธิ์ Screen Recording (รีสตาร์ท Maitils หลังเปิดสิทธิ์) ส่วน Scan Clipboard ใช้งานได้ทันทีโดยไม่ต้องขอสิทธิ์")],
             )
             .into(),
             enabled,
@@ -381,6 +386,32 @@ impl MaitilsPlugin for ScreenOCRPlugin {
                     title: Some(t(loc, "Status", &[("th", "สถานะ")]).into()),
                     info_text: None,
                     rows: vec![
+                        UiRow::StatusWithActions {
+                            label: t(loc, "Screen Recording", &[("th", "บันทึกหน้าจอ")]).into(),
+                            value: if has_screen_recording {
+                                t(loc, "Granted", &[("th", "อนุญาตแล้ว")]).into()
+                            } else {
+                                t(loc, "Required for Capture", &[("th", "จำเป็นสำหรับจับภาพ")]).into()
+                            },
+                            is_warning: !has_screen_recording,
+                            actions: if has_screen_recording {
+                                vec![]
+                            } else {
+                                vec![
+                                    UiActionButton {
+                                        id: "request_screen_recording".into(),
+                                        label: t(loc, "Grant…", &[("th", "ขอสิทธิ์…")]).into(),
+                                        disabled: false,
+                                    },
+                                    UiActionButton {
+                                        id: "open_screen_recording_settings".into(),
+                                        label: t(loc, "Open Settings", &[("th", "เปิดการตั้งค่า")]).into(),
+                                        disabled: false,
+                                    },
+                                ]
+                            },
+                        }
+                        .into(),
                         UiRow::Status {
                             label: t(loc, "Last Result", &[("th", "ผลลัพธ์ล่าสุด")]).into(),
                             value: result_label,
@@ -681,7 +712,9 @@ impl MaitilsPlugin for ScreenOCRPlugin {
             UiEvent::TriggerAction { id }
                 if matches!(
                     id.as_str(),
-                    "capture_screen"
+                    "request_screen_recording"
+                        | "open_screen_recording_settings"
+                        | "capture_screen"
                         | "scan_clipboard"
                         | "copy_last"
                         | "open_last_url"
@@ -710,6 +743,8 @@ mod tests {
         assert_eq!(m.plugin_api_version, PLUGIN_API_VERSION);
         assert!(parse_scoped_plugin_id(&m.id).is_ok());
         assert_eq!(m.version, "0.1.0");
+        assert_eq!(m.permissions.len(), 1);
+        assert_eq!(m.permissions[0].id, "screen-recording");
         assert_eq!(m.contracts.len(), 11);
         for entry in &m.contracts {
             assert!(
@@ -809,6 +844,15 @@ mod tests {
             .to_envelope(),
         );
         assert_eq!(res_cap.effects[0].payload["action"], "capture_screen");
+
+        let res_perm = plugin.handle_event(
+            &ctx_en,
+            UiEvent::TriggerAction {
+                id: "request_screen_recording".into(),
+            }
+            .to_envelope(),
+        );
+        assert_eq!(res_perm.effects[0].payload["action"], "request_screen_recording");
 
         let res_reset = plugin.handle_event(&ctx_en, UiEvent::ResetDefaults.to_envelope());
         assert_eq!(res_reset.effects[0].kind, "maitils.effect.reset_defaults/1");

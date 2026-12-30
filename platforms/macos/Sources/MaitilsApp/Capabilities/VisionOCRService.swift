@@ -48,9 +48,22 @@ private struct SendableCGImage: @unchecked Sendable {
 
 /// Offline macOS region capture and Apple Vision OCR / QR decoder.
 ///
-/// Uses native `/usr/sbin/screencapture -i -x` so no Screen Recording TCC permission
-/// is required and removes temporary PNG files immediately after loading into memory.
+/// Uses native `/usr/sbin/screencapture -i -x`, checks macOS Screen Recording TCC
+/// permission (because `screencapture` inherits the parent app's TCC grant and
+/// captures blank desktop wallpaper otherwise), and removes temporary PNG files
+/// immediately after loading into memory.
 enum VisionOCRService {
+    /// Returns whether macOS has granted Screen Recording permission to this app.
+    static func hasScreenRecordingPermission() -> Bool {
+        CGPreflightScreenCaptureAccess()
+    }
+
+    /// Prompts macOS Screen Recording permission dialog (or adds app to the Settings list).
+    @discardableResult
+    static func requestScreenRecordingPermission() -> Bool {
+        CGRequestScreenCaptureAccess()
+    }
+
     /// Launches macOS's interactive crosshair selection without blocking the main actor.
     /// Returns `nil` silently if the user cancels with `Esc`.
     static func captureRegionImage() async -> CGImage? {
@@ -147,7 +160,7 @@ enum VisionOCRService {
                         )
                     }
                 } catch {
-                    // Fall through to OCR if barcode request fails on an unusual image format.
+                    NSLog("VisionOCRService: barcode detection failed: %@", error.localizedDescription)
                 }
             }
 
@@ -160,9 +173,10 @@ enum VisionOCRService {
             textRequest.recognitionLevel = options.accurate ? .accurate : .fast
             textRequest.usesLanguageCorrection = true
             textRequest.automaticallyDetectsLanguage = options.autoDetectLanguage
+            let supportedLangs = Set((try? textRequest.supportedRecognitionLanguages()) ?? [])
             let cleanedLangs = options.languages
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
+                .filter { !$0.isEmpty && (supportedLangs.isEmpty || supportedLangs.contains($0)) }
             if !cleanedLangs.isEmpty {
                 textRequest.recognitionLanguages = cleanedLangs
             }
@@ -181,6 +195,7 @@ enum VisionOCRService {
                     safeWebURL: safeWebURL(from: normalized)
                 )
             } catch {
+                NSLog("VisionOCRService: text recognition failed: %@", error.localizedDescription)
                 return nil
             }
         }.value
