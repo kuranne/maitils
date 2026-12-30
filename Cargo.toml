@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "core/maitils-abi",
     "core/maitils-plugin-sdk",
     "core/maitils-core",
     "core/maitils-ffi",
