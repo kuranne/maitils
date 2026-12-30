@@ -18,6 +18,7 @@ body:
         - Rust Core / FFI / PluginBus
         - Automation (kuranne/automation)
         - Audio Router (kuranne/audio-router)
+        - Window Layout (kuranne/window-layout)
         - Workspace Flow (kuranne/workspace-flow)
         - Quick Look (kuranne/quicklook)
         - Menu Action (kuranne/menu-action)
