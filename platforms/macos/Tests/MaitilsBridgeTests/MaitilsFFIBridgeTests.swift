@@ -1105,6 +1105,59 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertFalse(report.contains("/Users/bob"))
         XCTAssertFalse(report.contains("secret99"))
     }
+
+    func testEditableListEventsEffectsAndAsciiOnlyDecoding() throws {
+        // Legacy editable_list payload without ascii_only defaults cleanly to false.
+        let legacyJSON = """
+        {
+          "type": "editable_list",
+          "id": "keywords",
+          "empty_placeholder": "None",
+          "icon": "magnifyingglass",
+          "add_prompt": "Add...",
+          "items": ["foo", "bar"]
+        }
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(PluginUiRowDTO.self, from: legacyJSON)
+        if case .editableList(_, _, _, _, _, _, let asciiOnly, let items) = decodedLegacy {
+            XCTAssertFalse(asciiOnly)
+            XCTAssertEqual(items, ["foo", "bar"])
+        } else {
+            return XCTFail("Expected editableList row")
+        }
+
+        let editData = try JSONEncoder().encode(
+            PluginUiEventDTO.editListItem(id: "ignored_apps", oldValue: "a", newValue: "b")
+        )
+        let editObj = try JSONSerialization.jsonObject(with: editData) as? [String: Any]
+        XCTAssertEqual(editObj?["type"] as? String, "edit_list_item")
+        XCTAssertEqual(editObj?["old_value"] as? String, "a")
+        XCTAssertEqual(editObj?["new_value"] as? String, "b")
+
+        let moveData = try JSONEncoder().encode(
+            PluginUiEventDTO.moveListItem(id: "ignored_apps", fromIndex: 0, toIndex: 2)
+        )
+        let moveObj = try JSONSerialization.jsonObject(with: moveData) as? [String: Any]
+        XCTAssertEqual(moveObj?["type"] as? String, "move_list_item")
+        XCTAssertEqual(moveObj?["from_index"] as? Int, 0)
+        XCTAssertEqual(moveObj?["to_index"] as? Int, 2)
+
+        let replaceJSON = """
+        {"type":"list_replace","key":"ignored_apps","old_value":"old","new_value":"new"}
+        """.data(using: .utf8)!
+        XCTAssertEqual(
+            try JSONDecoder().decode(PluginHostEffectDTO.self, from: replaceJSON),
+            .listReplace(key: "ignored_apps", oldValue: "old", newValue: "new")
+        )
+
+        let moveJSON = """
+        {"type":"list_move","key":"ignored_apps","from_index":1,"to_index":0}
+        """.data(using: .utf8)!
+        XCTAssertEqual(
+            try JSONDecoder().decode(PluginHostEffectDTO.self, from: moveJSON),
+            .listMove(key: "ignored_apps", fromIndex: 1, toIndex: 0)
+        )
+    }
 }
 
 @objc(MaitilsTestExtID)

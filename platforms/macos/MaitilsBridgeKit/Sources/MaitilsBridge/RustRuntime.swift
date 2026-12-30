@@ -1104,7 +1104,7 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
     case intField(id: String, label: String, value: Int, defaultValue: Int, min: Int, max: Int)
     case doubleField(id: String, label: String, value: Double, defaultValue: Double, min: Double)
     case picker(id: String, label: String, value: String, segmented: Bool, options: [PluginUiPickerOptionDTO])
-    case editableList(id: String, emptyPlaceholder: String, icon: String, addPrompt: String, extraActionID: String?, extraActionLabel: String?, items: [String])
+    case editableList(id: String, emptyPlaceholder: String, icon: String, addPrompt: String, extraActionID: String?, extraActionLabel: String?, asciiOnly: Bool, items: [String])
     case actionBar(leading: [PluginUiActionButtonDTO], trailing: [PluginUiActionButtonDTO])
     case compactDetail(title: String, value: String, caption: String, secondaryActionID: String?, secondaryLabel: String?, primaryActionID: String?, primaryLabel: String?)
     case errorCaption(text: String)
@@ -1122,6 +1122,7 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
         case addPrompt = "add_prompt"
         case extraActionID = "extra_action_id"
         case extraActionLabel = "extra_action_label"
+        case asciiOnly = "ascii_only"
         case secondaryActionID = "secondary_action_id"
         case secondaryLabel = "secondary_label"
         case primaryActionID = "primary_action_id"
@@ -1196,6 +1197,7 @@ public enum PluginUiRowDTO: Decodable, Equatable, Sendable {
                 addPrompt: try c.decode(String.self, forKey: .addPrompt),
                 extraActionID: try c.decodeIfPresent(String.self, forKey: .extraActionID),
                 extraActionLabel: try c.decodeIfPresent(String.self, forKey: .extraActionLabel),
+                asciiOnly: try c.decodeIfPresent(Bool.self, forKey: .asciiOnly) ?? false,
                 items: try c.decode([String].self, forKey: .items)
             )
         case "action_bar":
@@ -2023,6 +2025,8 @@ public enum PluginUiEventDTO: Encodable, Sendable {
     case setDouble(id: String, value: Double)
     case addListItem(id: String, value: String)
     case removeListItem(id: String, value: String)
+    case editListItem(id: String, oldValue: String, newValue: String)
+    case moveListItem(id: String, fromIndex: Int, toIndex: Int)
     case triggerAction(id: String)
     case selectOverlayItem(id: String)
     case transformText(id: String, text: String)
@@ -2035,6 +2039,10 @@ public enum PluginUiEventDTO: Encodable, Sendable {
         case type, id, value, text, source, used, limit, delta, x, y, state, title, subtitle
         case targetApp = "target_app"
         case isForeground = "is_foreground"
+        case oldValue = "old_value"
+        case newValue = "new_value"
+        case fromIndex = "from_index"
+        case toIndex = "to_index"
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -2067,6 +2075,16 @@ public enum PluginUiEventDTO: Encodable, Sendable {
             try c.encode("remove_list_item", forKey: .type)
             try c.encode(id, forKey: .id)
             try c.encode(value, forKey: .value)
+        case .editListItem(let id, let oldValue, let newValue):
+            try c.encode("edit_list_item", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(oldValue, forKey: .oldValue)
+            try c.encode(newValue, forKey: .newValue)
+        case .moveListItem(let id, let fromIndex, let toIndex):
+            try c.encode("move_list_item", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(fromIndex, forKey: .fromIndex)
+            try c.encode(toIndex, forKey: .toIndex)
         case .triggerAction(let id):
             try c.encode("trigger_action", forKey: .type)
             try c.encode(id, forKey: .id)
@@ -2136,6 +2154,8 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
     case setField(key: String, value: PluginJSONValueDTO)
     case listAdd(key: String, value: String)
     case listRemove(key: String, value: String)
+    case listReplace(key: String, oldValue: String, newValue: String)
+    case listMove(key: String, fromIndex: Int, toIndex: Int)
     case capabilityAction(action: String)
     case showOverlayList(list: PluginUiOverlayListDTO)
     case openUrl(url: String)
@@ -2164,6 +2184,10 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
         case onlyOnACPower = "only_on_ac_power"
         case lowBatteryCutoff = "low_battery_cutoff"
         case switchInputSource = "switch_input_source"
+        case oldValue = "old_value"
+        case newValue = "new_value"
+        case fromIndex = "from_index"
+        case toIndex = "to_index"
     }
 
     public init(from decoder: Decoder) throws {
@@ -2184,6 +2208,18 @@ public enum PluginHostEffectDTO: Decodable, Equatable, Sendable {
             self = .listRemove(
                 key: try c.decode(String.self, forKey: .key),
                 value: try c.decode(String.self, forKey: .value)
+            )
+        case "list_replace":
+            self = .listReplace(
+                key: try c.decode(String.self, forKey: .key),
+                oldValue: try c.decode(String.self, forKey: .oldValue),
+                newValue: try c.decode(String.self, forKey: .newValue)
+            )
+        case "list_move":
+            self = .listMove(
+                key: try c.decode(String.self, forKey: .key),
+                fromIndex: try c.decode(Int.self, forKey: .fromIndex),
+                toIndex: try c.decode(Int.self, forKey: .toIndex)
             )
         case "capability_action":
             self = .capabilityAction(action: try c.decode(String.self, forKey: .action))
