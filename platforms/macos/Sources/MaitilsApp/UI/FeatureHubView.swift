@@ -2,34 +2,52 @@ import MaitilsBridge
 import SwiftUI
 
 /// GNOME Extensions-style list of installed `.maitilsplugin` bundles with chevron drill-down settings.
+///
+/// Avoids a nested `NavigationStack` so the enclosing `MainWindowView`'s `.searchable(placement: .toolbar)`
+/// stays visible and active on the `Installed` tab.
 struct FeatureHubView: View {
     let plugins: PluginHostManager
-    @Bindable var router: SettingsRouter
+    let router: SettingsRouter
 
     var body: some View {
-        NavigationStack(path: $router.installedPath) {
-            InstalledPluginsListView(plugins: plugins, router: router)
-                .navigationDestination(for: String.self) { pluginID in
-                    Group {
-                        if let plugin = plugins.loadedPlugins[pluginID] {
-                            plugin.makeSettingsSheetView {
-                                plugins.uninstall(pluginID: pluginID)
-                                router.popInstalledPlugin(pluginID)
-                            }
-                        } else {
-                            ContentUnavailableView(
-                                L10n.tr("Plugin Unavailable"),
-                                systemImage: "puzzlepiece.extension",
-                                description: Text(L10n.tr("This plugin is no longer installed."))
-                            )
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(SettingsCanvasBackground())
+        ZStack {
+            if let pluginID = router.installedPath.last {
+                Group {
+                    if let plugin = plugins.loadedPlugins[pluginID] {
+                        plugin.makeSettingsSheetView {
+                            plugins.uninstall(pluginID: pluginID)
+                            router.popInstalledPlugin(pluginID)
                         }
+                    } else {
+                        ContentUnavailableView(
+                            L10n.tr("Plugin Unavailable"),
+                            systemImage: "puzzlepiece.extension",
+                            description: Text(L10n.tr("This plugin is no longer installed."))
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(SettingsCanvasBackground())
                     }
-                    .navigationBarBackButtonHidden(true)
-                    .navigationTitle("")
                 }
+                .id("detail-\(pluginID)")
+                .transition(
+                    .asymmetric(
+                        insertion: .opacity.combined(with: .offset(x: 18)),
+                        removal: .opacity.combined(with: .offset(x: 18))
+                    )
+                )
+            } else {
+                InstalledPluginsListView(plugins: plugins, router: router)
+                    .id("list")
+                    .transition(
+                        .asymmetric(
+                            insertion: .opacity.combined(with: .offset(x: -14)),
+                            removal: .opacity.combined(with: .offset(x: -14))
+                        )
+                    )
+            }
         }
+        .clipped()
+        .animation(.spring(duration: 0.24, bounce: 0.0), value: router.installedPath)
         .onChange(of: router.searchText) { _, newValue in
             if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !router.installedPath.isEmpty {
                 router.installedPath.removeAll()
