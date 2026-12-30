@@ -1793,3 +1793,26 @@ public struct SettingsDoubleField: View {
         return formatter.number(from: raw)?.doubleValue
     }
 }
+
+/// Aligns form label columns dynamically across languages using hidden sibling measurements.
+public struct SettingsColumnLabel: View {
+    private let text: Text
+    private let column: [Text]
+
+    /// Creates a label sized to match the widest entry in `column` without hardcoding widths.
+    public init(_ text: Text, column: [Text]) {
+        self.text = text
+        self.column = column
+    }
+
+    public var body: some View {
+        ZStack(alignment: .leading) {
+            ForEach(column.indices, id: \.self) { index in
+                column[index]
+                    .hidden()
+                    .accessibilityHidden(true)
+            }
+            text
+        }
+    }
+}
