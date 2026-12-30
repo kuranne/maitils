@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
+import ScreenCaptureKit
 import Vision
 
 /// Scan mode controlling QR/barcode vs OCR text execution order.
@@ -46,12 +47,10 @@ private struct SendableCGImage: @unchecked Sendable {
     let image: CGImage
 }
 
-/// Offline macOS region capture and Apple Vision OCR / QR decoder.
+/// Offline macOS region capture (`ScreenCaptureKit`) and Apple Vision OCR / QR decoder.
 ///
-/// Uses native `/usr/sbin/screencapture -i -x`, checks macOS Screen Recording TCC
-/// permission (because `screencapture` inherits the parent app's TCC grant and
-/// captures blank desktop wallpaper otherwise), and removes temporary PNG files
-/// immediately after loading into memory.
+/// Captures selected regions completely in-process via `SCScreenshotManager` at native
+/// Retina resolution with zero subprocesses and zero temporary files on disk.
 enum VisionOCRService {
     /// Returns whether macOS has granted Screen Recording permission to this app.
     static func hasScreenRecordingPermission() -> Bool {
@@ -64,32 +63,42 @@ enum VisionOCRService {
         CGRequestScreenCaptureAccess()
     }
 
-    /// Launches macOS's interactive crosshair selection without blocking the main actor.
-    /// Returns `nil` silently if the user cancels with `Esc`.
-    static func captureRegionImage() async -> CGImage? {
-        let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("maitils-ocr-\(UUID().uuidString).png")
-        defer { try? FileManager.default.removeItem(at: tempURL) }
-
-        let exitCode: Int32 = await withCheckedContinuation { continuation in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            process.arguments = ["-i", "-x", tempURL.path]
-            process.terminationHandler = { proc in
-                continuation.resume(returning: proc.terminationStatus)
+    /// Captures the user-selected display region in-process using `ScreenCaptureKit`.
+    static func captureRegionImage(selection: ScreenRegionSelection) async -> CGImage? {
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let display = content.displays.first(where: { $0.displayID == selection.displayID })
+                ?? content.displays.first else {
+                NSLog("VisionOCRService: no matching SCDisplay for displayID %u", selection.displayID)
+                return nil
             }
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(returning: -1)
-            }
-        }
 
-        guard exitCode == 0,
-              FileManager.default.fileExists(atPath: tempURL.path) else {
+            // Defense-in-depth: exclude any high-layer overlay window owned by this process.
+            let selfPID = ProcessInfo.processInfo.processIdentifier
+            let screenSaverLayer = Int(CGWindowLevelForKey(.screenSaverWindow))
+            let excludedWindows = content.windows.filter {
+                $0.owningApplication?.processID == selfPID && $0.windowLayer >= screenSaverLayer
+            }
+            let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
+
+            let displayBounds = CGRect(x: 0, y: 0, width: display.width, height: display.height)
+            let clamped = selection.localTopLeftRect.intersection(displayBounds)
+            guard !clamped.isNull, clamped.width >= 1, clamped.height >= 1 else {
+                return nil
+            }
+
+            let config = SCStreamConfiguration()
+            config.sourceRect = clamped
+            config.width = max(1, Int((clamped.width * selection.backingScaleFactor).rounded()))
+            config.height = max(1, Int((clamped.height * selection.backingScaleFactor).rounded()))
+            config.showsCursor = false
+            config.scalesToFit = true
+
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        } catch {
+            NSLog("VisionOCRService: ScreenCaptureKit capture failed: %@", error.localizedDescription)
             return nil
         }
-        return loadCGImage(from: tempURL)
     }
 
     /// Reads an image from the general pasteboard if present.

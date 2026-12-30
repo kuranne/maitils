@@ -1,9 +1,10 @@
 //! Pure-Rust `Screen OCR & QR` plugin (`kuranne/screen-ocr`, `v0.1.0`, ABI v5).
 //!
 //! Coordinates offline Thai/English text recognition and QR/barcode decoding powered
-//! by Apple Vision and native `/usr/sbin/screencapture -i -x` (zero Screen Recording
-//! TCC prompt). Provides pure-Rust Thai-aware line normalization, strict `http`/`https`
-//! URL validation, snippet formatting, declarative EN/TH UI, and Neutral `PluginBus`
+//! by Apple Vision and in-process `ScreenCaptureKit` (`SCScreenshotManager`) with a
+//! native multi-display crosshair overlay (zero subprocesses, zero temp files).
+//! Provides pure-Rust Thai-aware line normalization, strict `http`/`https` URL
+//! validation, snippet formatting, declarative EN/TH UI, and Neutral `PluginBus`
 //! contracts for `Automation` and URL actions.
 
 use std::collections::BTreeMap;
@@ -376,8 +377,8 @@ impl MaitilsPlugin for ScreenOCRPlugin {
             tint: "purple".into(),
             help_text: t(
                 loc,
-                "Press ⌥⇧O (customizable in Shortcuts) to select any screen area with the native macOS crosshair. Press Space to pick a window or Esc to cancel. Screen region capture requires Screen Recording permission (restart Maitils once after granting); Scan Clipboard works without extra permissions.",
-                &[("th", "กด ⌥⇧O (ปรับได้ในหน้า Shortcuts) เพื่อลากคลุมพื้นที่หน้าจอด้วย crosshair ของ macOS กด Space เพื่อเลือกหน้าต่างหรือ Esc เพื่อยกเลิก การจับภาพหน้าจอต้องอนุญาตสิทธิ์ Screen Recording (รีสตาร์ท Maitils หลังเปิดสิทธิ์) ส่วน Scan Clipboard ใช้งานได้ทันทีโดยไม่ต้องขอสิทธิ์")],
+                "Press ⌥⇧O (customizable in Shortcuts) to drag and select any region across displays with the native ScreenCaptureKit crosshair overlay (zero temp files). Press Esc or right-click to cancel. Screen capture requires Screen Recording permission (restart Maitils once after granting); Scan Clipboard works without extra permissions.",
+                &[("th", "กด ⌥⇧O (ปรับได้ในหน้า Shortcuts) เพื่อลากคลุมพื้นที่หน้าจอบนทุกจอด้วย overlay ของ ScreenCaptureKit (ไม่เขียนไฟล์ชั่วคราว) กด Esc หรือคลิกขวาเพื่อยกเลิก การจับภาพต้องอนุญาตสิทธิ์ Screen Recording (รีสตาร์ท Maitils หลังเปิดสิทธิ์) ส่วน Scan Clipboard ใช้งานได้ทันทีโดยไม่ต้องขอสิทธิ์")],
             )
             .into(),
             enabled,

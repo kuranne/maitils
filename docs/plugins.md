@@ -90,11 +90,11 @@ Window snapping/tiling and multi-display saved layout snapshots keyed by Display
 
 ## Screen OCR & QR (`kuranne/screen-ocr`, `v0.1.0`)
 
-Offline Thai/English text recognition and QR/barcode decoding powered by Apple Vision (`VNRecognizeTextRequest` + `VNDetectBarcodesRequest`) and native `/usr/sbin/screencapture -i -x` (`modules/kuranne/screen-ocr.toml`). Zero idle overhead.
+Offline Thai/English text recognition and QR/barcode decoding powered by Apple Vision (`VNRecognizeTextRequest` + `VNDetectBarcodesRequest`) and in-process `ScreenCaptureKit` (`SCScreenshotManager`) with a native multi-display crosshair overlay (`modules/kuranne/screen-ocr.toml`). Zero subprocesses, zero temporary files on disk, and zero idle overhead.
 
 - **Categories**: `Utilities`, `Productivity`, `Automation`
 - **Features**:
-  - `⌥⇧O` (default, customizable in **Shortcuts**) launches the native macOS crosshair (press `Space` to pick a window or `Esc` to cancel); temporary PNG is deleted immediately after loading into RAM.
+  - `⌥⇧O` (default, customizable in **Shortcuts**) opens a transparent 120Hz multi-display crosshair overlay with live dimensions pill; press `Esc` or right-click to cancel. Captures the selected region directly into memory at native Retina resolution.
   - Smart mode checks QR/barcodes first, then runs OCR text recognition with Thai/CJK-aware line joining when **Keep Line Breaks** is turned off. Unsupported language tags are automatically filtered in `Fast` mode.
   - Copies recognized text or barcode payloads straight to the clipboard with optional `DockToastController` HUD and sound feedback.
   - **Auto-Open QR Web Links** (off by default) strictly allows `http://` and `https://` URLs with a non-empty host.
@@ -104,7 +104,7 @@ Offline Thai/English text recognition and QR/barcode decoding powered by Apple V
   - Conditions: `kuranne/screen-ocr.last.contains`, `kuranne/screen-ocr.last.is_url` (`bool`).
   - Automation actions: `capture_screen`, `scan_clipboard`, `scan_image_file` (`smart` | `text_only` | `qr_only`).
   - URL actions: `maitils://kuranne/screen-ocr/capture`, `capture-qr`, `clipboard`, `scan-file/<path>` (gated by opt-in `allow_url_triggers = false`).
-- **Permissions**: Screen Recording (required for interactive screen region capture because `/usr/sbin/screencapture` inherits the parent app's TCC grant — restart Maitils once after toggling; **Scan Clipboard** and **Scan Image File** require no extra permissions).
+- **Permissions**: Screen Recording (required for interactive `ScreenCaptureKit` region capture — restart Maitils once after toggling; **Scan Clipboard** and **Scan Image File** require no extra permissions).
 
 ## Menu Action (`kuranne/menu-action`, `v0.1.0`)
 

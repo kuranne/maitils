@@ -22,6 +22,7 @@ final class ScreenOCRCapability: HostPluginCapability {
 
     @ObservationIgnored private let runtime: RustRuntime
     @ObservationIgnored private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4F43) // 'MTOC'
+    @ObservationIgnored private let selectionOverlay = ScreenSelectionOverlayController()
     @ObservationIgnored private let toastController = DockToastController()
     @ObservationIgnored private let subject = PassthroughSubject<Void, Never>()
 
@@ -43,6 +44,7 @@ final class ScreenOCRCapability: HostPluginCapability {
             guard enabled != newValue else { return }
             enabled = newValue
             if !newValue {
+                selectionOverlay.cancel()
                 activeTask?.cancel()
                 activeTask = nil
                 isCaptureInProgress = false
@@ -267,6 +269,7 @@ final class ScreenOCRCapability: HostPluginCapability {
     }
 
     func shutdown() {
+        selectionOverlay.cancel()
         activeTask?.cancel()
         activeTask = nil
         isCaptureInProgress = false
@@ -368,16 +371,32 @@ final class ScreenOCRCapability: HostPluginCapability {
         }
         isCaptureInProgress = true
         let opts = currentScanOptions(mode: mode)
+        let modeLabel: String = switch mode {
+        case .qrOnly: "QR / Barcode"
+        case .textOnly: "OCR Text"
+        case .smart: "OCR & QR"
+        }
 
         activeTask = Task { @MainActor [weak self] in
             defer {
                 self?.isCaptureInProgress = false
                 self?.activeTask = nil
             }
-            guard let image = await VisionOCRService.captureRegionImage() else {
-                return // User cancelled with Esc.
+            guard let self else { return }
+            guard let selection = await self.selectionOverlay.selectRegion(modeLabel: modeLabel) else {
+                return // User cancelled with Esc or clicked without dragging.
             }
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled else { return }
+            guard let image = await VisionOCRService.captureRegionImage(selection: selection) else {
+                self.presentToast(
+                    title: "Capture Failed",
+                    subtitle: "Verify Screen Recording permission and restart Maitils",
+                    systemImage: "exclamationmark.triangle.fill",
+                    tint: "orange"
+                )
+                return
+            }
+            guard !Task.isCancelled else { return }
             let result = await VisionOCRService.recognize(cgImage: image, options: opts)
             self.handleScanResult(result, emptyMessage: mode == .qrOnly ? "No QR or barcode found" : "No text or QR found")
         }
