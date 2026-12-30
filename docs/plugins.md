@@ -1,6 +1,6 @@
 # Plugin Guide
 
-All 11 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
+All 12 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
 
 ## Workspace Flow (`kuranne/workspace-flow`, `v0.5.0`)
 
@@ -49,6 +49,24 @@ General-purpose, sequential **`WHEN / IF / THEN-ELSE`** automation engine (`modu
 - **Built-in OS Conditions (`match_mode`: `all` | `any` | `expr`, supports `is` / `is not`)**: `system.app.running`, `system.app.frontmost`, `system.media.playing`, `system.browser.domain` (queried lazily via AppleScript / Gecko AX & sessionstore), `system.power.on_ac`, `system.app.property` (dynamic `/usr/bin/sdef` readable application properties, e.g. `com.spotify.client|player state|playing`), and grouped expressions such as `1 & (2 | 3)`.
 - **10 Sequential Step Kinds (`then_actions` / `else_actions`)**: `open_url`, `plugin_action` (typed params discovered dynamically via `kuranne/automation.action/1` contracts on the Neutral `PluginBus`), `open_app`, `quit_app`, `app_command` (dynamic `/usr/bin/sdef` commands and writable application properties, allowlist-validated and never auto-launching closed apps), `open_path`, `run_shortcut` (`/usr/bin/shortcuts run`), `notify` (`DockToastController` on Dock or Notch + sound), `wait` (seconds), and `shell` (`/bin/zsh -lc`, opt-in).
 - **Execution & Safety**: Sequential async per-rule runner where re-triggering cancels any previous in-flight run. Defaults to continue-with-warning (`stop_on_error = false`). `allow_shell_commands` and `allow_url_triggers` both default to `false`, and `shell` steps are **unconditionally blocked** when triggered from an external URL. Non-destructively migrates legacy `url-hook.toml` (falling back to `music-hook.toml` / `music-action.toml` / `muactln.toml`) without deleting old files.
+
+## Audio Router (`kuranne/audio-router`, `v0.1.0`)
+
+Event-driven CoreAudio HAL router, Bluetooth HFP **Mic Guard**, and global microphone mute (`modules/kuranne/audio-router.toml`). Registers `AudioObjectAddPropertyListenerBlock` listeners only while enabled or subscribed on `PluginBus` (zero polling, zero idle overhead).
+
+- **Categories**: `Audio`, `Productivity`, `Automation`
+- **Quick Switcher & Hotkeys** (customizable in **Shortcuts**):
+  - `⌥A` — Non-activating floating Audio Switcher (`OverlayListController`) listing speakers, microphones, Mute/Unmute quick action, and Reapply Mic Priority.
+  - `⌥⇧M` — Toggle global microphone mute (uses `kAudioDevicePropertyMute` with `kAudioDevicePropertyVolumeScalar = 0.0` fallback and restores original mute/gain automatically on disable, unload, or quit).
+- **Mic Guard**: Maintains a drag-reorderable `mic_priority` list and optional `skip_bluetooth_mic` protection. Keeps temporary manual switches from the Quick Switcher until the device disconnects, a higher-priority mic connects, or the user reapplies priority. Explicit Bluetooth entries in `mic_priority` are honored, and Bluetooth mics stay allowed if no other microphone is connected.
+- **Contributions**:
+  - Triggers: `kuranne/audio-router.{output.changed,input.changed,device.connected,mic.muted,mic.unmuted}`.
+  - Conditions: `kuranne/audio-router.{output.is,input.is,mic.muted}`.
+  - Automation actions: `set_output`, `set_input` (using live `dynamic_source` device lists), `set_mic_mute`, `toggle_mic_mute`, `set_mic_guard`, `reapply_mic_guard`, `open_switcher`.
+  - Workspace Flow overrides: `kuranne/audio-router.{output,input}` (`snapshot_stack` with live `dynamic_source` picker and disconnected-device preservation), `mic_mute` (`temporary`, `keep` | `mute` | `unmute`), `mic_guard` (`temporary`, `keep` | `on` | `off`).
+  - URL actions: `maitils://kuranne/audio-router/switcher`, `output/<name-or-uid>`, `input/<name-or-uid>`, `mute`, `unmute`, `toggle-mute`, `reapply-guard` (gated by opt-in `allow_url_triggers = false`).
+  - Apple Shortcuts & Spotlight `AppIntents`: `Switch Audio Output`, `Switch Audio Input`, `Toggle Microphone Mute`, `Set Microphone Mute`, `Reapply Mic Guard`.
+- **Permissions**: None required.
 
 ## Menu Action (`kuranne/menu-action`, `v0.1.0`)
 
