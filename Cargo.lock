@@ -294,11 +294,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "maitils-abi"
+version = "0.8.0"
+
+[[package]]
 name = "maitils-core"
 version = "0.8.0"
 dependencies = [
  "flate2",
  "libloading",
+ "maitils-abi",
  "maitils-plugin-sdk",
  "serde",
  "serde_json",
