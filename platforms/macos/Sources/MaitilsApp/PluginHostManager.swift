@@ -1040,6 +1040,14 @@ public final class PluginHostManager {
         switch info.id {
         case "kuranne/automation":
             capability = AutomationCapability(runtime: runtime)
+        case "kuranne/audio-router":
+            capability = AudioRouterCapability(
+                runtime: runtime,
+                onDispatchEvent: { [weak self] event in
+                    guard let hosted = self?.loadedPlugins[info.id] as? NativeHostedPlugin else { return }
+                    hosted.dispatch(event)
+                }
+            )
         case "kuranne/menu-action":
             capability = MenuActionCapability(runtime: runtime)
         case "kuranne/menu-bar":
