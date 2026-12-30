@@ -1064,6 +1064,14 @@ public final class PluginHostManager {
             capability = SuperKeyCapability(runtime: runtime, openPluginPage: openFeatureSheet)
         case "kuranne/clipboard":
             capability = ClipboardCapability(runtime: runtime)
+        case "kuranne/window-layout":
+            capability = WindowLayoutCapability(
+                runtime: runtime,
+                onDispatchEvent: { [weak self] event in
+                    guard let hosted = self?.loadedPlugins[info.id] as? NativeHostedPlugin else { return }
+                    hosted.dispatch(event)
+                }
+            )
         case "kuranne/workspace-flow":
             capability = WorkspaceFlowCapability(runtime: runtime)
         default:
