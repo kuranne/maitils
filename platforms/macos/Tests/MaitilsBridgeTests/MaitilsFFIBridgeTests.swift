@@ -1,5 +1,7 @@
+import AppKit
 import Compression
 import Foundation
+import SwiftUI
 import XCTest
 import MaitilsBridge
 
@@ -966,6 +968,66 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         )
         XCTAssertEqual(whenVisible.first?.branch, "else")
         XCTAssertEqual(whenVisible.first?.steps.first?.action, "hide")
+    }
+
+    func testWindowPolicyClampedFrameSize() {
+        let minSize = NSSize(width: 780, height: 500)
+        XCTAssertEqual(
+            MaitilsWindowPolicy.clampedFrameSize(proposed: NSSize(width: 400, height: 300), minimum: minSize),
+            minSize
+        )
+        XCTAssertEqual(
+            MaitilsWindowPolicy.clampedFrameSize(proposed: NSSize(width: 600, height: 700), minimum: minSize),
+            NSSize(width: 780, height: 700)
+        )
+        XCTAssertEqual(
+            MaitilsWindowPolicy.clampedFrameSize(proposed: NSSize(width: 1024, height: 680), minimum: minSize),
+            NSSize(width: 1024, height: 680)
+        )
+    }
+
+    func testWindowPolicyActivationPolicy() {
+        XCTAssertEqual(
+            MaitilsWindowPolicy.activationPolicy(isMainWindowVisible: true, keepDockIconWhenClosed: false),
+            .regular
+        )
+        XCTAssertEqual(
+            MaitilsWindowPolicy.activationPolicy(isMainWindowVisible: true, keepDockIconWhenClosed: true),
+            .regular
+        )
+        XCTAssertEqual(
+            MaitilsWindowPolicy.activationPolicy(isMainWindowVisible: false, keepDockIconWhenClosed: false),
+            .accessory
+        )
+        XCTAssertEqual(
+            MaitilsWindowPolicy.activationPolicy(isMainWindowVisible: false, keepDockIconWhenClosed: true),
+            .regular
+        )
+    }
+
+    @MainActor
+    func testWindowTeardownReleasesHostingController() {
+        weak var weakHost: NSHostingController<Text>?
+
+        autoreleasepool {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                styleMask: [.titled, .closable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            let hosting = NSHostingController(rootView: Text("Teardown Check"))
+            hosting.sizingOptions = []
+            weakHost = hosting
+            window.contentViewController = hosting
+
+            XCTAssertNotNil(weakHost)
+            window.toolbar = nil
+            window.contentViewController = nil
+        }
+
+        XCTAssertNil(weakHost, "Expected NSHostingController to deallocate after clearing toolbar and contentViewController")
     }
 }
 

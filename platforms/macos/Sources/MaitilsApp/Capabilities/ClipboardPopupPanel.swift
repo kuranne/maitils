@@ -59,7 +59,7 @@ final class ClipboardPopupController: ObservableObject {
 
     let clipboard: ClipboardController
 
-    private var panel: KeyableFloatingPanel?
+    private var panel: MaitilsFloatingPanel?
     private var keyMonitor: Any?
     private var globalClickMonitor: Any?
     private var transformFlashTask: Task<Void, Never>?
@@ -166,7 +166,7 @@ final class ClipboardPopupController: ObservableObject {
         if panel != nil {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let current = self.panel, !current.isVisible else { return }
-                current.contentView = nil
+                current.tearDown()
                 self.panel = nil
             }
         }
@@ -293,32 +293,22 @@ final class ClipboardPopupController: ObservableObject {
         }
     }
 
-    /// Lazily constructs the non-activating floating `NSPanel`.
-    private func ensurePanel() -> KeyableFloatingPanel {
+    /// Lazily constructs the non-activating floating `MaitilsFloatingPanel`.
+    private func ensurePanel() -> MaitilsFloatingPanel {
         if let existing = panel {
             return existing
         }
         let width: CGFloat = 460
         let height: CGFloat = 420
-        let created = KeyableFloatingPanel(
+        let created = MaitilsFloatingPanel.make(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
-            styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
+            styleMask: [.titled, .fullSizeContentView],
+            level: .floating,
+            acceptsKey: true,
+            hasShadow: true,
+            movableByBackground: true,
+            hideTitleBarChrome: true
         )
-        created.isFloatingPanel = true
-        created.level = .floating
-        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
-        created.titleVisibility = .hidden
-        created.titlebarAppearsTransparent = true
-        created.isMovableByWindowBackground = true
-        created.standardWindowButton(.closeButton)?.isHidden = true
-        created.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        created.standardWindowButton(.zoomButton)?.isHidden = true
-        created.backgroundColor = .clear
-        created.hasShadow = true
-        // Must stay false on a non-activating panel so it does not vanish immediately while NSApp is inactive.
-        created.hidesOnDeactivate = false
         created.onResignKey = { [weak self] in
             self?.hide(restoreFocus: false)
         }
@@ -438,19 +428,6 @@ final class ClipboardPopupController: ObservableObject {
             NSEvent.removeMonitor(globalClickMonitor)
             self.globalClickMonitor = nil
         }
-    }
-}
-
-/// Non-activating panel subclass allowed to become key so typing filters immediately.
-private final class KeyableFloatingPanel: NSPanel {
-    var onResignKey: (() -> Void)?
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-
-    override func resignKey() {
-        super.resignKey()
-        onResignKey?()
     }
 }
 
