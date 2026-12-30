@@ -1,6 +1,6 @@
 # Plugin Guide
 
-All 13 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
+All 14 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
 
 ## Workspace Flow (`kuranne/workspace-flow`, `v0.5.0`)
 
@@ -87,6 +87,24 @@ Window snapping/tiling and multi-display saved layout snapshots keyed by Display
   - URL actions: `maitils://kuranne/window-layout/palette`, `snap/<preset>`, `apply/<id>`, `capture/<name>`, `undo` (gated by opt-in `allow_url_triggers = false`).
   - Apple Shortcuts & Spotlight `AppIntents`: `Apply Window Layout`, `Snap Frontmost Window`, `Capture Window Layout`, `Undo Window Snap`.
 - **Permissions**: Accessibility.
+
+## Screen OCR & QR (`kuranne/screen-ocr`, `v0.1.0`)
+
+Offline Thai/English text recognition and QR/barcode decoding powered by Apple Vision (`VNRecognizeTextRequest` + `VNDetectBarcodesRequest`) and in-process `ScreenCaptureKit` (`SCScreenshotManager`) with a native multi-display crosshair overlay (`modules/kuranne/screen-ocr.toml`). Zero subprocesses, zero temporary files on disk, and zero idle overhead.
+
+- **Categories**: `Utilities`, `Productivity`, `Automation`
+- **Features**:
+  - `⌥⇧O` (default, customizable in **Shortcuts**) opens a transparent 120Hz multi-display crosshair overlay with live dimensions pill; press `Esc` or right-click to cancel. Captures the selected region directly into memory at native Retina resolution.
+  - Smart mode checks QR/barcodes first, then runs OCR text recognition with Thai/CJK-aware line joining when **Keep Line Breaks** is turned off. Unsupported language tags are automatically filtered in `Fast` mode.
+  - Copies recognized text or barcode payloads straight to the clipboard with optional `DockToastController` HUD and sound feedback.
+  - **Auto-Open QR Web Links** (off by default) strictly allows `http://` and `https://` URLs with a non-empty host.
+  - Supports **Scan Clipboard Image** and **Scan Image File** via Settings, optional hotkeys, Automation, and URL actions.
+- **Contributions**:
+  - Triggers: `kuranne/screen-ocr.text.captured`, `kuranne/screen-ocr.qr.detected`.
+  - Conditions: `kuranne/screen-ocr.last.contains`, `kuranne/screen-ocr.last.is_url` (`bool`).
+  - Automation actions: `capture_screen`, `scan_clipboard`, `scan_image_file` (`smart` | `text_only` | `qr_only`).
+  - URL actions: `maitils://kuranne/screen-ocr/capture`, `capture-qr`, `clipboard`, `scan-file/<path>` (gated by opt-in `allow_url_triggers = false`).
+- **Permissions**: Screen Recording (required for interactive `ScreenCaptureKit` region capture — restart Maitils once after toggling; **Scan Clipboard** and **Scan Image File** require no extra permissions).
 
 ## Menu Action (`kuranne/menu-action`, `v0.1.0`)
 

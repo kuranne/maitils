@@ -415,6 +415,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "maitils-plugin-screen-ocr"
+version = "0.1.0"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "maitils-plugin-sdk"
 version = "0.8.0"
 dependencies = [

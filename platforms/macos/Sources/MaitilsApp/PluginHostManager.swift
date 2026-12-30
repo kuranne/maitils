@@ -1064,6 +1064,8 @@ public final class PluginHostManager {
             capability = SuperKeyCapability(runtime: runtime, openPluginPage: openFeatureSheet)
         case "kuranne/clipboard":
             capability = ClipboardCapability(runtime: runtime)
+        case "kuranne/screen-ocr":
+            capability = ScreenOCRCapability(runtime: runtime)
         case "kuranne/window-layout":
             capability = WindowLayoutCapability(
                 runtime: runtime,
