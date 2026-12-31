@@ -36,75 +36,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Resolve and validate release tag
+      - name: Resolve tag and verify manifest parity
         id: resolve-tag
         env:
           INPUT_TAG: ${{ inputs.tag }}
           REF_NAME: ${{ github.ref_name }}
-        run: |
-          TAG="${INPUT_TAG:-$REF_NAME}"
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Error: Invalid semver tag '$TAG' (expected vX.Y.Z or vX.Y.Z-prerelease)." >&2
-            exit 1
-          fi
-          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Resolved release tag: $TAG"
-
-      - name: Verify manifest versions match release tag
-        env:
-          RELEASE_TAG: ${{ steps.resolve-tag.outputs.release_tag }}
-        run: |
-          python3 - <<'PY'
-          import glob
-          import os
-          import plistlib
-          import re
-          import sys
-          import tomllib
-
-          semver_re = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
-          tag = os.environ["RELEASE_TAG"]
-          expected = tag[1:] if tag.startswith("v") else tag
-
-          with open("platforms/macos/Resources/Info.plist", "rb") as f:
-              info_version = plistlib.load(f)["CFBundleShortVersionString"]
-
-          core_manifests = [
-              "core/maitils-abi/Cargo.toml",
-              "core/maitils-core/Cargo.toml",
-              "core/maitils-ffi/Cargo.toml",
-              "core/maitils-plugin-sdk/Cargo.toml",
-          ]
-          plugin_manifests = sorted(glob.glob("plugins/*/Cargo.toml"))
-
-          mismatches = []
-          if info_version != expected:
-              mismatches.append(f"platforms/macos/Resources/Info.plist={info_version} (expected {expected})")
-          for path in core_manifests:
-              with open(path, "rb") as f:
-                  ver = tomllib.load(f)["package"]["version"]
-              if ver != expected:
-                  mismatches.append(f"{path}={ver} (expected {expected})")
-
-          invalid_plugins = []
-          for path in plugin_manifests:
-              with open(path, "rb") as f:
-                  ver = tomllib.load(f)["package"]["version"]
-              if not semver_re.match(ver):
-                  invalid_plugins.append(f"{path}={ver}")
-
-          if mismatches or invalid_plugins:
-              if mismatches:
-                  print("Release version mismatch:\n  - " + "\n  - ".join(mismatches), file=sys.stderr)
-              if invalid_plugins:
-                  print("Invalid plugin SemVer:\n  - " + "\n  - ".join(invalid_plugins), file=sys.stderr)
-              sys.exit(1)
-
-          print(
-              f"Core/app versions match tag {tag} ({expected}); "
-              f"validated independent SemVer across {len(plugin_manifests)} plugins"
-          )
-          PY
+        run: python3 scripts/ci/check-versions.py --resolve-from-env
 
   build-macos-release:
     name: Build, Package & Publish Release
@@ -131,108 +68,24 @@ jobs:
           restore-keys: |
             macos-arm64-swiftpm-
 
-      - name: Configure code signing (Developer ID or ad-hoc fallback)
+      - name: Configure code signing
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-        run: |
-          if [[ -n "$MACOS_CERT_P12_BASE64" && -n "$MACOS_CERT_PASSWORD" ]]; then
-            KEYCHAIN_PATH="$RUNNER_TEMP/maitils-release.keychain-db"
-            CERT_PATH="$RUNNER_TEMP/maitils-cert.p12"
-            KEYCHAIN_PASSWORD="$(uuidgen)"
+        run: bash scripts/ci/setup-macos-signing.sh setup
 
-            printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
-            security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-            security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-            security import "$CERT_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-            security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-            security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
-
-            IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application:/{print $2; exit}')"
-            if [[ -z "$IDENTITY" ]]; then
-              echo "Error: No 'Developer ID Application' identity found in imported certificate." >&2
-              exit 1
-            fi
-            echo "MAITILS_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
-            echo "MAITILS_HARDENED_RUNTIME=1" >> "$GITHUB_ENV"
-            echo "MAITILS_TEMP_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
-            echo "MAITILS_TEMP_CERT=$CERT_PATH" >> "$GITHUB_ENV"
-            echo "Configured Developer ID signing with Hardened Runtime."
-          else
-            echo "MAITILS_SIGN_IDENTITY=-" >> "$GITHUB_ENV"
-            echo "MAITILS_HARDENED_RUNTIME=0" >> "$GITHUB_ENV"
-            echo "Developer ID secrets not configured; falling back to ad-hoc signing."
-          fi
-
-      - name: Build Maitils.app and 15 ABI v5 plugins
+      - name: Build Maitils.app and plugins
         env:
-          RELEASE_TAG: ${{ needs.verify-release.outputs.release_tag }}
-        run: |
-          RELEASE_BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}" \
-            bash platforms/macos/scripts/build-app.sh release prod
+          RELEASE_BASE_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.verify-release.outputs.release_tag }}
+        run: bash platforms/macos/scripts/build-app.sh release prod
 
-      - name: Package DMG, notarize (single-pass), archive tarballs, and checksums
+      - name: Package DMG, notarize, and verify assets
         env:
           RELEASE_TAG: ${{ needs.verify-release.outputs.release_tag }}
           APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-        run: |
-          set -euo pipefail
-          rm -rf release-assets
-          mkdir -p release-assets
-
-          DMG_PATH="release-assets/Maitils-${RELEASE_TAG}-macos-arm64.dmg"
-          TAR_PATH="release-assets/Maitils-${RELEASE_TAG}-macos-arm64.tar.gz"
-
-          bash platforms/macos/scripts/package-dmg.sh dist/Maitils.app "$DMG_PATH" "Maitils"
-
-          if [[ "${MAITILS_HARDENED_RUNTIME:-0}" == "1" && -n "$APPLE_NOTARY_KEY_BASE64" && -n "$APPLE_NOTARY_KEY_ID" && -n "$APPLE_NOTARY_ISSUER_ID" ]]; then
-            KEY_PATH="$RUNNER_TEMP/AuthKey_${APPLE_NOTARY_KEY_ID}.p8"
-            printf '%s' "$APPLE_NOTARY_KEY_BASE64" | base64 --decode > "$KEY_PATH"
-            echo "MAITILS_TEMP_NOTARY_KEY=$KEY_PATH" >> "$GITHUB_ENV"
-            # Notarizing the DMG notarizes the enclosed Maitils.app in a single round-trip.
-            xcrun notarytool submit "$DMG_PATH" \
-              --key "$KEY_PATH" \
-              --key-id "$APPLE_NOTARY_KEY_ID" \
-              --issuer "$APPLE_NOTARY_ISSUER_ID" \
-              --wait
-            xcrun stapler staple "$DMG_PATH"
-            xcrun stapler staple dist/Maitils.app
-            echo "Notarized and stapled $DMG_PATH and dist/Maitils.app."
-          else
-            echo "Skipping notarization (notary secrets or Developer ID signing not configured)."
-          fi
-
-          tar -czf "$TAR_PATH" -C dist Maitils.app
-          cp dist/plugins/catalog.json dist/plugins/kuranne--*-macos-arm64.tar.gz release-assets/
-
-          EXPECTED_PREFIX="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/" \
-            python3 - <<'PY'
-          import json
-          import os
-          with open("release-assets/catalog.json") as f:
-              cat = json.load(f)
-          assert cat["plugin_api_version"] == 5, f"Unexpected API version: {cat['plugin_api_version']}"
-          plugins = cat["plugins"]
-          assert len(plugins) == 15, f"Expected 15 plugins, got {len(plugins)}"
-          prefix = os.environ["EXPECTED_PREFIX"]
-          for p in plugins:
-              url = p["download_url"]
-              assert url.startswith(prefix), f"Bad download_url for {p['id']}: {url}"
-          print(f"Verified catalog.json: ABI v{cat['plugin_api_version']}, {len(plugins)} plugins.")
-          PY
-
-          (cd release-assets && shasum -a 256 \
-            "Maitils-${RELEASE_TAG}-macos-arm64.dmg" \
-            "Maitils-${RELEASE_TAG}-macos-arm64.tar.gz" \
-            catalog.json \
-            kuranne--*-macos-arm64.tar.gz > SHA256SUMS.txt)
-
-          COUNT="$(ls -1 release-assets | wc -l | tr -d ' ')"
-          echo "Staged $COUNT release asset(s):"
-          ls -lh release-assets
+        run: bash scripts/ci/package-release.sh
 
       - name: Upload dry-run release assets artifact
         if: ${{ inputs.dry_run == true }}
@@ -254,8 +107,4 @@ jobs:
 
       - name: Clean up temporary signing credentials
         if: always()
-        run: |
-          if [[ -n "${MAITILS_TEMP_KEYCHAIN:-}" ]]; then
-            security delete-keychain "$MAITILS_TEMP_KEYCHAIN" || true
-          fi
-          rm -f "${MAITILS_TEMP_CERT:-}" "${MAITILS_TEMP_NOTARY_KEY:-}"
+        run: bash scripts/ci/setup-macos-signing.sh cleanup
