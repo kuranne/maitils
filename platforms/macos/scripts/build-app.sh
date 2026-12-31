@@ -34,29 +34,52 @@ BUNDLE_FRAMEWORKS_DIR="$CONTENTS_DIR/Frameworks"
 BUNDLE_RESOURCES_DIR="$CONTENTS_DIR/Resources"
 PLUGINS_DIST_DIR="$ROOT_DIR/dist/plugins"
 ICON_BUNDLE="$MACOS_DIR/Resources/AppIcon.icon"
+HOST_ENTITLEMENTS="$MACOS_DIR/Resources/Maitils.entitlements"
 APP_VERSION="$(plutil -extract CFBundleShortVersionString raw "$MACOS_DIR/Resources/Info.plist")"
 PLUGIN_API_VERSION="5"
 RELEASE_BASE_URL="${RELEASE_BASE_URL:-}"
 ARCH="$(uname -m)"
 
-resolve_sign_identity() {
+resolve_sign_info() {
     if [[ -n "${MAITILS_SIGN_IDENTITY:-}" ]]; then
-        printf '%s' "$MAITILS_SIGN_IDENTITY"
+        SIGN_IDENTITY="$MAITILS_SIGN_IDENTITY"
+        if [[ -n "${MAITILS_HARDENED_RUNTIME:-}" ]]; then
+            HARDENED_RUNTIME="$MAITILS_HARDENED_RUNTIME"
+        elif [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then
+            HARDENED_RUNTIME="1"
+        else
+            HARDENED_RUNTIME="0"
+        fi
         return
     fi
-    local identity
-    identity="$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Developer ID Application:/{print $2; exit}')"
-    if [[ -z "$identity" ]]; then
-        identity="$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development:/{print $2; exit}')"
+    local dev_id
+    dev_id="$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Developer ID Application:/{print $2; exit}')"
+    if [[ -n "$dev_id" ]]; then
+        SIGN_IDENTITY="$dev_id"
+        HARDENED_RUNTIME="${MAITILS_HARDENED_RUNTIME:-1}"
+        return
     fi
-    if [[ -n "$identity" ]]; then
-        printf '%s' "$identity"
+    local apple_dev
+    apple_dev="$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development:/{print $2; exit}')"
+    if [[ -n "$apple_dev" ]]; then
+        SIGN_IDENTITY="$apple_dev"
+        HARDENED_RUNTIME="${MAITILS_HARDENED_RUNTIME:-0}"
+        return
+    fi
+    SIGN_IDENTITY="-"
+    HARDENED_RUNTIME="${MAITILS_HARDENED_RUNTIME:-0}"
+}
+
+codesign_with_mode() {
+    if [[ "$HARDENED_RUNTIME" == "1" && "$SIGN_IDENTITY" != "-" ]]; then
+        codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$@"
     else
-        printf '%s' "-"
+        codesign --force --sign "$SIGN_IDENTITY" "$@"
     fi
 }
-SIGN_IDENTITY="$(resolve_sign_identity)"
-echo "Using code-signing identity: $SIGN_IDENTITY"
+
+resolve_sign_info
+echo "Using code-signing identity: $SIGN_IDENTITY (hardened runtime: $HARDENED_RUNTIME)"
 
 cd "$ROOT_DIR"
 cargo build --release -p maitils-ffi -p maitils-plugin-automation -p maitils-plugin-audio-router -p maitils-plugin-drop-shelf -p maitils-plugin-menu-action -p maitils-plugin-menu-bar -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-screen-ocr -p maitils-plugin-window-layout -p maitils-plugin-workspace-flow
@@ -98,7 +121,7 @@ mkdir -p "$BUNDLE_MACOS_DIR" "$BUNDLE_FRAMEWORKS_DIR" "$BUNDLE_RESOURCES_DIR" "$
 
 cp "$BRIDGE_DYLIB" "$BUNDLE_FRAMEWORKS_DIR/libMaitilsBridge.dylib"
 install_name_tool -id "@rpath/libMaitilsBridge.dylib" "$BUNDLE_FRAMEWORKS_DIR/libMaitilsBridge.dylib"
-codesign --force --sign "$SIGN_IDENTITY" "$BUNDLE_FRAMEWORKS_DIR/libMaitilsBridge.dylib"
+codesign_with_mode "$BUNDLE_FRAMEWORKS_DIR/libMaitilsBridge.dylib"
 
 cp "$EXECUTABLE" "$BUNDLE_MACOS_DIR/$APP_NAME"
 chmod +x "$BUNDLE_MACOS_DIR/$APP_NAME"
@@ -182,7 +205,8 @@ fi
 rm -rf "$INTENTS_TMP_DIR"
 trap - EXIT
 
-codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+codesign_with_mode "$BUNDLE_MACOS_DIR/$APP_NAME"
+codesign_with_mode --entitlements "$HOST_ENTITLEMENTS" "$APP_BUNDLE"
 
 package_rust_plugin() {
     local crate_dir="$1"
@@ -390,7 +414,10 @@ print(out)
 ' "$lib_file" > "$contents/Resources/manifest.toml"
 
     if [[ -n "$companion_script" ]]; then
-        PLUGIN_VERSION="$plugin_version" MAITILS_SIGN_IDENTITY="$SIGN_IDENTITY" "$companion_script" "$contents/Resources" "$CHANNEL"
+        PLUGIN_VERSION="$plugin_version" \
+        MAITILS_SIGN_IDENTITY="$SIGN_IDENTITY" \
+        MAITILS_HARDENED_RUNTIME="$HARDENED_RUNTIME" \
+            "$companion_script" "$contents/Resources" "$CHANNEL"
         cat >> "$contents/Resources/manifest.toml" <<EOF
 
 [app_extension]
@@ -407,12 +434,11 @@ appex_path = "Contents/Resources/${companion_app_name}/Contents/PlugIns/${extra_
 bundle_id = "${extra_appex_bundle_id}"
 EOF
         fi
-        # Sign inside-out WITHOUT --deep to preserve sandbox entitlements on the nested .appex.
-        codesign --force --sign "$SIGN_IDENTITY" "$contents/MacOS/$lib_file"
-        codesign --force --sign "$SIGN_IDENTITY" "$bundle_dir"
-    else
-        codesign --force --deep --sign "$SIGN_IDENTITY" "$bundle_dir"
     fi
+
+    # Sign inside-out WITHOUT --deep to preserve nested sandbox entitlements on .appex bundles.
+    codesign_with_mode "$contents/MacOS/$lib_file"
+    codesign_with_mode "$bundle_dir"
 
     local archive_name="${author}--${plugin_name}-${plugin_version}-macos-${ARCH}.tar.gz"
     local archive_path="$PLUGINS_DIST_DIR/$archive_name"

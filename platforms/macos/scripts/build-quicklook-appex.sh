@@ -128,8 +128,24 @@ fi
 
 # Sign inside-out WITHOUT --deep so sandbox entitlements on both .appex bundles remain intact.
 SIGN_IDENTITY="${MAITILS_SIGN_IDENTITY:--}"
-codesign --force --entitlements "$EXT_SRC_DIR/MaitilsQuickLook.entitlements" --sign "$SIGN_IDENTITY" "$APPEX_BUNDLE"
-codesign --force --entitlements "$EXT_SRC_DIR/MaitilsQuickLook.entitlements" --sign "$SIGN_IDENTITY" "$THUMB_APPEX_BUNDLE"
-codesign --force --sign "$SIGN_IDENTITY" "$HOST_APP"
+if [[ -n "${MAITILS_HARDENED_RUNTIME:-}" ]]; then
+    HARDENED_RUNTIME="$MAITILS_HARDENED_RUNTIME"
+elif [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then
+    HARDENED_RUNTIME="1"
+else
+    HARDENED_RUNTIME="0"
+fi
+
+codesign_with_mode() {
+    if [[ "$HARDENED_RUNTIME" == "1" && "$SIGN_IDENTITY" != "-" ]]; then
+        codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$@"
+    else
+        codesign --force --sign "$SIGN_IDENTITY" "$@"
+    fi
+}
+
+codesign_with_mode --entitlements "$EXT_SRC_DIR/MaitilsQuickLook.entitlements" "$APPEX_BUNDLE"
+codesign_with_mode --entitlements "$EXT_SRC_DIR/MaitilsQuickLook.entitlements" "$THUMB_APPEX_BUNDLE"
+codesign_with_mode "$HOST_APP"
 
 echo "Built companion extension host app at $HOST_APP"

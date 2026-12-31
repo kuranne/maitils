@@ -8,7 +8,7 @@ body:
     attributes:
       label: Target Area / Plugin
       options:
-        - Host App (UI / Store / Shortcuts / General)
+        - Host App (UI / Store / Shortcuts / Settings)
         - Rust Core / PluginBus / ABI
         - Automation (kuranne/automation)
         - Audio Router (kuranne/audio-router)
