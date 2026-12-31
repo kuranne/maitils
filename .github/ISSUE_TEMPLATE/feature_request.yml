@@ -8,11 +8,12 @@ body:
     attributes:
       label: Target Area / Plugin
       options:
-        - Host App (UI / Store / Shortcuts / General)
+        - Host App (UI / Store / Shortcuts / Settings)
         - Rust Core / PluginBus / ABI
         - Automation (kuranne/automation)
         - Audio Router (kuranne/audio-router)
         - Screen OCR & QR (kuranne/screen-ocr)
+        - App Uninstaller (kuranne/app-uninstaller)
         - Window Layout (kuranne/window-layout)
         - Workspace Flow (kuranne/workspace-flow)
         - Quick Look (kuranne/quicklook)
@@ -23,7 +24,6 @@ body:
         - Super Key (kuranne/superkey)
         - Layout Typo Fixer (kuranne/layout-fixer)
         - Keep Awake (kuranne/keep-awake)
-        - Music Spotlight (kuranne/music-spotlight)
         - Agent Noti (kuranne/agent-noti)
         - Cross-Platform (Windows / Linux)
     validations:

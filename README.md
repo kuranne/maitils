@@ -16,7 +16,7 @@
   <a href="https://github.com/kuranne/maitils/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/kuranne/maitils?display_name=tag&style=flat-square&color=0a84ff"></a>
   <a href="https://github.com/kuranne/maitils/actions/workflows/ci.yml"><img alt="CI Status" src="https://img.shields.io/github/actions/workflow/status/kuranne/maitils/ci.yml?branch=dev&style=flat-square&label=CI"></a>
   <img alt="Platform" src="https://img.shields.io/badge/macOS-27.0%2B%20(Apple%20Silicon)-000000?style=flat-square&logo=apple&logoColor=white">
-  <img alt="Plugin ABI" src="https://img.shields.io/badge/Plugin%20ABI-v4%20(Pure%20Rust)-dea584?style=flat-square&logo=rust&logoColor=white">
+  <img alt="Plugin ABI" src="https://img.shields.io/badge/Plugin%20ABI-v5%20(Pure%20Rust)-dea584?style=flat-square&logo=rust&logoColor=white">
   <a href="#license"><img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square"></a>
 </p>
 
@@ -82,16 +82,30 @@ Maitils requests **zero permissions out of the box**. You only grant permissions
 | **Quick Look Extension** | `Quick Look` | One-time toggle in **System Settings → Login Items & Extensions → Quick Look** |
 | **Screen Recording** | `Screen OCR & QR` | In-process `ScreenCaptureKit` region capture (Clipboard/file scans need no permission) |
 | **Accessibility** | `Clipboard`, `Super Key`, `Layout Typo Fixer`, `Menu Action`, `Window Layout`, `Workspace Flow` (Dock/Menu Bar toggles) | `CGEventTap` hotkeys, synthetic `⌘V` auto-paste, `AXUIElement` window layout & `AXMenuBar` scanning |
-| **Automation (Apple Events)** | `Music Spotlight`, `Automation` (`sdef` App Commands & browser domain) | Non-OAuth app control & scriptable property queries |
+| **Automation (Apple Events)** | `Automation` (`sdef` App Commands & browser domain) | Non-OAuth app control & scriptable property queries |
 | **Admin / Scoped `sudoers`** *(optional)* | `Keep Awake` (Closed-Lid Mode only) | Runs `/usr/bin/pmset -a disablesleep 0/1` with automatic crash & low-battery recovery |
 
 ---
 
 ## Installation
 
-### Option 1: Pre-built Release (Recommended)
+### Option 1: Homebrew (Recommended)
 
-1. Download the latest `Maitils-vX.Y.Z-macos-arm64.tar.gz` from [**GitHub Releases**](https://github.com/kuranne/maitils/releases).
+```bash
+brew install --cask kuranne/tap/maitils
+# Required on first install while releases are ad-hoc signed:
+xattr -dr com.apple.quarantine /Applications/Maitils.app
+```
+
+To upgrade later (or use **Maitils → Check for Updates…** in-app with SHA-256 verification and **Update All Plugins**):
+
+```bash
+brew upgrade --cask maitils
+```
+
+### Option 2: Pre-built Release (`.dmg` / `.tar.gz`)
+
+1. Download the latest `Maitils-vX.Y.Z-macos-arm64.dmg` or `Maitils-vX.Y.Z-macos-arm64.tar.gz` from [**GitHub Releases**](https://github.com/kuranne/maitils/releases).
 2. Extract and move `Maitils.app` into `/Applications/`:
 
 ```bash
@@ -107,11 +121,11 @@ open /Applications/Maitils.app
 ```
 
 > [!NOTE]
-> **Gatekeeper & Accessibility**: GitHub Release builds are not yet notarized with an Apple Developer ID, so the `xattr` command above is required on first install. If you update an ad-hoc/unsigned build later, macOS may require re-toggling Maitils in **System Settings → Privacy & Security → Accessibility**.
+> **Gatekeeper & Accessibility**: GitHub Release builds are not yet notarized with an Apple Developer ID, so running `xattr -dr com.apple.quarantine /Applications/Maitils.app` is required on first install for both Homebrew and manual downloads. If you update an ad-hoc/unsigned build later, macOS may require re-toggling Maitils in **System Settings → Privacy & Security → Accessibility**.
 
 4. Open Maitils and visit the **Store** tab to install any of the 15 official plugins with one click (verified via SHA-256 checksums).
 
-### Option 2: Build from Source
+### Option 3: Build from Source
 
 **Prerequisites**: macOS 27.0+ (Apple Silicon), Xcode / Command Line Tools (Swift 6), and [Rust stable](https://rustup.rs/).
 
@@ -149,12 +163,12 @@ All 15 official plugins live under `plugins/` as standalone pure-Rust crates (AB
 | **Utilities** | **Screen OCR & QR** (`kuranne/screen-ocr`) | `0.1.0` | Offline Thai/English Vision OCR & QR/barcode decoder (`⌥⇧O`) using in-process `ScreenCaptureKit` with 120Hz multi-display crosshair overlay |
 | **Audio** | **Audio Router** (`kuranne/audio-router`) | `0.1.0` | Event-driven CoreAudio router (`⌥A`), Bluetooth HFP Mic Guard priority list, global mic mute (`⌥⇧M`) & Workspace Flow `dynamic_source` overrides |
 | **Utilities** | **Quick Look** (`kuranne/quicklook`) | `0.3.0` | Sandboxed Finder previews & thumbnails for Markdown, code, JSON, TOML/YAML, binary `.plist`, archives (`zip`/`rar`/`tar.*`/`zst`), folders & executables |
+| **System** | **App Uninstaller** (`kuranne/app-uninstaller`) | `0.1.0` | Revo-style 3-step Wizard (`⌥⌘U`), Homebrew Cask two-stage cleanup (`no --zap`), Safe/Moderate/Advanced residual scan, App Reset, Orphan Leftover Scanner, opt-in Trash Watcher & Markdown/JSON reports |
 | **System** | **Menu Bar** (`kuranne/menu-bar`) | `0.1.0` | Native macOS 27 menu bar hiding behind a single arrow (`MenuBarClientCore` allowlist) with hover reveal, swipe down/up gestures, smart auto re-hide, and Automation/Workspace hooks (zero permissions) |
 | **System** | **Keep Awake** (`kuranne/keep-awake`) | `0.5.0` | Native `IOPMAssertion` sleep prevention + Closed-Lid Mode with low-battery auto-stop, multi-owner `power.keep_awake` lease service & `snapshot_stack` workspace override |
 | **Input** | **Clipboard** (`kuranne/clipboard`) | `0.5.0` | Searchable floating popup (`⌥V`), always-on FIFO/LIFO sequential paste (`⌥⇧V`), `⌘`-hold reorder, direct real-file drag-out, screen-share pause override & inline `text.transform` integration |
 | **Input** | **Super Key** (`kuranne/superkey`) | `0.4.0` | Zero-allocation Rust `CGEventTap` state machine: hold Right Option (or Caps Lock) for `⌃⌥⌘` Super chord; quick-tap for Escape |
 | **Input** | **Layout Typo Fixer** (`kuranne/layout-fixer`) | `0.4.0` | Instant EN QWERTY ↔ TH Kedmanee/Pattachote text conversion (mixed EN+TH Auto mode) + `text.transform` service provider for Clipboard |
-| **Media** | **Music Spotlight** (`kuranne/music-spotlight`) | `0.3.0` | Non-OAuth Spotify Now Playing snippet & playback controls in Spotlight / Apple Shortcuts, plus `maitils://kuranne/music-spotlight/...` URL actions |
 | **AI** | **Agent Noti** (`kuranne/agent-noti`) | `0.7.0` | Floating token HUD (Antigravity, Claude Code, Codex local JSONL logs) + Liquid Glass/sound pings, `power.keep_awake` consumer & Focus mute override |
 
 ---
@@ -163,6 +177,7 @@ All 15 official plugins live under `plugins/` as standalone pure-Rust crates (AB
 
 - [Architecture & Configuration](docs/architecture.md) — Workspace layout, ABI v5 & `PluginBus`, 2-level XDG TOML, live reload
 - [Plugin Guide](docs/plugins.md) — Detailed reference, hotkeys, permissions & storage paths for all 15 plugins
+- [Plugin Development Guide](docs/plugin-development.md) — Build, test & package ABI v5 plugins (see `examples/demo-plugin/`)
 - [Development & Build](docs/development.md) — Manual build commands, Xcode project, signing, `AppIntents` & TCC notes
 - [App Icon & Assets](docs/app-icon.md) — SVGs, Liquid Glass layers, Icon Composer bundle & `actool` pipeline
 - [Contributing](CONTRIBUTING.md) — Fork workflow, coding standards, plugin authoring & release promotion

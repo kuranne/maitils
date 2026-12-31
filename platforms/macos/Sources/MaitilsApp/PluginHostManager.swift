@@ -237,6 +237,7 @@ public final class PluginHostManager {
 
     /// Plugin IDs currently being downloaded or installed.
     public private(set) var busyPluginIDs: Set<String> = []
+    public private(set) var isUpdatingAll: Bool = false
 
     /// Most recent catalog or plugin install/uninstall error message, if any.
     public private(set) var lastError: String?
@@ -382,6 +383,31 @@ public final class PluginHostManager {
             return false
         }
         return Self.compareSemver(latest.version, installed.version) == .orderedDescending
+    }
+
+    /// Returns installed plugins with a compatible update available in the loaded catalog.
+    public func updatableEntries() -> [PluginCatalogEntryDTO] {
+        installedInfo.keys.sorted().compactMap { id in
+            guard isUpdateAvailable(for: id),
+                  let entry = catalogEntry(for: id),
+                  entry.pluginAPIVersion == MaitilsPluginABI.currentVersion,
+                  entry.isSupportedOnCurrentPlatform else {
+                return nil
+            }
+            return entry
+        }
+    }
+
+    /// Sequentially downloads, verifies, and updates every installed plugin with an available update.
+    public func updateAllPlugins() async {
+        guard !isUpdatingAll else { return }
+        let targets = updatableEntries()
+        guard !targets.isEmpty else { return }
+        isUpdatingAll = true
+        defer { isUpdatingAll = false }
+        for entry in targets where !busyPluginIDs.contains(entry.id) {
+            await install(entry: entry)
+        }
     }
 
     /// Adds a custom/community `https://` `catalog.json` URL to `general.toml` and refreshes all catalogs.
@@ -1038,6 +1064,8 @@ public final class PluginHostManager {
 
         let capability: any HostPluginCapability
         switch info.id {
+        case "kuranne/app-uninstaller":
+            capability = AppUninstallerCapability(runtime: runtime)
         case "kuranne/automation":
             capability = AutomationCapability(runtime: runtime)
         case "kuranne/audio-router":
@@ -1052,14 +1080,6 @@ public final class PluginHostManager {
             capability = MenuActionCapability(runtime: runtime)
         case "kuranne/menu-bar":
             capability = MenuBarCapability(runtime: runtime)
-        case "kuranne/music-spotlight":
-            capability = MusicSpotlightCapability(
-                runtime: runtime,
-                onDispatchEvent: { [weak self] event in
-                    guard let hosted = self?.loadedPlugins[info.id] as? NativeHostedPlugin else { return }
-                    hosted.dispatch(event)
-                }
-            )
         case "kuranne/superkey":
             capability = SuperKeyCapability(runtime: runtime, openPluginPage: openFeatureSheet)
         case "kuranne/clipboard":

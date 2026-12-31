@@ -2,6 +2,16 @@
 
 All 15 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
 
+## App Uninstaller (`kuranne/app-uninstaller`, `v0.1.0`)
+
+Revo-style macOS app uninstaller with **Homebrew Cask two-stage cleanup**, 3-level residual scanning, **App Reset**, **Orphan Leftover Scanner**, opt-in **Trash Watcher**, and exportable Markdown/JSON reports (`modules/kuranne/app-uninstaller.toml`).
+
+- **Categories**: `System`, `Utilities`, `Maintenance`
+- **Dedicated Window**: `⌥⌘U` (customizable in **Shortcuts**) opens a unified `Uninstall` (3-step Wizard: Select App → Scan & Review → Summary) | `Orphans` window (`min 780×540`).
+- **Homebrew Two-Stage Compatibility**: Parses `brew info --cask --json=v2 --installed` (supporting `.app` and `.pkg` casks). Stage 1 runs `brew uninstall --cask <token>` **without** `--zap`; Stage 2 lets you review and selectively remove residuals, `zap` paths (`zap.script` is never auto-executed), and `pkgutil` receipts.
+- **Safety & Permissions**: Protects macOS system/Apple apps, Maitils itself, and user-pinned `protected_apps`. Defaults to Move to Trash (Permanent Delete opt-in), quits running apps/unloads `LaunchAgents`, flushes `cfprefsd` after `.plist` deletion, and uses a single on-demand macOS Admin prompt strictly for user-checked root-owned `/Library` items. Zero permissions out of the box (optional Full Disk Access only for `~/.Trash` watcher or TCC-protected folders).
+- **Contributions**: Service provider `uninstaller.app`, triggers (`kuranne/app-uninstaller.app.uninstalled`, `.app.reset`, `.orphans.cleaned`), automation actions (`open_uninstaller`, `open_orphans`, `inspect_app`), and URL actions `maitils://kuranne/app-uninstaller/open|orphans|inspect/<path>` (gated by opt-in `allow_url_triggers = false`).
+
 ## Workspace Flow (`kuranne/workspace-flow`, `v0.5.0`)
 
 Decoupled **DockFlow-style Dock Profiles** and **Bunch-style TOML Workspaces** so multiple workspaces can reuse any Dock layout (or keep the current one).
@@ -25,15 +35,6 @@ Sandboxed read-only Finder preview and document-card thumbnail extensions bundle
 - **Categories**: `Utilities`
 - **Supported formats**: Markdown (pure-CSS `Preview | Code` toggle), source code with light/dark syntax highlighting, JSON, TOML/YAML/config files, binary `.plist` decoding, archives (`zip`, `rar`, `tar.*`, `zst`, magic-byte sniffing, optional macOS AppleDouble filter), folder peek, and executable/binary inspection.
 - **Activation**: Enable once in **System Settings → Login Items & Extensions → Quick Look**. Maitils mirrors config into the sandboxed containers and manages registration via `lsregister` and `pluginkit`.
-
-## Music Spotlight (`kuranne/music-spotlight`, `v0.3.0`)
-
-Non-OAuth Spotify playback controls and Now Playing snippet directly inside macOS Spotlight via `AppIntents` and `CoreSpotlight`, plus lightweight URL scheme controls.
-
-- **Categories**: `Media`, `Spotlight`
-- **Actions**: `Now Playing` (`ShowsSnippetView` with bordered controls), `Play / Pause`, `Next Track`, `Previous Track`, `Toggle Shuffle`, `Toggle Repeat`, `Set Volume` (inline parameter summary), `Copy Track Link`, `Open Music Player`.
-- **URL Scheme**: `maitils://kuranne/music-spotlight/play`, `pause`, `toggle`, `next`, `previous`, and `volume/<0-100>` (`maitils-dev://` on Dev). Always works in-process from `Workspace Flow` and `Automation`; external calls require opting into **Allow External URL Scheme Triggers** (off by default).
-- **Permissions**: Automation (Apple Events) only — no OAuth, API keys, or background polling.
 
 ## Automation (`kuranne/automation`, `v0.5.0`)
 

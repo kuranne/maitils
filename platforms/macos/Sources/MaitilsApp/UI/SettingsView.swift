@@ -24,7 +24,7 @@ struct SettingsView: View {
     }
 
     private var versionString: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.0"
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.10.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return isDevChannel ? "\(short)-dev (\(build))" : "\(short) (\(build))"
     }
@@ -150,6 +150,7 @@ struct SettingsView: View {
                     pluginsSection
                     configurationSection
                 case .diagnosticsAndAbout:
+                    updatesSection
                     diagnosticsSection
                     aboutSection
                 }
@@ -245,6 +246,9 @@ struct SettingsView: View {
                             configDirectoryRow
                         }
                     case .diagnosticsAndAbout:
+                        if matches.contains(where: { $0.id == "about.updates" }) {
+                            updatesRows
+                        }
                         if matches.contains(where: { $0.id == "diagnostics.report" }) {
                             diagnosticsActionsRow
                         }
@@ -513,6 +517,138 @@ struct SettingsView: View {
         [Text(t("Version")), Text(t("macOS")), Text(t("Dual License"))]
     }
 
+    private var updatesSection: some View {
+        Section {
+            updatesRows
+        } header: {
+            Text(t("Software Update")).textCase(nil)
+        } footer: {
+            SettingsInlineDescription(
+                text: t("Installed via Homebrew? Run: brew upgrade --cask maitils")
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var updatesRows: some View {
+        let updater = appModel.updater
+        let updatableCount = plugins.updatableEntries().count
+
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(updaterStatusTitle(for: updater))
+                    .font(.body)
+                if case .failed(let message) = updater.state {
+                    SettingsStatusText(text: message, isWarning: true)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(updaterStatusSubtitle(for: updater))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            if updater.isBusy {
+                ProgressView()
+                    .controlSize(.small)
+            } else if case .available(let release) = updater.state {
+                Button(t("Open Release")) {
+                    updater.openReleasePage(release)
+                }
+                .controlSize(.small)
+                if updater.canSelfInstall {
+                    Button(t("Download & Install")) {
+                        Task {
+                            await updater.downloadAndInstall(release) {
+                                appModel.shutdown()
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                } else {
+                    Button(t("Download DMG")) {
+                        updater.openDMGOrRelease(release)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            } else {
+                Button(t("Check for Updates")) {
+                    Task { await updater.checkForUpdates() }
+                }
+                .controlSize(.small)
+            }
+        }
+
+        if case .available(let release) = updater.state, !release.releaseNotes.isEmpty {
+            Text(release.releaseNotes)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(6)
+                .textSelection(.enabled)
+        }
+
+        if updatableCount > 0 {
+            HStack(spacing: 8) {
+                Text(String(format: t("%d plugin update(s) available"), updatableCount))
+                    .font(.callout)
+                Spacer()
+                if plugins.isUpdatingAll {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Button(t("Update All Plugins")) {
+                        Task { await plugins.updateAllPlugins() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private func updaterStatusTitle(for updater: AppUpdater) -> String {
+        switch updater.state {
+        case .idle:
+            return "Maitils v\(updater.currentVersion)"
+        case .checking:
+            return t("Checking for updates…")
+        case .upToDate:
+            return t("Maitils is up to date")
+        case .available(let release):
+            return String(format: t("Maitils v%@ is available"), release.version)
+        case .downloading(let release):
+            return String(format: t("Downloading v%@…"), release.version)
+        case .installing(let release):
+            return String(format: t("Installing v%@…"), release.version)
+        case .failed:
+            return t("Update check failed")
+        }
+    }
+
+    private func updaterStatusSubtitle(for updater: AppUpdater) -> String {
+        switch updater.state {
+        case .idle:
+            return t("Check GitHub Releases on demand (SHA-256 verified).")
+        case .checking:
+            return t("Contacting GitHub Releases…")
+        case .upToDate(let date):
+            let formatted = date.formatted(date: .omitted, time: .shortened)
+            return "v\(updater.currentVersion) · \(t("Last checked")) \(formatted)"
+        case .available(let release):
+            return updater.canSelfInstall
+                ? "v\(updater.currentVersion) → v\(release.version)"
+                : t("In-place updates apply to installed release builds only.")
+        case .downloading:
+            return t("Verifying SHA-256 checksum…")
+        case .installing:
+            return t("Replacing app bundle and relaunching…")
+        case .failed:
+            return ""
+        }
+    }
+
     private var diagnosticsSection: some View {
         Section(t("Diagnostics")) {
             HStack {
@@ -637,7 +773,7 @@ struct SettingsView: View {
     }
 
     private func buildDiagnosticsMarkdown() -> String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.0"
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.10.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         let entries = plugins.installedInfo.values.map { info in
             MaitilsDiagnosticsPluginEntry(

@@ -6,13 +6,13 @@ members = [
     "core/maitils-core",
     "core/maitils-ffi",
     "plugins/automation",
-    "plugins/music-spotlight",
     "plugins/superkey",
     "plugins/clipboard",
     "plugins/drop-shelf",
     "plugins/keep-awake",
     "plugins/layout-fixer",
     "plugins/agent-noti",
+    "plugins/app-uninstaller",
     "plugins/audio-router",
     "plugins/menu-action",
     "plugins/menu-bar",
@@ -20,6 +20,7 @@ members = [
     "plugins/screen-ocr",
     "plugins/window-layout",
     "plugins/workspace-flow",
+    "examples/demo-plugin",
 ]
 
 [workspace.package]

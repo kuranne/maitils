@@ -40,17 +40,8 @@ jobs:
           RUSTFLAGS: "-D warnings"
         run: cargo test --workspace
 
-      - name: Lint macOS Info.plist and build script syntax
-        run: |
-          bash -n platforms/macos/scripts/build-app.sh
-          python3 -c 'import plistlib; plistlib.load(open("platforms/macos/Resources/Info.plist", "rb"))'
-
-      - name: Ensure no menu bar extra or LSUIElement UI
-        run: |
-          if grep -rnE --exclude-dir=.build --exclude-dir=target "MenuBarExtra|LSUIElement" core platforms; then
-            echo "Error: MenuBarExtra or LSUIElement is forbidden in Maitils." >&2
-            exit 1
-          fi
+      - name: Lint scripts, plists, and UI rules
+        run: bash scripts/ci/lint-repo.sh
 
   release-gate:
     name: Release to Main Gate
@@ -63,58 +54,7 @@ jobs:
       - name: Enforce release branch promotion into main
         env:
           HEAD_REF: ${{ github.head_ref }}
-        run: |
-          if [[ "$HEAD_REF" != "release" && "$HEAD_REF" != release/* ]]; then
-            echo "Error: Pull requests into 'main' must originate from 'release' or 'release/*' (got '$HEAD_REF')." >&2
-            exit 1
-          fi
-          echo "Verified promotion branch: $HEAD_REF -> main"
+        run: bash scripts/ci/check-release-branch.sh
 
       - name: Verify Cargo and Info.plist version parity
-        run: |
-          python3 - <<'PY'
-          import glob
-          import plistlib
-          import re
-          import sys
-          import tomllib
-
-          semver_re = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
-
-          with open("platforms/macos/Resources/Info.plist", "rb") as f:
-              info_version = plistlib.load(f)["CFBundleShortVersionString"]
-
-          core_manifests = [
-              "core/maitils-abi/Cargo.toml",
-              "core/maitils-core/Cargo.toml",
-              "core/maitils-ffi/Cargo.toml",
-              "core/maitils-plugin-sdk/Cargo.toml",
-          ]
-          plugin_manifests = sorted(glob.glob("plugins/*/Cargo.toml"))
-
-          mismatches = []
-          for path in core_manifests:
-              with open(path, "rb") as f:
-                  ver = tomllib.load(f)["package"]["version"]
-              if ver != info_version:
-                  mismatches.append(f"{path}={ver} (expected {info_version})")
-
-          invalid_plugins = []
-          for path in plugin_manifests:
-              with open(path, "rb") as f:
-                  ver = tomllib.load(f)["package"]["version"]
-              if not semver_re.match(ver):
-                  invalid_plugins.append(f"{path}={ver}")
-
-          if mismatches or invalid_plugins:
-              if mismatches:
-                  print("Core/app version mismatch:\n  - " + "\n  - ".join(mismatches), file=sys.stderr)
-              if invalid_plugins:
-                  print("Invalid plugin SemVer:\n  - " + "\n  - ".join(invalid_plugins), file=sys.stderr)
-              sys.exit(1)
-
-          print(
-              f"Core/app parity verified ({info_version} across {len(core_manifests)} core crates and Info.plist); "
-              f"validated independent SemVer across {len(plugin_manifests)} plugins"
-          )
-          PY
+        run: python3 scripts/ci/check-versions.py

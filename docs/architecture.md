@@ -13,18 +13,24 @@ utils/
 │   ├── maitils-plugin-sdk/     # Stateful plugin trait, open UI/effect builders & export macro
 │   ├── maitils-core/           # Neutral PluginBus, v5 loader, XDG TOML store, migrations, engines
 │   └── maitils-ffi/            # QueryInterface-first C ABI (`maitils_runtime_get_extension`)
-├── plugins/                    # 11 standalone pure-Rust cdylib plugins (independent SemVer)
+├── plugins/                    # 15 standalone pure-Rust cdylib plugins (independent SemVer)
 │   ├── agent-noti/
+│   ├── app-uninstaller/
+│   ├── audio-router/
 │   ├── automation/
 │   ├── clipboard/
+│   ├── drop-shelf/
 │   ├── keep-awake/
 │   ├── layout-fixer/
 │   ├── menu-action/
 │   ├── menu-bar/
-│   ├── music-spotlight/
 │   ├── quicklook/
+│   ├── screen-ocr/
 │   ├── superkey/
+│   ├── window-layout/
 │   └── workspace-flow/
+├── examples/
+│   └── demo-plugin/            # Runnable third-party ABI v5 reference plugin & packager
 ├── platforms/
 │   └── macos/                  # Native SwiftUI/AppKit shell, MaitilsBridgeKit, Maitils.xcodeproj
 ├── assets/icon/                # Light/Dark SVGs and Liquid Glass layer assets
@@ -50,7 +56,7 @@ Each plugin compiles to a standalone pure-Rust `cdylib` identified by a scoped I
   3. **Generic Contract Registry**: `PluginManifest.contracts: Vec<ContractEntry { contract_type, id, descriptor }>` plus runtime `advertise_contract` / `discover_contracts`. Standard plugin-defined contract schemas include `kuranne/automation.{trigger,condition,action}/1`, `kuranne/workspace-flow.override/1`, `maitils.url.action/1`, and `maitils.service/1`.
 - **Scoped Bus Security**: `publish`, `register_rpc`, and `advertise_contract` (`id`) require the `<author>/<plugin>.` prefix stamped onto the bound `MaitilsHost`; cross-namespace publishing requires the explicit opt-in `bus.publish_any` manifest permission reviewed in the Store consent sheet.
 - **Open Capability-ID UI & Effects**: Wire format uses `{ kind, payload, ext? }` envelopes (`maitils.ui.*/1`, `maitils.event.*/1`, `maitils.effect.*/1`) backed by ergonomic typed builders in `maitils-plugin-sdk`. Hosts gracefully fall back/skip unknown `kind` values instead of failing to decode.
-- **Single Source of Truth**: `build-app.sh` invokes `maitils_plugin_entry()->get_factory("maitils.plugin.factory/1")->get_manifest_json()` to emit validated `manifest.toml` and `catalog.json` directly from the compiled `.dylib`s.
+- **Single Source of Truth**: `build-app.sh` invokes `maitils_plugin_entry()->get_factory("maitils.plugin.factory/1")->get_manifest_json()` to emit validated `manifest.toml` and `catalog.json` directly from the compiled `.dylib`s. See [Plugin Development Guide](plugin-development.md) and `examples/demo-plugin/` to build third-party plugins.
 - **Stateless manifest localization**: Contribution descriptors carry an EN `label` default plus optional `labels` map (e.g. `{"th": "..."}`) resolved at render time without re-querying plugins.
 - **Optional native OS UI + fallback**: Plugins may expose a per-OS C-ABI native view controller (`NSViewController` on macOS) with automatic fallback to `DeclarativePluginView`.
 - **Crash-guard quarantine**: Persistent tracking at `<plugins_dir>/.crash-guard.json` isolates crashing plugins so Maitils can recover safely.

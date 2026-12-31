@@ -33,12 +33,29 @@ swift test --package-path platforms/macos
 ./platforms/macos/scripts/build-app.sh release dev    # dist/Maitils Dev.app
 ```
 
-Pass `RELEASE_BASE_URL` when cutting a release so `dist/plugins/catalog.json` contains full download URLs:
+Pass `RELEASE_BASE_URL` when cutting a release so `dist/plugins/catalog.json` contains full download URLs, and package a drag-to-Applications DMG with `package-dmg.sh`:
 
 ```bash
 RELEASE_BASE_URL="https://github.com/kuranne/maitils/releases/download/vX.Y.Z" \
   ./platforms/macos/scripts/build-app.sh release prod
+./platforms/macos/scripts/package-dmg.sh dist/Maitils.app dist/Maitils-vX.Y.Z-macos-arm64.dmg "Maitils"
 ```
+
+## Automated Release Pipeline (`xcode-27`)
+
+Pushing a tag `v*` triggers `.github/workflows/release.yml` (2 jobs to minimize runner time):
+1. `verify-release` (`ubuntu-latest`): validates SemVer tag format and version parity across the 4 core crates, `Info.plist`, and plugin manifests.
+2. `build-macos-release` (`xcode-27`): caches Rust and SwiftPM build artifacts, builds `Maitils.app`, all 14 ABI v5 plugins, `Maitils-vX.Y.Z-macos-arm64.dmg`, `Maitils-vX.Y.Z-macos-arm64.tar.gz`, `catalog.json`, and `SHA256SUMS.txt`, runs single-pass DMG notarization when configured (stapling both `.dmg` and `.app`), and publishes directly to the GitHub Release (use `workflow_dispatch` with `dry_run: true` to upload a 3-day artifact without publishing).
+
+Signing & notarization are **conditional**:
+- Without secrets configured, CI falls back automatically to ad-hoc signing (`-`).
+- Adding the following repository secrets enables **Developer ID Application** signing with Hardened Runtime (`platforms/macos/Resources/Maitils.entitlements`) plus `notarytool` notarization & stapling:
+  - `MACOS_CERT_P12_BASE64` — Base64-encoded `.p12` containing a `Developer ID Application` certificate
+  - `MACOS_CERT_PASSWORD` — Password for the `.p12` archive
+  - `APPLE_NOTARY_KEY_BASE64` — Base64-encoded App Store Connect API key (`.p8`)
+  - `APPLE_NOTARY_KEY_ID` — Key ID for the `.p8` key
+  - `APPLE_NOTARY_ISSUER_ID` — Issuer ID for the App Store Connect API key
+- Adding `HOMEBREW_TAP_TOKEN` (a GitHub token with `contents:write` on `kuranne/homebrew-tap`) automatically bumps `Casks/maitils.rb` (`version` and `sha256`) after each published release via `scripts/ci/update-homebrew-tap.sh`.
 
 ## Xcode Project
 
@@ -52,5 +69,5 @@ Open [platforms/macos/Maitils.xcodeproj](../platforms/macos/Maitils.xcodeproj) f
 - **Auto-detected signing**: `build-app.sh` and `build-quicklook-appex.sh` automatically pick the first valid `Developer ID Application` or `Apple Development` identity (override with `MAITILS_SIGN_IDENTITY`; falls back to ad-hoc signing for CI).
 - **AppIntents (`LinkDaemon`)**: macOS `linkd` rejects `AppIntents` from ad-hoc signed apps (`LinkDaemon.ProcessRegistry.Errors error 0`). Use a real development/distribution certificate when testing Spotlight or Shortcuts actions.
 - **Metadata extraction**: `xcrun appintentsmetadataprocessor` writes `Metadata.appintents/` directly into `Contents/Resources` using SwiftPM's emitted `*.swiftconstvalues`.
-- **Single `AppShortcutsProvider` limit**: macOS allows only one `AppShortcutsProvider` per target and at most 10 `AppShortcut` entries total (`MusicSpotlightShortcuts` currently registers 8 Music Spotlight + 2 Workspace Flow shortcuts).
+- **Single `AppShortcutsProvider` limit**: macOS allows only one `AppShortcutsProvider` per target and at most 10 `AppShortcut` entries total (`MaitilsShortcuts` currently registers 8 cross-plugin shortcuts, leaving 2 slots free).
 - **Accessibility TCC reset**: Ad-hoc rebuilds change the app CDHash and invalidate macOS Accessibility permission. Re-toggle or re-add `Maitils.app` under **System Settings → Privacy & Security → Accessibility** when testing `CGEventTap` or auto-paste.

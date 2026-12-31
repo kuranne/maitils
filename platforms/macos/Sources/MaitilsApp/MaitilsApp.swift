@@ -1,5 +1,4 @@
 import AppKit
-import CoreSpotlight
 import Foundation
 import MaitilsBridge
 import Observation
@@ -18,6 +17,9 @@ final class AppModel {
 
     /// Dynamic `.maitilsplugin` loader, installer, and uninstaller.
     let plugins: PluginHostManager
+
+    /// On-demand, SHA-256 verified GitHub Releases self-updater.
+    let updater = AppUpdater()
 
     /// Root XDG configuration directory.
     let configDir: String
@@ -217,14 +219,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func application(_ application: NSApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
-        guard userActivity.activityType == CSSearchableItemActionType,
-              let identifier = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String else {
-            return false
-        }
-        return MusicSpotlightRegistry.shared.handleSpotlightActivity(identifier: identifier)
-    }
-
     func applicationWillTerminate(_ notification: Notification) {
         mainWindowController?.tearDownObserver()
         mainWindowController?.tearDownWindow()
@@ -240,6 +234,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func focusSearch(_ sender: Any?) {
+        if let uninstaller = AppUninstallerWindowController.active,
+           uninstaller.window === NSApp.keyWindow {
+            uninstaller.activateSearch()
+            return
+        }
         mainWindowController?.showAndActivate()
         appModel?.router.activateSearch()
     }
@@ -254,6 +253,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func reloadAllConfigs(_ sender: Any?) {
         appModel?.reloadAllConfigs()
+    }
+
+    @objc func checkForUpdates(_ sender: Any?) {
+        appModel?.router.openSettings(.diagnosticsAndAbout)
+        mainWindowController?.showAndActivate()
+        Task { await appModel?.updater.checkForUpdates() }
     }
 }
 

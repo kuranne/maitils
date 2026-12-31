@@ -7,92 +7,52 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v0.2.0; defaults to ref name)"
+        description: "Release tag to publish (e.g. v0.9.0; defaults to ref name)"
         required: false
         type: string
+      dry_run:
+        description: "Build and verify macOS release artifacts without publishing"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
   verify-release:
-    name: Verify Release Tag & Tests
+    name: Verify Release Tag & Version Parity
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       release_tag: ${{ steps.resolve-tag.outputs.release_tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: Resolve and validate release tag
+      - name: Resolve tag and verify manifest parity
         id: resolve-tag
         env:
           INPUT_TAG: ${{ inputs.tag }}
           REF_NAME: ${{ github.ref_name }}
-        run: |
-          TAG="${INPUT_TAG:-$REF_NAME}"
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Error: Invalid semver tag '$TAG' (expected vX.Y.Z or vX.Y.Z-prerelease)." >&2
-            exit 1
-          fi
-          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Resolved release tag: $TAG"
+        run: python3 scripts/ci/check-versions.py --resolve-from-env
 
-      - name: Verify manifest versions match release tag
-        env:
-          RELEASE_TAG: ${{ steps.resolve-tag.outputs.release_tag }}
-        run: |
-          python3 - <<'PY'
-          import glob
-          import os
-          import plistlib
-          import re
-          import sys
-          import tomllib
-
-          semver_re = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
-          tag = os.environ["RELEASE_TAG"]
-          expected = tag[1:] if tag.startswith("v") else tag
-
-          with open("platforms/macos/Resources/Info.plist", "rb") as f:
-              info_version = plistlib.load(f)["CFBundleShortVersionString"]
-
-          core_manifests = [
-              "core/maitils-abi/Cargo.toml",
-              "core/maitils-core/Cargo.toml",
-              "core/maitils-ffi/Cargo.toml",
-              "core/maitils-plugin-sdk/Cargo.toml",
-          ]
-          plugin_manifests = sorted(glob.glob("plugins/*/Cargo.toml"))
-
-          mismatches = []
-          if info_version != expected:
-              mismatches.append(f"platforms/macos/Resources/Info.plist={info_version} (expected {expected})")
-          for path in core_manifests:
-              with open(path, "rb") as f:
-                  ver = tomllib.load(f)["package"]["version"]
-              if ver != expected:
-                  mismatches.append(f"{path}={ver} (expected {expected})")
-
-          invalid_plugins = []
-          for path in plugin_manifests:
-              with open(path, "rb") as f:
-                  ver = tomllib.load(f)["package"]["version"]
-              if not semver_re.match(ver):
-                  invalid_plugins.append(f"{path}={ver}")
-
-          if mismatches or invalid_plugins:
-              if mismatches:
-                  print("Release version mismatch:\n  - " + "\n  - ".join(mismatches), file=sys.stderr)
-              if invalid_plugins:
-                  print("Invalid plugin SemVer:\n  - " + "\n  - ".join(invalid_plugins), file=sys.stderr)
-              sys.exit(1)
-
-          print(
-              f"Core/app versions match tag {tag} ({expected}); "
-              f"validated independent SemVer across {len(plugin_manifests)} plugins"
-          )
-          PY
+  build-macos-release:
+    name: Build, Package & Publish Release
+    needs: [verify-release]
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -100,21 +60,58 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Run workspace tests with warnings denied
-        env:
-          RUSTFLAGS: "-D warnings"
-        run: cargo test --workspace
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v4
+        with:
+          path: platforms/macos/.build
+          key: macos-arm64-swiftpm-${{ hashFiles('platforms/macos/Package.swift', 'platforms/macos/MaitilsBridgeKit/Package.swift', 'platforms/macos/Sources/**/*.swift', 'platforms/macos/MaitilsBridgeKit/Sources/**/*') }}
+          restore-keys: |
+            macos-arm64-swiftpm-
 
-  publish-release:
-    name: Create GitHub Release
-    needs: [verify-release]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
+      - name: Configure code signing
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: bash scripts/ci/setup-macos-signing.sh setup
+
+      - name: Build Maitils.app and plugins
+        env:
+          RELEASE_BASE_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.verify-release.outputs.release_tag }}
+        run: bash platforms/macos/scripts/build-app.sh release prod
+
+      - name: Package DMG, notarize, and verify assets
+        env:
+          RELEASE_TAG: ${{ needs.verify-release.outputs.release_tag }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: bash scripts/ci/package-release.sh
+
+      - name: Upload dry-run release assets artifact
+        if: ${{ inputs.dry_run == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets/*
+          retention-days: 3
+          if-no-files-found: error
 
       - name: Publish GitHub Release
+        if: ${{ inputs.dry_run != true }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.verify-release.outputs.release_tag }}
+          name: Maitils ${{ needs.verify-release.outputs.release_tag }}
           generate_release_notes: true
+          files: release-assets/*
+
+      - name: Update Homebrew Tap
+        if: ${{ inputs.dry_run != true }}
+        env:
+          RELEASE_TAG: ${{ needs.verify-release.outputs.release_tag }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: bash scripts/ci/update-homebrew-tap.sh
+
+      - name: Clean up temporary signing credentials
+        if: always()
+        run: bash scripts/ci/setup-macos-signing.sh cleanup

@@ -14,8 +14,9 @@ body:
     attributes:
       label: Affected Area / Plugin
       options:
-        - Host App (UI / Store / Shortcuts / General)
+        - Host App (UI / Store / Shortcuts / Settings)
         - Rust Core / FFI / PluginBus
+        - App Uninstaller (kuranne/app-uninstaller)
         - Automation (kuranne/automation)
         - Audio Router (kuranne/audio-router)
         - Screen OCR & QR (kuranne/screen-ocr)
@@ -29,7 +30,6 @@ body:
         - Super Key (kuranne/superkey)
         - Layout Typo Fixer (kuranne/layout-fixer)
         - Keep Awake (kuranne/keep-awake)
-        - Music Spotlight (kuranne/music-spotlight)
         - Agent Noti (kuranne/agent-noti)
         - Build / Packaging / CI
     validations:
@@ -39,8 +39,8 @@ body:
     id: version
     attributes:
       label: Maitils & Plugin Version
-      description: Found in Maitils → General and on the plugin row.
-      placeholder: "e.g. Maitils v0.8.0, Automation v0.5.0 (or commit hash)"
+      description: Found in Maitils → Settings → About / Diagnostics and on the plugin row.
+      placeholder: "e.g. Maitils v0.9.0, Automation v0.5.0 (or commit hash)"
     validations:
       required: true
 
@@ -84,5 +84,5 @@ body:
     id: logs
     attributes:
       label: Logs, Config Snippet, or Screenshots
-      description: Paste relevant sanitized TOML snippets (remove any personal URLs or secrets), console output, or drop screenshots/recordings.
+      description: Paste a sanitized Diagnostics Report (Settings → Diagnostics → Copy Diagnostics Report), relevant TOML snippets (remove any personal URLs or secrets), console output, or drop screenshots/recordings.
       render: text

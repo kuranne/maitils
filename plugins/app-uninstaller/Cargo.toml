@@ -1,15 +1,16 @@
 [package]
-name = "maitils-plugin-music-spotlight"
-version = "0.3.0"
+name = "maitils-plugin-app-uninstaller"
+version = "0.1.0"
 edition = "2021"
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
 [lib]
-name = "maitils_plugin_music_spotlight"
+name = "maitils_plugin_app_uninstaller"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 maitils-plugin-sdk = { path = "../../core/maitils-plugin-sdk" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
