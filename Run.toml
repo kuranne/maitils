@@ -21,7 +21,7 @@ description = "Verify core crate/Info.plist version parity and plugin SemVer"
 cmd = "cargo test --workspace"
 env = { RUSTFLAGS = "-D warnings" }
 timeout_secs = 300
-description = "Run Rust workspace tests (core, SDK, FFI, 15 plugins, demo plugin) with warnings denied"
+description = "Run Rust workspace tests (core, SDK, FFI, 16 plugins, demo plugin) with warnings denied"
 
 [tasks.build-rust]
 cmd = "cargo build --release -p maitils-ffi"

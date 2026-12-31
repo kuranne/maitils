@@ -123,7 +123,7 @@ open /Applications/Maitils.app
 > [!NOTE]
 > **Gatekeeper & Accessibility**: GitHub Release builds are not yet notarized with an Apple Developer ID, so running `xattr -dr com.apple.quarantine /Applications/Maitils.app` is required on first install for both Homebrew and manual downloads. If you update an ad-hoc/unsigned build later, macOS may require re-toggling Maitils in **System Settings → Privacy & Security → Accessibility**.
 
-4. Open Maitils and visit the **Store** tab to install any of the 15 official plugins with one click (verified via SHA-256 checksums).
+4. Open Maitils and visit the **Store** tab to install any of the 16 official plugins with one click (verified via SHA-256 checksums).
 
 ### Option 3: Build from Source
 
@@ -151,11 +151,12 @@ open dist/Maitils.app
 
 ## Official Plugins
 
-All 15 official plugins live under `plugins/` as standalone pure-Rust crates (ABI v5) and can be installed, updated, or removed independently from the in-app **Store**. See the [Plugin Guide](docs/plugins.md) for defaults, hotkeys, URL schemes, and storage paths.
+All 16 official plugins live under `plugins/` as standalone pure-Rust crates (ABI v5) and can be installed, updated, or removed independently from the in-app **Store**. See the [Plugin Guide](docs/plugins.md) for defaults, hotkeys, URL schemes, and storage paths.
 
 | Category | Plugin | Version | Highlights |
 | --- | --- | :---: | --- |
 | **Automation** | **Automation** (`kuranne/automation`) | `0.5.0` | Sequential `WHEN / IF / THEN-ELSE` engine with 10 step kinds (`sdef` App Commands, typed plugin actions, URLs, apps, files, Shortcuts, notify, wait, opt-in shell), `system.app.property` conditions, grouped expressions `1 & (2 \| 3)`, and Apple Shortcuts trigger |
+| **Productivity** | **Command Palette** (`kuranne/command-palette`) | `0.1.0` | Unified Liquid Glass command palette (`⌥Space`) with Rust fuzzy/frecency ranking, `PluginBus` dynamic actions, host controls, app launcher, inline argument chips & calculator/unit converter |
 | **Productivity** | **Workspace Flow** (`kuranne/workspace-flow`) | `0.5.0` | Decoupled Dock Profiles + Bunch-style TOML Workspaces, dynamic manifest-driven `[plugin_overrides]`, switcher HUD, Dock right-click menu, Apple Shortcuts, and `maitils://` URLs |
 | **Productivity** | **Menu Action** (`kuranne/menu-action`) | `0.1.0` | Floating fuzzy menu bar command popup (`⌥M`), `⌘C` canonical path copy, per-app Recent items, and `PluginBus` click / checked / enabled hooks |
 | **Productivity** | **Window Layout** (`kuranne/window-layout`) | `0.1.0` | Window snapping/tiling (18 presets, `50→66→33%` cycling), multi-display saved layouts keyed by Display UUID, live Workspace Flow restore & `AXUIElement` palette (`⌥W`) |
@@ -176,7 +177,7 @@ All 15 official plugins live under `plugins/` as standalone pure-Rust crates (AB
 ## Documentation
 
 - [Architecture & Configuration](docs/architecture.md) — Workspace layout, ABI v5 & `PluginBus`, 2-level XDG TOML, live reload
-- [Plugin Guide](docs/plugins.md) — Detailed reference, hotkeys, permissions & storage paths for all 15 plugins
+- [Plugin Guide](docs/plugins.md) — Detailed reference, hotkeys, permissions & storage paths for all 16 plugins
 - [Plugin Development Guide](docs/plugin-development.md) — Build, test & package ABI v5 plugins (see `examples/demo-plugin/`)
 - [Development & Build](docs/development.md) — Manual build commands, Xcode project, signing, `AppIntents` & TCC notes
 - [App Icon & Assets](docs/app-icon.md) — SVGs, Liquid Glass layers, Icon Composer bundle & `actool` pipeline

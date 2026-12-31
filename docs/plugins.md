@@ -1,6 +1,16 @@
 # Plugin Guide
 
-All 15 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
+All 16 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
+
+## Command Palette (`kuranne/command-palette`, `v0.1.0`)
+
+Optional host-level **Unified Command Palette** packaged as a standalone Store plugin (`modules/kuranne/command-palette.toml`) so Raycast/Alfred users never carry unused UI or hotkeys.
+
+- **Categories**: `Productivity`, `Utilities`, `System`
+- **Launcher & Shortcut**: `⌥Space` (customizable in **Shortcuts**) + Apple Spotlight `Open Command Palette` (slot **9/10**).
+- **Engine (Pure Rust)**: Subsequence/acronym fuzzy matcher, exponential-decay frecency (`~/.local/share/maitils/palette-frecency.json`), prefix routing (`@` apps, `:` plugin actions, `=` calc), math evaluator, and unit converter (`256 MB to GB`, `100 C to F`, etc.).
+- **Zero-Hardcoding Sources**: `PluginBus` automation actions & live `dynamic_source` options (with `Tab` inline argument chips), Maitils host controls (enable/disable/open settings/reload/updates), and installed macOS apps.
+- **Contributions**: Service provider `palette.command`, automation action `open_palette`, URL actions `maitils://kuranne/command-palette/open|toggle|search/<query>` (gated by opt-in `allow_url_triggers = false`).
 
 ## App Uninstaller (`kuranne/app-uninstaller`, `v0.1.0`)
 

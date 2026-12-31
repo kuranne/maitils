@@ -365,6 +365,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "maitils-plugin-command-palette"
+version = "0.1.0"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "maitils-plugin-demo"
 version = "0.1.0"
 dependencies = [

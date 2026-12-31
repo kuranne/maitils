@@ -48,6 +48,7 @@ final class AppModel {
     }
 
     @ObservationIgnored private let showWindowBox = MainWindowRequestBox()
+    @ObservationIgnored private let reloadConfigBox = MainWindowRequestBox()
     @ObservationIgnored private var configWatcher: ConfigFileWatcher?
 
     /// Creates the application graph backed by the Rust runtime core and dynamic plugin host.
@@ -63,6 +64,8 @@ final class AppModel {
         }
         let settingsRouter = SettingsRouter()
         let requestBox = showWindowBox
+        let reloadBox = reloadConfigBox
+        let updaterRef = self.updater
         self.runtime = rustRuntime
         self.router = settingsRouter
         self.plugins = PluginHostManager(
@@ -74,6 +77,16 @@ final class AppModel {
             openPluginShortcuts: { [weak settingsRouter, weak requestBox] id in
                 settingsRouter?.openPluginShortcuts(id)
                 requestBox?.handler?()
+            },
+            openMainTab: { [weak settingsRouter, weak requestBox] tab in
+                settingsRouter?.navigate(to: tab)
+                requestBox?.handler?()
+            },
+            reloadAllConfigsAction: { [weak reloadBox] in
+                reloadBox?.handler?()
+            },
+            checkForUpdatesAction: { [weak updaterRef] in
+                Task { await updaterRef?.checkForUpdates() }
             }
         )
 
@@ -98,6 +111,9 @@ final class AppModel {
         }
 
         refreshLoginItemStatus()
+        reloadBox.handler = { [weak self] in
+            self?.reloadAllConfigs()
+        }
     }
 
     /// Reloads all per-module TOML files from disk and fans out updates to every loaded plugin.

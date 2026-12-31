@@ -5,7 +5,7 @@ RELEASE_TAG="${1:-${RELEASE_TAG:-}}"
 GITHUB_REPOSITORY="${2:-${GITHUB_REPOSITORY:-}}"
 OUT_DIR="${3:-release-assets}"
 PLUGIN_API_VERSION="5"
-EXPECTED_PLUGINS="15"
+EXPECTED_PLUGINS="16"
 
 if [[ -z "$RELEASE_TAG" || -z "$GITHUB_REPOSITORY" ]]; then
     echo "Usage: $0 <release-tag> <owner/repo> [output-dir]" >&2

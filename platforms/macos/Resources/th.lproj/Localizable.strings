@@ -274,3 +274,20 @@
 "Cleaning selected leftovers…" = "กำลังล้างไฟล์ตกค้างที่เลือก…";
 "Back to Apps" = "กลับไปหน้ารายชื่อแอป";
 "%d skipped, %d failed" = "ข้าม %d, ล้มเหลว %d";
+
+/* Command Palette */
+"Search plugins, apps, commands, or = math…" = "ค้นหาปลั๊กอิน, แอป, คำสั่ง หรือ = คิดเลข…";
+"↵ Copy" = "↵ คัดลอก";
+"Copied %@" = "คัดลอก %@ แล้ว";
+"Enter %@ for %@" = "กรอก %@ สำหรับ %@";
+"Press ↵ to run or Esc to go back" = "กด ↵ เพื่อทำงาน หรือ Esc เพื่อย้อนกลับ";
+"No matching commands." = "ไม่พบคำสั่งที่ตรงกัน";
+"Open Maitils — Installed" = "เปิด Maitils — Installed";
+"Open Maitils — Store" = "เปิด Maitils — Store";
+"Open Maitils — Shortcuts" = "เปิด Maitils — Shortcuts";
+"Open Maitils — Settings" = "เปิด Maitils — Settings";
+"Open %@ Settings" = "เปิดตั้งค่า %@";
+"Enable" = "เปิดใช้งาน";
+"Disable" = "ปิดใช้งาน";
+"Enabled" = "เปิดใช้งานแล้ว";
+"Disabled" = "ปิดใช้งานแล้ว";
