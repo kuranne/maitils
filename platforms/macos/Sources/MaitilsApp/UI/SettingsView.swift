@@ -24,7 +24,7 @@ struct SettingsView: View {
     }
 
     private var versionString: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.0"
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.10.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return isDevChannel ? "\(short)-dev (\(build))" : "\(short) (\(build))"
     }
@@ -524,7 +524,7 @@ struct SettingsView: View {
             Text(t("Software Update")).textCase(nil)
         } footer: {
             SettingsInlineDescription(
-                text: t("Installed via Homebrew? Run: brew upgrade --cask --no-quarantine maitils")
+                text: t("Installed via Homebrew? Run: brew upgrade --cask maitils")
             )
         }
     }
@@ -773,7 +773,7 @@ struct SettingsView: View {
     }
 
     private func buildDiagnosticsMarkdown() -> String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.0"
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.10.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         let entries = plugins.installedInfo.values.map { info in
             MaitilsDiagnosticsPluginEntry(

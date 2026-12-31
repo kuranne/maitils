@@ -183,7 +183,7 @@
 "Download DMG" = "ดาวน์โหลด DMG";
 "Open Release" = "เปิดหน้า Release";
 "In-place updates apply to installed release builds only." = "การอัปเดตทับใช้ได้เฉพาะเวอร์ชันติดตั้งจริงเท่านั้น";
-"Installed via Homebrew? Run: brew upgrade --cask --no-quarantine maitils" = "ติดตั้งผ่าน Homebrew? รัน: brew upgrade --cask --no-quarantine maitils";
+"Installed via Homebrew? Run: brew upgrade --cask maitils" = "ติดตั้งผ่าน Homebrew? รัน: brew upgrade --cask maitils";
 "%d plugin update(s) available" = "มีปลั๊กอิน %d รายการพร้อมให้อัปเดต";
 "Update All" = "อัปเดตทั้งหมด";
 "Update All Plugins" = "อัปเดตปลั๊กอินทั้งหมด";
