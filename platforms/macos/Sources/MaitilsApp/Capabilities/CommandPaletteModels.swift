@@ -10,6 +10,36 @@ enum PalettePresentationMode: String, CaseIterable, Identifiable, Codable, Senda
     var id: String { rawValue }
 }
 
+/// Grid layout mode determining column count and notch zone boundaries.
+enum PaletteGridLayoutMode: String, Sendable {
+    case glassStage = "glass_stage"
+    case desktopCurtain = "desktop_curtain"
+
+    var columnCount: Int {
+        switch self {
+        case .glassStage: return 8
+        case .desktopCurtain: return 16
+        }
+    }
+
+    /// Valid contiguous cell range containing `slot` (prevents widgets from straddling the notch).
+    func zoneBounds(for slot: Int) -> Range<Int> {
+        switch self {
+        case .glassStage:
+            return 0..<8
+        case .desktopCurtain:
+            return slot < 8 ? 0..<8 : 8..<16
+        }
+    }
+}
+
+/// Persisted variable-span placement for a single `palette.widget` inside the grid.
+struct PaletteWidgetPlacement: Identifiable, Equatable, Codable, Sendable {
+    let id: String
+    var slot: Int
+    var span: Int
+}
+
 /// Lightweight host callbacks injected by `AppModel` / `PluginHostManager` so the optional
 /// `kuranne/command-palette` plugin can invoke host commands without bloating `maitils-core`.
 struct HostCommandCallbacks: Sendable {

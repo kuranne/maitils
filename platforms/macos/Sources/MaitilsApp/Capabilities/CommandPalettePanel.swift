@@ -10,10 +10,11 @@ final class CommandPaletteSession {
     var displayedItems: [PaletteItem] = []
     var calcResult: PaletteCalcResultDTO?
     var widgets: [PaletteWidgetDTO] = []
-    var widgetSlots: [PaletteWidgetDTO?] = Array(repeating: nil, count: CommandPaletteCapability.widgetSlotCount)
+    var activeGridMode: PaletteGridLayoutMode = .glassStage
+    var placedWidgets: [(placement: PaletteWidgetPlacement, widget: PaletteWidgetDTO)] = []
     var unplacedWidgets: [PaletteWidgetDTO] = []
     var isCommandHeld: Bool = false
-    var draggingSlotIndex: Int? = nil
+    var draggingWidgetID: String? = nil
     var selectedIndex: Int = 0
     var inlineArgSession: PaletteInlineArgSession?
     var showActionDrawer: Bool = false
@@ -29,6 +30,8 @@ final class CommandPaletteSession {
     @ObservationIgnored var onDismissRequest: ((Bool) -> Void)?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private(set) var lastExternalApp: NSRunningApplication?
+    @ObservationIgnored private var previousFocusApp: NSRunningApplication?
+    @ObservationIgnored private weak var previousMaitilsWindow: NSWindow?
     @ObservationIgnored private nonisolated(unsafe) var workspaceObserver: NSObjectProtocol?
     @ObservationIgnored private var allItemsByID: [String: PaletteItem] = [:]
 
@@ -67,16 +70,27 @@ final class CommandPaletteSession {
         }
     }
 
-    func prepareForShow(initialQuery: String?) {
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.bundleIdentifier != Bundle.main.bundleIdentifier {
-            lastExternalApp = front
+    func prepareForShow(initialQuery: String?, gridMode: PaletteGridLayoutMode = .glassStage, ignoringPanel: NSPanel? = nil) {
+        activeGridMode = gridMode
+        if let front = NSWorkspace.shared.frontmostApplication {
+            if front.bundleIdentifier == Bundle.main.bundleIdentifier {
+                previousFocusApp = nil
+                let candidate = NSApp.keyWindow ?? NSApp.mainWindow
+                previousMaitilsWindow = (candidate !== ignoringPanel) ? candidate : nil
+            } else {
+                lastExternalApp = front
+                previousFocusApp = front
+                previousMaitilsWindow = nil
+            }
+        } else {
+            previousFocusApp = nil
+            previousMaitilsWindow = nil
         }
         inlineArgSession = nil
         closeActionDrawer()
         showDropdownOnEmpty = false
         isCommandHeld = false
-        draggingSlotIndex = nil
+        draggingWidgetID = nil
         toastMessage = nil
         selectedIndex = 0
         searchQuery = initialQuery ?? ""
@@ -88,6 +102,22 @@ final class CommandPaletteSession {
         focusTrigger &+= 1
     }
 
+    /// Captures and clears the previous focus target so `Esc` returns cleanly to Maitils
+    /// when Maitils was frontmost, or back to the previously active external app otherwise.
+    func takeRestoreFocusAction() -> (@MainActor () -> Void) {
+        let win = previousMaitilsWindow
+        let app = previousFocusApp
+        previousMaitilsWindow = nil
+        previousFocusApp = nil
+        return {
+            if let win {
+                win.makeKeyAndOrderFront(nil)
+            } else if let app, !app.isTerminated {
+                app.activate()
+            }
+        }
+    }
+
     func cleanupAfterHide() {
         toastTask?.cancel()
         toastTask = nil
@@ -96,66 +126,115 @@ final class CommandPaletteSession {
         closeActionDrawer()
         showDropdownOnEmpty = false
         isCommandHeld = false
-        draggingSlotIndex = nil
+        draggingWidgetID = nil
     }
 
     func updateCommandHeld(_ held: Bool) {
         if isCommandHeld != held {
             isCommandHeld = held
             if !held {
-                draggingSlotIndex = nil
+                draggingWidgetID = nil
             }
         }
     }
 
-    private func currentSlotIDs() -> [String] {
-        var ids = widgetSlots.map { $0?.id ?? "" }
-        while ids.count < CommandPaletteCapability.widgetSlotCount {
-            ids.append("")
-        }
-        return Array(ids.prefix(CommandPaletteCapability.widgetSlotCount))
+    private func rangeOverlaps(_ a: Range<Int>, _ b: Range<Int>) -> Bool {
+        a.lowerBound < b.upperBound && b.lowerBound < a.upperBound
     }
 
     func refreshWidgets() {
         let all = PaletteWidgetLoader.loadAllWidgets()
         let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
         let hiddenSet = Set(capability.hiddenWidgets)
+        let mode = activeGridMode
 
-        var resolved = capability.widgetSlots
+        var resolved: [PaletteWidgetPlacement] = []
+        var occupied = Set<Int>()
         var seen = Set<String>()
-        for idx in resolved.indices {
-            let wid = resolved[idx]
-            if wid.isEmpty || hiddenSet.contains(wid) || byID[wid] == nil || !seen.insert(wid).inserted {
-                resolved[idx] = ""
-            }
+
+        for saved in capability.savedWidgetLayout(for: mode) {
+            guard !hiddenSet.contains(saved.id),
+                  byID[saved.id] != nil,
+                  seen.insert(saved.id).inserted else { continue }
+            let range = saved.slot..<(saved.slot + saved.span)
+            guard range.allSatisfy({ !occupied.contains($0) }) else { continue }
+            for c in range { occupied.insert(c) }
+            resolved.append(saved)
         }
 
+        // Auto-place newly available non-hidden widgets into contiguous free space (zone-aware).
+        let searchZones: [Range<Int>] = (mode == .desktopCurtain) ? [0..<8, 8..<16] : [0..<8]
         for candidate in all where !hiddenSet.contains(candidate.id) && !seen.contains(candidate.id) {
-            if let emptyIdx = resolved.firstIndex(where: \.isEmpty) {
-                resolved[emptyIdx] = candidate.id
+            var placed: PaletteWidgetPlacement?
+            let desired = min(max(candidate.defaultSpan, 1), CommandPaletteCapability.maxWidgetSpan)
+            outer: for span in stride(from: desired, through: 1, by: -1) {
+                for zone in searchZones {
+                    if zone.upperBound - span < zone.lowerBound { continue }
+                    for slot in zone.lowerBound...(zone.upperBound - span) {
+                        let r = slot..<(slot + span)
+                        if r.allSatisfy({ !occupied.contains($0) }) {
+                            placed = PaletteWidgetPlacement(id: candidate.id, slot: slot, span: span)
+                            for c in r { occupied.insert(c) }
+                            break outer
+                        }
+                    }
+                }
+            }
+            if let placed {
                 seen.insert(candidate.id)
+                resolved.append(placed)
             }
         }
 
-        widgetSlots = resolved.map { $0.isEmpty ? nil : byID[$0] }
-        widgets = widgetSlots.compactMap { $0 }
-        let placedSet = Set(resolved.filter { !$0.isEmpty })
-        unplacedWidgets = all.filter { !placedSet.contains($0.id) }
+        resolved.sort { $0.slot < $1.slot }
+        placedWidgets = resolved.compactMap { p in
+            guard let w = byID[p.id] else { return nil }
+            return (placement: p, widget: w)
+        }
+        widgets = placedWidgets.map(\.widget)
+        let placedIDs = Set(resolved.map(\.id))
+        unplacedWidgets = all.filter { !placedIDs.contains($0.id) }
     }
 
-    func moveWidgetSlot(from source: Int, to target: Int) {
-        capability.moveWidget(from: source, to: target, currentSlots: currentSlotIDs())
+    func moveWidget(id widgetID: String, toSlot targetSlot: Int) {
+        capability.moveWidget(
+            id: widgetID,
+            to: targetSlot,
+            mode: activeGridMode,
+            currentPlacements: placedWidgets.map(\.placement)
+        )
         refreshWidgets()
     }
 
-    func hideWidgetFromSlot(id widgetID: String) {
-        capability.hideWidget(id: widgetID, currentSlots: currentSlotIDs())
+    func resizeWidget(id widgetID: String, toSpan span: Int) {
+        capability.resizeWidget(
+            id: widgetID,
+            toSpan: span,
+            mode: activeGridMode,
+            currentPlacements: placedWidgets.map(\.placement)
+        )
+        refreshWidgets()
+    }
+
+    func hideWidget(id widgetID: String) {
+        capability.hideWidget(
+            id: widgetID,
+            mode: activeGridMode,
+            currentPlacements: placedWidgets.map(\.placement)
+        )
         refreshWidgets()
         showToast(L10n.tr("Widget removed"))
     }
 
-    func placeWidget(id widgetID: String, into slot: Int) {
-        capability.placeWidget(id: widgetID, into: slot, currentSlots: currentSlotIDs())
+    func placeWidget(id widgetID: String, atSlot slot: Int) {
+        let defaultSpan = unplacedWidgets.first(where: { $0.id == widgetID })?.defaultSpan ?? 2
+        capability.placeWidget(
+            id: widgetID,
+            at: slot,
+            span: defaultSpan,
+            mode: activeGridMode,
+            currentPlacements: placedWidgets.map(\.placement)
+        )
         refreshWidgets()
     }
 
@@ -476,11 +555,39 @@ final class CommandPaletteSession {
         }
     }
 
+    private static let digitKeyCodeMap: [UInt16: Int] = [
+        18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9,
+    ]
+
     func handleKeyDown(_ event: NSEvent) -> NSEvent? {
-        if event.modifierFlags.contains(.command),
-           event.charactersIgnoringModifiers?.lowercased() == "k" {
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+
+        if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "k" {
             toggleActionDrawer()
             return nil
+        }
+
+        // Cmd+1..9 triggers the matching visible item (or drawer action), with ANSI keycode fallback for Thai layout.
+        if mods == .command {
+            let digit: Int?
+            if let chars = event.charactersIgnoringModifiers, let parsed = Int(chars), (1...9).contains(parsed) {
+                digit = parsed
+            } else {
+                digit = Self.digitKeyCodeMap[event.keyCode]
+            }
+            if let digit {
+                let idx = digit - 1
+                if showActionDrawer {
+                    if secondaryActions.indices.contains(idx) {
+                        triggerSecondaryAction(secondaryActions[idx])
+                        return nil
+                    }
+                } else if inlineArgSession == nil && displayedItems.indices.contains(idx) {
+                    selectedIndex = idx
+                    execute(item: displayedItems[idx])
+                    return nil
+                }
+            }
         }
 
         switch event.keyCode {
@@ -563,7 +670,7 @@ final class CommandPalettePanelController {
         session.onDismissRequest = { [weak self] restore in
             self?.hide(restoreFocus: restore)
         }
-        session.prepareForShow(initialQuery: initialQuery)
+        session.prepareForShow(initialQuery: initialQuery, gridMode: .glassStage, ignoringPanel: panel)
 
         let targetPanel = ensurePanel()
         positionPanel(targetPanel)
@@ -574,12 +681,12 @@ final class CommandPalettePanelController {
 
     func hide(restoreFocus: Bool) {
         removeMonitors()
-        let prev = session.lastExternalApp
+        let restoreAction = session.takeRestoreFocusAction()
         session.cleanupAfterHide()
         panel?.orderOut(nil)
 
-        if restoreFocus, let prev, !prev.isTerminated {
-            prev.activate()
+        if restoreFocus {
+            restoreAction()
         }
     }
 
@@ -674,11 +781,11 @@ private struct CommandPaletteGlassStageView: View {
 
     private var shouldShowWidgets: Bool {
         guard session.inlineArgSession == nil else { return false }
-        guard !session.widgets.isEmpty || !session.unplacedWidgets.isEmpty else { return false }
+        guard !session.placedWidgets.isEmpty || !session.unplacedWidgets.isEmpty else { return false }
         return session.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty
             || session.capability.pinWidgetsVisible
             || session.isCommandHeld
-            || session.draggingSlotIndex != nil
+            || session.draggingWidgetID != nil
     }
 
     var body: some View {
@@ -863,6 +970,7 @@ struct PaletteResultsListView: View {
         // Read @Observable properties synchronously before ScrollViewReader so SwiftUI tracks changes.
         let items = session.displayedItems
         let selectedIdx = session.selectedIndex
+        let cmdHeld = session.isCommandHeld
 
         if items.isEmpty {
             VStack {
@@ -877,7 +985,12 @@ struct PaletteResultsListView: View {
                 ScrollView {
                     LazyVStack(spacing: 2) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                            PaletteResultRow(item: item, isSelected: idx == selectedIdx)
+                            PaletteResultRow(
+                                item: item,
+                                shortcutNumber: idx < 9 ? idx + 1 : nil,
+                                isSelected: idx == selectedIdx,
+                                isCommandHeld: cmdHeld
+                            )
                                 .id(item.id)
                                 .onTapGesture {
                                     session.selectedIndex = idx
@@ -904,14 +1017,15 @@ struct PaletteFooterBarView: View {
     var isCommandHeld: Bool = false
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             if isCommandHeld {
-                Text(L10n.tr("Hold ⌘: Drag to move · Click × to remove · + to add"))
+                Text(L10n.tr("⌘1–9 Run · Drag to move · Drag edge to resize (1–8u) · × Remove · + Add"))
                     .foregroundStyle(Color.accentColor)
                 Spacer()
             } else {
                 Text("↑↓ Navigate")
                 Text("↵ Run")
+                Text(L10n.tr("⌘1–9 Run"))
                 Text("Tab Arg")
                 Text("⌘K Actions")
                 Text(L10n.tr("⌘ Edit Widgets"))
@@ -929,7 +1043,9 @@ struct PaletteFooterBarView: View {
 
 private struct PaletteResultRow: View {
     let item: PaletteItem
+    let shortcutNumber: Int?
     let isSelected: Bool
+    let isCommandHeld: Bool
 
     var body: some View {
         HStack(spacing: 10) {
@@ -962,6 +1078,18 @@ private struct PaletteResultRow: View {
                 Text(badge)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+            }
+
+            if let shortcutNumber {
+                Text("⌘\(shortcutNumber)")
+                    .font(.system(.caption2, design: .monospaced).weight(isCommandHeld ? .semibold : .regular))
+                    .foregroundStyle(isCommandHeld ? Color.accentColor : Color.secondary.opacity(0.65))
+                    .padding(.horizontal, isCommandHeld ? 5 : 2)
+                    .padding(.vertical, 1)
+                    .background(
+                        Capsule()
+                            .fill(isCommandHeld ? Color.accentColor.opacity(0.16) : Color.clear)
+                    )
             }
         }
         .padding(.horizontal, 10)

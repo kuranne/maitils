@@ -164,22 +164,12 @@ impl MaitilsPlugin for CommandPalettePlugin {
                 options: vec![
                     UiPickerOption {
                         value: "glass_stage".into(),
-                        label: t(
-                            loc,
-                            "Glass Stage (Floating)",
-                            &[("th", "Glass Stage (หน้าต่างลอย)")],
-                        )
-                        .into(),
+                        label: "Glass Stage".into(),
                         system_image: Some("macwindow".into()),
                     },
                     UiPickerOption {
                         value: "desktop_curtain".into(),
-                        label: t(
-                            loc,
-                            "Desktop Curtain (2× Notch Pull-Down)",
-                            &[("th", "Desktop Curtain (ดึงหน้าจอลง 2× Notch)")],
-                        )
-                        .into(),
+                        label: "Desktop Curtain".into(),
                         system_image: Some("rectangle.topthird.inset.filled".into()),
                     },
                 ],
@@ -290,10 +280,10 @@ impl MaitilsPlugin for CommandPalettePlugin {
             tint: "blue".into(),
             help_text: t(
                 loc,
-                "Press ⌥Space to open. Prefixes: '@' apps, ':' plugin actions, '>' app menus, 'cb ' clipboard, '=' calculator. Hold ⌘ to remove or add widgets and drag any widget to another grid slot. Press Tab for inline arguments and ⌘K for secondary actions.",
+                "Press ⌥Space to open. Prefixes: '@' apps, ':' plugin actions, '>' app menus, 'cb ' clipboard, '=' calculator. Hold ⌘ for ⌘1–9 quick run, click × to remove, drag widgets across the grid (8 cells in Glass Stage, 16 in Desktop Curtain), and drag a widget edge to resize (1–8u).",
                 &[(
                     "th",
-                    "กด ⌥Space เพื่อเปิด ใช้ '@' แอป, ':' คำสั่งปลั๊กอิน, '>' เมนูแอป, 'cb ' คลิปบอร์ด, '=' คิดเลข กด ⌘ ค้างเพื่อลบ/เพิ่ม Widget และลากย้ายช่องได้ กด Tab กรอกพารามิเตอร์ และ ⌘K ดูคำสั่งเพิ่มเติม",
+                    "กด ⌥Space เพื่อเปิด ใช้ '@' แอป, ':' คำสั่งปลั๊กอิน, '>' เมนูแอป, 'cb ' คลิปบอร์ด, '=' คิดเลข กด ⌘ ค้างเพื่อกด ⌘1–9, กด × ลบ, ลากย้ายช่อง (Glass Stage 8 ช่อง / Desktop Curtain 16 ช่อง) และลากขอบเพื่อปรับขนาด (1–8u)",
                 )],
             )
             .into(),

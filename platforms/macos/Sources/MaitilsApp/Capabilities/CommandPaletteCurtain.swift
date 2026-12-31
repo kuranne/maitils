@@ -52,7 +52,7 @@ final class CommandPaletteCurtainController {
         session.onDismissRequest = { [weak self] restore in
             self?.hide(restoreFocus: restore)
         }
-        session.prepareForShow(initialQuery: initialQuery)
+        session.prepareForShow(initialQuery: initialQuery, gridMode: .desktopCurtain, ignoringPanel: panel)
 
         let screen = Self.activeScreen()
         guard let screen else { return }
@@ -94,15 +94,15 @@ final class CommandPaletteCurtainController {
             isExpanded = false
         }
 
-        let prev = session.lastExternalApp
+        let restoreAction = session.takeRestoreFocusAction()
         hideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(190))
             guard let self, !Task.isCancelled else { return }
             self.session.cleanupAfterHide()
             self.panel?.orderOut(nil)
             self.capturedSnapshot = nil
-            if restoreFocus, let prev, !prev.isTerminated {
-                prev.activate()
+            if restoreFocus {
+                restoreAction()
             }
         }
     }
@@ -256,6 +256,8 @@ private struct CommandPaletteCurtainView: View {
     @State private var slotFrames: [Int: CGRect] = [:]
     @State private var dragOffset: CGSize = .zero
     @State private var hoveredSlotIndex: Int? = nil
+    @State private var resizingWidgetID: String? = nil
+    @State private var previewResizeSpan: Int? = nil
 
     private var shouldShowDropdown: Bool {
         !session.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty
@@ -343,25 +345,20 @@ private struct CommandPaletteCurtainView: View {
             }
 
             HStack(spacing: 12) {
-                // Left zone: grid slots 0 and 1
-                HStack(spacing: 6) {
-                    ForEach(0..<2, id: \.self) { idx in
-                        curtainWidgetSlot(idx)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, 8)
+                // Left zone: 8 cells (0..<8)
+                curtainZone(columnRange: 0..<8)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 8)
 
                 // Center zone: Search pill directly beneath the physical notch clearance
                 searchPill
                     .frame(width: 340)
                     .padding(.bottom, 8)
 
-                // Right zone: grid slots 2 and 3 + compact Settings / permission button
+                // Right zone: 8 cells (8..<16) + compact Settings / permission button
                 HStack(spacing: 6) {
-                    ForEach(2..<4, id: \.self) { idx in
-                        curtainWidgetSlot(idx)
-                    }
+                    curtainZone(columnRange: 8..<16)
+                        .frame(maxWidth: .infinity)
 
                     if controller.showScreenRecordingHint {
                         Button {
@@ -407,41 +404,51 @@ private struct CommandPaletteCurtainView: View {
         .offset(y: controller.isExpanded ? 0 : -controller.curtainHeight)
     }
 
-    private func curtainWidgetSlot(_ idx: Int) -> some View {
-        let widget = session.widgetSlots.indices.contains(idx) ? session.widgetSlots[idx] : nil
-        return PaletteWidgetGridSlotView(
-            slotIndex: idx,
-            widget: widget,
+    private func curtainZone(columnRange: Range<Int>) -> some View {
+        PaletteWidgetGridZoneView(
+            columnRange: columnRange,
+            mode: .desktopCurtain,
+            placedWidgets: session.placedWidgets,
             unplacedWidgets: session.unplacedWidgets,
             isCompact: true,
             useGlassCards: false,
             isEditMode: session.isCommandHeld,
-            isDraggingAny: session.draggingSlotIndex != nil,
-            isBeingDragged: session.draggingSlotIndex == idx,
-            isDropTarget: hoveredSlotIndex == idx && session.draggingSlotIndex != idx && session.draggingSlotIndex != nil,
+            draggingWidgetID: session.draggingWidgetID,
             dragOffset: dragOffset,
+            hoveredSlotIndex: hoveredSlotIndex,
+            resizingWidgetID: resizingWidgetID,
+            previewResizeSpan: previewResizeSpan,
             onInvokeButton: { w, btn in
                 session.invokeWidgetButton(widget: w, button: btn)
             },
             onDelete: { widgetID in
-                session.hideWidgetFromSlot(id: widgetID)
+                session.hideWidget(id: widgetID)
             },
-            onAddWidget: { widgetID in
-                session.placeWidget(id: widgetID, into: idx)
+            onAddWidget: { widgetID, col in
+                session.placeWidget(id: widgetID, atSlot: col)
             },
-            onDragChanged: { slotIdx, point, translation in
-                session.draggingSlotIndex = slotIdx
+            onDragChanged: { widgetID, point, translation in
+                session.draggingWidgetID = widgetID
                 dragOffset = translation
                 hoveredSlotIndex = slotFrames.first(where: { $0.value.contains(point) })?.key
             },
-            onDragEnded: { slotIdx, point in
+            onDragEnded: { widgetID, point in
                 let target = slotFrames.first(where: { $0.value.contains(point) })?.key
-                session.draggingSlotIndex = nil
+                session.draggingWidgetID = nil
                 dragOffset = .zero
                 hoveredSlotIndex = nil
-                if let target, target != slotIdx {
-                    session.moveWidgetSlot(from: slotIdx, to: target)
+                if let target {
+                    session.moveWidget(id: widgetID, toSlot: target)
                 }
+            },
+            onResizeChanged: { widgetID, nextSpan in
+                resizingWidgetID = widgetID
+                previewResizeSpan = nextSpan
+            },
+            onResizeEnded: { widgetID, nextSpan in
+                resizingWidgetID = nil
+                previewResizeSpan = nil
+                session.resizeWidget(id: widgetID, toSpan: nextSpan)
             }
         )
     }

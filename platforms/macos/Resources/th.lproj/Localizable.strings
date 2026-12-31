@@ -308,3 +308,7 @@
 "Drop here" = "วางที่นี่";
 "⌘ Edit Widgets" = "⌘ แก้ไข Widget";
 "Hold ⌘: Drag to move · Click × to remove · + to add" = "กด ⌘ ค้าง: ลากเพื่อย้ายช่อง · กด × เพื่อลบ · กด + เพื่อเพิ่ม";
+"⌘1–9 Run" = "⌘1–9 รัน";
+"Width" = "ความกว้าง";
+"%du" = "%du";
+"⌘1–9 Run · Drag to move · Drag edge to resize (1–8u) · × Remove · + Add" = "⌘1–9 รัน · ลากย้ายช่อง · ลากขอบปรับขนาด (1–8u) · × ลบ · + เพิ่ม";

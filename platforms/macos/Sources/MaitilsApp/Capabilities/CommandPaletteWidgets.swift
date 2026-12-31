@@ -36,6 +36,7 @@ struct PaletteWidgetDTO: Identifiable, Equatable, Sendable {
     let meterValue: Double?
     let meterLabel: String?
     let rows: [KeyValueRow]
+    let defaultSpan: Int
 }
 
 /// Secondary action presented inside the `⌘K` Action Drawer.
@@ -241,6 +242,8 @@ enum PaletteWidgetLoader {
                   let v = r["value"] as? String else { return nil }
             return .init(key: k, value: v)
         }
+        let rawSpan = (dict["default_span"] as? Int) ?? (payload["default_span"] as? Int) ?? 2
+        let defaultSpan = min(max(rawSpan, 1), CommandPaletteCapability.maxWidgetSpan)
         return PaletteWidgetDTO(
             kind: kind,
             id: id,
@@ -252,7 +255,8 @@ enum PaletteWidgetLoader {
             buttons: buttons,
             meterValue: payload["value"] as? Double,
             meterLabel: payload["label"] as? String,
-            rows: rows
+            rows: rows,
+            defaultSpan: defaultSpan
         )
     }
 
@@ -273,179 +277,7 @@ enum PaletteWidgetLoader {
     }
 }
 
-/// Horizontal scrollable strip rendering declarative `palette.widget` templates.
-///
-/// Uses static `.glassEffect(.regular, in:)` backdrops per card without nesting
-/// `.glassEffect()` or wrapping foreground text inside a `GlassEffectContainer`.
-struct CommandPaletteWidgetStripView: View {
-    let widgets: [PaletteWidgetDTO]
-    let isCompact: Bool
-    let useGlassCards: Bool
-    let onInvokeButton: (PaletteWidgetDTO, PaletteWidgetButtonDTO) -> Void
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: isCompact ? 6 : 8) {
-                ForEach(widgets) { widget in
-                    widgetCard(widget)
-                }
-            }
-            .padding(.horizontal, isCompact ? 2 : 0)
-        }
-    }
-
-    @ViewBuilder
-    private func widgetCard(_ widget: PaletteWidgetDTO) -> some View {
-        let shape = RoundedRectangle(cornerRadius: isCompact ? 12 : 14, style: .continuous)
-        let content = widgetContent(widget)
-            .padding(.horizontal, isCompact ? 9 : 11)
-            .padding(.vertical, isCompact ? 6 : 8)
-
-        if useGlassCards {
-            content
-                .background {
-                    shape
-                        .fill(.clear)
-                        .glassEffect(.regular, in: shape)
-                }
-                .overlay(shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.6))
-                .clipShape(shape)
-        } else {
-            content
-                .background(Color.white.opacity(0.09), in: shape)
-                .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6))
-        }
-    }
-
-    @ViewBuilder
-    private func widgetContent(_ widget: PaletteWidgetDTO) -> some View {
-        let accent = PaletteWidgetLoader.tintColor(for: widget.tint)
-        let primaryColor: Color = useGlassCards ? .primary : .white
-        let secondaryColor: Color = useGlassCards ? .secondary : .white.opacity(0.68)
-
-        switch widget.kind {
-        case .tile:
-            HStack(spacing: isCompact ? 7 : 9) {
-                if let icon = widget.systemImage {
-                    Image(systemName: icon)
-                        .font(isCompact ? .caption : .subheadline)
-                        .foregroundStyle(accent)
-                        .frame(width: isCompact ? 18 : 22, height: isCompact ? 18 : 22)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(widget.title)
-                        .font((isCompact ? Font.caption2 : Font.caption).weight(.semibold))
-                        .foregroundStyle(primaryColor)
-                        .lineLimit(1)
-                    if let sub = widget.subtitle, !sub.isEmpty {
-                        Text(sub)
-                            .font(.caption2)
-                            .foregroundStyle(secondaryColor)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: isCompact ? 96 : 120, alignment: .leading)
-
-                if !widget.buttons.isEmpty {
-                    HStack(spacing: 4) {
-                        ForEach(isCompact ? Array(widget.buttons.prefix(2)) : widget.buttons) { btn in
-                            widgetButton(widget: widget, button: btn, isCompact: isCompact)
-                        }
-                    }
-                }
-            }
-
-        case .actionStrip:
-            HStack(spacing: 5) {
-                if let icon = widget.systemImage {
-                    Image(systemName: icon)
-                        .font(.caption)
-                        .foregroundStyle(accent)
-                }
-                ForEach(isCompact ? Array(widget.buttons.prefix(2)) : Array(widget.buttons.prefix(4))) { btn in
-                    widgetButton(widget: widget, button: btn, isCompact: isCompact)
-                }
-            }
-
-        case .meter:
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    if let icon = widget.systemImage {
-                        Image(systemName: icon)
-                            .font(.caption2)
-                            .foregroundStyle(accent)
-                    }
-                    Text(widget.title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(primaryColor)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if let label = widget.meterLabel {
-                        Text(label)
-                            .font(.caption2)
-                            .foregroundStyle(secondaryColor)
-                    }
-                }
-                ProgressView(value: min(max(widget.meterValue ?? 0, 0), 1))
-                    .tint(accent)
-                    .controlSize(.small)
-                    .frame(width: isCompact ? 96 : 130)
-            }
-
-        case .keyValue:
-            VStack(alignment: .leading, spacing: 2) {
-                Text(widget.title)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(secondaryColor)
-                    .lineLimit(1)
-                ForEach(widget.rows.prefix(isCompact ? 1 : 3)) { row in
-                    HStack(spacing: 6) {
-                        Text(row.key)
-                            .font(.caption2)
-                            .foregroundStyle(secondaryColor)
-                        Text(row.value)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(primaryColor)
-                    }
-                    .lineLimit(1)
-                }
-            }
-        }
-    }
-
-    private func widgetButton(
-        widget: PaletteWidgetDTO,
-        button: PaletteWidgetButtonDTO,
-        isCompact: Bool
-    ) -> some View {
-        Button {
-            onInvokeButton(widget, button)
-        } label: {
-            HStack(spacing: 3) {
-                if let icon = button.systemImage {
-                    Image(systemName: icon)
-                        .font(.system(size: isCompact ? 9 : 10, weight: .medium))
-                }
-                if !isCompact || button.systemImage == nil {
-                    Text(button.label)
-                        .font(.caption2.weight(.medium))
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, isCompact ? 6 : 7)
-            .padding(.vertical, isCompact ? 3 : 4)
-            .foregroundStyle(useGlassCards ? Color.primary : Color.white)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(useGlassCards ? Color.primary.opacity(0.08) : Color.white.opacity(0.14))
-            )
-        }
-        .buttonStyle(.plain)
-        .help(button.label)
-    }
-}
-
-/// Reports each widget slot's frame inside the shared `"paletteWidgetGrid"` coordinate space.
+/// Reports each grid cell's frame inside the shared `"paletteWidgetGrid"` coordinate space.
 struct PaletteWidgetSlotFrameKey: PreferenceKey {
     static let defaultValue: [Int: CGRect] = [:]
 
@@ -454,51 +286,212 @@ struct PaletteWidgetSlotFrameKey: PreferenceKey {
     }
 }
 
-/// Single interactive grid slot supporting drag-to-slot reordering and `⌘`-hold red `×` removal.
-struct PaletteWidgetGridSlotView: View {
-    let slotIndex: Int
-    let widget: PaletteWidgetDTO?
+/// Variable-span grid zone (`0..<8` in `Glass Stage`, or `0..<8` Left / `8..<16` Right in `Desktop Curtain`).
+///
+/// Widgets support spans from `1` to `8` units, drag-to-move across cells (even across the notch
+/// in `Desktop Curtain`), right-edge drag resizing in `⌘` mode, a `Width` (`1u..8u`) context menu,
+/// red circular `×` removal outside `.clipShape`, and `+` insertion menus on empty cells.
+struct PaletteWidgetGridZoneView: View {
+    let columnRange: Range<Int>
+    let mode: PaletteGridLayoutMode
+    let placedWidgets: [(placement: PaletteWidgetPlacement, widget: PaletteWidgetDTO)]
     let unplacedWidgets: [PaletteWidgetDTO]
     let isCompact: Bool
     let useGlassCards: Bool
     let isEditMode: Bool
-    let isDraggingAny: Bool
-    let isBeingDragged: Bool
-    let isDropTarget: Bool
+    let draggingWidgetID: String?
     let dragOffset: CGSize
+    let hoveredSlotIndex: Int?
+    let resizingWidgetID: String?
+    let previewResizeSpan: Int?
     let onInvokeButton: (PaletteWidgetDTO, PaletteWidgetButtonDTO) -> Void
     let onDelete: (String) -> Void
-    let onAddWidget: (String) -> Void
-    let onDragChanged: (Int, CGPoint, CGSize) -> Void
-    let onDragEnded: (Int, CGPoint) -> Void
+    let onAddWidget: (String, Int) -> Void
+    let onDragChanged: (String, CGPoint, CGSize) -> Void
+    let onDragEnded: (String, CGPoint) -> Void
+    let onResizeChanged: (String, Int) -> Void
+    let onResizeEnded: (String, Int) -> Void
 
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: isCompact ? 11 : 13, style: .continuous)
-        Group {
-            if let widget {
-                occupiedSlot(widget: widget, shape: shape)
-            } else {
-                emptySlot(shape: shape)
+    private var spacing: CGFloat { isCompact ? 4 : 6 }
+
+    private var occupiedCells: Set<Int> {
+        var set = Set<Int>()
+        for entry in placedWidgets {
+            let p = entry.placement
+            for c in p.slot..<(p.slot + p.span) {
+                set.insert(c)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: isCompact ? 42 : 48, maxHeight: isCompact ? 44 : 50)
-        .background(
-            GeometryReader { geo in
-                Color.clear.preference(
-                    key: PaletteWidgetSlotFrameKey.self,
-                    value: [slotIndex: geo.frame(in: .named("paletteWidgetGrid"))]
-                )
+        return set
+    }
+
+    private var activeDragRange: Range<Int>? {
+        guard let draggingID = draggingWidgetID,
+              let hovered = hoveredSlotIndex,
+              let entry = placedWidgets.first(where: { $0.placement.id == draggingID }) else {
+            return nil
+        }
+        let zone = mode.zoneBounds(for: hovered)
+        let span = entry.placement.span
+        let start = min(max(hovered, zone.lowerBound), max(zone.lowerBound, zone.upperBound - span))
+        return start..<(start + span)
+    }
+
+    private var activeResizeRange: Range<Int>? {
+        guard let resizingID = resizingWidgetID,
+              let previewSpan = previewResizeSpan,
+              let entry = placedWidgets.first(where: { $0.placement.id == resizingID }) else {
+            return nil
+        }
+        let p = entry.placement
+        return p.slot..<(p.slot + previewSpan)
+    }
+
+    private func maxFreeSpan(for placement: PaletteWidgetPlacement) -> Int {
+        let zone = mode.zoneBounds(for: placement.slot)
+        var upper = min(zone.upperBound, placement.slot + CommandPaletteCapability.maxWidgetSpan)
+        for other in placedWidgets where other.placement.id != placement.id {
+            if other.placement.slot >= placement.slot && other.placement.slot < upper {
+                upper = min(upper, other.placement.slot)
             }
-        )
-        .zIndex(isBeingDragged ? 20 : (isEditMode ? 2 : 0))
+        }
+        return max(1, upper - placement.slot)
+    }
+
+    var body: some View {
+        let colCount = columnRange.count
+        let height: CGFloat = isCompact ? 42 : 48
+        let occupied = occupiedCells
+        let isDraggingAny = draggingWidgetID != nil
+        let isResizingAny = resizingWidgetID != nil
+
+        GeometryReader { geo in
+            let totalWidth = max(0, geo.size.width)
+            let cellWidth = max(8, (totalWidth - spacing * CGFloat(max(0, colCount - 1))) / CGFloat(max(1, colCount)))
+
+            ZStack(alignment: .topLeading) {
+                // Layer 1: Underlying cell geometry & edit/drop grid
+                HStack(spacing: spacing) {
+                    ForEach(Array(columnRange), id: \.self) { col in
+                        gridCellBackground(
+                            col: col,
+                            isOccupied: occupied.contains(col),
+                            isDraggingAny: isDraggingAny,
+                            isResizingAny: isResizingAny
+                        )
+                        .frame(width: cellWidth, height: height)
+                        .background(
+                            GeometryReader { cellGeo in
+                                Color.clear.preference(
+                                    key: PaletteWidgetSlotFrameKey.self,
+                                    value: [col: cellGeo.frame(in: .named("paletteWidgetGrid"))]
+                                )
+                            }
+                        )
+                    }
+                }
+
+                // Layer 2: Variable-span positioned widget cards
+                ForEach(placedWidgets.filter { columnRange.contains($0.placement.slot) }, id: \.placement.id) { entry in
+                    let p = entry.placement
+                    let isBeingResized = (resizingWidgetID == p.id)
+                    let effectiveSpan = isBeingResized ? (previewResizeSpan ?? p.span) : p.span
+                    let localOffset = p.slot - columnRange.lowerBound
+                    let cardX = CGFloat(localOffset) * (cellWidth + spacing)
+                    let cardWidth = max(cellWidth, CGFloat(effectiveSpan) * cellWidth + CGFloat(max(0, effectiveSpan - 1)) * spacing)
+                    let isBeingDragged = (draggingWidgetID == p.id)
+                    let maxSpan = maxFreeSpan(for: p)
+
+                    widgetCard(
+                        widget: entry.widget,
+                        placement: p,
+                        span: effectiveSpan,
+                        maxSpan: maxSpan,
+                        cellWidth: cellWidth,
+                        height: height,
+                        isBeingDragged: isBeingDragged,
+                        isBeingResized: isBeingResized
+                    )
+                    .frame(width: cardWidth, height: height)
+                    .offset(
+                        x: cardX + (isBeingDragged ? dragOffset.width : 0),
+                        y: isBeingDragged ? dragOffset.height : 0
+                    )
+                    .zIndex(isBeingDragged ? 30 : (isBeingResized ? 25 : (isEditMode ? 5 : 1)))
+                }
+            }
+            .frame(width: totalWidth, height: height, alignment: .topLeading)
+        }
+        .frame(height: height)
     }
 
     @ViewBuilder
-    private func occupiedSlot(widget: PaletteWidgetDTO, shape: RoundedRectangle) -> some View {
-        let cardBody = slotContent(widget)
-            .padding(.horizontal, isCompact ? 7 : 9)
-            .padding(.vertical, isCompact ? 5 : 6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    private func gridCellBackground(
+        col: Int,
+        isOccupied: Bool,
+        isDraggingAny: Bool,
+        isResizingAny: Bool
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: isCompact ? 8 : 10, style: .continuous)
+        let inDragTarget = activeDragRange?.contains(col) == true
+        let inResizeTarget = activeResizeRange?.contains(col) == true
+
+        if isEditMode || isDraggingAny || isResizingAny {
+            ZStack {
+                shape.fill(
+                    (inDragTarget || inResizeTarget)
+                        ? Color.accentColor.opacity(0.22)
+                        : (useGlassCards ? Color.primary.opacity(0.04) : Color.white.opacity(0.05))
+                )
+                shape.strokeBorder(
+                    (inDragTarget || inResizeTarget)
+                        ? Color.accentColor
+                        : (useGlassCards ? Color.secondary.opacity(0.32) : Color.white.opacity(0.22)),
+                    style: StrokeStyle(lineWidth: (inDragTarget || inResizeTarget) ? 1.4 : 0.8, dash: [3, 2.5])
+                )
+
+                if !isOccupied && isEditMode && !isDraggingAny && !isResizingAny && !unplacedWidgets.isEmpty {
+                    Menu {
+                        ForEach(unplacedWidgets) { candidate in
+                            Button {
+                                onAddWidget(candidate.id, col)
+                            } label: {
+                                Label(candidate.title, systemImage: candidate.systemImage ?? "square.grid.2x2")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: isCompact ? 9 : 11, weight: .semibold))
+                            .foregroundStyle(useGlassCards ? Color.secondary : Color.white.opacity(0.75))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .help(L10n.tr("Add Widget"))
+                }
+            }
+        } else {
+            Color.clear
+        }
+    }
+
+    @ViewBuilder
+    private func widgetCard(
+        widget: PaletteWidgetDTO,
+        placement: PaletteWidgetPlacement,
+        span: Int,
+        maxSpan: Int,
+        cellWidth: CGFloat,
+        height: CGFloat,
+        isBeingDragged: Bool,
+        isBeingResized: Bool
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: isCompact ? 10 : 12, style: .continuous)
+        let cardBody = adaptiveContent(widget: widget, span: span)
+            .padding(.horizontal, span == 1 ? 4 : (isCompact ? 7 : 9))
+            .padding(.vertical, isCompact ? 4 : 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: span == 1 ? .center : .leading)
 
         let styledCard = Group {
             if useGlassCards {
@@ -508,30 +501,68 @@ struct PaletteWidgetGridSlotView: View {
                             .fill(.clear)
                             .glassEffect(.regular, in: shape)
                     }
-                    .overlay(shape.strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.6))
+                    .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
                     .clipShape(shape)
             } else {
                 cardBody
-                    .background(Color.white.opacity(0.10), in: shape)
-                    .overlay(shape.strokeBorder(Color.white.opacity(0.13), lineWidth: 0.6))
+                    .background(Color.white.opacity(0.11), in: shape)
+                    .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
                     .clipShape(shape)
             }
         }
 
         styledCard
             .overlay {
-                if isDropTarget {
-                    shape.strokeBorder(Color.accentColor, lineWidth: 1.5)
-                } else if isEditMode {
+                if isEditMode || isBeingResized {
                     shape.strokeBorder(
-                        Color.accentColor.opacity(0.55),
-                        style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+                        isBeingResized ? Color.accentColor : Color.accentColor.opacity(0.55),
+                        style: StrokeStyle(lineWidth: isBeingResized ? 1.5 : 1, dash: isBeingResized ? [] : [4, 3])
                     )
                 }
             }
-            // Place the red circular delete badge outside `.clipShape` so it is never clipped.
-            .overlay(alignment: .topTrailing) {
+            // Right-edge resize pill (higher priority gesture so edge dragging resizes, not moves).
+            .overlay(alignment: .trailing) {
                 if isEditMode && !isBeingDragged {
+                    ZStack {
+                        Capsule(style: .continuous)
+                            .fill(Color.accentColor)
+                            .frame(width: 4, height: height * 0.48)
+                    }
+                    .frame(width: 14, height: height)
+                    .contentShape(Rectangle())
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 2)
+                            .onChanged { value in
+                                let step = max(1, cellWidth + spacing)
+                                let deltaUnits = Int((value.translation.width / step).rounded())
+                                let nextSpan = min(max(placement.span + deltaUnits, 1), maxSpan)
+                                onResizeChanged(placement.id, nextSpan)
+                            }
+                            .onEnded { value in
+                                let step = max(1, cellWidth + spacing)
+                                let deltaUnits = Int((value.translation.width / step).rounded())
+                                let nextSpan = min(max(placement.span + deltaUnits, 1), maxSpan)
+                                onResizeEnded(placement.id, nextSpan)
+                            }
+                    )
+                    .help(String(format: L10n.tr("%du"), span))
+                }
+            }
+            // Live span badge while resizing.
+            .overlay(alignment: .bottomTrailing) {
+                if isBeingResized {
+                    Text(String(format: L10n.tr("%du"), span))
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color.accentColor))
+                        .offset(x: -4, y: -3)
+                }
+            }
+            // Red circular delete badge placed outside `.clipShape` so it is never clipped.
+            .overlay(alignment: .topTrailing) {
+                if isEditMode && !isBeingDragged && !isBeingResized {
                     Button {
                         onDelete(widget.id)
                     } label: {
@@ -547,163 +578,169 @@ struct PaletteWidgetGridSlotView: View {
                     .help(L10n.tr("Remove widget"))
                 }
             }
-            .scaleEffect(isBeingDragged ? 1.04 : 1.0)
-            .shadow(color: isBeingDragged ? .black.opacity(0.32) : .clear, radius: 10, y: 4)
-            .offset(isBeingDragged ? dragOffset : .zero)
+            .scaleEffect(isBeingDragged ? 1.03 : 1.0)
+            .shadow(color: isBeingDragged ? .black.opacity(0.34) : .clear, radius: 10, y: 4)
             .contentShape(shape)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 6, coordinateSpace: .named("paletteWidgetGrid"))
                     .onChanged { value in
-                        onDragChanged(slotIndex, value.location, value.translation)
+                        guard !isBeingResized else { return }
+                        onDragChanged(placement.id, value.location, value.translation)
                     }
                     .onEnded { value in
-                        onDragEnded(slotIndex, value.location)
+                        guard !isBeingResized else { return }
+                        onDragEnded(placement.id, value.location)
                     }
             )
-    }
-
-    @ViewBuilder
-    private func emptySlot(shape: RoundedRectangle) -> some View {
-        if isEditMode || isDraggingAny {
-            ZStack {
-                shape
-                    .fill(isDropTarget ? Color.accentColor.opacity(0.18) : (useGlassCards ? Color.primary.opacity(0.05) : Color.white.opacity(0.06)))
-                shape
-                    .strokeBorder(
-                        isDropTarget ? Color.accentColor : (useGlassCards ? Color.secondary.opacity(0.45) : Color.white.opacity(0.28)),
-                        style: StrokeStyle(lineWidth: isDropTarget ? 1.5 : 1, dash: [4, 3])
-                    )
-
-                if !isDraggingAny && !unplacedWidgets.isEmpty {
-                    Menu {
-                        ForEach(unplacedWidgets) { candidate in
-                            Button {
-                                onAddWidget(candidate.id)
-                            } label: {
-                                Label(candidate.title, systemImage: candidate.systemImage ?? "square.grid.2x2")
+            .contextMenu {
+                Menu(L10n.tr("Width")) {
+                    ForEach(1...max(1, maxSpan), id: \.self) { units in
+                        Button {
+                            onResizeEnded(placement.id, units)
+                        } label: {
+                            if units == placement.span {
+                                Label(String(format: L10n.tr("%du"), units), systemImage: "checkmark")
+                            } else {
+                                Text(String(format: L10n.tr("%du"), units))
                             }
                         }
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(useGlassCards ? Color.secondary : Color.white.opacity(0.75))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .contentShape(Rectangle())
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .help(L10n.tr("Add Widget"))
-                } else if isDraggingAny {
-                    Text(L10n.tr("Drop here"))
-                        .font(.caption2)
-                        .foregroundStyle(isDropTarget ? Color.accentColor : (useGlassCards ? Color.secondary : Color.white.opacity(0.55)))
+                }
+                Divider()
+                Button(role: .destructive) {
+                    onDelete(widget.id)
+                } label: {
+                    Label(L10n.tr("Remove widget"), systemImage: "trash")
                 }
             }
-        } else {
-            Color.clear
-        }
     }
 
     @ViewBuilder
-    private func slotContent(_ widget: PaletteWidgetDTO) -> some View {
+    private func adaptiveContent(widget: PaletteWidgetDTO, span: Int) -> some View {
         let accent = PaletteWidgetLoader.tintColor(for: widget.tint)
         let primaryColor: Color = useGlassCards ? .primary : .white
         let secondaryColor: Color = useGlassCards ? .secondary : .white.opacity(0.68)
 
-        switch widget.kind {
-        case .tile:
-            HStack(spacing: isCompact ? 5 : 6) {
-                if let icon = widget.systemImage {
-                    Image(systemName: icon)
-                        .font(.caption)
-                        .foregroundStyle(accent)
-                        .frame(width: 15, height: 15)
+        if span == 1 {
+            Button {
+                if let first = widget.buttons.first {
+                    onInvokeButton(widget, first)
                 }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(widget.title)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(primaryColor)
-                        .lineLimit(1)
-                    if let sub = widget.subtitle, !sub.isEmpty {
-                        Text(sub)
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(secondaryColor)
+            } label: {
+                Image(systemName: widget.systemImage ?? "square.grid.2x2")
+                    .font(isCompact ? .subheadline : .body)
+                    .foregroundStyle(accent)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(widget.title + (widget.subtitle.map { " — \($0)" } ?? ""))
+        } else {
+            switch widget.kind {
+            case .tile:
+                HStack(spacing: isCompact ? 5 : 7) {
+                    if let icon = widget.systemImage {
+                        Image(systemName: icon)
+                            .font(span >= 3 ? .subheadline : .caption)
+                            .foregroundStyle(accent)
+                            .frame(width: 16, height: 16)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(widget.title)
+                            .font((span >= 3 ? Font.caption : Font.caption2).weight(.semibold))
+                            .foregroundStyle(primaryColor)
                             .lineLimit(1)
+                        if let sub = widget.subtitle, !sub.isEmpty {
+                            Text(sub)
+                                .font(.system(size: span >= 3 ? 10 : 9.5))
+                                .foregroundStyle(secondaryColor)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    let maxButtons = span >= 5 ? widget.buttons.count : (span >= 3 ? 2 : 1)
+                    if maxButtons > 0 && !widget.buttons.isEmpty {
+                        HStack(spacing: 4) {
+                            ForEach(Array(widget.buttons.prefix(maxButtons))) { btn in
+                                slotButton(widget: widget, button: btn, showLabel: span >= 5)
+                            }
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
 
-                if let firstBtn = widget.buttons.first {
-                    slotButton(widget: widget, button: firstBtn)
-                }
-            }
-
-        case .actionStrip:
-            HStack(spacing: 4) {
-                if let icon = widget.systemImage {
-                    Image(systemName: icon)
-                        .font(.caption2)
-                        .foregroundStyle(accent)
-                }
-                ForEach(Array(widget.buttons.prefix(isCompact ? 2 : 3))) { btn in
-                    slotButton(widget: widget, button: btn)
-                }
-            }
-
-        case .meter:
-            VStack(alignment: .leading, spacing: 3) {
+            case .actionStrip:
                 HStack(spacing: 4) {
                     if let icon = widget.systemImage {
                         Image(systemName: icon)
                             .font(.caption2)
                             .foregroundStyle(accent)
                     }
+                    let maxButtons = span >= 5 ? widget.buttons.count : (span >= 3 ? 3 : 2)
+                    ForEach(Array(widget.buttons.prefix(maxButtons))) { btn in
+                        slotButton(widget: widget, button: btn, showLabel: span >= 4)
+                    }
+                    Spacer(minLength: 0)
+                }
+
+            case .meter:
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 4) {
+                        if let icon = widget.systemImage {
+                            Image(systemName: icon)
+                                .font(.caption2)
+                                .foregroundStyle(accent)
+                        }
+                        Text(widget.title)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(primaryColor)
+                            .lineLimit(1)
+                        Spacer(minLength: 2)
+                        if let label = widget.meterLabel {
+                            Text(label)
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(secondaryColor)
+                        }
+                    }
+                    ProgressView(value: min(max(widget.meterValue ?? 0, 0), 1))
+                        .tint(accent)
+                        .controlSize(.small)
+                }
+
+            case .keyValue:
+                VStack(alignment: .leading, spacing: 1) {
                     Text(widget.title)
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(primaryColor)
+                        .foregroundStyle(secondaryColor)
                         .lineLimit(1)
-                    Spacer(minLength: 2)
-                    if let label = widget.meterLabel {
-                        Text(label)
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(secondaryColor)
+                    HStack(spacing: 8) {
+                        ForEach(widget.rows.prefix(span >= 4 ? 3 : 1)) { row in
+                            HStack(spacing: 3) {
+                                Text(row.key)
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(secondaryColor)
+                                Text(row.value)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(primaryColor)
+                            }
+                            .lineLimit(1)
+                        }
                     }
-                }
-                ProgressView(value: min(max(widget.meterValue ?? 0, 0), 1))
-                    .tint(accent)
-                    .controlSize(.small)
-            }
-
-        case .keyValue:
-            VStack(alignment: .leading, spacing: 1) {
-                Text(widget.title)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(secondaryColor)
-                    .lineLimit(1)
-                if let row = widget.rows.first {
-                    HStack(spacing: 4) {
-                        Text(row.key)
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(secondaryColor)
-                        Text(row.value)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(primaryColor)
-                    }
-                    .lineLimit(1)
                 }
             }
         }
     }
 
-    private func slotButton(widget: PaletteWidgetDTO, button: PaletteWidgetButtonDTO) -> some View {
+    private func slotButton(widget: PaletteWidgetDTO, button: PaletteWidgetButtonDTO, showLabel: Bool) -> some View {
         Button {
             onInvokeButton(widget, button)
         } label: {
-            Group {
+            HStack(spacing: 3) {
                 if let icon = button.systemImage {
                     Image(systemName: icon)
                         .font(.system(size: 9.5, weight: .medium))
-                } else {
+                }
+                if showLabel || button.systemImage == nil {
                     Text(button.label)
                         .font(.system(size: 9.5, weight: .medium))
                         .lineLimit(1)
@@ -722,55 +759,63 @@ struct PaletteWidgetGridSlotView: View {
     }
 }
 
-/// 4-column interactive widget grid bar rendered above `Glass Stage`.
+/// 8-column interactive variable-span widget grid bar rendered above `Glass Stage`.
 struct CommandPaletteWidgetGridBar: View {
     @Bindable var session: CommandPaletteSession
     @State private var slotFrames: [Int: CGRect] = [:]
     @State private var dragOffset: CGSize = .zero
     @State private var hoveredSlotIndex: Int? = nil
+    @State private var resizingWidgetID: String? = nil
+    @State private var previewResizeSpan: Int? = nil
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(0..<CommandPaletteCapability.widgetSlotCount, id: \.self) { idx in
-                let widget = session.widgetSlots.indices.contains(idx) ? session.widgetSlots[idx] : nil
-                PaletteWidgetGridSlotView(
-                    slotIndex: idx,
-                    widget: widget,
-                    unplacedWidgets: session.unplacedWidgets,
-                    isCompact: false,
-                    useGlassCards: true,
-                    isEditMode: session.isCommandHeld,
-                    isDraggingAny: session.draggingSlotIndex != nil,
-                    isBeingDragged: session.draggingSlotIndex == idx,
-                    isDropTarget: hoveredSlotIndex == idx && session.draggingSlotIndex != idx && session.draggingSlotIndex != nil,
-                    dragOffset: dragOffset,
-                    onInvokeButton: { w, btn in
-                        session.invokeWidgetButton(widget: w, button: btn)
-                    },
-                    onDelete: { widgetID in
-                        session.hideWidgetFromSlot(id: widgetID)
-                    },
-                    onAddWidget: { widgetID in
-                        session.placeWidget(id: widgetID, into: idx)
-                    },
-                    onDragChanged: { slotIdx, point, translation in
-                        session.draggingSlotIndex = slotIdx
-                        dragOffset = translation
-                        hoveredSlotIndex = slotFrames.first(where: { $0.value.contains(point) })?.key
-                    },
-                    onDragEnded: { slotIdx, point in
-                        let target = slotFrames.first(where: { $0.value.contains(point) })?.key
-                        session.draggingSlotIndex = nil
-                        dragOffset = .zero
-                        hoveredSlotIndex = nil
-                        if let target, target != slotIdx {
-                            session.moveWidgetSlot(from: slotIdx, to: target)
-                        }
-                    }
-                )
+        PaletteWidgetGridZoneView(
+            columnRange: 0..<CommandPaletteCapability.glassGridColumns,
+            mode: .glassStage,
+            placedWidgets: session.placedWidgets,
+            unplacedWidgets: session.unplacedWidgets,
+            isCompact: false,
+            useGlassCards: true,
+            isEditMode: session.isCommandHeld,
+            draggingWidgetID: session.draggingWidgetID,
+            dragOffset: dragOffset,
+            hoveredSlotIndex: hoveredSlotIndex,
+            resizingWidgetID: resizingWidgetID,
+            previewResizeSpan: previewResizeSpan,
+            onInvokeButton: { w, btn in
+                session.invokeWidgetButton(widget: w, button: btn)
+            },
+            onDelete: { widgetID in
+                session.hideWidget(id: widgetID)
+            },
+            onAddWidget: { widgetID, col in
+                session.placeWidget(id: widgetID, atSlot: col)
+            },
+            onDragChanged: { widgetID, point, translation in
+                session.draggingWidgetID = widgetID
+                dragOffset = translation
+                hoveredSlotIndex = slotFrames.first(where: { $0.value.contains(point) })?.key
+            },
+            onDragEnded: { widgetID, point in
+                let target = slotFrames.first(where: { $0.value.contains(point) })?.key
+                session.draggingWidgetID = nil
+                dragOffset = .zero
+                hoveredSlotIndex = nil
+                if let target {
+                    session.moveWidget(id: widgetID, toSlot: target)
+                }
+            },
+            onResizeChanged: { widgetID, nextSpan in
+                resizingWidgetID = widgetID
+                previewResizeSpan = nextSpan
+            },
+            onResizeEnded: { widgetID, nextSpan in
+                resizingWidgetID = nil
+                previewResizeSpan = nil
+                session.resizeWidget(id: widgetID, toSpan: nextSpan)
             }
-        }
-        .padding(.top, 6)
+        )
+        .padding(.top, 8)
         .padding(.horizontal, 2)
         .coordinateSpace(name: "paletteWidgetGrid")
         .onPreferenceChange(PaletteWidgetSlotFrameKey.self) { frames in

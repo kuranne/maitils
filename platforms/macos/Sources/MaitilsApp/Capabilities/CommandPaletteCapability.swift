@@ -20,7 +20,9 @@ final class CommandPaletteRegistry {
 @Observable
 @MainActor
 final class CommandPaletteCapability: HostPluginCapability {
-    static let widgetSlotCount = 4
+    static let glassGridColumns = 8
+    static let curtainGridColumns = 16
+    static let maxWidgetSpan = 8
 
     static let defaultToggleHotkey = HotkeyBindingDTO(
         keyCode: 49, // Space
@@ -86,13 +88,10 @@ final class CommandPaletteCapability: HostPluginCapability {
     var hiddenWidgets: [String] {
         (values["hidden_widgets"] as? [String]) ?? []
     }
-    var widgetSlots: [String] {
-        let raw = (values["widget_slots"] as? [String]) ?? []
-        var slots = Array(raw.prefix(Self.widgetSlotCount))
-        while slots.count < Self.widgetSlotCount {
-            slots.append("")
-        }
-        return slots
+    var hasCustomWidgetLayout: Bool {
+        let glass = (values["glass_widget_layout"] as? [[String: Any]]) ?? []
+        let curtain = (values["curtain_widget_layout"] as? [[String: Any]]) ?? []
+        return !glass.isEmpty || !curtain.isEmpty
     }
     var hasScreenRecordingPermission: Bool {
         CGPreflightScreenCaptureAccess()
@@ -186,58 +185,163 @@ final class CommandPaletteCapability: HostPluginCapability {
         index.refreshAppsIfNeeded(force: force, onUpdated: onUpdated)
     }
 
-    // MARK: - Widget Grid Persistence
+    // MARK: - Variable-Span Widget Grid Persistence
 
-    private func normalizedSlots(_ raw: [String]) -> [String] {
-        var slots = Array(raw.prefix(Self.widgetSlotCount))
-        while slots.count < Self.widgetSlotCount {
-            slots.append("")
+    private func layoutKey(for mode: PaletteGridLayoutMode) -> String {
+        switch mode {
+        case .glassStage: return "glass_widget_layout"
+        case .desktopCurtain: return "curtain_widget_layout"
         }
-        return slots
     }
 
-    func moveWidget(from sourceSlot: Int, to targetSlot: Int, currentSlots: [String]) {
-        var slots = normalizedSlots(currentSlots)
-        guard slots.indices.contains(sourceSlot), slots.indices.contains(targetSlot), sourceSlot != targetSlot else {
-            return
+    func savedWidgetLayout(for mode: PaletteGridLayoutMode) -> [PaletteWidgetPlacement] {
+        let key = layoutKey(for: mode)
+        guard let rawList = values[key] as? [[String: Any]] else { return [] }
+        var result: [PaletteWidgetPlacement] = []
+        var occupied = Set<Int>()
+        var seenIDs = Set<String>()
+
+        for entry in rawList {
+            guard let wid = entry["id"] as? String, !wid.isEmpty, seenIDs.insert(wid).inserted,
+                  let rawSlot = entry["slot"] as? Int,
+                  let rawSpan = entry["span"] as? Int else { continue }
+            let clampedSlot = min(max(rawSlot, 0), mode.columnCount - 1)
+            let zone = mode.zoneBounds(for: clampedSlot)
+            let maxSpanInZone = min(Self.maxWidgetSpan, zone.upperBound - clampedSlot)
+            let clampedSpan = min(max(rawSpan, 1), max(1, maxSpanInZone))
+            let range = clampedSlot..<(clampedSlot + clampedSpan)
+            guard range.allSatisfy({ !occupied.contains($0) }) else { continue }
+            for cell in range { occupied.insert(cell) }
+            result.append(PaletteWidgetPlacement(id: wid, slot: clampedSlot, span: clampedSpan))
         }
-        slots.swapAt(sourceSlot, targetSlot)
-        values["widget_slots"] = slots
+        return result.sorted { $0.slot < $1.slot }
+    }
+
+    func saveWidgetLayout(_ placements: [PaletteWidgetPlacement], for mode: PaletteGridLayoutMode) {
+        let key = layoutKey(for: mode)
+        values[key] = placements.sorted { $0.slot < $1.slot }.map {
+            ["id": $0.id, "slot": $0.slot, "span": $0.span]
+        }
         persistConfig()
         notifyChanged()
     }
 
-    func hideWidget(id widgetID: String, currentSlots: [String]) {
-        var slots = normalizedSlots(currentSlots)
-        for idx in slots.indices where slots[idx] == widgetID {
-            slots[idx] = ""
+    private func rangeOverlaps(_ a: Range<Int>, _ b: Range<Int>) -> Bool {
+        a.lowerBound < b.upperBound && b.lowerBound < a.upperBound
+    }
+
+    private func maxFreeSpan(
+        at slot: Int,
+        excluding widgetID: String,
+        in placements: [PaletteWidgetPlacement],
+        mode: PaletteGridLayoutMode
+    ) -> Int {
+        let zone = mode.zoneBounds(for: slot)
+        var upper = min(zone.upperBound, slot + Self.maxWidgetSpan)
+        for p in placements where p.id != widgetID && p.slot >= slot && p.slot < upper {
+            upper = min(upper, p.slot)
         }
+        return max(1, upper - slot)
+    }
+
+    func moveWidget(
+        id widgetID: String,
+        to rawTargetSlot: Int,
+        mode: PaletteGridLayoutMode,
+        currentPlacements: [PaletteWidgetPlacement]
+    ) {
+        var list = currentPlacements
+        guard let idx = list.firstIndex(where: { $0.id == widgetID }) else { return }
+        let moving = list[idx]
+        let clampedTarget = min(max(rawTargetSlot, 0), mode.columnCount - 1)
+        let targetZone = mode.zoneBounds(for: clampedTarget)
+        let startSlot = min(max(clampedTarget, targetZone.lowerBound), max(targetZone.lowerBound, targetZone.upperBound - moving.span))
+        let targetRange = startSlot..<(startSlot + moving.span)
+
+        guard startSlot != moving.slot else { return }
+        let collisions = list.indices.filter { otherIdx in
+            otherIdx != idx && rangeOverlaps(targetRange, list[otherIdx].slot..<(list[otherIdx].slot + list[otherIdx].span))
+        }
+
+        if collisions.isEmpty {
+            list[idx].slot = startSlot
+            saveWidgetLayout(list, for: mode)
+        } else if collisions.count == 1 {
+            // Attempt clean swap with the single colliding widget inside the moved widget's old zone.
+            let otherIdx = collisions[0]
+            let other = list[otherIdx]
+            let oldZone = mode.zoneBounds(for: moving.slot)
+            let swapSlot = min(max(moving.slot, oldZone.lowerBound), max(oldZone.lowerBound, oldZone.upperBound - other.span))
+            let swapRange = swapSlot..<(swapSlot + other.span)
+            let otherBlocked = list.indices.contains { k in
+                k != idx && k != otherIdx && rangeOverlaps(swapRange, list[k].slot..<(list[k].slot + list[k].span))
+            }
+            if !otherBlocked && !rangeOverlaps(targetRange, swapRange) {
+                list[idx].slot = startSlot
+                list[otherIdx].slot = swapSlot
+                saveWidgetLayout(list, for: mode)
+            }
+        }
+    }
+
+    func resizeWidget(
+        id widgetID: String,
+        toSpan rawSpan: Int,
+        mode: PaletteGridLayoutMode,
+        currentPlacements: [PaletteWidgetPlacement]
+    ) {
+        var list = currentPlacements
+        guard let idx = list.firstIndex(where: { $0.id == widgetID }) else { return }
+        let maxSpan = maxFreeSpan(at: list[idx].slot, excluding: widgetID, in: list, mode: mode)
+        let nextSpan = min(max(rawSpan, 1), maxSpan)
+        guard nextSpan != list[idx].span else { return }
+        list[idx].span = nextSpan
+        saveWidgetLayout(list, for: mode)
+    }
+
+    func hideWidget(
+        id widgetID: String,
+        mode: PaletteGridLayoutMode,
+        currentPlacements: [PaletteWidgetPlacement]
+    ) {
+        let updated = currentPlacements.filter { $0.id != widgetID }
         var hidden = hiddenWidgets
         if !hidden.contains(widgetID) {
             hidden.append(widgetID)
         }
-        values["widget_slots"] = slots
         values["hidden_widgets"] = hidden
+        values[layoutKey(for: mode)] = updated.sorted { $0.slot < $1.slot }.map {
+            ["id": $0.id, "slot": $0.slot, "span": $0.span]
+        }
         persistConfig()
         notifyChanged()
     }
 
-    func placeWidget(id widgetID: String, into slotIndex: Int, currentSlots: [String]) {
-        var slots = normalizedSlots(currentSlots)
-        guard slots.indices.contains(slotIndex) else { return }
-        for idx in slots.indices where slots[idx] == widgetID {
-            slots[idx] = ""
+    func placeWidget(
+        id widgetID: String,
+        at rawSlot: Int,
+        span desiredSpan: Int,
+        mode: PaletteGridLayoutMode,
+        currentPlacements: [PaletteWidgetPlacement]
+    ) {
+        var list = currentPlacements.filter { $0.id != widgetID }
+        let slot = min(max(rawSlot, 0), mode.columnCount - 1)
+        let maxSpan = maxFreeSpan(at: slot, excluding: widgetID, in: list, mode: mode)
+        let finalSpan = min(max(desiredSpan, 1), maxSpan)
+        let range = slot..<(slot + finalSpan)
+        guard !list.contains(where: { rangeOverlaps(range, $0.slot..<($0.slot + $0.span)) }) else {
+            return
         }
-        slots[slotIndex] = widgetID
+        list.append(PaletteWidgetPlacement(id: widgetID, slot: slot, span: finalSpan))
         var hidden = hiddenWidgets
         hidden.removeAll { $0 == widgetID }
-        values["widget_slots"] = slots
         values["hidden_widgets"] = hidden
-        persistConfig()
-        notifyChanged()
+        saveWidgetLayout(list, for: mode)
     }
 
     func resetWidgetLayout() {
+        values["glass_widget_layout"] = [[String: Any]]()
+        values["curtain_widget_layout"] = [[String: Any]]()
         values["widget_slots"] = [String]()
         values["hidden_widgets"] = [String]()
         persistConfig()
@@ -359,7 +463,7 @@ final class CommandPaletteCapability: HostPluginCapability {
             "pin_widgets_visible": pinWidgetsVisible,
             "has_screen_recording": hasScreenRecordingPermission,
             "hidden_widget_count": hiddenWidgets.count,
-            "has_custom_widget_layout": !widgetSlots.allSatisfy(\.isEmpty),
+            "has_custom_widget_layout": hasCustomWidgetLayout,
             "indexed_count": count,
             "frecency_count": frecencyEntries.count,
             "config_path": configPath,
@@ -606,7 +710,8 @@ final class CommandPaletteCapability: HostPluginCapability {
             "allow_curtain_on_external_displays": false,
             "pin_widgets_visible": false,
             "hidden_widgets": [String](),
-            "widget_slots": [String](),
+            "glass_widget_layout": [[String: Any]](),
+            "curtain_widget_layout": [[String: Any]](),
             "open_hotkey": [
                 "key_code": Int(defaultToggleHotkey.keyCode),
                 "modifiers": Int(defaultToggleHotkey.modifiers),
