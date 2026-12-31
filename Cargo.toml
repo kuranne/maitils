@@ -12,6 +12,7 @@ members = [
     "plugins/keep-awake",
     "plugins/layout-fixer",
     "plugins/agent-noti",
+    "plugins/app-uninstaller",
     "plugins/audio-router",
     "plugins/menu-action",
     "plugins/menu-bar",

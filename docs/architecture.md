@@ -13,8 +13,9 @@ utils/
 │   ├── maitils-plugin-sdk/     # Stateful plugin trait, open UI/effect builders & export macro
 │   ├── maitils-core/           # Neutral PluginBus, v5 loader, XDG TOML store, migrations, engines
 │   └── maitils-ffi/            # QueryInterface-first C ABI (`maitils_runtime_get_extension`)
-├── plugins/                    # 14 standalone pure-Rust cdylib plugins (independent SemVer)
+├── plugins/                    # 15 standalone pure-Rust cdylib plugins (independent SemVer)
 │   ├── agent-noti/
+│   ├── app-uninstaller/
 │   ├── audio-router/
 │   ├── automation/
 │   ├── clipboard/

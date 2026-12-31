@@ -13,6 +13,7 @@ body:
         - Automation (kuranne/automation)
         - Audio Router (kuranne/audio-router)
         - Screen OCR & QR (kuranne/screen-ocr)
+        - App Uninstaller (kuranne/app-uninstaller)
         - Window Layout (kuranne/window-layout)
         - Workspace Flow (kuranne/workspace-flow)
         - Quick Look (kuranne/quicklook)

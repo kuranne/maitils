@@ -1064,6 +1064,8 @@ public final class PluginHostManager {
 
         let capability: any HostPluginCapability
         switch info.id {
+        case "kuranne/app-uninstaller":
+            capability = AppUninstallerCapability(runtime: runtime)
         case "kuranne/automation":
             capability = AutomationCapability(runtime: runtime)
         case "kuranne/audio-router":
