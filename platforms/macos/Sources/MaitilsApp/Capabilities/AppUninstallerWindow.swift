@@ -32,10 +32,15 @@ final class AppUninstallerViewModel {
     var useHomebrewUninstall = true
     var quitRunningAndUnloadAgents: Bool
     var flushCfprefsd: Bool
+    enum PendingPermanentTarget: Sendable {
+        case uninstall
+        case orphans
+    }
+
     var residuals: [ResidualItemDTO] = []
     var isScanningResiduals = false
     var permissionLimitedPaths: [String] = []
-    var showPermanentDeleteConfirm = false
+    var pendingPermanentTarget: PendingPermanentTarget?
 
     // Step 3
     var isExecuting = false
@@ -49,6 +54,7 @@ final class AppUninstallerViewModel {
     var isScanningOrphans = false
     var orphanPermissionLimitedPaths: [String] = []
     var orphanReport: ReportOutputDTO?
+    var orphanOutcomes: [ExecutionItemOutcomeDTO] = []
     var hasScannedOrphans = false
 
     init(capability: AppUninstallerCapability) {
@@ -263,15 +269,36 @@ final class AppUninstallerViewModel {
 
     func triggerExecute() {
         if deleteMode == .permanent {
-            showPermanentDeleteConfirm = true
+            pendingPermanentTarget = .uninstall
         } else {
             runExecution()
+        }
+    }
+
+    func triggerCleanOrphans() {
+        guard !selectedOrphanItems.isEmpty, !isExecuting else { return }
+        if deleteMode == .permanent {
+            pendingPermanentTarget = .orphans
+        } else {
+            cleanSelectedOrphans()
+        }
+    }
+
+    func confirmPendingPermanentDelete() {
+        guard let target = pendingPermanentTarget else { return }
+        pendingPermanentTarget = nil
+        switch target {
+        case .uninstall:
+            runExecution()
+        case .orphans:
+            cleanSelectedOrphans()
         }
     }
 
     func runExecution() {
         guard let app = selectedApp, !isExecuting else { return }
         activeTask?.cancel()
+        sizingTask?.cancel()
         isExecuting = true
         step = .summary
         progressMessages = []
@@ -317,12 +344,24 @@ final class AppUninstallerViewModel {
             self.latestReport = result.report
             self.isExecuting = false
 
+            let removedPaths = Set(result.outcomes.filter { $0.status == .removed }.map(\.path))
+            self.residuals = self.residuals.compactMap { item in
+                if removedPaths.contains(item.path) || !AppUninstallerExecutor.itemExistsOnDisk(item.path) {
+                    return nil
+                }
+                var copy = item
+                copy.isSelected = false
+                return copy
+            }
+
             if self.mode == .uninstall {
                 self.capability.emitTrigger(
                     id: "kuranne/app-uninstaller.app.uninstalled",
                     target: app.bundleID.isEmpty ? app.name : app.bundleID
                 )
-                self.installedApps.removeAll { $0.path == app.path }
+                if !AppUninstallerExecutor.itemExistsOnDisk(app.path) {
+                    self.installedApps.removeAll { $0.path == app.path }
+                }
             } else if self.mode == .resetData {
                 self.capability.emitTrigger(
                     id: "kuranne/app-uninstaller.app.reset",
@@ -409,8 +448,10 @@ final class AppUninstallerViewModel {
     func cleanSelectedOrphans() {
         let items = selectedOrphanItems
         guard !items.isEmpty, !isExecuting else { return }
+        sizingTask?.cancel()
         isExecuting = true
         orphanReport = nil
+        orphanOutcomes = []
         let req = AppUninstallerExecutor.ExecutionRequest(
             mode: .orphanCleanup,
             app: nil,
@@ -432,13 +473,25 @@ final class AppUninstallerViewModel {
                 onUnsuppressAppName: { _ in },
                 onProgress: { _ in }
             )
+            self.orphanOutcomes = result.outcomes
             self.orphanReport = result.report
             self.isExecuting = false
             self.capability.emitTrigger(id: "kuranne/app-uninstaller.orphans.cleaned")
+
             let removedPaths = Set(result.outcomes.filter { $0.status == .removed }.map(\.path))
+            let untouchedOrFailedPaths = Set(result.outcomes.filter { $0.status != .removed }.map(\.path))
             self.orphanGroups = self.orphanGroups.compactMap { group in
                 var g = group
-                g.items.removeAll { removedPaths.contains($0.path) }
+                g.items = g.items.compactMap { item in
+                    if removedPaths.contains(item.path) || !AppUninstallerExecutor.itemExistsOnDisk(item.path) {
+                        return nil
+                    }
+                    var copy = item
+                    if untouchedOrFailedPaths.contains(item.path) {
+                        copy.isSelected = false
+                    }
+                    return copy
+                }
                 return g.items.isEmpty ? nil : g
             }
         }
@@ -636,13 +689,18 @@ private struct AppUninstallerWindowView: View {
         }
         .confirmationDialog(
             L10n.tr("Permanently delete selected items?"),
-            isPresented: $viewModel.showPermanentDeleteConfirm,
+            isPresented: Binding(
+                get: { viewModel.pendingPermanentTarget != nil },
+                set: { if !$0 { viewModel.pendingPermanentTarget = nil } }
+            ),
             titleVisibility: .visible
         ) {
             Button(L10n.tr("Permanently Delete"), role: .destructive) {
-                viewModel.runExecution()
+                viewModel.confirmPendingPermanentDelete()
             }
-            Button(L10n.tr("Cancel"), role: .cancel) {}
+            Button(L10n.tr("Cancel"), role: .cancel) {
+                viewModel.pendingPermanentTarget = nil
+            }
         } message: {
             Text(L10n.tr("Permanent Delete bypasses macOS Trash and cannot be undone."))
         }
@@ -1136,7 +1194,7 @@ private struct WizardStep3Summary: View {
 
                 HStack {
                     Spacer()
-                    Button(L10n.tr("Uninstall Another")) {
+                    Button(viewModel.mode == .resetData ? L10n.tr("Back to Apps") : L10n.tr("Uninstall Another")) {
                         viewModel.resetToStep1()
                     }
                     .controlSize(.regular)
@@ -1178,20 +1236,51 @@ private struct OrphansTabView: View {
                     .padding(.horizontal, 20)
             }
 
-            if let report = viewModel.orphanReport {
-                HStack(spacing: 10) {
-                    SettingsStatusText(
-                        text: String(
-                            format: L10n.tr("Cleaned %d item(s) · Reclaimed %@"),
-                            report.removedCount,
-                            report.formattedReclaimed
-                        )
-                    )
+            if viewModel.isExecuting {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(L10n.tr("Cleaning selected leftovers…"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Spacer()
-                    Button(L10n.tr("Copy Report")) { viewModel.copyReport(report) }
-                        .controlSize(.regular)
-                    Button(L10n.tr("Export Report…")) { viewModel.exportReport(report) }
-                        .controlSize(.regular)
+                }
+                .padding(.horizontal, 20)
+            }
+
+            if let report = viewModel.orphanReport {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 10) {
+                        SettingsStatusText(
+                            text: String(
+                                format: L10n.tr("Cleaned %d item(s) · Reclaimed %@"),
+                                report.removedCount,
+                                report.formattedReclaimed
+                            )
+                        )
+                        if report.skippedCount > 0 || report.failedCount > 0 {
+                            SettingsStatusText(
+                                text: String(
+                                    format: L10n.tr("%d skipped, %d failed"),
+                                    report.skippedCount,
+                                    report.failedCount
+                                ),
+                                isWarning: true
+                            )
+                        }
+                        Spacer()
+                        Button(L10n.tr("Copy Report")) { viewModel.copyReport(report) }
+                            .controlSize(.regular)
+                        Button(L10n.tr("Export Report…")) { viewModel.exportReport(report) }
+                            .controlSize(.regular)
+                    }
+                    if let firstIssue = viewModel.orphanOutcomes.first(where: { $0.status != .removed })?.note,
+                       !firstIssue.isEmpty {
+                        Text(firstIssue)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
                 }
                 .padding(.horizontal, 20)
             }
@@ -1261,7 +1350,7 @@ private struct OrphansTabView: View {
                 .foregroundStyle(.secondary)
 
                 Button(L10n.tr("Clean Selected")) {
-                    viewModel.cleanSelectedOrphans()
+                    viewModel.triggerCleanOrphans()
                 }
                 .controlSize(.regular)
                 .buttonStyle(.borderedProminent)

@@ -271,3 +271,6 @@
 "Search orphaned apps or paths…" = "Search orphaned apps or paths…";
 "No matching orphaned leftovers." = "No matching orphaned leftovers.";
 "%d app(s)" = "%d app(s)";
+"Cleaning selected leftovers…" = "Cleaning selected leftovers…";
+"Back to Apps" = "Back to Apps";
+"%d skipped, %d failed" = "%d skipped, %d failed";

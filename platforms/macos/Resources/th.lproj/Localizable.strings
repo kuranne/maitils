@@ -271,3 +271,6 @@
 "Search orphaned apps or paths…" = "ค้นหาแอปหรือไฟล์ตกค้าง…";
 "No matching orphaned leftovers." = "ไม่พบไฟล์ตกค้างที่ตรงกัน";
 "%d app(s)" = "%d แอป";
+"Cleaning selected leftovers…" = "กำลังล้างไฟล์ตกค้างที่เลือก…";
+"Back to Apps" = "กลับไปหน้ารายชื่อแอป";
+"%d skipped, %d failed" = "ข้าม %d, ล้มเหลว %d";

@@ -25,6 +25,11 @@ enum AppUninstallerExecutor {
         let report: ReportOutputDTO
     }
 
+    /// Checks whether a path (including a broken symlink) still exists on disk without following links.
+    static func itemExistsOnDisk(_ path: String) -> Bool {
+        (try? FileManager.default.attributesOfItem(atPath: path)) != nil
+    }
+
     /// Executes the requested removal workflow and streams human-readable progress messages.
     static func execute(
         request: ExecutionRequest,
@@ -90,7 +95,11 @@ enum AppUninstallerExecutor {
            let brewPath = request.brewPath {
             handledByBrew = true
             onProgress(String(format: L10n.tr("Running brew uninstall --cask %@…"), cask.token))
-            let brewRes = await ProcessRunner.runAsync(brewPath, arguments: ["uninstall", "--cask", cask.token])
+            let brewRes = await ProcessRunner.runAsync(
+                brewPath,
+                arguments: ["uninstall", "--cask", cask.token],
+                environment: AppUninstallerScanner.brewEnvironment
+            )
             if brewRes.succeeded {
                 caskResult = "Uninstalled via Homebrew (no --zap)"
             } else {
@@ -110,13 +119,17 @@ enum AppUninstallerExecutor {
         for item in allowedItems {
             if handledByBrew && item.category == .appBundle {
                 // Skip explicit app bundle delete because Homebrew Stage 1 already uninstalled it.
-                if let app = request.app, !fm.fileExists(atPath: app.path) {
+                if let app = request.app, !Self.itemExistsOnDisk(app.path) {
                     outcomes.append(ExecutionItemOutcomeDTO(path: item.path, status: .removed, sizeBytes: item.sizeBytes, note: "Removed by Homebrew"))
                 }
                 continue
             }
-            if !fm.fileExists(atPath: item.path) {
-                outcomes.append(ExecutionItemOutcomeDTO(path: item.path, status: .skipped, sizeBytes: item.sizeBytes, note: "Already removed"))
+            if !Self.itemExistsOnDisk(item.path) {
+                if handledByBrew {
+                    outcomes.append(ExecutionItemOutcomeDTO(path: item.path, status: .removed, sizeBytes: item.sizeBytes, note: "Removed by Homebrew"))
+                } else {
+                    outcomes.append(ExecutionItemOutcomeDTO(path: item.path, status: .skipped, sizeBytes: item.sizeBytes, note: "Already removed"))
+                }
                 continue
             }
             if item.requiresAdmin || !fm.isDeletableFile(atPath: item.path) {
@@ -307,6 +320,7 @@ enum AppUninstallerExecutor {
                 rm -rf -- "$target"
             fi
         done < "$MANIFEST"
+        exit 0
         """
 
         do {
@@ -333,20 +347,36 @@ enum AppUninstallerExecutor {
             arguments: ["-e", appleScript, scriptURL.path, manifestURL.path, trashDir]
         )
 
-        if !res.succeeded {
-            let cancelled = res.stderr.contains("-128") || res.stderr.lowercased().contains("cancel")
-            let note = cancelled ? L10n.tr("Administrator authorization cancelled") : res.stderr
-            let status: ExecutionStatusDTO = cancelled ? .skipped : .failed
-            return items.map { ExecutionItemOutcomeDTO(path: $0.path, status: status, sizeBytes: $0.sizeBytes, note: note) }
+        let cancelled = !res.succeeded && (res.stderr.contains("-128") || res.stderr.lowercased().contains("cancel"))
+        if cancelled {
+            let note = L10n.tr("Administrator authorization cancelled")
+            return items.map { ExecutionItemOutcomeDTO(path: $0.path, status: .skipped, sizeBytes: $0.sizeBytes, note: note) }
         }
 
         return items.map { item in
-            let gone = !fm.fileExists(atPath: item.path)
+            let gone = !Self.itemExistsOnDisk(item.path)
             if gone {
-                return ExecutionItemOutcomeDTO(path: item.path, status: .removed, sizeBytes: item.sizeBytes, note: "Removed with administrator approval")
-            } else {
-                return ExecutionItemOutcomeDTO(path: item.path, status: .skipped, sizeBytes: item.sizeBytes, note: item.rmdirOnly ? "Directory not empty" : "Item remained on disk")
+                return ExecutionItemOutcomeDTO(
+                    path: item.path,
+                    status: .removed,
+                    sizeBytes: item.sizeBytes,
+                    note: "Removed with administrator approval"
+                )
             }
+            if !res.succeeded {
+                return ExecutionItemOutcomeDTO(
+                    path: item.path,
+                    status: .failed,
+                    sizeBytes: item.sizeBytes,
+                    note: res.stderr.isEmpty ? "Administrator command failed (exit \(res.exitCode))" : res.stderr
+                )
+            }
+            return ExecutionItemOutcomeDTO(
+                path: item.path,
+                status: .skipped,
+                sizeBytes: item.sizeBytes,
+                note: item.rmdirOnly ? "Directory not empty" : "Item remained on disk"
+            )
         }
     }
 
