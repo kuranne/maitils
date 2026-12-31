@@ -61,13 +61,45 @@ async def run_cli_json(cli_args, label):
 
     run_info = report.get("run") or {}
     errors = report.get("errors") or []
-    summary = summarize_report(report, run_info, errors, stderr_text)
+    stages = report.get("stages") or []
+
+    # Support `run` 1.2.0+ task DAG JSON (`stages`) alongside legacy `run` reports (`--list`).
+    target_stage = None
+    if stages:
+        for stage in stages:
+            if stage.get("name") == label:
+                target_stage = stage
+                break
+        if target_stage is None:
+            target_stage = stages[-1]
+
+    if target_stage is not None:
+        duration_secs = float(target_stage.get("duration_secs") or 0.0)
+        peak_memory_bytes = int(target_stage.get("peak_memory_bytes") or 0)
+        if target_stage.get("skipped"):
+            summary = f"skipped ({target_stage.get('skip_reason') or 'up_to_date'})"
+        else:
+            stage_run = {
+                "stdout": target_stage.get("stdout") or "",
+                "stderr": target_stage.get("stderr") or "",
+            }
+            stage_errors = [target_stage["error"]] if target_stage.get("error") else errors
+            summary = (
+                summarize_report(report, stage_run, stage_errors, stderr_text)
+                if not target_stage.get("ok", False)
+                else str(target_stage.get("summary") or summarize_report(report, stage_run, stage_errors, stderr_text))[:200]
+            )
+    else:
+        duration_secs = float(run_info.get("duration_secs") or 0.0)
+        peak_memory_bytes = int(run_info.get("peak_memory_bytes") or 0)
+        summary = summarize_report(report, run_info, errors, stderr_text)
+
     return {
         "task": label,
         "ok": bool(report.get("ok", False)),
         "exit_code": int(report.get("exit_code", proc.returncode or 0)),
-        "duration_secs": float(run_info.get("duration_secs") or 0.0),
-        "peak_memory_bytes": int(run_info.get("peak_memory_bytes") or 0),
+        "duration_secs": duration_secs,
+        "peak_memory_bytes": peak_memory_bytes,
         "summary": summary,
         "raw": report,
     }
@@ -108,8 +140,8 @@ def summarize_report(report, run_info, errors, stderr_text):
 
 
 async def run_declared_task(task_name):
-    """Executes one declared Run.toml task through `run --json`."""
-    return await run_cli_json([task_name], task_name)
+    """Executes one declared Run.toml task through `run --task <name> --json`."""
+    return await run_cli_json(["--task", task_name], task_name)
 
 
 async def execute_workflow():
