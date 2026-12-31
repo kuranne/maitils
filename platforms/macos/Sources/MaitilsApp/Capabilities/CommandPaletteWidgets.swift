@@ -273,8 +273,8 @@ enum PaletteWidgetLoader {
 
 /// Horizontal scrollable strip rendering declarative `palette.widget` templates.
 ///
-/// When `useGlassCards == true`, place this view as a sibling inside a single outer
-/// `GlassEffectContainer` — never nest `.glassEffect()` inside another `.glassEffect()`.
+/// Uses static `.glassEffect(.regular, in:)` backdrops per card without nesting
+/// `.glassEffect()` or wrapping foreground text inside a `GlassEffectContainer`.
 struct CommandPaletteWidgetStripView: View {
     let widgets: [PaletteWidgetDTO]
     let isCompact: Bool
@@ -301,8 +301,13 @@ struct CommandPaletteWidgetStripView: View {
 
         if useGlassCards {
             content
-                .glassEffect(.regular, in: shape)
+                .background {
+                    shape
+                        .fill(.clear)
+                        .glassEffect(.regular, in: shape)
+                }
                 .overlay(shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.6))
+                .clipShape(shape)
         } else {
             content
                 .background(Color.white.opacity(0.09), in: shape)

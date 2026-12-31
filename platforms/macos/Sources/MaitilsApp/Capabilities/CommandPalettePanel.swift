@@ -535,7 +535,7 @@ final class CommandPalettePanelController {
     private func ensurePanel() -> MaitilsFloatingPanel {
         if let panel { return panel }
         let created = MaitilsFloatingPanel.make(
-            contentRect: NSRect(x: 0, y: 0, width: 640, height: 486),
+            contentRect: NSRect(x: 0, y: 0, width: 672, height: 518),
             styleMask: [.borderless],
             level: .floating,
             acceptsKey: true,
@@ -599,8 +599,9 @@ final class CommandPalettePanelController {
     }
 }
 
-/// Static Liquid Glass `Glass Stage` with detached horizontal `palette.widget` strip
-/// inside a single `GlassEffectContainer` (zero nested `.glassEffect()`).
+/// Static Liquid Glass `Glass Stage` with detached horizontal `palette.widget` strip.
+/// Avoids wrapping `mainStageCard` in `GlassEffectContainer` so macOS 27's compositor
+/// never renders glass blur over foreground text and list rows.
 private struct CommandPaletteGlassStageView: View {
     @Bindable var session: CommandPaletteSession
     @FocusState private var searchFocused: Bool
@@ -612,42 +613,42 @@ private struct CommandPaletteGlassStageView: View {
     }
 
     var body: some View {
-        GlassEffectContainer(spacing: 10) {
-            VStack(spacing: 10) {
-                if shouldShowWidgets {
-                    CommandPaletteWidgetStripView(
-                        widgets: session.widgets,
-                        isCompact: false,
-                        useGlassCards: true,
-                        onInvokeButton: { widget, button in
-                            session.invokeWidgetButton(widget: widget, button: button)
-                        }
-                    )
-                    .frame(width: 640, height: 52, alignment: .leading)
-                } else {
-                    Spacer()
-                        .frame(height: 52)
-                }
-
-                ZStack(alignment: .bottomTrailing) {
-                    mainStageCard
-
-                    if session.showActionDrawer {
-                        CommandPaletteActionDrawerView(
-                            itemTitle: session.drawerTargetTitle,
-                            actions: session.secondaryActions,
-                            selectedIndex: session.drawerSelectedIndex,
-                            pendingConfirmActionID: session.pendingConfirmActionID,
-                            onSelect: { session.triggerSecondaryAction($0) },
-                            onDismiss: { session.closeActionDrawer() }
-                        )
-                        .padding(.trailing, 14)
-                        .padding(.bottom, 42)
+        VStack(spacing: 10) {
+            if shouldShowWidgets {
+                CommandPaletteWidgetStripView(
+                    widgets: session.widgets,
+                    isCompact: false,
+                    useGlassCards: true,
+                    onInvokeButton: { widget, button in
+                        session.invokeWidgetButton(widget: widget, button: button)
                     }
+                )
+                .frame(width: 640, height: 52, alignment: .leading)
+            } else {
+                Spacer()
+                    .frame(height: 52)
+            }
+
+            ZStack(alignment: .bottomTrailing) {
+                mainStageCard
+
+                if session.showActionDrawer {
+                    CommandPaletteActionDrawerView(
+                        itemTitle: session.drawerTargetTitle,
+                        actions: session.secondaryActions,
+                        selectedIndex: session.drawerSelectedIndex,
+                        pendingConfirmActionID: session.pendingConfirmActionID,
+                        onSelect: { session.triggerSecondaryAction($0) },
+                        onDismiss: { session.closeActionDrawer() }
+                    )
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 42)
                 }
             }
         }
         .frame(width: 640, height: 486)
+        .padding(16)
+        .frame(width: 672, height: 518)
         .ignoresSafeArea()
         .onChange(of: session.focusTrigger) { _, _ in
             searchFocused = true

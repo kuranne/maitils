@@ -59,7 +59,7 @@ final class CommandPaletteCurtainController {
 
         let topInset = screen.safeAreaInsets.top
         notchHeight = max(36, topInset)
-        curtainHeight = max(72, notchHeight * 2)
+        curtainHeight = max(84, notchHeight * 2 + 12)
         backingScale = screen.backingScaleFactor
 
         let hasPermission = CGPreflightScreenCaptureAccess()
