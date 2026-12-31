@@ -89,9 +89,21 @@ Maitils requests **zero permissions out of the box**. You only grant permissions
 
 ## Installation
 
-### Option 1: Pre-built Release (Recommended)
+### Option 1: Homebrew (Recommended)
 
-1. Download the latest `Maitils-vX.Y.Z-macos-arm64.tar.gz` from [**GitHub Releases**](https://github.com/kuranne/maitils/releases).
+```bash
+brew install --cask --no-quarantine kuranne/tap/maitils
+```
+
+To upgrade later (or use **Maitils → Check for Updates…** in-app with SHA-256 verification and **Update All Plugins**):
+
+```bash
+brew upgrade --cask --no-quarantine maitils
+```
+
+### Option 2: Pre-built Release (`.dmg` / `.tar.gz`)
+
+1. Download the latest `Maitils-vX.Y.Z-macos-arm64.dmg` or `Maitils-vX.Y.Z-macos-arm64.tar.gz` from [**GitHub Releases**](https://github.com/kuranne/maitils/releases).
 2. Extract and move `Maitils.app` into `/Applications/`:
 
 ```bash
@@ -107,11 +119,11 @@ open /Applications/Maitils.app
 ```
 
 > [!NOTE]
-> **Gatekeeper & Accessibility**: GitHub Release builds are not yet notarized with an Apple Developer ID, so the `xattr` command above is required on first install. If you update an ad-hoc/unsigned build later, macOS may require re-toggling Maitils in **System Settings → Privacy & Security → Accessibility**.
+> **Gatekeeper & Accessibility**: GitHub Release builds are not yet notarized with an Apple Developer ID, so `--no-quarantine` (Homebrew) or the `xattr` command above is required on first install. If you update an ad-hoc/unsigned build later, macOS may require re-toggling Maitils in **System Settings → Privacy & Security → Accessibility**.
 
 4. Open Maitils and visit the **Store** tab to install any of the 14 official plugins with one click (verified via SHA-256 checksums).
 
-### Option 2: Build from Source
+### Option 3: Build from Source
 
 **Prerequisites**: macOS 27.0+ (Apple Silicon), Xcode / Command Line Tools (Swift 6), and [Rust stable](https://rustup.rs/).
 

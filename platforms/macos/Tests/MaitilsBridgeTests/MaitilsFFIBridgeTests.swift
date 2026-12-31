@@ -1123,6 +1123,79 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertFalse(report.contains("secret99"))
     }
 
+    func testAppUpdateCheckerSemverAndURLValidation() {
+        XCTAssertEqual(AppUpdateChecker.normalizeVersion("v0.10.2-beta.1+build7"), "0.10.2")
+        XCTAssertEqual(AppUpdateChecker.compareSemver("0.9.0", "0.10.0"), .orderedAscending)
+        XCTAssertEqual(AppUpdateChecker.compareSemver("v1.0", "1.0.0"), .orderedSame)
+        XCTAssertTrue(AppUpdateChecker.isNewerVersion("v0.10.0", than: "0.9.0"))
+        XCTAssertFalse(AppUpdateChecker.isNewerVersion("0.9.0", than: "0.9.0"))
+        XCTAssertFalse(AppUpdateChecker.isNewerVersion("0.8.9", than: "0.9.0"))
+
+        XCTAssertTrue(AppUpdateChecker.isAllowedDownloadURL(URL(string: "https://github.com/kuranne/maitils/releases/download/v1.0.0/Maitils-v1.0.0-macos-arm64.tar.gz")!))
+        XCTAssertTrue(AppUpdateChecker.isAllowedDownloadURL(URL(string: "https://objects.githubusercontent.com/some/asset")!))
+        XCTAssertFalse(AppUpdateChecker.isAllowedDownloadURL(URL(string: "http://github.com/kuranne/maitils/releases/download/v1.0.0/a.tar.gz")!))
+        XCTAssertFalse(AppUpdateChecker.isAllowedDownloadURL(URL(string: "https://evil.example.com/Maitils.tar.gz")!))
+    }
+
+    func testAppUpdateCheckerParsesReleaseJSONAndChecksums() {
+        let validHash = String(repeating: "a", count: 64)
+        let json = """
+        {
+          "tag_name": "v1.0.0",
+          "html_url": "https://github.com/kuranne/maitils/releases/tag/v1.0.0",
+          "body": "Initial stable release",
+          "assets": [
+            {
+              "name": "Maitils-v1.0.0-macos-arm64.tar.gz",
+              "browser_download_url": "https://github.com/kuranne/maitils/releases/download/v1.0.0/Maitils-v1.0.0-macos-arm64.tar.gz"
+            },
+            {
+              "name": "Maitils-v1.0.0-macos-arm64.dmg",
+              "browser_download_url": "https://github.com/kuranne/maitils/releases/download/v1.0.0/Maitils-v1.0.0-macos-arm64.dmg"
+            },
+            {
+              "name": "SHA256SUMS.txt",
+              "browser_download_url": "https://github.com/kuranne/maitils/releases/download/v1.0.0/SHA256SUMS.txt"
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let parsed = AppUpdateChecker.parseGitHubReleaseJSON(json, arch: "arm64")
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.version, "1.0.0")
+        XCTAssertEqual(parsed?.tagName, "v1.0.0")
+        XCTAssertEqual(parsed?.archiveAssetName, "Maitils-v1.0.0-macos-arm64.tar.gz")
+        XCTAssertNotNil(parsed?.dmgDownloadURL)
+        XCTAssertNotNil(parsed?.checksumsURL)
+
+        let sums = """
+        \(String(repeating: "b", count: 64))  catalog.json
+        \(validHash)  Maitils-v1.0.0-macos-arm64.tar.gz
+        """
+        XCTAssertEqual(
+            AppUpdateChecker.parseChecksum(forFilename: "Maitils-v1.0.0-macos-arm64.tar.gz", from: sums),
+            validHash
+        )
+        XCTAssertNil(AppUpdateChecker.parseChecksum(forFilename: "missing.tar.gz", from: sums))
+        XCTAssertNil(AppUpdateChecker.parseChecksum(forFilename: "bad.tar.gz", from: "not-a-hash  bad.tar.gz"))
+
+        // Reject releases with disallowed archive host.
+        let evilJSON = """
+        {
+          "tag_name": "v1.0.1",
+          "html_url": "https://github.com/kuranne/maitils/releases/tag/v1.0.1",
+          "assets": [
+            {
+              "name": "Maitils-v1.0.1-macos-arm64.tar.gz",
+              "browser_download_url": "https://evil.example.com/Maitils-v1.0.1-macos-arm64.tar.gz"
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+        XCTAssertNil(AppUpdateChecker.parseGitHubReleaseJSON(evilJSON, arch: "arm64"))
+    }
+
     func testEditableListEventsEffectsAndAsciiOnlyDecoding() throws {
         // Open capability-ID editable_list payload without ascii_only defaults cleanly to false.
         let listJSON = """

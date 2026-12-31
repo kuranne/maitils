@@ -29,6 +29,14 @@ enum MainMenuBuilder {
         aboutItem.target = NSApp
         menu.addItem(aboutItem)
 
+        let checkUpdatesItem = NSMenuItem(
+            title: L10n.tr("Check for Updates…"),
+            action: #selector(AppDelegate.checkForUpdates(_:)),
+            keyEquivalent: ""
+        )
+        checkUpdatesItem.target = target
+        menu.addItem(checkUpdatesItem)
+
         menu.addItem(.separator())
 
         let settingsItem = NSMenuItem(
