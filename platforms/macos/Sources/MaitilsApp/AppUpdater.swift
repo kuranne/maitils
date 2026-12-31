@@ -30,7 +30,7 @@ final class AppUpdater {
     }
 
     var currentVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.10.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.11.0"
     }
 
     var isDevChannel: Bool {
