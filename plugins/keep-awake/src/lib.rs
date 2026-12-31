@@ -276,7 +276,11 @@ impl MaitilsPlugin for KeepAwakePlugin {
                 maitils_plugin_sdk::ContractEntry::service("kuranne/keep-awake", ServiceContribution {
                 capability: "palette.widget".into(),
                 role: ServiceRole::Provider,
-                actions: vec!["get_widgets".into(), "invoke_widget_action".into()],
+                actions: vec![
+                    "get_widgets".into(),
+                    "query_widget".into(),
+                    "invoke_widget_action".into(),
+                ],
             }),
             ],
         }

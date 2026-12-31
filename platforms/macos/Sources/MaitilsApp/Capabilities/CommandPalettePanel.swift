@@ -9,6 +9,8 @@ final class CommandPaletteSession {
     var searchQuery: String = ""
     var displayedItems: [PaletteItem] = []
     var calcResult: PaletteCalcResultDTO?
+    var activeResultCard: PaletteResultCardDTO?
+    var userMovedSelection: Bool = false
     var widgets: [PaletteWidgetDTO] = []
     var activeGridMode: PaletteGridLayoutMode = .glassStage
     var placedWidgets: [(placement: PaletteWidgetPlacement, widget: PaletteWidgetDTO)] = []
@@ -89,6 +91,8 @@ final class CommandPaletteSession {
         inlineArgSession = nil
         closeActionDrawer()
         showDropdownOnEmpty = false
+        userMovedSelection = false
+        activeResultCard = nil
         isCommandHeld = false
         draggingWidgetID = nil
         toastMessage = nil
@@ -125,6 +129,8 @@ final class CommandPaletteSession {
         inlineArgSession = nil
         closeActionDrawer()
         showDropdownOnEmpty = false
+        userMovedSelection = false
+        activeResultCard = nil
         isCommandHeld = false
         draggingWidgetID = nil
     }
@@ -251,6 +257,7 @@ final class CommandPaletteSession {
     func handleSearchQueryChanged() {
         showDropdownOnEmpty = false
         selectedIndex = 0
+        userMovedSelection = false
         refreshResults()
     }
 
@@ -260,6 +267,7 @@ final class CommandPaletteSession {
         // Live `>` Menu Action provider routing
         if trimmed.hasPrefix(">") {
             calcResult = nil
+            activeResultCard = nil
             let subQuery = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
             displayedItems = queryLiveProviders(
                 prefix: ">",
@@ -274,6 +282,7 @@ final class CommandPaletteSession {
         let lower = trimmed.lowercased()
         if lower == "cb" || lower.hasPrefix("cb ") {
             calcResult = nil
+            activeResultCard = nil
             let subQuery = lower == "cb" ? "" : String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
             displayedItems = queryLiveProviders(
                 prefix: "cb",
@@ -287,11 +296,41 @@ final class CommandPaletteSession {
         let allItems = capability.buildIndexedItems()
         allItemsByID = Dictionary(uniqueKeysWithValues: allItems.map { ($0.id, $0) })
 
+        var candidateCards: [PaletteResultCardDTO] = []
         if capability.showCalculator {
             calcResult = capability.evaluateCalculator(query: searchQuery)
+            if let calc = calcResult {
+                candidateCards.append(
+                    PaletteResultCardDTO(
+                        id: "builtin.calc",
+                        pluginID: capability.id,
+                        title: L10n.tr("Calculator"),
+                        systemImage: "function",
+                        tint: "blue",
+                        inputText: calc.expression,
+                        outputText: calc.formatted,
+                        copyValue: calc.copyValue,
+                        priority: 95,
+                        buttons: [
+                            PaletteWidgetButtonDTO(
+                                id: "copy",
+                                label: L10n.tr("Copy"),
+                                systemImage: "doc.on.doc",
+                                style: nil
+                            ),
+                        ],
+                        isBuiltInCalculator: true
+                    )
+                )
+            }
         } else {
             calcResult = nil
         }
+
+        if !trimmed.isEmpty {
+            candidateCards.append(contentsOf: PaletteWidgetLoader.queryResultCards(query: searchQuery))
+        }
+        activeResultCard = candidateCards.max(by: { $0.priority < $1.priority })
 
         let rankedIDs = capability.rankCandidates(query: searchQuery, items: allItems)
         var ordered: [PaletteItem] = rankedIDs.compactMap { allItemsByID[$0] }
@@ -373,6 +412,7 @@ final class CommandPaletteSession {
             return
         }
         showDropdownOnEmpty = true
+        userMovedSelection = true
         let count = displayedItems.count
         guard count > 0 else {
             selectedIndex = 0
@@ -458,6 +498,34 @@ final class CommandPaletteSession {
         return true
     }
 
+    func triggerResultCard(_ card: PaletteResultCardDTO, button: PaletteWidgetButtonDTO? = nil) {
+        if card.isBuiltInCalculator {
+            let value = card.copyValue ?? card.outputText
+            copyToPasteboard(value)
+            showToast(String(format: L10n.tr("Copied %@"), value))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                self?.onDismissRequest?(true)
+            }
+            return
+        }
+        guard let btn = button ?? card.buttons.first else { return }
+        if btn.id == "copy" {
+            let value = card.copyValue ?? card.outputText
+            copyToPasteboard(value)
+            showToast(String(format: L10n.tr("Copied %@"), value))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                self?.onDismissRequest?(true)
+            }
+            return
+        }
+        PaletteWidgetLoader.invokeResultCardButton(card: card, button: btn)
+        refreshWidgets()
+        showToast(btn.label)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.onDismissRequest?(true)
+        }
+    }
+
     func executeSelected() {
         if showActionDrawer {
             if secondaryActions.indices.contains(drawerSelectedIndex) {
@@ -481,12 +549,10 @@ final class CommandPaletteSession {
             return
         }
 
-        if let calc = calcResult, (displayedItems.isEmpty || searchQuery.trimmingCharacters(in: .whitespaces).hasPrefix("=")) {
-            copyToPasteboard(calc.copyValue)
-            showToast(String(format: L10n.tr("Copied %@"), calc.copyValue))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-                self?.onDismissRequest?(true)
-            }
+        if let card = activeResultCard,
+           displayedItems.isEmpty
+               || (!userMovedSelection && (card.priority >= 85 || searchQuery.trimmingCharacters(in: .whitespaces).hasPrefix("="))) {
+            triggerResultCard(card)
             return
         }
 
@@ -561,6 +627,13 @@ final class CommandPaletteSession {
 
     func handleKeyDown(_ event: NSEvent) -> NSEvent? {
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+
+        if mods == .command && (event.keyCode == 36 || event.keyCode == 76) {
+            if let card = activeResultCard, inlineArgSession == nil {
+                triggerResultCard(card)
+                return nil
+            }
+        }
 
         if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "k" {
             toggleActionDrawer()
@@ -834,8 +907,10 @@ private struct CommandPaletteGlassStageView: View {
             Divider()
                 .opacity(0.6)
 
-            if let calc = session.calcResult, session.inlineArgSession == nil {
-                calcBanner(calc)
+            if let card = session.activeResultCard, session.inlineArgSession == nil {
+                PaletteResultCardView(card: card) { btn in
+                    session.triggerResultCard(card, button: btn)
+                }
                 Divider()
                     .opacity(0.45)
             }
@@ -848,7 +923,7 @@ private struct CommandPaletteGlassStageView: View {
 
             Divider()
                 .opacity(0.45)
-            PaletteFooterBarView(isCommandHeld: session.isCommandHeld)
+            PaletteFooterBarView(isCommandHeld: session.isCommandHeld, hasResultCard: session.activeResultCard != nil)
         }
         .frame(width: 640, height: 420)
         .background {
@@ -1015,6 +1090,7 @@ struct PaletteResultsListView: View {
 /// Shared keyboard-shortcut footer bar rendered inside both palette presentations.
 struct PaletteFooterBarView: View {
     var isCommandHeld: Bool = false
+    var hasResultCard: Bool = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -1025,6 +1101,9 @@ struct PaletteFooterBarView: View {
             } else {
                 Text("↑↓ Navigate")
                 Text("↵ Run")
+                if hasResultCard {
+                    Text(L10n.tr("⌘↵ Card"))
+                }
                 Text(L10n.tr("⌘1–9 Run"))
                 Text("Tab Arg")
                 Text("⌘K Actions")

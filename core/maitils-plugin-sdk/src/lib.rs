@@ -99,6 +99,7 @@ pub mod widget_kinds {
     pub const METER: &str = "maitils.widget.meter/1";
     pub const ACTION_STRIP: &str = "maitils.widget.action_strip/1";
     pub const KEY_VALUE: &str = "maitils.widget.key_value/1";
+    pub const RESULT_CARD: &str = "maitils.widget.result_card/1";
 }
 
 /// Compact interactive button rendered inside a [`PaletteWidgetNode`].
@@ -224,6 +225,40 @@ impl PaletteWidgetNode {
             system_image,
             tint,
             payload: serde_json::json!({ "rows": encoded_rows }),
+        }
+    }
+
+    /// Builds a full-width (`8u`) live query result card (`maitils.widget.result_card/1`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn result_card(
+        id: impl Into<String>,
+        plugin_id: impl Into<String>,
+        title: impl Into<String>,
+        subtitle: Option<String>,
+        system_image: Option<String>,
+        tint: Option<String>,
+        input_text: impl Into<String>,
+        output_text: impl Into<String>,
+        copy_value: Option<String>,
+        priority: i32,
+        buttons: Vec<PaletteWidgetButton>,
+    ) -> Self {
+        Self {
+            kind: widget_kinds::RESULT_CARD.into(),
+            id: id.into(),
+            plugin_id: plugin_id.into(),
+            title: title.into(),
+            subtitle,
+            system_image,
+            tint,
+            payload: serde_json::json!({
+                "input_text": input_text.into(),
+                "output_text": output_text.into(),
+                "copy_value": copy_value,
+                "priority": priority.clamp(0, 100),
+                "default_span": 8,
+                "buttons": buttons,
+            }),
         }
     }
 }
@@ -2045,5 +2080,29 @@ mod tests {
         assert_eq!(kv_json["kind"], widget_kinds::KEY_VALUE);
         assert_eq!(kv_json["payload"]["rows"][0]["key"], "CPU");
         assert_eq!(kv_json["payload"]["rows"][0]["value"], "12%");
+
+        let card = PaletteWidgetNode::result_card(
+            "demo/plugin.live",
+            "demo/plugin",
+            "Layout Typo Fixer",
+            None,
+            Some("character.cursor.ibeam".into()),
+            Some("teal".into()),
+            "l;ylfu",
+            "สวัสดี",
+            Some("สวัสดี".into()),
+            150,
+            vec![PaletteWidgetButton {
+                id: "copy".into(),
+                label: "Copy".into(),
+                system_image: Some("doc.on.doc".into()),
+                style: None,
+            }],
+        );
+        let card_json = serde_json::to_value(&card).unwrap();
+        assert_eq!(card_json["kind"], widget_kinds::RESULT_CARD);
+        assert_eq!(card_json["payload"]["default_span"], 8);
+        assert_eq!(card_json["payload"]["priority"], 100);
+        assert_eq!(card_json["payload"]["output_text"], "สวัสดี");
     }
 }

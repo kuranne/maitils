@@ -77,6 +77,11 @@ impl MaitilsPlugin for LayoutFixerPlugin {
                 role: ServiceRole::Provider,
                 actions: vec!["is_available".into(), "hotkey".into(), "transform".into()],
             }),
+                maitils_plugin_sdk::ContractEntry::service("kuranne/layout-fixer", ServiceContribution {
+                capability: "palette.widget".into(),
+                role: ServiceRole::Provider,
+                actions: vec!["query_widget".into(), "invoke_widget_action".into()],
+            }),
             ],
         }
     }
