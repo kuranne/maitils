@@ -93,6 +93,176 @@ pub mod effect_kinds {
     pub const RESET_DEFAULTS: &str = "maitils.effect.reset_defaults/1";
 }
 
+/// Standard Command Palette widget template kinds (`maitils.widget.*/1`).
+pub mod widget_kinds {
+    pub const TILE: &str = "maitils.widget.tile/1";
+    pub const METER: &str = "maitils.widget.meter/1";
+    pub const ACTION_STRIP: &str = "maitils.widget.action_strip/1";
+    pub const KEY_VALUE: &str = "maitils.widget.key_value/1";
+    pub const RESULT_CARD: &str = "maitils.widget.result_card/1";
+}
+
+/// Compact interactive button rendered inside a [`PaletteWidgetNode`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaletteWidgetButton {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+}
+
+/// Declarative widget node returned by `palette.widget` providers over `PluginBus`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PaletteWidgetNode {
+    pub kind: String,
+    pub id: String,
+    pub plugin_id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<String>,
+    #[serde(default)]
+    pub payload: Value,
+}
+
+impl PaletteWidgetNode {
+    /// Builds a compact status tile with optional action buttons (`maitils.widget.tile/1`).
+    pub fn tile(
+        id: impl Into<String>,
+        plugin_id: impl Into<String>,
+        title: impl Into<String>,
+        subtitle: Option<String>,
+        system_image: Option<String>,
+        tint: Option<String>,
+        buttons: Vec<PaletteWidgetButton>,
+    ) -> Self {
+        Self {
+            kind: widget_kinds::TILE.into(),
+            id: id.into(),
+            plugin_id: plugin_id.into(),
+            title: title.into(),
+            subtitle,
+            system_image,
+            tint,
+            payload: serde_json::json!({ "buttons": buttons }),
+        }
+    }
+
+    /// Builds a normalized progress/meter widget (`maitils.widget.meter/1`, `value` clamped `0.0..=1.0`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn meter(
+        id: impl Into<String>,
+        plugin_id: impl Into<String>,
+        title: impl Into<String>,
+        subtitle: Option<String>,
+        system_image: Option<String>,
+        tint: Option<String>,
+        value: f64,
+        label: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind: widget_kinds::METER.into(),
+            id: id.into(),
+            plugin_id: plugin_id.into(),
+            title: title.into(),
+            subtitle,
+            system_image,
+            tint,
+            payload: serde_json::json!({
+                "value": value.clamp(0.0, 1.0),
+                "label": label.into(),
+            }),
+        }
+    }
+
+    /// Builds a horizontal strip of quick action buttons (`maitils.widget.action_strip/1`).
+    pub fn action_strip(
+        id: impl Into<String>,
+        plugin_id: impl Into<String>,
+        title: impl Into<String>,
+        subtitle: Option<String>,
+        system_image: Option<String>,
+        tint: Option<String>,
+        buttons: Vec<PaletteWidgetButton>,
+    ) -> Self {
+        Self {
+            kind: widget_kinds::ACTION_STRIP.into(),
+            id: id.into(),
+            plugin_id: plugin_id.into(),
+            title: title.into(),
+            subtitle,
+            system_image,
+            tint,
+            payload: serde_json::json!({ "buttons": buttons }),
+        }
+    }
+
+    /// Builds a compact key/value summary widget (`maitils.widget.key_value/1`).
+    pub fn key_value(
+        id: impl Into<String>,
+        plugin_id: impl Into<String>,
+        title: impl Into<String>,
+        subtitle: Option<String>,
+        system_image: Option<String>,
+        tint: Option<String>,
+        rows: Vec<(String, String)>,
+    ) -> Self {
+        let encoded_rows: Vec<Value> = rows
+            .into_iter()
+            .map(|(k, v)| serde_json::json!({ "key": k, "value": v }))
+            .collect();
+        Self {
+            kind: widget_kinds::KEY_VALUE.into(),
+            id: id.into(),
+            plugin_id: plugin_id.into(),
+            title: title.into(),
+            subtitle,
+            system_image,
+            tint,
+            payload: serde_json::json!({ "rows": encoded_rows }),
+        }
+    }
+
+    /// Builds a full-width (`8u`) live query result card (`maitils.widget.result_card/1`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn result_card(
+        id: impl Into<String>,
+        plugin_id: impl Into<String>,
+        title: impl Into<String>,
+        subtitle: Option<String>,
+        system_image: Option<String>,
+        tint: Option<String>,
+        input_text: impl Into<String>,
+        output_text: impl Into<String>,
+        copy_value: Option<String>,
+        priority: i32,
+        buttons: Vec<PaletteWidgetButton>,
+    ) -> Self {
+        Self {
+            kind: widget_kinds::RESULT_CARD.into(),
+            id: id.into(),
+            plugin_id: plugin_id.into(),
+            title: title.into(),
+            subtitle,
+            system_image,
+            tint,
+            payload: serde_json::json!({
+                "input_text": input_text.into(),
+                "output_text": output_text.into(),
+                "copy_value": copy_value,
+                "priority": priority.clamp(0, 100),
+                "default_span": 8,
+                "buttons": buttons,
+            }),
+        }
+    }
+}
+
 /* -------------------------------------------------------------------------- */
 /* Identifier & Locale Helpers                                                */
 /* -------------------------------------------------------------------------- */
@@ -1845,5 +2015,94 @@ mod tests {
             t(resolve_locale(&ctx), "Settings", &[("th", "การตั้งค่า")]),
             "การตั้งค่า"
         );
+    }
+
+    #[test]
+    fn palette_widget_builders_serialize_expected_kinds() {
+        let btn = PaletteWidgetButton {
+            id: "toggle".into(),
+            label: "Toggle".into(),
+            system_image: Some("power".into()),
+            style: None,
+        };
+        let tile = PaletteWidgetNode::tile(
+            "demo/plugin.tile",
+            "demo/plugin",
+            "Audio",
+            Some("Built-in".into()),
+            Some("speaker.wave.2.fill".into()),
+            Some("blue".into()),
+            vec![btn.clone()],
+        );
+        let tile_json = serde_json::to_value(&tile).unwrap();
+        assert_eq!(tile_json["kind"], widget_kinds::TILE);
+        assert_eq!(tile_json["payload"]["buttons"][0]["id"], "toggle");
+
+        let meter = PaletteWidgetNode::meter(
+            "demo/plugin.meter",
+            "demo/plugin",
+            "Battery",
+            None,
+            None,
+            None,
+            1.5,
+            "100%",
+        );
+        let meter_json = serde_json::to_value(&meter).unwrap();
+        assert_eq!(meter_json["kind"], widget_kinds::METER);
+        assert_eq!(meter_json["payload"]["value"], 1.0);
+        assert_eq!(meter_json["payload"]["label"], "100%");
+
+        let strip = PaletteWidgetNode::action_strip(
+            "demo/plugin.strip",
+            "demo/plugin",
+            "Actions",
+            None,
+            None,
+            Some("orange".into()),
+            vec![btn],
+        );
+        assert_eq!(
+            serde_json::to_value(&strip).unwrap()["kind"],
+            widget_kinds::ACTION_STRIP
+        );
+
+        let kv = PaletteWidgetNode::key_value(
+            "demo/plugin.kv",
+            "demo/plugin",
+            "Stats",
+            None,
+            None,
+            None,
+            vec![("CPU".into(), "12%".into())],
+        );
+        let kv_json = serde_json::to_value(&kv).unwrap();
+        assert_eq!(kv_json["kind"], widget_kinds::KEY_VALUE);
+        assert_eq!(kv_json["payload"]["rows"][0]["key"], "CPU");
+        assert_eq!(kv_json["payload"]["rows"][0]["value"], "12%");
+
+        let card = PaletteWidgetNode::result_card(
+            "demo/plugin.live",
+            "demo/plugin",
+            "Layout Typo Fixer",
+            None,
+            Some("character.cursor.ibeam".into()),
+            Some("teal".into()),
+            "l;ylfu",
+            "สวัสดี",
+            Some("สวัสดี".into()),
+            150,
+            vec![PaletteWidgetButton {
+                id: "copy".into(),
+                label: "Copy".into(),
+                system_image: Some("doc.on.doc".into()),
+                style: None,
+            }],
+        );
+        let card_json = serde_json::to_value(&card).unwrap();
+        assert_eq!(card_json["kind"], widget_kinds::RESULT_CARD);
+        assert_eq!(card_json["payload"]["default_span"], 8);
+        assert_eq!(card_json["payload"]["priority"], 100);
+        assert_eq!(card_json["payload"]["output_text"], "สวัสดี");
     }
 }

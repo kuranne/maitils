@@ -277,16 +277,25 @@ public final class PluginHostManager {
     @ObservationIgnored private let toggleHotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4C50) // 'MTLP'
     @ObservationIgnored private let openFeatureSheet: @MainActor (String) -> Void
     @ObservationIgnored private let openPluginShortcuts: @MainActor (String) -> Void
+    @ObservationIgnored private let openMainTab: @MainActor (SidebarDestination) -> Void
+    @ObservationIgnored private let reloadAllConfigsAction: @MainActor () -> Void
+    @ObservationIgnored private let checkForUpdatesAction: @MainActor () -> Void
 
     /// Creates a plugin host manager and loads every compatible installed pure-Rust `.maitilsplugin`.
     public init(
         runtime: RustRuntime,
         openFeatureSheet: @escaping @MainActor (String) -> Void,
-        openPluginShortcuts: @escaping @MainActor (String) -> Void = { _ in }
+        openPluginShortcuts: @escaping @MainActor (String) -> Void = { _ in },
+        openMainTab: @escaping @MainActor (SidebarDestination) -> Void = { _ in },
+        reloadAllConfigsAction: @escaping @MainActor () -> Void = {},
+        checkForUpdatesAction: @escaping @MainActor () -> Void = {}
     ) {
         self.runtime = runtime
         self.openFeatureSheet = openFeatureSheet
         self.openPluginShortcuts = openPluginShortcuts
+        self.openMainTab = openMainTab
+        self.reloadAllConfigsAction = reloadAllConfigsAction
+        self.checkForUpdatesAction = checkForUpdatesAction
         PluginBus.shared.bind(runtime: runtime)
 
         if let state = runtime.getState() {
@@ -1084,6 +1093,33 @@ public final class PluginHostManager {
             capability = SuperKeyCapability(runtime: runtime, openPluginPage: openFeatureSheet)
         case "kuranne/clipboard":
             capability = ClipboardCapability(runtime: runtime)
+        case "kuranne/command-palette":
+            capability = CommandPaletteCapability(
+                runtime: runtime,
+                hostCallbacks: HostCommandCallbacks(
+                    openMainTab: openMainTab,
+                    openFeatureSheet: openFeatureSheet,
+                    reloadAllConfigs: reloadAllConfigsAction,
+                    checkForUpdates: checkForUpdatesAction,
+                    listLoadedPlugins: { [weak self] in
+                        guard let self else { return [] }
+                        return self.loadedPlugins
+                            .compactMap { id, plugin -> HostCommandCallbacks.LoadedPluginSummary? in
+                                guard let manifest = self.installedInfo[id]?.manifest else { return nil }
+                                return HostCommandCallbacks.LoadedPluginSummary(
+                                    id: id,
+                                    name: manifest.name,
+                                    systemImage: manifest.systemImage,
+                                    isEnabled: plugin.isEnabled
+                                )
+                            }
+                            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                    },
+                    setPluginEnabled: { [weak self] id, enabled in
+                        self?.loadedPlugins[id]?.isEnabled = enabled
+                    }
+                )
+            )
         case "kuranne/drop-shelf":
             capability = DropShelfCapability(runtime: runtime)
         case "kuranne/screen-ocr":

@@ -13,9 +13,10 @@ use maitils_plugin_sdk::{
     export_maitils_plugin, platform_library_filename, resolve_locale, t,
     AutomationActionContribution, AutomationParamKind, AutomationParamSpec, ConditionContribution,
     ConditionValueKind, ContractEntry, HostEffect, LocalizedOption, MaitilsPlugin,
-    OverrideRestoreMode, PluginActionResponse, PluginManifest, TriggerContribution,
-    UiActionButton, UiEvent, UiOverlayItem, UiOverlayList, UiPage, UiPickerOption, UiRow,
-    UiSection, UrlActionContribution, WorkspaceOverrideContribution, PLUGIN_API_VERSION,
+    OverrideRestoreMode, PluginActionResponse, PluginManifest, ServiceContribution, ServiceRole,
+    TriggerContribution, UiActionButton, UiEvent, UiOverlayItem, UiOverlayList, UiPage,
+    UiPickerOption, UiRow, UiSection, UrlActionContribution, WorkspaceOverrideContribution,
+    PLUGIN_API_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -671,6 +672,14 @@ impl MaitilsPlugin for AudioRouterPlugin {
                         labels: BTreeMap::from([("th".into(), "ใช้ลำดับไมค์อีกครั้ง".into())]),
                         arg_placeholder: None,
                         example: "maitils://kuranne/audio-router/reapply-guard".into(),
+                    },
+                ),
+                ContractEntry::service(
+                    "kuranne/audio-router",
+                    ServiceContribution {
+                        capability: "palette.widget".into(),
+                        role: ServiceRole::Provider,
+                        actions: vec!["get_widgets".into(), "invoke_widget_action".into()],
                     },
                 ),
             ],

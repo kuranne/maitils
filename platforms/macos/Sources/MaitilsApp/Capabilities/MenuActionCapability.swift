@@ -34,6 +34,9 @@ final class MenuActionCapability: HostPluginCapability {
     private var lastAction: String = ""
     private var hotkeyErrorMessage: String?
     @ObservationIgnored private var popup: MenuActionPopupController!
+    @ObservationIgnored private var cachedScanPID: pid_t = 0
+    @ObservationIgnored private var cachedScanDate: Date = .distantPast
+    @ObservationIgnored private var cachedScannedItems: [ScannedMenuItem] = []
 
     var isEnabled: Bool {
         get { enabled }
@@ -42,6 +45,8 @@ final class MenuActionCapability: HostPluginCapability {
             enabled = newValue
             if !newValue {
                 popup.hide(restoreFocus: false)
+                cachedScanPID = 0
+                cachedScannedItems = []
             }
             persistConfig()
             syncHotkeys()
@@ -258,6 +263,98 @@ final class MenuActionCapability: HostPluginCapability {
     func shutdown() {
         hotkeyManager.unregisterAll()
         popup.hide(restoreFocus: false)
+        cachedScanPID = 0
+        cachedScannedItems = []
+    }
+
+    func handleServiceCall(capability: String, action: String, payload: [String: Any]) -> Any? {
+        guard capability == "palette.provider", enabled, AXIsProcessTrusted() else { return nil }
+        switch action {
+        case "query":
+            guard (payload["prefix"] as? String) == ">" else { return nil }
+            let query = ((payload["query"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let requestedPID = (payload["target_app_pid"] as? Int32) ?? 0
+            let targetApp: NSRunningApplication?
+            if requestedPID > 0, let found = NSRunningApplication(processIdentifier: requestedPID),
+               found.bundleIdentifier != Bundle.main.bundleIdentifier {
+                targetApp = found
+            } else if let front = NSWorkspace.shared.frontmostApplication,
+                      front.bundleIdentifier != Bundle.main.bundleIdentifier {
+                targetApp = front
+            } else {
+                targetApp = nil
+            }
+            guard let app = targetApp else { return [[String: Any]]() }
+
+            let now = Date()
+            if cachedScanPID != app.processIdentifier || now.timeIntervalSince(cachedScanDate) > 2.0 {
+                cachedScannedItems = AXMenuBarScanner.scan(app: app, includeDisabled: showDisabledItems)
+                cachedScanPID = app.processIdentifier
+                cachedScanDate = now
+            }
+
+            let matched: [ScannedMenuItem]
+            if query.isEmpty {
+                matched = Array(cachedScannedItems.prefix(15))
+            } else {
+                matched = cachedScannedItems
+                    .compactMap { scanned -> (ScannedMenuItem, Int)? in
+                        guard let score = AXMenuBarScanner.fuzzyScore(query: query, item: scanned.item) else {
+                            return nil
+                        }
+                        return (scanned, score)
+                    }
+                    .sorted { $0.1 > $1.1 }
+                    .prefix(15)
+                    .map(\.0)
+            }
+
+            let appName = app.localizedName ?? "App"
+            let results: [[String: Any]] = matched.map { scanned in
+                var row: [String: Any] = [
+                    "id": "menu:\(app.processIdentifier):\(scanned.item.id)",
+                    "title": scanned.item.title,
+                    "subtitle": "\(appName) · \(scanned.item.breadcrumb)",
+                    "system_image": "menubar.rectangle",
+                    "payload": [
+                        "menu_path": scanned.item.id,
+                        "pid": "\(app.processIdentifier)",
+                    ],
+                ]
+                if !scanned.item.shortcutDisplay.isEmpty {
+                    row["badge"] = scanned.item.shortcutDisplay
+                }
+                return row
+            }
+            return results
+
+        case "execute":
+            guard let menuPath = payload["menu_path"] as? String, !menuPath.isEmpty else {
+                return false
+            }
+            let pidStr = (payload["pid"] as? String) ?? ""
+            let pid = Int32(pidStr) ?? 0
+            let app: NSRunningApplication?
+            if pid > 0 {
+                app = NSRunningApplication(processIdentifier: pid)
+            } else {
+                app = NSWorkspace.shared.frontmostApplication
+            }
+            guard let targetApp = app,
+                  let found = AXMenuBarScanner.findMenuItem(in: targetApp, path: menuPath) else {
+                return false
+            }
+            let ok = AXMenuBarScanner.performPress(found.element)
+            if ok, let bundleID = targetApp.bundleIdentifier {
+                recordRecent(bundleID: bundleID, path: found.item.id)
+                lastAction = "Clicked \(found.item.title)"
+                notifyChanged()
+            }
+            return ok
+
+        default:
+            return nil
+        }
     }
 
     // MARK: - PluginBus Hooks (ABI v4)

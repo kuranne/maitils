@@ -2,7 +2,7 @@ import AppIntents
 
 /// Registers Maitils's cross-plugin Spotlight and Shortcuts phrases (Apple allows up to 10 total).
 ///
-/// Two slots are intentionally reserved for future host-level features (for example, Unified Command Palette).
+/// One slot is intentionally reserved for future host-level features.
 struct MaitilsShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -69,6 +69,14 @@ struct MaitilsShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Open Drop Shelf",
             systemImageName: "tray.and.arrow.down.fill"
+        )
+        AppShortcut(
+            intent: OpenCommandPaletteIntent(),
+            phrases: [
+                "Open command palette in \(.applicationName)"
+            ],
+            shortTitle: "Command Palette",
+            systemImageName: "command.square.fill"
         )
     }
 }

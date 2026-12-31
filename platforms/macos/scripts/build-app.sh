@@ -82,7 +82,7 @@ resolve_sign_info
 echo "Using code-signing identity: $SIGN_IDENTITY (hardened runtime: $HARDENED_RUNTIME)"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi -p maitils-plugin-app-uninstaller -p maitils-plugin-automation -p maitils-plugin-audio-router -p maitils-plugin-drop-shelf -p maitils-plugin-menu-action -p maitils-plugin-menu-bar -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-screen-ocr -p maitils-plugin-window-layout -p maitils-plugin-workspace-flow
+cargo build --release -p maitils-ffi -p maitils-plugin-app-uninstaller -p maitils-plugin-automation -p maitils-plugin-audio-router -p maitils-plugin-command-palette -p maitils-plugin-drop-shelf -p maitils-plugin-menu-action -p maitils-plugin-menu-bar -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-screen-ocr -p maitils-plugin-window-layout -p maitils-plugin-workspace-flow
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
 
@@ -480,6 +480,7 @@ package_rust_plugin "menu-action"     "maitils_plugin_menu_action"
 package_rust_plugin "menu-bar"        "maitils_plugin_menu_bar"
 package_rust_plugin "superkey"        "maitils_plugin_superkey"
 package_rust_plugin "clipboard"       "maitils_plugin_clipboard"
+package_rust_plugin "command-palette" "maitils_plugin_command_palette"
 package_rust_plugin "drop-shelf"      "maitils_plugin_drop_shelf"
 package_rust_plugin "keep-awake"      "maitils_plugin_keep_awake"
 package_rust_plugin "layout-fixer"    "maitils_plugin_layout_fixer"
