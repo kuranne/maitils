@@ -150,6 +150,11 @@ impl MaitilsPlugin for ClipboardPlugin {
                     "add_item".into(),
                 ],
             }),
+                maitils_plugin_sdk::ContractEntry::service("kuranne/clipboard", ServiceContribution {
+                capability: "palette.provider".into(),
+                role: ServiceRole::Provider,
+                actions: vec!["query".into(), "execute".into()],
+            }),
             ],
         }
     }

@@ -7,8 +7,8 @@ use maitils_plugin_sdk::{
     export_maitils_plugin, platform_library_filename, resolve_locale, t,
     AutomationActionContribution, AutomationParamKind, AutomationParamSpec, ConditionContribution,
     ConditionValueKind, HostEffect, MaitilsPlugin, PluginActionResponse, PluginManifest,
-    PluginPermission, TriggerContribution, UiActionButton, UiEvent, UiPage, UiPickerOption, UiRow,
-    UiSection, UrlActionContribution, PLUGIN_API_VERSION,
+    PluginPermission, ServiceContribution, ServiceRole, TriggerContribution, UiActionButton,
+    UiEvent, UiPage, UiPickerOption, UiRow, UiSection, UrlActionContribution, PLUGIN_API_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -199,6 +199,11 @@ impl MaitilsPlugin for WorkspaceFlowPlugin {
                     labels: BTreeMap::from([("th".into(), "คืนค่า Dock เดิม".into())]),
                     system_image: "arrow.uturn.backward".into(),
                     params: Vec::new(),
+                }),
+                maitils_plugin_sdk::ContractEntry::service("kuranne/workspace-flow", ServiceContribution {
+                    capability: "palette.widget".into(),
+                    role: ServiceRole::Provider,
+                    actions: vec!["get_widgets".into(), "invoke_widget_action".into()],
                 }),
             ],
         }

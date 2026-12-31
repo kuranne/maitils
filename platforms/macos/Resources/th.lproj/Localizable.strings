@@ -291,3 +291,14 @@
 "Disable" = "ปิดใช้งาน";
 "Enabled" = "เปิดใช้งานแล้ว";
 "Disabled" = "ปิดใช้งานแล้ว";
+"Enter Argument…" = "กรอกพารามิเตอร์…";
+"Run" = "รัน";
+"Copy Path" = "คัดลอกพาธ";
+"Uninstall in App Uninstaller…" = "ถอนการติดตั้งใน App Uninstaller…";
+"Copy maitils:// URL" = "คัดลอกลิงก์ maitils://";
+"Open Plugin Settings" = "เปิดตั้งค่าปลั๊กอิน";
+"Copy Plugin ID" = "คัดลอก ID ปลั๊กอิน";
+"Copy Title" = "คัดลอกชื่อ";
+"Press ↵ again to confirm" = "กด ↵ อีกครั้งเพื่อยืนยัน";
+"Pull-Down" = "ดึงจอลง";
+"Grant Screen Recording for live Desktop pull-down" = "อนุญาตบันทึกหน้าจอเพื่อใช้โหมดดึงภาพ Desktop ลงจริง";

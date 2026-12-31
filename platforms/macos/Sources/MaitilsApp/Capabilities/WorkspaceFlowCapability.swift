@@ -240,6 +240,55 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     func listWorkspaceIDs() -> [String] { workspaceStore.listIDs() }
     func listDockProfileIDs() -> [String] { dockManager.listProfiles() }
 
+    func handleServiceCall(capability: String, action: String, payload: [String: Any]) -> Any? {
+        guard capability == "palette.widget" else { return nil }
+        switch action {
+        case "get_widgets":
+            guard isEnabled else { return nil }
+            let activeName = workspaceStore.load(id: activeWorkspaceID)?.name
+                ?? (activeWorkspaceID.isEmpty ? "No Workspace" : activeWorkspaceID)
+            let subtitle = activeDockProfile.isEmpty ? "Workspace Flow" : "Dock: \(activeDockProfile)"
+            let widget: [String: Any] = [
+                "kind": "maitils.widget.tile/1",
+                "id": "kuranne/workspace-flow.widget",
+                "plugin_id": id,
+                "title": activeName,
+                "subtitle": subtitle,
+                "system_image": "rectangle.3.group",
+                "tint": "blue",
+                "payload": [
+                    "buttons": [
+                        [
+                            "id": "open_switcher",
+                            "label": "Switch…",
+                            "system_image": "arrow.left.arrow.right",
+                        ],
+                        [
+                            "id": "restore_dock",
+                            "label": "Restore Dock",
+                            "system_image": "arrow.uturn.backward",
+                        ],
+                    ],
+                ],
+            ]
+            return [widget]
+        case "invoke_widget_action":
+            guard isEnabled, let actionID = payload["action_id"] as? String else { return false }
+            switch actionID {
+            case "open_switcher":
+                showSwitcher()
+                return true
+            case "restore_dock":
+                restoreOriginalDock()
+                return true
+            default:
+                return false
+            }
+        default:
+            return nil
+        }
+    }
+
     func shortcutWorkspaceEntities() -> [WorkspaceFlowEntity] {
         workspaceStore.listIDs().compactMap { id in
             guard let ws = workspaceStore.load(id: id) else { return nil }

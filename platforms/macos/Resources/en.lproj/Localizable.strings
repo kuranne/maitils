@@ -291,3 +291,14 @@
 "Disable" = "Disable";
 "Enabled" = "Enabled";
 "Disabled" = "Disabled";
+"Enter Argument…" = "Enter Argument…";
+"Run" = "Run";
+"Copy Path" = "Copy Path";
+"Uninstall in App Uninstaller…" = "Uninstall in App Uninstaller…";
+"Copy maitils:// URL" = "Copy maitils:// URL";
+"Open Plugin Settings" = "Open Plugin Settings";
+"Copy Plugin ID" = "Copy Plugin ID";
+"Copy Title" = "Copy Title";
+"Press ↵ again to confirm" = "Press ↵ again to confirm";
+"Pull-Down" = "Pull-Down";
+"Grant Screen Recording for live Desktop pull-down" = "Grant Screen Recording for live Desktop pull-down";

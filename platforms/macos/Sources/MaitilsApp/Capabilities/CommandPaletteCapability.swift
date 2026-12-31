@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreGraphics
 import Foundation
 import MaitilsBridge
 import Observation
@@ -33,7 +34,9 @@ final class CommandPaletteCapability: HostPluginCapability {
     @ObservationIgnored private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4350) // 'MTCP'
     @ObservationIgnored private let subject = PassthroughSubject<Void, Never>()
     @ObservationIgnored private let index = CommandPaletteIndex()
+    @ObservationIgnored private var session: CommandPaletteSession!
     @ObservationIgnored private var panelController: CommandPalettePanelController!
+    @ObservationIgnored private var curtainController: CommandPaletteCurtainController!
     @ObservationIgnored private var frecencyEntries: [PaletteFrecencyEntryDTO] = []
 
     private(set) var stateRevision: UInt64 = 0
@@ -48,7 +51,7 @@ final class CommandPaletteCapability: HostPluginCapability {
             guard enabled != newValue else { return }
             enabled = newValue
             if !newValue {
-                panelController.hide(restoreFocus: false)
+                hideAllPresentations(restoreFocus: false)
             } else {
                 index.refreshAppsIfNeeded()
             }
@@ -69,6 +72,21 @@ final class CommandPaletteCapability: HostPluginCapability {
     var showHostCommands: Bool { (values["show_host_commands"] as? Bool) ?? true }
     var showCalculator: Bool { (values["show_calculator"] as? Bool) ?? true }
     var allowUrlTriggers: Bool { (values["allow_url_triggers"] as? Bool) ?? false }
+    var presentationMode: PalettePresentationMode {
+        PalettePresentationMode(rawValue: (values["presentation_mode"] as? String) ?? "glass_stage") ?? .glassStage
+    }
+    var allowCurtainOnExternalDisplays: Bool {
+        (values["allow_curtain_on_external_displays"] as? Bool) ?? false
+    }
+    var pinWidgetsVisible: Bool {
+        (values["pin_widgets_visible"] as? Bool) ?? false
+    }
+    var hiddenWidgets: [String] {
+        (values["hidden_widgets"] as? [String]) ?? []
+    }
+    var hasScreenRecordingPermission: Bool {
+        CGPreflightScreenCaptureAccess()
+    }
     var maxResults: Int {
         let raw = (values["max_results"] as? Int) ?? 12
         return min(max(raw, 5), 30)
@@ -106,7 +124,9 @@ final class CommandPaletteCapability: HostPluginCapability {
         }
 
         self.frecencyEntries = loadFrecencyFromDisk()
-        self.panelController = CommandPalettePanelController(capability: self)
+        self.session = CommandPaletteSession(capability: self)
+        self.panelController = CommandPalettePanelController(session: self.session)
+        self.curtainController = CommandPaletteCurtainController(session: self.session)
         CommandPaletteRegistry.shared.active = self
 
         syncHotkeys()
@@ -117,14 +137,39 @@ final class CommandPaletteCapability: HostPluginCapability {
 
     // MARK: - Public Actions
 
+    private func shouldUseCurtainOnActiveScreen() -> Bool {
+        guard presentationMode == .desktopCurtain else { return false }
+        let screen = CommandPaletteCurtainController.activeScreen()
+        return ((screen?.safeAreaInsets.top ?? 0) > 0) || allowCurtainOnExternalDisplays
+    }
+
+    private func hideAllPresentations(restoreFocus: Bool) {
+        if panelController.isVisible {
+            panelController.hide(restoreFocus: restoreFocus)
+        }
+        if curtainController.isVisible {
+            curtainController.hide(restoreFocus: restoreFocus)
+        }
+    }
+
     func openPalette(initialQuery: String? = nil) {
         guard enabled else { return }
-        panelController.show(initialQuery: initialQuery)
+        if shouldUseCurtainOnActiveScreen() {
+            if panelController.isVisible { panelController.hide(restoreFocus: false) }
+            curtainController.show(initialQuery: initialQuery)
+        } else {
+            if curtainController.isVisible { curtainController.hide(restoreFocus: false) }
+            panelController.show(initialQuery: initialQuery)
+        }
     }
 
     func togglePalette() {
         guard enabled else { return }
-        panelController.toggle()
+        if panelController.isVisible || curtainController.isVisible {
+            hideAllPresentations(restoreFocus: true)
+        } else {
+            openPalette(initialQuery: nil)
+        }
     }
 
     func refreshAppsIfNeeded(force: Bool = false, onUpdated: (@MainActor () -> Void)? = nil) {
@@ -241,6 +286,10 @@ final class CommandPaletteCapability: HostPluginCapability {
             "show_calculator": showCalculator,
             "max_results": maxResults,
             "allow_url_triggers": allowUrlTriggers,
+            "presentation_mode": presentationMode.rawValue,
+            "allow_curtain_on_external_displays": allowCurtainOnExternalDisplays,
+            "pin_widgets_visible": pinWidgetsVisible,
+            "has_screen_recording": hasScreenRecordingPermission,
             "indexed_count": count,
             "frecency_count": frecencyEntries.count,
             "config_path": configPath,
@@ -264,8 +313,14 @@ final class CommandPaletteCapability: HostPluginCapability {
                      ("show_plugin_actions", .bool(let v)),
                      ("show_host_commands", .bool(let v)),
                      ("show_calculator", .bool(let v)),
-                     ("allow_url_triggers", .bool(let v)):
+                     ("allow_url_triggers", .bool(let v)),
+                     ("allow_curtain_on_external_displays", .bool(let v)),
+                     ("pin_widgets_visible", .bool(let v)):
                     values[key] = v
+                    persistConfig()
+                case ("presentation_mode", .string(let mode)):
+                    values[key] = (mode == "desktop_curtain") ? "desktop_curtain" : "glass_stage"
+                    hideAllPresentations(restoreFocus: false)
                     persistConfig()
                 case ("max_results", .int(let v)):
                     values[key] = min(max(v, 5), 30)
@@ -291,6 +346,12 @@ final class CommandPaletteCapability: HostPluginCapability {
                 case "open_config":
                     if !configPath.isEmpty {
                         NSWorkspace.shared.open(URL(fileURLWithPath: configPath))
+                    }
+                case "request_screen_recording":
+                    _ = CGRequestScreenCaptureAccess()
+                case "open_screen_recording_settings":
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                        NSWorkspace.shared.open(url)
                     }
                 default:
                     break
@@ -322,11 +383,14 @@ final class CommandPaletteCapability: HostPluginCapability {
         }
     }
 
-    func refreshPermissionStatus() {}
+    func refreshPermissionStatus() {
+        notifyChanged()
+    }
 
     func shutdown() {
         hotkeyManager.unregisterAll()
         panelController.tearDown()
+        curtainController.tearDown()
         if CommandPaletteRegistry.shared.active === self {
             CommandPaletteRegistry.shared.active = nil
         }
@@ -337,6 +401,9 @@ final class CommandPaletteCapability: HostPluginCapability {
     func onBusTopologyChanged() {
         if panelController.isVisible {
             panelController.refreshResults()
+        }
+        if curtainController.isVisible {
+            curtainController.refreshResults()
         }
     }
 
@@ -463,6 +530,10 @@ final class CommandPaletteCapability: HostPluginCapability {
             "show_calculator": true,
             "max_results": 12,
             "allow_url_triggers": false,
+            "presentation_mode": "glass_stage",
+            "allow_curtain_on_external_displays": false,
+            "pin_widgets_visible": false,
+            "hidden_widgets": [String](),
             "open_hotkey": [
                 "key_code": Int(defaultToggleHotkey.keyCode),
                 "modifiers": Int(defaultToggleHotkey.modifiers),

@@ -300,6 +300,45 @@ final class ClipboardCapability: HostPluginCapability {
                 return nil
             }
         }
+        if capability == "palette.provider" {
+            guard controller.isEnabled else { return nil }
+            switch action {
+            case "query":
+                guard (payload["prefix"] as? String) == "cb" else { return nil }
+                controller.syncPasteboardNow()
+                let query = (payload["query"] as? String) ?? ""
+                let entries = controller.search(query: query).prefix(15)
+                let results: [[String: Any]] = entries.map { entry in
+                    let icon: String
+                    switch entry.kindLabel {
+                    case "image": icon = "photo"
+                    case "files": icon = "doc.on.doc"
+                    default: icon = "doc.text"
+                    }
+                    let subtitleParts = [entry.sourceApp, entry.kindLabel.capitalized].compactMap { $0?.isEmpty == false ? $0 : nil }
+                    var row: [String: Any] = [
+                        "id": "cb:\(entry.id)",
+                        "title": entry.preview.isEmpty ? entry.kindLabel.capitalized : entry.preview,
+                        "subtitle": subtitleParts.joined(separator: " · "),
+                        "system_image": icon,
+                        "payload": ["entry_id": "\(entry.id)"],
+                    ]
+                    if entry.pinned {
+                        row["badge"] = "Pinned"
+                    }
+                    return row
+                }
+                return results
+            case "execute":
+                guard let rawID = payload["entry_id"] as? String,
+                      let entryID = UInt64(rawID) else {
+                    return false
+                }
+                return controller.copyEntryToPasteboardOnly(id: entryID)
+            default:
+                return nil
+            }
+        }
         return nil
     }
 
@@ -1249,6 +1288,65 @@ final class GenericPureRustCapability: HostPluginCapability {
                     applyExternalKeepAwakeMode(desired, explicitPreventLid: desired == "on_closed_lid")
                 }
                 return currentKeepAwakeMode
+            default:
+                return nil
+            }
+        }
+
+        if isKeepAwakePlugin && capability == "palette.widget" {
+            switch action {
+            case "get_widgets":
+                let active = keepAwakeService.isActive
+                let widget: [String: Any] = [
+                    "kind": "maitils.widget.tile/1",
+                    "id": "kuranne/keep-awake.widget",
+                    "plugin_id": id,
+                    "title": "Keep Awake",
+                    "subtitle": keepAwakeService.statusSummary,
+                    "system_image": active ? "cup.and.saucer.fill" : "moon.zzz",
+                    "tint": active ? "green" : "secondary",
+                    "payload": [
+                        "buttons": [
+                            [
+                                "id": "toggle",
+                                "label": active ? "Off" : "On",
+                                "system_image": "power",
+                            ],
+                            [
+                                "id": "plus_30m",
+                                "label": "+30m",
+                                "system_image": "timer",
+                            ],
+                        ],
+                    ],
+                ]
+                return [widget]
+            case "invoke_widget_action":
+                guard let actionID = payload["action_id"] as? String else { return false }
+                switch actionID {
+                case "toggle":
+                    _ = applyExternalKeepAwakeMode("toggle")
+                    return true
+                case "plus_30m":
+                    let allowDisplay = (values["allow_display_sleep"] as? Bool) ?? true
+                    let preventLid = (values["prevent_lid_sleep"] as? Bool) ?? false
+                    let onlyAC = (values["only_on_ac_power"] as? Bool) ?? false
+                    let cutoff = (values["low_battery_cutoff"] as? Int) ?? 20
+                    enabled = true
+                    keepAwakeService.update(
+                        active: true,
+                        minutes: 30,
+                        allowDisplaySleep: allowDisplay,
+                        preventLidSleep: preventLid,
+                        onlyOnACPower: onlyAC,
+                        lowBatteryCutoff: cutoff
+                    )
+                    persistConfig()
+                    subject.send()
+                    return true
+                default:
+                    return false
+                }
             default:
                 return nil
             }

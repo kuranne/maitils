@@ -10,8 +10,8 @@ use maitils_plugin_sdk::{
     export_maitils_plugin, platform_library_filename, resolve_locale, t,
     AutomationActionContribution, AutomationParamKind, AutomationParamSpec, ConditionContribution,
     ConditionValueKind, HostEffect, MaitilsPlugin, PluginActionResponse, PluginManifest,
-    PluginPermission, UiActionButton, UiEvent, UiPage, UiRow, UiSection, UrlActionContribution,
-    PLUGIN_API_VERSION,
+    PluginPermission, ServiceContribution, ServiceRole, UiActionButton, UiEvent, UiPage, UiRow,
+    UiSection, UrlActionContribution, PLUGIN_API_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -130,6 +130,11 @@ impl MaitilsPlugin for MenuActionPlugin {
                     labels: BTreeMap::from([("th".into(), "เปิด Popup ค้นหาเมนู".into())]),
                     system_image: "magnifyingglass".into(),
                     params: Vec::new(),
+                }),
+                maitils_plugin_sdk::ContractEntry::service("kuranne/menu-action", ServiceContribution {
+                    capability: "palette.provider".into(),
+                    role: ServiceRole::Provider,
+                    actions: vec!["query".into(), "execute".into()],
                 }),
             ],
         }
