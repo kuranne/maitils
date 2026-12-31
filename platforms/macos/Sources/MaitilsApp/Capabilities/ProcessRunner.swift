@@ -9,12 +9,70 @@ struct ProcessResult: Sendable {
     var succeeded: Bool { exitCode == 0 }
 }
 
+/// Thread-safe data accumulator for draining subprocess pipes concurrently without deadlocking.
+private final class PipeDataBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = Data()
+
+    func set(_ data: Data) {
+        lock.lock()
+        storage = data
+        lock.unlock()
+    }
+
+    func get() -> Data {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+}
+
 /// Shared subprocess helper surfacing launch failures, exit codes, and captured output.
+///
+/// Drains stdout and stderr concurrently before `waitUntilExit()` so outputs larger than
+/// macOS's 64 KB POSIX pipe buffer (for example, `brew info --cask --json=v2`) never deadlock.
 enum ProcessRunner {
-    static func run(_ executablePath: String, arguments: [String]) -> ProcessResult {
+    private static func mergedEnvironment(_ overrides: [String: String]?) -> [String: String]? {
+        guard let overrides, !overrides.isEmpty else { return nil }
+        var env = ProcessInfo.processInfo.environment
+        for (key, value) in overrides {
+            env[key] = value
+        }
+        return env
+    }
+
+    private static func readPipesConcurrently(stdout: Pipe, stderr: Pipe) -> (Data, Data) {
+        let outBox = PipeDataBox()
+        let errBox = PipeDataBox()
+        let group = DispatchGroup()
+        let queue = DispatchQueue.global(qos: .utility)
+
+        group.enter()
+        queue.async {
+            outBox.set(stdout.fileHandleForReading.readDataToEndOfFile())
+            group.leave()
+        }
+        group.enter()
+        queue.async {
+            errBox.set(stderr.fileHandleForReading.readDataToEndOfFile())
+            group.leave()
+        }
+
+        group.wait()
+        return (outBox.get(), errBox.get())
+    }
+
+    static func run(
+        _ executablePath: String,
+        arguments: [String],
+        environment: [String: String]? = nil
+    ) -> ProcessResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
+        if let env = mergedEnvironment(environment) {
+            process.environment = env
+        }
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
@@ -23,13 +81,14 @@ enum ProcessRunner {
 
         do {
             try process.run()
-            process.waitUntilExit()
         } catch {
             return ProcessResult(exitCode: -1, stdout: "", stderr: error.localizedDescription)
         }
 
-        let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+        // Drain pipes concurrently BEFORE waitUntilExit() to prevent 64 KB pipe buffer deadlock.
+        let (stdoutData, stderrData) = readPipesConcurrently(stdout: stdoutPipe, stderr: stderrPipe)
+        process.waitUntilExit()
+
         return ProcessResult(
             exitCode: process.terminationStatus,
             stdout: String(decoding: stdoutData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines),
@@ -53,7 +112,8 @@ enum ProcessRunner {
     static func runAsync(
         _ executablePath: String,
         arguments: [String],
-        stdin: String? = nil
+        stdin: String? = nil,
+        environment: [String: String]? = nil
     ) async -> ProcessResult {
         final class ProcessBox: @unchecked Sendable {
             private let lock = NSLock()
@@ -95,6 +155,9 @@ enum ProcessRunner {
                     let process = Process()
                     process.executableURL = URL(fileURLWithPath: executablePath)
                     process.arguments = arguments
+                    if let env = mergedEnvironment(environment) {
+                        process.environment = env
+                    }
 
                     let stdoutPipe = Pipe()
                     let stderrPipe = Pipe()
@@ -130,11 +193,11 @@ enum ProcessRunner {
                         try? stdinPipe.fileHandleForWriting.close()
                     }
 
+                    // Drain pipes concurrently BEFORE waitUntilExit() to prevent 64 KB pipe buffer deadlock.
+                    let (stdoutData, stderrData) = readPipesConcurrently(stdout: stdoutPipe, stderr: stderrPipe)
                     process.waitUntilExit()
                     box.clear()
 
-                    let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                    let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
                     continuation.resume(returning: ProcessResult(
                         exitCode: process.terminationStatus,
                         stdout: String(decoding: stdoutData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines),

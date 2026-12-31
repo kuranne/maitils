@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 final class AppUninstallerViewModel {
     private let capability: AppUninstallerCapability
     private var activeTask: Task<Void, Never>?
+    private var sizingTask: Task<Void, Never>?
 
     var activeTab: UninstallerTab = .uninstall
     var step: UninstallerWizardStep = .selectApp
@@ -98,6 +99,8 @@ final class AppUninstallerViewModel {
     func cancelTasks() {
         activeTask?.cancel()
         activeTask = nil
+        sizingTask?.cancel()
+        sizingTask = nil
     }
 
     func loadAppsIfNeeded(force: Bool = false) {
@@ -109,14 +112,20 @@ final class AppUninstallerViewModel {
         let callRust = capability.makeRustCaller()
 
         activeTask = Task {
-            let apps = await AppUninstallerScanner.loadInstalledApps(
+            // Phase 1: show local apps immediately (< 30 ms).
+            let localApps = await AppUninstallerScanner.loadInstalledAppsFast(protectedApps: protected)
+            guard !Task.isCancelled else { return }
+            self.installedApps = localApps
+            self.isLoadingApps = false
+
+            // Phase 2: enrich with Homebrew Cask badges asynchronously (~0.5 s).
+            let enriched = await AppUninstallerScanner.attachHomebrewCasks(
+                to: localApps,
                 brewPath: brewPath,
-                protectedApps: protected,
                 callRust: callRust
             )
             guard !Task.isCancelled else { return }
-            self.installedApps = apps
-            self.isLoadingApps = false
+            self.installedApps = enriched
         }
     }
 
@@ -173,6 +182,7 @@ final class AppUninstallerViewModel {
     func rescanSelectedApp() {
         guard let app = selectedApp else { return }
         activeTask?.cancel()
+        sizingTask?.cancel()
         isScanningResiduals = true
         residuals = []
         permissionLimitedPaths = []
@@ -193,6 +203,18 @@ final class AppUninstallerViewModel {
             self.residuals = result.items
             self.permissionLimitedPaths = result.permissionLimitedPaths
             self.isScanningResiduals = false
+
+            // Phase 2: compute disk sizes in background without blocking interaction.
+            let paths = result.items.map(\.path)
+            self.sizingTask = Task {
+                let sizes = await AppUninstallerScanner.computeSizes(forPaths: paths)
+                guard !Task.isCancelled else { return }
+                for idx in self.residuals.indices {
+                    if let sz = sizes[self.residuals[idx].path] {
+                        self.residuals[idx].sizeBytes = sz
+                    }
+                }
+            }
         }
     }
 
@@ -293,23 +315,21 @@ final class AppUninstallerViewModel {
 
     func scanOrphans() {
         activeTask?.cancel()
+        sizingTask?.cancel()
         isScanningOrphans = true
         orphanReport = nil
         orphanPermissionLimitedPaths = []
         hasScannedOrphans = true
-        let brewPath = capability.resolvedBrewPath
         let protected = capability.protectedApps
         let callRust = capability.makeRustCaller()
         let cachedApps = installedApps
 
         activeTask = Task {
+            // Orphan matching never needs Homebrew info; enumerate local apps directly (< 30 ms).
             let apps: [InstalledAppDTO]
             if cachedApps.isEmpty {
-                apps = await AppUninstallerScanner.loadInstalledApps(
-                    brewPath: brewPath,
-                    protectedApps: protected,
-                    callRust: callRust
-                )
+                apps = await AppUninstallerScanner.loadInstalledAppsFast(protectedApps: protected)
+                guard !Task.isCancelled else { return }
                 self.installedApps = apps
             } else {
                 apps = cachedApps
@@ -323,6 +343,21 @@ final class AppUninstallerViewModel {
             self.orphanGroups = res.groups
             self.orphanPermissionLimitedPaths = res.permissionLimitedPaths
             self.isScanningOrphans = false
+
+            // Phase 2: populate disk sizes in background and re-sort by reclaimed space.
+            let paths = res.groups.flatMap { $0.items.map(\.path) }
+            self.sizingTask = Task {
+                let sizes = await AppUninstallerScanner.computeSizes(forPaths: paths)
+                guard !Task.isCancelled else { return }
+                for gIdx in self.orphanGroups.indices {
+                    for iIdx in self.orphanGroups[gIdx].items.indices {
+                        if let sz = sizes[self.orphanGroups[gIdx].items[iIdx].path] {
+                            self.orphanGroups[gIdx].items[iIdx].sizeBytes = sz
+                        }
+                    }
+                }
+                self.orphanGroups.sort { $0.totalBytes > $1.totalBytes }
+            }
         }
     }
 
@@ -485,18 +520,16 @@ private struct AppUninstallerWindowView: View {
     @Bindable var viewModel: AppUninstallerViewModel
 
     var body: some View {
-        ZStack {
-            SettingsCanvasBackground()
-            Group {
-                switch viewModel.activeTab {
-                case .uninstall:
-                    UninstallWizardContainer(viewModel: viewModel)
-                case .orphans:
-                    OrphansTabView(viewModel: viewModel)
-                }
+        Group {
+            switch viewModel.activeTab {
+            case .uninstall:
+                UninstallWizardContainer(viewModel: viewModel)
+            case .orphans:
+                OrphansTabView(viewModel: viewModel)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SettingsCanvasBackground().ignoresSafeArea())
         .navigationTitle(L10n.tr("App Uninstaller"))
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -506,7 +539,7 @@ private struct AppUninstallerWindowView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 240)
+                .fixedSize()
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -522,7 +555,7 @@ private struct AppUninstallerWindowView: View {
                 } label: {
                     Label(L10n.tr("Refresh"), systemImage: "arrow.clockwise")
                 }
-                .controlSize(.regular)
+                .help(L10n.tr("Refresh"))
                 .disabled(viewModel.isLoadingApps || viewModel.isScanningResiduals || viewModel.isScanningOrphans || viewModel.isExecuting)
             }
         }
@@ -631,7 +664,7 @@ private struct WizardStep1SelectApp: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 240)
+                .fixedSize()
             }
             .padding(.horizontal, 20)
             .padding(.top, 14)
@@ -803,7 +836,7 @@ private struct WizardStep2Review: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(width: 240)
+                    .fixedSize()
                     .onChange(of: viewModel.scanDepth) { _, _ in
                         viewModel.rescanSelectedApp()
                     }
@@ -861,7 +894,7 @@ private struct WizardStep2Review: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 220)
+                .fixedSize()
 
                 if let app = viewModel.selectedApp, app.isHomebrewManaged, viewModel.mode == .uninstall {
                     Toggle(L10n.tr("Run brew uninstall"), isOn: $viewModel.useHomebrewUninstall)
@@ -1141,7 +1174,7 @@ private struct OrphansTabView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 220)
+                .fixedSize()
 
                 Spacer()
 

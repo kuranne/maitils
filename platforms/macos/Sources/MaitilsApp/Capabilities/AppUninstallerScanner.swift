@@ -8,6 +8,15 @@ import MaitilsBridge
 enum AppUninstallerScanner {
     typealias RustEnvelopeCaller = @Sendable (_ kind: String, _ payloadJSON: String) async -> Data?
 
+    /// Environment suppressing Homebrew auto-update network calls and terminal hints.
+    static let brewEnvironment: [String: String] = [
+        "HOMEBREW_NO_AUTO_UPDATE": "1",
+        "HOMEBREW_NO_ENV_HINTS": "1",
+    ]
+
+    /// Per-item entry cap when computing disk sizes asynchronously so giant cache trees stay snappy.
+    private static let maxSizeWalkEntries = 25_000
+
     /// Resolves the `brew` binary path from optional user override, standard prefixes, or `PATH`.
     static func discoverBrewExecutable(overridePath: String) -> String? {
         let fm = FileManager.default
@@ -71,7 +80,11 @@ enum AppUninstallerScanner {
         callRust: RustEnvelopeCaller
     ) async -> [BrewCaskDTO] {
         guard let brewPath else { return [] }
-        let res = await ProcessRunner.runAsync(brewPath, arguments: ["info", "--cask", "--json=v2", "--installed"])
+        let res = await ProcessRunner.runAsync(
+            brewPath,
+            arguments: ["info", "--cask", "--json=v2", "--installed"],
+            environment: brewEnvironment
+        )
         guard res.succeeded, !res.stdout.isEmpty else { return [] }
 
         guard let payloadData = try? JSONEncoder().encode(["raw_json": res.stdout]),
@@ -87,15 +100,9 @@ enum AppUninstallerScanner {
         return (try? JSONDecoder().decode(Response.self, from: respData))?.casks ?? []
     }
 
-    /// Discovers installed apps under `/Applications` and `~/Applications` matched with Homebrew Casks.
-    static func loadInstalledApps(
-        brewPath: String?,
-        protectedApps: [String],
-        callRust: RustEnvelopeCaller
-    ) async -> [InstalledAppDTO] {
-        let casks = await loadHomebrewCasks(brewPath: brewPath, callRust: callRust)
-
-        let rawApps = await Task.detached(priority: .userInitiated) { () -> [InstalledAppDTO] in
+    /// Fast local enumeration of `/Applications` and `~/Applications` without waiting for Homebrew.
+    static func loadInstalledAppsFast(protectedApps: [String]) async -> [InstalledAppDTO] {
+        await Task.detached(priority: .userInitiated) { () -> [InstalledAppDTO] in
             let fm = FileManager.default
             let home = fm.homeDirectoryForCurrentUser.path
             let roots = ["/Applications", "\(home)/Applications"]
@@ -108,38 +115,76 @@ enum AppUninstallerScanner {
                     let fullPath = (root as NSString).appendingPathComponent(entry)
                     guard seenPaths.insert(fullPath).inserted else { continue }
                     if let item = inspectAppBundle(at: fullPath) {
-                        collected.append(item)
+                        let protection = classifyAppLocal(
+                            appPath: item.path,
+                            bundleID: item.bundleID,
+                            protectedApps: protectedApps
+                        )
+                        collected.append(
+                            InstalledAppDTO(
+                                path: item.path,
+                                name: item.name,
+                                bundleID: item.bundleID,
+                                version: item.version,
+                                executableName: item.executableName,
+                                sizeBytes: nil,
+                                cask: nil,
+                                protection: protection
+                            )
+                        )
                     }
                 }
             }
-            return collected
+            return collected.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         }.value
+    }
 
-        var enriched: [InstalledAppDTO] = []
-        enriched.reserveCapacity(rawApps.count)
-        for app in rawApps {
-            let matchedCask = matchCaskLocal(app: app, casks: casks)
-            let protection = await classifyApp(
-                appPath: app.path,
+    /// Enriches a list of installed apps with matched Homebrew Cask metadata asynchronously.
+    static func attachHomebrewCasks(
+        to apps: [InstalledAppDTO],
+        brewPath: String?,
+        callRust: RustEnvelopeCaller
+    ) async -> [InstalledAppDTO] {
+        let casks = await loadHomebrewCasks(brewPath: brewPath, callRust: callRust)
+        guard !casks.isEmpty else { return apps }
+        return apps.map { app in
+            let matched = matchCaskLocal(app: app, casks: casks)
+            return InstalledAppDTO(
+                path: app.path,
+                name: app.name,
                 bundleID: app.bundleID,
-                protectedApps: protectedApps,
-                callRust: callRust
-            )
-            enriched.append(
-                InstalledAppDTO(
-                    path: app.path,
-                    name: app.name,
-                    bundleID: app.bundleID,
-                    version: app.version,
-                    executableName: app.executableName,
-                    sizeBytes: nil,
-                    cask: matchedCask,
-                    protection: protection
-                )
+                version: app.version,
+                executableName: app.executableName,
+                sizeBytes: app.sizeBytes,
+                cask: matched,
+                protection: app.protection
             )
         }
+    }
 
-        return enriched.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    /// Discovers installed apps under `/Applications` and `~/Applications` matched with Homebrew Casks concurrently.
+    static func loadInstalledApps(
+        brewPath: String?,
+        protectedApps: [String],
+        callRust: RustEnvelopeCaller
+    ) async -> [InstalledAppDTO] {
+        async let localApps = loadInstalledAppsFast(protectedApps: protectedApps)
+        async let casks = loadHomebrewCasks(brewPath: brewPath, callRust: callRust)
+        let (apps, parsedCasks) = await (localApps, casks)
+        guard !parsedCasks.isEmpty else { return apps }
+        return apps.map { app in
+            let matched = matchCaskLocal(app: app, casks: parsedCasks)
+            return InstalledAppDTO(
+                path: app.path,
+                name: app.name,
+                bundleID: app.bundleID,
+                version: app.version,
+                executableName: app.executableName,
+                sizeBytes: app.sizeBytes,
+                cask: matched,
+                protection: app.protection
+            )
+        }
     }
 
     /// Classifies an app's protection status via Rust `classify_app`.
@@ -164,13 +209,13 @@ enum AppUninstallerScanner {
               let payloadJSON = String(data: payloadData, encoding: .utf8),
               let respData = await callRust("kuranne.uninstaller.classify_app/1", payloadJSON),
               let parsed = try? JSONDecoder().decode(Response.self, from: respData) else {
-            return .allowed
+            return classifyAppLocal(appPath: appPath, bundleID: bundleID, protectedApps: protectedApps)
         }
         return parsed.status
     }
 
-    /// Computes total allocated bytes on disk for a file or directory tree.
-    static func allocatedSize(at path: String) -> UInt64 {
+    /// Fast bounded allocated-bytes computation so large cache trees never stall the UI.
+    static func allocatedSize(at path: String, maxEntries: Int = maxSizeWalkEntries) -> UInt64 {
         let fm = FileManager.default
         let url = URL(fileURLWithPath: path)
         var isDir: ObjCBool = false
@@ -190,7 +235,12 @@ enum AppUninstallerScanner {
         }
 
         var total: UInt64 = 0
+        var seen = 0
         for case let fileURL as URL in enumerator {
+            seen += 1
+            if seen > maxEntries || Task.isCancelled {
+                break
+            }
             guard let vals = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .fileSizeKey]),
                   vals.isRegularFile == true else { continue }
             total &+= UInt64(vals.totalFileAllocatedSize ?? vals.fileAllocatedSize ?? vals.fileSize ?? 0)
@@ -198,7 +248,20 @@ enum AppUninstallerScanner {
         return total
     }
 
-    /// Scans residuals for `app` at `depth` using Rust matching and async disk size measurement.
+    /// Computes allocated disk sizes for a batch of paths off the main actor (cancellable).
+    static func computeSizes(forPaths paths: [String]) async -> [String: UInt64] {
+        await Task.detached(priority: .utility) {
+            var sizes: [String: UInt64] = [:]
+            sizes.reserveCapacity(paths.count)
+            for path in paths {
+                if Task.isCancelled { break }
+                sizes[path] = allocatedSize(at: path)
+            }
+            return sizes
+        }.value
+    }
+
+    /// Phase 1: Matches residuals immediately without blocking on recursive disk-size walks.
     static func scanResiduals(
         for app: InstalledAppDTO,
         depth: UninstallerScanDepth,
@@ -208,14 +271,15 @@ enum AppUninstallerScanner {
     ) async -> ResidualScanResult {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
 
-        let collected = await Task.detached(priority: .userInitiated) {
+        async let collectedTask = Task.detached(priority: .userInitiated) {
             let (libraryEntries, limitedLibrary) = collectLibraryEntries(home: home, includeSystem: depth != .safe)
             let (dotfileEntries, limitedDots) = collectDotfileEntries(home: home, includeTopLevelHidden: depth == .advanced)
             let zapPaths = expandCaskZapPaths(cask: app.cask, home: home)
             return (libraryEntries, dotfileEntries, zapPaths, limitedLibrary + limitedDots)
         }.value
+        async let pkgFilesTask = collectPkgutilFiles(for: app)
 
-        let pkgFiles = await collectPkgutilFiles(for: app)
+        let (collected, pkgFiles) = await (collectedTask, pkgFilesTask)
 
         struct Payload: Encodable {
             let app_path: String
@@ -260,11 +324,10 @@ enum AppUninstallerScanner {
             return ResidualScanResult(items: [], permissionLimitedPaths: collected.3)
         }
 
-        let sizedItems = await Task.detached(priority: .userInitiated) {
+        let checkedItems = await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
             return decoded.items.map { item -> ResidualItemDTO in
                 var copy = item
-                copy.sizeBytes = allocatedSize(at: item.path)
                 if fm.fileExists(atPath: item.path) && !fm.isDeletableFile(atPath: item.path) {
                     copy.requiresAdmin = true
                 }
@@ -272,10 +335,10 @@ enum AppUninstallerScanner {
             }
         }.value
 
-        return ResidualScanResult(items: sizedItems, permissionLimitedPaths: collected.3)
+        return ResidualScanResult(items: checkedItems, permissionLimitedPaths: collected.3)
     }
 
-    /// Scans `~/Library` and `/Library` for orphaned reverse-DNS leftovers with no installed app.
+    /// Phase 1: Scans `~/Library` and `/Library` for orphaned reverse-DNS leftovers immediately (no `brew` wait).
     static func scanOrphans(
         installedApps: [InstalledAppDTO],
         protectedApps: [String],
@@ -319,13 +382,12 @@ enum AppUninstallerScanner {
             return OrphanScanResult(groups: [], permissionLimitedPaths: collected.1)
         }
 
-        let sizedGroups = await Task.detached(priority: .userInitiated) {
+        let checkedGroups = await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
             return decoded.groups.map { group -> OrphanGroupDTO in
                 var g = group
                 g.items = group.items.map { item -> ResidualItemDTO in
                     var copy = item
-                    copy.sizeBytes = allocatedSize(at: item.path)
                     if fm.fileExists(atPath: item.path) && !fm.isDeletableFile(atPath: item.path) {
                         copy.requiresAdmin = true
                     }
@@ -333,13 +395,56 @@ enum AppUninstallerScanner {
                 }
                 return g
             }
-            .sorted { $0.totalBytes > $1.totalBytes }
+            .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
         }.value
 
-        return OrphanScanResult(groups: sizedGroups, permissionLimitedPaths: collected.1)
+        return OrphanScanResult(groups: checkedGroups, permissionLimitedPaths: collected.1)
     }
 
     // MARK: - Helpers
+
+    /// Mirrors Rust `guardrails::classify_app_protection` for instant Step 1 rendering;
+    /// Rust re-validates every target authoritatively before any deletion executes.
+    private static func classifyAppLocal(
+        appPath: String,
+        bundleID: String,
+        protectedApps: [String]
+    ) -> AppProtectionStatusDTO {
+        let normPath = appPath.hasSuffix("/") ? String(appPath.dropLast()) : appPath
+        let lowerPath = normPath.lowercased()
+        let lowerID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let fileName = URL(fileURLWithPath: lowerPath).lastPathComponent
+
+        if lowerID == "local.kuranne.maitils"
+            || lowerID.hasPrefix("local.kuranne.maitils.")
+            || fileName == "maitils.app"
+            || fileName == "maitils dev.app" {
+            return .maitilsSelf
+        }
+
+        if lowerPath.hasPrefix("/system/")
+            || lowerPath == "/applications/safari.app"
+            || lowerPath.hasPrefix("/applications/utilities/")
+            || lowerID.hasPrefix("com.apple.") {
+            return .systemApp
+        }
+
+        for entry in protectedApps {
+            let e = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !e.isEmpty else { continue }
+            let trimmed = e.hasSuffix("/") ? String(e.dropLast()) : e
+            if trimmed.hasPrefix("/") {
+                if normPath.caseInsensitiveCompare(trimmed) == .orderedSame {
+                    return .userProtected
+                }
+            } else if !lowerID.isEmpty && lowerID == trimmed.lowercased() {
+                return .userProtected
+            } else if fileName == trimmed.lowercased() {
+                return .userProtected
+            }
+        }
+        return .allowed
+    }
 
     private static func matchCaskLocal(app: InstalledAppDTO, casks: [BrewCaskDTO]) -> BrewCaskDTO? {
         let normPath = app.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()

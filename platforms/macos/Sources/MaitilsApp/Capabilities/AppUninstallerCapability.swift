@@ -142,7 +142,7 @@ final class AppUninstallerCapability: HostPluginCapability {
             return nil
         }
 
-        switch runtime.handlePluginEventJSON(id: id, contextJSON: contextJSON(), eventJSON: envString) {
+        switch runtime.handlePluginEventJSON(id: id, contextJSON: "{}", eventJSON: envString) {
         case .success(let effects):
             for effect in effects {
                 if case .unknown(_, let payload) = effect {
