@@ -20,6 +20,7 @@ members = [
     "plugins/screen-ocr",
     "plugins/window-layout",
     "plugins/workspace-flow",
+    "examples/demo-plugin",
 ]
 
 [workspace.package]

@@ -112,7 +112,7 @@ Key plugin principles:
 - **Independent SemVer**: Track your plugin's own version in `plugins/<id>/Cargo.toml` and inherit `license`, `repository`, and `homepage` from the workspace root.
 - **Update docs**: Add your plugin to [docs/plugins.md](docs/plugins.md) and [README.md](README.md).
 
-See [docs/architecture.md](docs/architecture.md) for the full ABI v5 and `PluginBus` specification.
+See [docs/plugin-development.md](docs/plugin-development.md) and [`examples/demo-plugin/`](examples/demo-plugin/) for a step-by-step ABI v5 guide and runnable demo plugin, or [docs/architecture.md](docs/architecture.md) for the full ABI v5 and `PluginBus` specification.
 
 ---
 
