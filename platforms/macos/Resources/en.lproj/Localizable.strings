@@ -183,7 +183,7 @@
 "Download DMG" = "Download DMG";
 "Open Release" = "Open Release";
 "In-place updates apply to installed release builds only." = "In-place updates apply to installed release builds only.";
-"Installed via Homebrew? Run: brew upgrade --cask --no-quarantine maitils" = "Installed via Homebrew? Run: brew upgrade --cask --no-quarantine maitils";
+"Installed via Homebrew? Run: brew upgrade --cask maitils" = "Installed via Homebrew? Run: brew upgrade --cask maitils";
 "%d plugin update(s) available" = "%d plugin update(s) available";
 "Update All" = "Update All";
 "Update All Plugins" = "Update All Plugins";
