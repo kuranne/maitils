@@ -6,7 +6,6 @@ members = [
     "core/maitils-core",
     "core/maitils-ffi",
     "plugins/automation",
-    "plugins/music-spotlight",
     "plugins/superkey",
     "plugins/clipboard",
     "plugins/drop-shelf",

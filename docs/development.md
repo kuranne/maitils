@@ -45,7 +45,7 @@ RELEASE_BASE_URL="https://github.com/kuranne/maitils/releases/download/vX.Y.Z" \
 
 Pushing a tag `v*` triggers `.github/workflows/release.yml` (2 jobs to minimize runner time):
 1. `verify-release` (`ubuntu-latest`): validates SemVer tag format and version parity across the 4 core crates, `Info.plist`, and plugin manifests.
-2. `build-macos-release` (`xcode-27`): caches Rust and SwiftPM build artifacts, builds `Maitils.app`, all 15 ABI v5 plugins, `Maitils-vX.Y.Z-macos-arm64.dmg`, `Maitils-vX.Y.Z-macos-arm64.tar.gz`, `catalog.json`, and `SHA256SUMS.txt`, runs single-pass DMG notarization when configured (stapling both `.dmg` and `.app`), and publishes directly to the GitHub Release (use `workflow_dispatch` with `dry_run: true` to upload a 3-day artifact without publishing).
+2. `build-macos-release` (`xcode-27`): caches Rust and SwiftPM build artifacts, builds `Maitils.app`, all 14 ABI v5 plugins, `Maitils-vX.Y.Z-macos-arm64.dmg`, `Maitils-vX.Y.Z-macos-arm64.tar.gz`, `catalog.json`, and `SHA256SUMS.txt`, runs single-pass DMG notarization when configured (stapling both `.dmg` and `.app`), and publishes directly to the GitHub Release (use `workflow_dispatch` with `dry_run: true` to upload a 3-day artifact without publishing).
 
 Signing & notarization are **conditional**:
 - Without secrets configured, CI falls back automatically to ad-hoc signing (`-`).
@@ -68,5 +68,5 @@ Open [platforms/macos/Maitils.xcodeproj](../platforms/macos/Maitils.xcodeproj) f
 - **Auto-detected signing**: `build-app.sh` and `build-quicklook-appex.sh` automatically pick the first valid `Developer ID Application` or `Apple Development` identity (override with `MAITILS_SIGN_IDENTITY`; falls back to ad-hoc signing for CI).
 - **AppIntents (`LinkDaemon`)**: macOS `linkd` rejects `AppIntents` from ad-hoc signed apps (`LinkDaemon.ProcessRegistry.Errors error 0`). Use a real development/distribution certificate when testing Spotlight or Shortcuts actions.
 - **Metadata extraction**: `xcrun appintentsmetadataprocessor` writes `Metadata.appintents/` directly into `Contents/Resources` using SwiftPM's emitted `*.swiftconstvalues`.
-- **Single `AppShortcutsProvider` limit**: macOS allows only one `AppShortcutsProvider` per target and at most 10 `AppShortcut` entries total (`MusicSpotlightShortcuts` currently registers 8 Music Spotlight + 2 Workspace Flow shortcuts).
+- **Single `AppShortcutsProvider` limit**: macOS allows only one `AppShortcutsProvider` per target and at most 10 `AppShortcut` entries total (`MaitilsShortcuts` currently registers 8 cross-plugin shortcuts, leaving 2 slots free).
 - **Accessibility TCC reset**: Ad-hoc rebuilds change the app CDHash and invalidate macOS Accessibility permission. Re-toggle or re-add `Maitils.app` under **System Settings → Privacy & Security → Accessibility** when testing `CGEventTap` or auto-paste.
