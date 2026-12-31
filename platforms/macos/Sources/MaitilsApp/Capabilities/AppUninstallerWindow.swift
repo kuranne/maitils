@@ -19,7 +19,9 @@ final class AppUninstallerViewModel {
     // Step 1
     var installedApps: [InstalledAppDTO] = []
     var isLoadingApps = false
-    var searchQuery = ""
+    var uninstallSearchQuery = ""
+    var orphanSearchQuery = ""
+    var isSearchPresented = false
     var appFilter: UninstallerAppFilter = .all
     var isDropTargeted = false
 
@@ -64,12 +66,32 @@ final class AppUninstallerViewModel {
             case .homebrew: if !app.isHomebrewManaged { return false }
             case .manual: if app.isHomebrewManaged { return false }
             }
-            let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            let q = uninstallSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !q.isEmpty else { return true }
             return app.name.localizedCaseInsensitiveContains(q)
                 || app.bundleID.localizedCaseInsensitiveContains(q)
                 || (app.cask?.token.localizedCaseInsensitiveContains(q) ?? false)
         }
+    }
+
+    var filteredOrphanGroups: [OrphanGroupDTO] {
+        let q = orphanSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return orphanGroups }
+        return orphanGroups.compactMap { group in
+            if group.displayName.localizedCaseInsensitiveContains(q)
+                || group.key.localizedCaseInsensitiveContains(q) {
+                return group
+            }
+            let matchingItems = group.items.filter { $0.path.localizedCaseInsensitiveContains(q) }
+            guard !matchingItems.isEmpty else { return nil }
+            var copy = group
+            copy.items = matchingItems
+            return copy
+        }
+    }
+
+    func activateSearch() {
+        isSearchPresented = true
     }
 
     var selectedResidualItems: [ResidualItemDTO] {
@@ -89,7 +111,17 @@ final class AppUninstallerViewModel {
     }
 
     var groupedResiduals: [(category: ResidualCategoryDTO, items: [ResidualItemDTO])] {
-        let grouped = Dictionary(grouping: residuals, by: \.category)
+        let q = uninstallSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source: [ResidualItemDTO]
+        if q.isEmpty || step != .scanAndReview {
+            source = residuals
+        } else {
+            source = residuals.filter {
+                $0.path.localizedCaseInsensitiveContains(q)
+                    || $0.category.displayName.localizedCaseInsensitiveContains(q)
+            }
+        }
+        let grouped = Dictionary(grouping: source, by: \.category)
         return ResidualCategoryDTO.allCases.compactMap { cat in
             guard let items = grouped[cat], !items.isEmpty else { return nil }
             return (cat, items)
@@ -443,6 +475,7 @@ final class AppUninstallerWindowController: NSWindowController, NSWindowDelegate
     static let minimumContentSize = NSSize(width: 780, height: 540)
     static let initialContentSize = NSSize(width: 860, height: 620)
     static let frameAutosaveName: NSWindow.FrameAutosaveName = "MaitilsAppUninstallerWindow"
+    static weak var active: AppUninstallerWindowController?
 
     private let capability: AppUninstallerCapability
     private let viewModel: AppUninstallerViewModel
@@ -460,6 +493,7 @@ final class AppUninstallerWindowController: NSWindowController, NSWindowDelegate
 
     func show(tab: UninstallerTab, inspectAppURL: URL?) {
         let target = window ?? buildWindow()
+        Self.active = self
         viewModel.activeTab = tab
         if let inspectAppURL {
             viewModel.inspectExternalApp(url: inspectAppURL)
@@ -470,7 +504,14 @@ final class AppUninstallerWindowController: NSWindowController, NSWindowDelegate
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func activateSearch() {
+        viewModel.activateSearch()
+    }
+
     func closeAndTearDown() {
+        if Self.active === self {
+            Self.active = nil
+        }
         viewModel.cancelTasks()
         guard let current = window else { return }
         current.saveFrame(usingName: Self.frameAutosaveName)
@@ -519,6 +560,34 @@ final class AppUninstallerWindowController: NSWindowController, NSWindowDelegate
 private struct AppUninstallerWindowView: View {
     @Bindable var viewModel: AppUninstallerViewModel
 
+    private var activeSearchBinding: Binding<String> {
+        Binding(
+            get: {
+                viewModel.activeTab == .uninstall
+                    ? viewModel.uninstallSearchQuery
+                    : viewModel.orphanSearchQuery
+            },
+            set: { newValue in
+                if viewModel.activeTab == .uninstall {
+                    viewModel.uninstallSearchQuery = newValue
+                } else {
+                    viewModel.orphanSearchQuery = newValue
+                }
+            }
+        )
+    }
+
+    private var searchPrompt: String {
+        switch viewModel.activeTab {
+        case .uninstall:
+            return viewModel.step == .selectApp
+                ? L10n.tr("Search apps, bundle IDs, or Homebrew casks…")
+                : L10n.tr("Filter residual paths…")
+        case .orphans:
+            return L10n.tr("Search orphaned apps or paths…")
+        }
+    }
+
     var body: some View {
         Group {
             switch viewModel.activeTab {
@@ -531,6 +600,12 @@ private struct AppUninstallerWindowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SettingsCanvasBackground().ignoresSafeArea())
         .navigationTitle(L10n.tr("App Uninstaller"))
+        .searchable(
+            text: activeSearchBinding,
+            isPresented: $viewModel.isSearchPresented,
+            placement: .toolbar,
+            prompt: searchPrompt
+        )
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("", selection: $viewModel.activeTab) {
@@ -643,20 +718,6 @@ private struct WizardStep1SelectApp: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField(L10n.tr("Search apps, bundle IDs, or Homebrew casks…"), text: $viewModel.searchQuery)
-                        .textFieldStyle(.plain)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(Color.secondary.opacity(0.22), lineWidth: 0.75)
-                )
-
                 Picker("", selection: $viewModel.appFilter) {
                     Text(L10n.tr("All")).tag(UninstallerAppFilter.all)
                     Text("Homebrew").tag(UninstallerAppFilter.homebrew)
@@ -665,6 +726,12 @@ private struct WizardStep1SelectApp: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
+
+                Spacer()
+
+                Text(String(format: L10n.tr("%d app(s)"), viewModel.filteredApps.count))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 20)
             .padding(.top, 14)
@@ -1144,10 +1211,15 @@ private struct OrphansTabView: View {
                 Text(L10n.tr("No orphaned leftovers detected."))
                     .foregroundStyle(.secondary)
                 Spacer()
+            } else if viewModel.filteredOrphanGroups.isEmpty {
+                Spacer()
+                Text(L10n.tr("No matching orphaned leftovers."))
+                    .foregroundStyle(.secondary)
+                Spacer()
             } else {
                 ScrollView {
                     LazyVStack(spacing: 12) {
-                        ForEach(viewModel.orphanGroups) { group in
+                        ForEach(viewModel.filteredOrphanGroups) { group in
                             OrphanGroupCard(
                                 group: group,
                                 onToggleGroup: { selected in

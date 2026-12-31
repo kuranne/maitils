@@ -234,6 +234,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func focusSearch(_ sender: Any?) {
+        if let uninstaller = AppUninstallerWindowController.active,
+           uninstaller.window === NSApp.keyWindow {
+            uninstaller.activateSearch()
+            return
+        }
         mainWindowController?.showAndActivate()
         appModel?.router.activateSearch()
     }

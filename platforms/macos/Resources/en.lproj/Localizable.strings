@@ -267,3 +267,7 @@
 "Requesting administrator permission for %d system item(s)…" = "Requesting administrator permission for %d system item(s)…";
 "Administrator authorization cancelled" = "Administrator authorization cancelled";
 "Flushing cfprefsd preferences cache…" = "Flushing cfprefsd preferences cache…";
+"Filter residual paths…" = "Filter residual paths…";
+"Search orphaned apps or paths…" = "Search orphaned apps or paths…";
+"No matching orphaned leftovers." = "No matching orphaned leftovers.";
+"%d app(s)" = "%d app(s)";
