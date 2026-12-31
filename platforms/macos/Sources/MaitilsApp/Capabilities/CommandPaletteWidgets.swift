@@ -7,6 +7,7 @@ enum PaletteWidgetKind: String, Sendable {
     case meter = "maitils.widget.meter/1"
     case actionStrip = "maitils.widget.action_strip/1"
     case keyValue = "maitils.widget.key_value/1"
+    case resultCard = "maitils.widget.result_card/1"
 }
 
 /// Interactive button inside a `PaletteWidgetDTO`.
@@ -37,6 +38,22 @@ struct PaletteWidgetDTO: Identifiable, Equatable, Sendable {
     let meterLabel: String?
     let rows: [KeyValueRow]
     let defaultSpan: Int
+}
+
+/// Full-width (`8u`) live query result card returned by `palette.widget` `"query_widget"`
+/// or produced by the built-in Calculator.
+struct PaletteResultCardDTO: Identifiable, Equatable, Sendable {
+    let id: String
+    let pluginID: String
+    let title: String
+    let systemImage: String
+    let tint: String?
+    let inputText: String
+    let outputText: String
+    let copyValue: String?
+    let priority: Int
+    let buttons: [PaletteWidgetButtonDTO]
+    let isBuiltInCalculator: Bool
 }
 
 /// Secondary action presented inside the `⌘K` Action Drawer.
@@ -81,6 +98,77 @@ enum PaletteWidgetLoader {
                 "widget_id": widgetID,
                 "action_id": actionID,
             ]
+        )
+    }
+
+    static func queryResultCards(query: String) -> [PaletteResultCardDTO] {
+        let responses = PluginBus.shared.invokeAllServices(
+            capability: "palette.widget",
+            action: "query_widget",
+            payload: ["query": query]
+        )
+        var cards: [PaletteResultCardDTO] = []
+        for entry in responses {
+            if let dict = entry.result as? [String: Any],
+               let card = parseResultCard(dict, fallbackPluginID: entry.pluginID) {
+                cards.append(card)
+            } else if let list = entry.result as? [[String: Any]] {
+                for dict in list {
+                    if let card = parseResultCard(dict, fallbackPluginID: entry.pluginID) {
+                        cards.append(card)
+                        break
+                    }
+                }
+            }
+        }
+        return cards.sorted { $0.priority > $1.priority }
+    }
+
+    static func invokeResultCardButton(card: PaletteResultCardDTO, button: PaletteWidgetButtonDTO) {
+        _ = PluginBus.shared.invokeService(
+            pluginID: card.pluginID,
+            capability: "palette.widget",
+            action: "invoke_widget_action",
+            payload: [
+                "widget_id": card.id,
+                "action_id": button.id,
+                "copy_value": card.copyValue ?? card.outputText,
+            ]
+        )
+    }
+
+    private static func parseResultCard(_ dict: [String: Any], fallbackPluginID: String) -> PaletteResultCardDTO? {
+        guard (dict["kind"] as? String) == PaletteWidgetKind.resultCard.rawValue,
+              let id = dict["id"] as? String,
+              let title = dict["title"] as? String,
+              let payload = dict["payload"] as? [String: Any],
+              let outputText = payload["output_text"] as? String,
+              !outputText.isEmpty else {
+            return nil
+        }
+        let rawButtons = (payload["buttons"] as? [[String: Any]]) ?? []
+        let buttons: [PaletteWidgetButtonDTO] = rawButtons.compactMap { b in
+            guard let bid = b["id"] as? String,
+                  let label = b["label"] as? String else { return nil }
+            return PaletteWidgetButtonDTO(
+                id: bid,
+                label: label,
+                systemImage: b["system_image"] as? String,
+                style: b["style"] as? String
+            )
+        }
+        return PaletteResultCardDTO(
+            id: id,
+            pluginID: (dict["plugin_id"] as? String) ?? fallbackPluginID,
+            title: title,
+            systemImage: (dict["system_image"] as? String) ?? "sparkles",
+            tint: dict["tint"] as? String,
+            inputText: (payload["input_text"] as? String) ?? "",
+            outputText: outputText,
+            copyValue: payload["copy_value"] as? String,
+            priority: min(max((payload["priority"] as? Int) ?? 50, 0), 100),
+            buttons: buttons,
+            isBuiltInCalculator: false
         )
     }
 
@@ -219,6 +307,7 @@ enum PaletteWidgetLoader {
     private static func parseWidget(_ dict: [String: Any], fallbackPluginID: String) -> PaletteWidgetDTO? {
         guard let kindRaw = dict["kind"] as? String,
               let kind = PaletteWidgetKind(rawValue: kindRaw),
+              kind != .resultCard,
               let id = dict["id"] as? String,
               let title = dict["title"] as? String else {
             return nil
@@ -727,6 +816,9 @@ struct PaletteWidgetGridZoneView: View {
                         }
                     }
                 }
+
+            case .resultCard:
+                EmptyView()
             }
         }
     }
@@ -900,5 +992,83 @@ struct CommandPaletteActionDrawerView: View {
                 .strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.75)
         )
         .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+    }
+}
+
+/// Full-width (`8u`) live instant-answer card rendered statically at the top of palette results.
+/// Never applies `.glassEffect()` so it stays crisp inside `Glass Stage` and `Desktop Curtain`.
+struct PaletteResultCardView: View {
+    let card: PaletteResultCardDTO
+    let onTrigger: (PaletteWidgetButtonDTO?) -> Void
+
+    var body: some View {
+        let accent = PaletteWidgetLoader.tintColor(for: card.tint)
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(accent.opacity(0.16))
+                    .frame(width: 36, height: 36)
+                Image(systemName: card.systemImage)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(accent)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(card.title)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(accent)
+                    if !card.inputText.isEmpty {
+                        Text("· \(card.inputText)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Text(card.outputText)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+                ForEach(Array(card.buttons.enumerated()), id: \.element.id) { idx, button in
+                    Button {
+                        onTrigger(button)
+                    } label: {
+                        HStack(spacing: 4) {
+                            if idx == 0 {
+                                Text("⌘↵")
+                                    .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            if let icon = button.systemImage {
+                                Image(systemName: icon)
+                                    .font(.caption2)
+                            }
+                            Text(button.label)
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(idx == 0 ? accent.opacity(0.18) : Color.primary.opacity(0.08))
+                        )
+                        .foregroundStyle(idx == 0 ? Color.primary : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onTrigger(card.buttons.first)
+        }
     }
 }

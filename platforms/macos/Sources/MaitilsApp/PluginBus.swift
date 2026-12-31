@@ -460,7 +460,7 @@ final class PluginBus {
         action: String,
         payload: [String: Any] = [:]
     ) -> Any? {
-        let shouldRefresh = (action != "get_widgets" && action != "query")
+        let shouldRefresh = (action != "get_widgets" && action != "query" && action != "query_widget")
         let declared = providerIDs(for: capability)
         for pluginID in declared {
             if let result = capabilities[pluginID]?.value?.handleServiceCall(
@@ -504,7 +504,7 @@ final class PluginBus {
             action: action,
             payload: payload
         )
-        if result != nil && action != "get_widgets" && action != "query" {
+        if result != nil && action != "get_widgets" && action != "query" && action != "query_widget" {
             refreshHandlers[pluginID]?()
         }
         return result
@@ -517,7 +517,7 @@ final class PluginBus {
         action: String,
         payload: [String: Any] = [:]
     ) -> [(pluginID: String, result: Any)] {
-        let shouldRefresh = (action != "get_widgets" && action != "query")
+        let shouldRefresh = (action != "get_widgets" && action != "query" && action != "query_widget")
         var results: [(pluginID: String, result: Any)] = []
         let declared = providerIDs(for: capability)
         for pluginID in declared {

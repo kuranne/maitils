@@ -264,7 +264,7 @@ private struct CommandPaletteCurtainView: View {
             || session.showDropdownOnEmpty
             || session.inlineArgSession != nil
             || session.showActionDrawer
-            || session.calcResult != nil
+            || session.activeResultCard != nil
     }
 
     private var quickPlugins: [HostCommandCallbacks.LoadedPluginSummary] {
@@ -519,29 +519,10 @@ private struct CommandPaletteCurtainView: View {
     private var dropdownCard: some View {
         ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
-                if let calc = session.calcResult, session.inlineArgSession == nil {
-                    Button {
-                        session.executeSelected()
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(calc.expression)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text(calc.formatted)
-                                    .font(.title3.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                            }
-                            Spacer()
-                            Text(L10n.tr("↵ Copy"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
+                if let card = session.activeResultCard, session.inlineArgSession == nil {
+                    PaletteResultCardView(card: card) { btn in
+                        session.triggerResultCard(card, button: btn)
                     }
-                    .buttonStyle(.plain)
                     Divider().opacity(0.45)
                 }
 
@@ -562,7 +543,7 @@ private struct CommandPaletteCurtainView: View {
                 }
 
                 Divider().opacity(0.45)
-                PaletteFooterBarView(isCommandHeld: session.isCommandHeld)
+                PaletteFooterBarView(isCommandHeld: session.isCommandHeld, hasResultCard: session.activeResultCard != nil)
             }
             .frame(width: 620)
             .background {

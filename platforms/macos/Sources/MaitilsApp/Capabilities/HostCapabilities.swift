@@ -1321,11 +1321,93 @@ final class GenericPureRustCapability: HostPluginCapability {
                     ],
                 ]
                 return [widget]
+            case "query_widget":
+                let raw = ((payload["query"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
+                let arg: String
+                if raw.hasPrefix("keep awake ") {
+                    arg = String(raw.dropFirst("keep awake ".count)).trimmingCharacters(in: .whitespaces)
+                } else if raw.hasPrefix("awake ") {
+                    arg = String(raw.dropFirst("awake ".count)).trimmingCharacters(in: .whitespaces)
+                } else {
+                    return nil
+                }
+                guard !arg.isEmpty else { return nil }
+
+                if arg == "off" || arg == "stop" {
+                    return [
+                        "kind": "maitils.widget.result_card/1",
+                        "id": "kuranne/keep-awake.live",
+                        "plugin_id": id,
+                        "title": "Keep Awake",
+                        "system_image": "moon.zzz",
+                        "tint": "orange",
+                        "default_span": 8,
+                        "payload": [
+                            "input_text": raw,
+                            "output_text": "Keep Awake · Off",
+                            "priority": 88,
+                            "default_span": 8,
+                            "buttons": [
+                                ["id": "apply_off", "label": "Turn Off", "system_image": "moon.zzz"],
+                            ],
+                        ],
+                    ]
+                }
+                if arg == "on" || arg == "indefinite" {
+                    return [
+                        "kind": "maitils.widget.result_card/1",
+                        "id": "kuranne/keep-awake.live",
+                        "plugin_id": id,
+                        "title": "Keep Awake",
+                        "system_image": "cup.and.saucer.fill",
+                        "tint": "green",
+                        "default_span": 8,
+                        "payload": [
+                            "input_text": raw,
+                            "output_text": "Keep Awake · Indefinite",
+                            "priority": 88,
+                            "default_span": 8,
+                            "buttons": [
+                                ["id": "apply_on", "label": "Activate", "system_image": "cup.and.saucer.fill"],
+                            ],
+                        ],
+                    ]
+                }
+                if let minutes = Self.parseKeepAwakeMinutes(arg) {
+                    let label = Self.formatKeepAwakeDuration(minutes)
+                    return [
+                        "kind": "maitils.widget.result_card/1",
+                        "id": "kuranne/keep-awake.live",
+                        "plugin_id": id,
+                        "title": "Keep Awake",
+                        "system_image": "timer",
+                        "tint": "green",
+                        "default_span": 8,
+                        "payload": [
+                            "input_text": raw,
+                            "output_text": "Keep Awake · \(label)",
+                            "priority": 88,
+                            "default_span": 8,
+                            "buttons": [
+                                ["id": "apply_duration:\(minutes)", "label": "Activate", "system_image": "play.fill"],
+                            ],
+                        ],
+                    ]
+                }
+                return nil
             case "invoke_widget_action":
                 guard let actionID = payload["action_id"] as? String else { return false }
                 switch actionID {
                 case "toggle":
                     _ = applyExternalKeepAwakeMode("toggle")
+                    return true
+                case "apply_off":
+                    _ = applyExternalKeepAwakeMode("off")
+                    return true
+                case "apply_on":
+                    _ = applyExternalKeepAwakeMode("on")
                     return true
                 case "plus_30m":
                     let allowDisplay = (values["allow_display_sleep"] as? Bool) ?? true
@@ -1344,9 +1426,108 @@ final class GenericPureRustCapability: HostPluginCapability {
                     persistConfig()
                     subject.send()
                     return true
+                case let custom where custom.hasPrefix("apply_duration:"):
+                    let minsStr = String(custom.dropFirst("apply_duration:".count))
+                    guard let mins = Int(minsStr), (1...1440).contains(mins) else { return false }
+                    let allowDisplay = (values["allow_display_sleep"] as? Bool) ?? true
+                    let preventLid = (values["prevent_lid_sleep"] as? Bool) ?? false
+                    let onlyAC = (values["only_on_ac_power"] as? Bool) ?? false
+                    let cutoff = (values["low_battery_cutoff"] as? Int) ?? 20
+                    enabled = true
+                    keepAwakeService.update(
+                        active: true,
+                        minutes: mins,
+                        allowDisplaySleep: allowDisplay,
+                        preventLidSleep: preventLid,
+                        onlyOnACPower: onlyAC,
+                        lowBatteryCutoff: cutoff
+                    )
+                    persistConfig()
+                    subject.send()
+                    return true
                 default:
                     return false
                 }
+            default:
+                return nil
+            }
+        }
+
+        if isLayoutFixerPlugin && capability == "palette.widget" {
+            switch action {
+            case "query_widget":
+                guard enabled else { return nil }
+                let raw = ((payload["query"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !raw.isEmpty else { return nil }
+                let lower = raw.lowercased()
+                if raw.hasPrefix("=") || raw.hasPrefix("@") || raw.hasPrefix(":") || raw.hasPrefix(">")
+                    || lower == "cb" || lower.hasPrefix("cb ") {
+                    return nil
+                }
+
+                let explicitPrefix = lower.hasPrefix("fix ")
+                let targetText: String
+                let priority: Int
+                if explicitPrefix {
+                    targetText = String(raw.dropFirst(4)).trimmingCharacters(in: .whitespaces)
+                    guard !targetText.isEmpty else { return nil }
+                    priority = 92
+                } else {
+                    guard raw.count >= 2, Self.looksLikeMistypedLayout(raw) else { return nil }
+                    targetText = raw
+                    priority = 76
+                }
+
+                guard case .success(let effects) = runtime.handlePluginEvent(
+                    id: id,
+                    contextJSON: contextJSON(),
+                    event: .transformText(id: "fix_layout", text: targetText)
+                ) else {
+                    return nil
+                }
+                var converted: String?
+                for effect in effects {
+                    if case .replaceSelectedText(let c, _) = effect {
+                        converted = c
+                        break
+                    }
+                }
+                guard let output = converted, !output.isEmpty, output != targetText else { return nil }
+
+                if !explicitPrefix && Self.containsThai(targetText) && !Self.isPlainASCIIWordQuery(output) {
+                    return nil
+                }
+
+                return [
+                    "kind": "maitils.widget.result_card/1",
+                    "id": "kuranne/layout-fixer.live",
+                    "plugin_id": id,
+                    "title": "Layout Typo Fixer",
+                    "system_image": "character.cursor.ibeam",
+                    "tint": "teal",
+                    "default_span": 8,
+                    "payload": [
+                        "input_text": targetText,
+                        "output_text": output,
+                        "copy_value": output,
+                        "priority": priority,
+                        "default_span": 8,
+                        "buttons": [
+                            ["id": "copy", "label": "Copy", "system_image": "doc.on.doc"],
+                        ],
+                    ],
+                ]
+            case "invoke_widget_action":
+                guard (payload["action_id"] as? String) == "copy",
+                      let value = payload["copy_value"] as? String,
+                      !value.isEmpty else {
+                    return false
+                }
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(value, forType: .string)
+                return true
             default:
                 return nil
             }
@@ -1381,6 +1562,66 @@ final class GenericPureRustCapability: HostPluginCapability {
         }
 
         return nil
+    }
+
+    private static func containsThai(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x0E00...0x0E7F).contains($0.value) }
+    }
+
+    private static func looksLikeMistypedLayout(_ text: String) -> Bool {
+        if containsThai(text) {
+            return text.trimmingCharacters(in: .whitespaces).count >= 2
+        }
+        let hasASCIILetter = text.unicodeScalars.contains {
+            (0x41...0x5A).contains($0.value) || (0x61...0x7A).contains($0.value)
+        }
+        let kedmaneePunct: Set<Character> = [";", "[", "]", "'", ",", ".", "/", "-"]
+        let hasPunct = text.contains { kedmaneePunct.contains($0) }
+        return hasASCIILetter && hasPunct && !text.contains("://")
+    }
+
+    private static func isPlainASCIIWordQuery(_ text: String) -> Bool {
+        guard !text.isEmpty else { return false }
+        return text.unicodeScalars.allSatisfy { s in
+            (0x41...0x5A).contains(s.value)
+                || (0x61...0x7A).contains(s.value)
+                || (0x30...0x39).contains(s.value)
+                || s == " "
+        }
+    }
+
+    private static func parseKeepAwakeMinutes(_ raw: String) -> Int? {
+        let compact = raw.replacingOccurrences(of: " ", with: "")
+        if let direct = Int(compact), (1...1440).contains(direct) {
+            return direct
+        }
+        var total = 0
+        var number = ""
+        var matchedUnit = false
+        for ch in compact {
+            if ch.isNumber {
+                number.append(ch)
+            } else if (ch == "h" || ch == "m"), let value = Int(number), value > 0 {
+                total += (ch == "h") ? (value * 60) : value
+                number = ""
+                matchedUnit = true
+            } else {
+                return nil
+            }
+        }
+        if !number.isEmpty || !matchedUnit || total < 1 || total > 1440 {
+            return nil
+        }
+        return total
+    }
+
+    private static func formatKeepAwakeDuration(_ minutes: Int) -> String {
+        if minutes >= 60 {
+            let h = minutes / 60
+            let m = minutes % 60
+            return m > 0 ? "\(h)h \(m)m" : "\(h)h"
+        }
+        return "\(minutes) min"
     }
 
     private func recomputeEffectivePowerMode() -> String {
