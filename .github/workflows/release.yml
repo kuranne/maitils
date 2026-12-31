@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v0.2.0; defaults to ref name)"
+        description: "Release tag to publish (e.g. v0.9.0; defaults to ref name)"
         required: false
         type: string
+      dry_run:
+        description: "Build and verify macOS release artifacts without publishing"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -105,16 +110,179 @@ jobs:
           RUSTFLAGS: "-D warnings"
         run: cargo test --workspace
 
-  publish-release:
-    name: Create GitHub Release
+  build-macos-release:
+    name: Build macOS App, Plugins & DMG
     needs: [verify-release]
-    runs-on: ubuntu-latest
+    runs-on: xcode-27
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Configure code signing (Developer ID or ad-hoc fallback)
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          if [[ -n "$MACOS_CERT_P12_BASE64" && -n "$MACOS_CERT_PASSWORD" ]]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/maitils-release.keychain-db"
+            CERT_PATH="$RUNNER_TEMP/maitils-cert.p12"
+            KEYCHAIN_PASSWORD="$(uuidgen)"
+
+            printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
+            security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+
+            IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application:/{print $2; exit}')"
+            if [[ -z "$IDENTITY" ]]; then
+              echo "Error: No 'Developer ID Application' identity found in imported certificate." >&2
+              exit 1
+            fi
+            echo "MAITILS_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+            echo "MAITILS_HARDENED_RUNTIME=1" >> "$GITHUB_ENV"
+            echo "MAITILS_TEMP_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+            echo "MAITILS_TEMP_CERT=$CERT_PATH" >> "$GITHUB_ENV"
+            echo "Configured Developer ID signing with Hardened Runtime."
+          else
+            echo "MAITILS_SIGN_IDENTITY=-" >> "$GITHUB_ENV"
+            echo "MAITILS_HARDENED_RUNTIME=0" >> "$GITHUB_ENV"
+            echo "Developer ID secrets not configured; falling back to ad-hoc signing."
+          fi
+
+      - name: Build Maitils.app and 15 ABI v5 plugins
+        env:
+          RELEASE_TAG: ${{ needs.verify-release.outputs.release_tag }}
+        run: |
+          RELEASE_BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}" \
+            bash platforms/macos/scripts/build-app.sh release prod
+
+      - name: Run macOS Swift bridge tests
+        run: swift test --package-path platforms/macos
+
+      - name: Notarize and staple Maitils.app (when configured)
+        env:
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          if [[ "${MAITILS_HARDENED_RUNTIME:-0}" == "1" && -n "$APPLE_NOTARY_KEY_BASE64" && -n "$APPLE_NOTARY_KEY_ID" && -n "$APPLE_NOTARY_ISSUER_ID" ]]; then
+            KEY_PATH="$RUNNER_TEMP/AuthKey_${APPLE_NOTARY_KEY_ID}.p8"
+            APP_ZIP="$RUNNER_TEMP/Maitils-notarize.zip"
+            printf '%s' "$APPLE_NOTARY_KEY_BASE64" | base64 --decode > "$KEY_PATH"
+            echo "MAITILS_TEMP_NOTARY_KEY=$KEY_PATH" >> "$GITHUB_ENV"
+            ditto -c -k --keepParent dist/Maitils.app "$APP_ZIP"
+            xcrun notarytool submit "$APP_ZIP" \
+              --key "$KEY_PATH" \
+              --key-id "$APPLE_NOTARY_KEY_ID" \
+              --issuer "$APPLE_NOTARY_ISSUER_ID" \
+              --wait
+            xcrun stapler staple dist/Maitils.app
+            rm -f "$APP_ZIP"
+            echo "Notarized and stapled dist/Maitils.app."
+          else
+            echo "Skipping app notarization (notary secrets or Developer ID signing not configured)."
+          fi
+
+      - name: Package DMG, tarballs, catalog, and checksums
+        env:
+          RELEASE_TAG: ${{ needs.verify-release.outputs.release_tag }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          rm -rf release-assets
+          mkdir -p release-assets
+
+          DMG_PATH="release-assets/Maitils-${RELEASE_TAG}-macos-arm64.dmg"
+          TAR_PATH="release-assets/Maitils-${RELEASE_TAG}-macos-arm64.tar.gz"
+
+          bash platforms/macos/scripts/package-dmg.sh dist/Maitils.app "$DMG_PATH" "Maitils"
+
+          if [[ "${MAITILS_HARDENED_RUNTIME:-0}" == "1" && -n "$APPLE_NOTARY_KEY_BASE64" && -n "$APPLE_NOTARY_KEY_ID" && -n "$APPLE_NOTARY_ISSUER_ID" ]]; then
+            KEY_PATH="$RUNNER_TEMP/AuthKey_${APPLE_NOTARY_KEY_ID}.p8"
+            if [[ ! -f "$KEY_PATH" ]]; then
+              printf '%s' "$APPLE_NOTARY_KEY_BASE64" | base64 --decode > "$KEY_PATH"
+              echo "MAITILS_TEMP_NOTARY_KEY=$KEY_PATH" >> "$GITHUB_ENV"
+            fi
+            xcrun notarytool submit "$DMG_PATH" \
+              --key "$KEY_PATH" \
+              --key-id "$APPLE_NOTARY_KEY_ID" \
+              --issuer "$APPLE_NOTARY_ISSUER_ID" \
+              --wait
+            xcrun stapler staple "$DMG_PATH"
+            echo "Notarized and stapled $DMG_PATH."
+          fi
+
+          tar -czf "$TAR_PATH" -C dist Maitils.app
+          cp dist/plugins/catalog.json dist/plugins/kuranne--*-macos-arm64.tar.gz release-assets/
+
+          EXPECTED_PREFIX="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/" \
+            python3 - <<'PY'
+          import json
+          import os
+          with open("release-assets/catalog.json") as f:
+              cat = json.load(f)
+          assert cat["plugin_api_version"] == 5, f"Unexpected API version: {cat['plugin_api_version']}"
+          plugins = cat["plugins"]
+          assert len(plugins) == 15, f"Expected 15 plugins, got {len(plugins)}"
+          prefix = os.environ["EXPECTED_PREFIX"]
+          for p in plugins:
+              url = p["download_url"]
+              assert url.startswith(prefix), f"Bad download_url for {p['id']}: {url}"
+          print(f"Verified catalog.json: ABI v{cat['plugin_api_version']}, {len(plugins)} plugins.")
+          PY
+
+          (cd release-assets && shasum -a 256 \
+            "Maitils-${RELEASE_TAG}-macos-arm64.dmg" \
+            "Maitils-${RELEASE_TAG}-macos-arm64.tar.gz" \
+            catalog.json \
+            kuranne--*-macos-arm64.tar.gz > SHA256SUMS.txt)
+
+          COUNT="$(ls -1 release-assets | wc -l | tr -d ' ')"
+          echo "Staged $COUNT release asset(s):"
+          ls -lh release-assets
+
+      - name: Upload release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets/*
+          if-no-files-found: error
+
+      - name: Clean up temporary signing credentials
+        if: always()
+        run: |
+          if [[ -n "${MAITILS_TEMP_KEYCHAIN:-}" ]]; then
+            security delete-keychain "$MAITILS_TEMP_KEYCHAIN" || true
+          fi
+          rm -f "${MAITILS_TEMP_CERT:-}" "${MAITILS_TEMP_NOTARY_KEY:-}"
+
+  publish-release:
+    name: Create GitHub Release
+    needs: [verify-release, build-macos-release]
+    if: ${{ inputs.dry_run != true }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release assets artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.verify-release.outputs.release_tag }}
+          name: Maitils ${{ needs.verify-release.outputs.release_tag }}
           generate_release_notes: true
+          files: release-assets/*

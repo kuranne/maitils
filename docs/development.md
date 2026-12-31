@@ -33,12 +33,26 @@ swift test --package-path platforms/macos
 ./platforms/macos/scripts/build-app.sh release dev    # dist/Maitils Dev.app
 ```
 
-Pass `RELEASE_BASE_URL` when cutting a release so `dist/plugins/catalog.json` contains full download URLs:
+Pass `RELEASE_BASE_URL` when cutting a release so `dist/plugins/catalog.json` contains full download URLs, and package a drag-to-Applications DMG with `package-dmg.sh`:
 
 ```bash
 RELEASE_BASE_URL="https://github.com/kuranne/maitils/releases/download/vX.Y.Z" \
   ./platforms/macos/scripts/build-app.sh release prod
+./platforms/macos/scripts/package-dmg.sh dist/Maitils.app dist/Maitils-vX.Y.Z-macos-arm64.dmg "Maitils"
 ```
+
+## Automated Release Pipeline (`xcode-27`)
+
+Pushing a tag `v*` triggers `.github/workflows/release.yml`, which verifies version parity and Rust tests on `ubuntu-latest`, builds `Maitils.app`, all 15 ABI v5 plugins, `Maitils-vX.Y.Z-macos-arm64.dmg`, `Maitils-vX.Y.Z-macos-arm64.tar.gz`, `catalog.json`, and `SHA256SUMS.txt` on GitHub's `xcode-27` runner, and publishes them to the GitHub Release (use `workflow_dispatch` with `dry_run: true` to test without publishing).
+
+Signing & notarization are **conditional**:
+- Without secrets configured, CI falls back automatically to ad-hoc signing (`-`).
+- Adding the following repository secrets enables **Developer ID Application** signing with Hardened Runtime (`platforms/macos/Resources/Maitils.entitlements`) plus `notarytool` notarization & stapling:
+  - `MACOS_CERT_P12_BASE64` — Base64-encoded `.p12` containing a `Developer ID Application` certificate
+  - `MACOS_CERT_PASSWORD` — Password for the `.p12` archive
+  - `APPLE_NOTARY_KEY_BASE64` — Base64-encoded App Store Connect API key (`.p8`)
+  - `APPLE_NOTARY_KEY_ID` — Key ID for the `.p8` key
+  - `APPLE_NOTARY_ISSUER_ID` — Issuer ID for the App Store Connect API key
 
 ## Xcode Project
 

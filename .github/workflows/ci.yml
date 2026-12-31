@@ -40,10 +40,12 @@ jobs:
           RUSTFLAGS: "-D warnings"
         run: cargo test --workspace
 
-      - name: Lint macOS Info.plist and build script syntax
+      - name: Lint macOS plists and build script syntax
         run: |
           bash -n platforms/macos/scripts/build-app.sh
-          python3 -c 'import plistlib; plistlib.load(open("platforms/macos/Resources/Info.plist", "rb"))'
+          bash -n platforms/macos/scripts/build-quicklook-appex.sh
+          bash -n platforms/macos/scripts/package-dmg.sh
+          python3 -c 'import plistlib; plistlib.load(open("platforms/macos/Resources/Info.plist", "rb")); plistlib.load(open("platforms/macos/Resources/Maitils.entitlements", "rb"))'
 
       - name: Ensure no menu bar extra or LSUIElement UI
         run: |
