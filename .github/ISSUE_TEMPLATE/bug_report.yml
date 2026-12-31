@@ -16,6 +16,7 @@ body:
       options:
         - Host App (UI / Store / Shortcuts / Settings)
         - Rust Core / FFI / PluginBus
+        - App Uninstaller (kuranne/app-uninstaller)
         - Automation (kuranne/automation)
         - Audio Router (kuranne/audio-router)
         - Screen OCR & QR (kuranne/screen-ocr)

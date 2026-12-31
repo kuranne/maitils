@@ -123,7 +123,7 @@ open /Applications/Maitils.app
 > [!NOTE]
 > **Gatekeeper & Accessibility**: GitHub Release builds are not yet notarized with an Apple Developer ID, so running `xattr -dr com.apple.quarantine /Applications/Maitils.app` is required on first install for both Homebrew and manual downloads. If you update an ad-hoc/unsigned build later, macOS may require re-toggling Maitils in **System Settings → Privacy & Security → Accessibility**.
 
-4. Open Maitils and visit the **Store** tab to install any of the 14 official plugins with one click (verified via SHA-256 checksums).
+4. Open Maitils and visit the **Store** tab to install any of the 15 official plugins with one click (verified via SHA-256 checksums).
 
 ### Option 3: Build from Source
 
@@ -151,7 +151,7 @@ open dist/Maitils.app
 
 ## Official Plugins
 
-All 14 official plugins live under `plugins/` as standalone pure-Rust crates (ABI v5) and can be installed, updated, or removed independently from the in-app **Store**. See the [Plugin Guide](docs/plugins.md) for defaults, hotkeys, URL schemes, and storage paths.
+All 15 official plugins live under `plugins/` as standalone pure-Rust crates (ABI v5) and can be installed, updated, or removed independently from the in-app **Store**. See the [Plugin Guide](docs/plugins.md) for defaults, hotkeys, URL schemes, and storage paths.
 
 | Category | Plugin | Version | Highlights |
 | --- | --- | :---: | --- |
@@ -163,6 +163,7 @@ All 14 official plugins live under `plugins/` as standalone pure-Rust crates (AB
 | **Utilities** | **Screen OCR & QR** (`kuranne/screen-ocr`) | `0.1.0` | Offline Thai/English Vision OCR & QR/barcode decoder (`⌥⇧O`) using in-process `ScreenCaptureKit` with 120Hz multi-display crosshair overlay |
 | **Audio** | **Audio Router** (`kuranne/audio-router`) | `0.1.0` | Event-driven CoreAudio router (`⌥A`), Bluetooth HFP Mic Guard priority list, global mic mute (`⌥⇧M`) & Workspace Flow `dynamic_source` overrides |
 | **Utilities** | **Quick Look** (`kuranne/quicklook`) | `0.3.0` | Sandboxed Finder previews & thumbnails for Markdown, code, JSON, TOML/YAML, binary `.plist`, archives (`zip`/`rar`/`tar.*`/`zst`), folders & executables |
+| **System** | **App Uninstaller** (`kuranne/app-uninstaller`) | `0.1.0` | Revo-style 3-step Wizard (`⌥⌘U`), Homebrew Cask two-stage cleanup (`no --zap`), Safe/Moderate/Advanced residual scan, App Reset, Orphan Leftover Scanner, opt-in Trash Watcher & Markdown/JSON reports |
 | **System** | **Menu Bar** (`kuranne/menu-bar`) | `0.1.0` | Native macOS 27 menu bar hiding behind a single arrow (`MenuBarClientCore` allowlist) with hover reveal, swipe down/up gestures, smart auto re-hide, and Automation/Workspace hooks (zero permissions) |
 | **System** | **Keep Awake** (`kuranne/keep-awake`) | `0.5.0` | Native `IOPMAssertion` sleep prevention + Closed-Lid Mode with low-battery auto-stop, multi-owner `power.keep_awake` lease service & `snapshot_stack` workspace override |
 | **Input** | **Clipboard** (`kuranne/clipboard`) | `0.5.0` | Searchable floating popup (`⌥V`), always-on FIFO/LIFO sequential paste (`⌥⇧V`), `⌘`-hold reorder, direct real-file drag-out, screen-share pause override & inline `text.transform` integration |
@@ -175,7 +176,7 @@ All 14 official plugins live under `plugins/` as standalone pure-Rust crates (AB
 ## Documentation
 
 - [Architecture & Configuration](docs/architecture.md) — Workspace layout, ABI v5 & `PluginBus`, 2-level XDG TOML, live reload
-- [Plugin Guide](docs/plugins.md) — Detailed reference, hotkeys, permissions & storage paths for all 14 plugins
+- [Plugin Guide](docs/plugins.md) — Detailed reference, hotkeys, permissions & storage paths for all 15 plugins
 - [Plugin Development Guide](docs/plugin-development.md) — Build, test & package ABI v5 plugins (see `examples/demo-plugin/`)
 - [Development & Build](docs/development.md) — Manual build commands, Xcode project, signing, `AppIntents` & TCC notes
 - [App Icon & Assets](docs/app-icon.md) — SVGs, Liquid Glass layers, Icon Composer bundle & `actool` pipeline

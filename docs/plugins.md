@@ -1,6 +1,16 @@
 # Plugin Guide
 
-All 14 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
+All 15 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
+
+## App Uninstaller (`kuranne/app-uninstaller`, `v0.1.0`)
+
+Revo-style macOS app uninstaller with **Homebrew Cask two-stage cleanup**, 3-level residual scanning, **App Reset**, **Orphan Leftover Scanner**, opt-in **Trash Watcher**, and exportable Markdown/JSON reports (`modules/kuranne/app-uninstaller.toml`).
+
+- **Categories**: `System`, `Utilities`, `Maintenance`
+- **Dedicated Window**: `⌥⌘U` (customizable in **Shortcuts**) opens a unified `Uninstall` (3-step Wizard: Select App → Scan & Review → Summary) | `Orphans` window (`min 780×540`).
+- **Homebrew Two-Stage Compatibility**: Parses `brew info --cask --json=v2 --installed` (supporting `.app` and `.pkg` casks). Stage 1 runs `brew uninstall --cask <token>` **without** `--zap`; Stage 2 lets you review and selectively remove residuals, `zap` paths (`zap.script` is never auto-executed), and `pkgutil` receipts.
+- **Safety & Permissions**: Protects macOS system/Apple apps, Maitils itself, and user-pinned `protected_apps`. Defaults to Move to Trash (Permanent Delete opt-in), quits running apps/unloads `LaunchAgents`, flushes `cfprefsd` after `.plist` deletion, and uses a single on-demand macOS Admin prompt strictly for user-checked root-owned `/Library` items. Zero permissions out of the box (optional Full Disk Access only for `~/.Trash` watcher or TCC-protected folders).
+- **Contributions**: Service provider `uninstaller.app`, triggers (`kuranne/app-uninstaller.app.uninstalled`, `.app.reset`, `.orphans.cleaned`), automation actions (`open_uninstaller`, `open_orphans`, `inspect_app`), and URL actions `maitils://kuranne/app-uninstaller/open|orphans|inspect/<path>` (gated by opt-in `allow_url_triggers = false`).
 
 ## Workspace Flow (`kuranne/workspace-flow`, `v0.5.0`)
 

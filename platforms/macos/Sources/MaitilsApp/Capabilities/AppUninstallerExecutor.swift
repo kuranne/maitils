@@ -1,0 +1,405 @@
+import AppKit
+import Foundation
+
+/// Safe two-stage executor for Uninstall, App Reset, and Orphan Cleanup.
+///
+/// Validates every path through Rust guardrails immediately before touching disk, batches root-owned
+/// items into ONE single native macOS Admin prompt using an argv-passed `0600` manifest file (zero
+/// shell interpolation injection), and flushes `cfprefsd` after removing `.plist` preferences.
+enum AppUninstallerExecutor {
+    struct ExecutionRequest: Sendable {
+        let mode: UninstallerOperationMode
+        let app: InstalledAppDTO?
+        let useHomebrewUninstall: Bool
+        let brewPath: String?
+        let selectedItems: [ResidualItemDTO]
+        let deleteMode: UninstallerDeleteMode
+        let quitRunningAndUnloadAgents: Bool
+        let flushCfprefsd: Bool
+        let protectedApps: [String]
+    }
+
+    struct ExecutionResult: Sendable {
+        let outcomes: [ExecutionItemOutcomeDTO]
+        let caskResult: String?
+        let report: ReportOutputDTO
+    }
+
+    /// Executes the requested removal workflow and streams human-readable progress messages.
+    static func execute(
+        request: ExecutionRequest,
+        callRust: AppUninstallerScanner.RustEnvelopeCaller,
+        onSuppressAppName: @Sendable (String) -> Void,
+        onUnsuppressAppName: @Sendable (String) -> Void,
+        onProgress: @Sendable (String) -> Void
+    ) async -> ExecutionResult {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let fm = FileManager.default
+        var outcomes: [ExecutionItemOutcomeDTO] = []
+        var caskResult: String?
+
+        // Suppress Trash Watcher for this app bundle while Maitils executes uninstall.
+        let appBundleName = request.app.map { URL(fileURLWithPath: $0.path).lastPathComponent }
+        if let appBundleName, request.mode == .uninstall {
+            onSuppressAppName(appBundleName)
+        }
+        defer {
+            if let appBundleName, request.mode == .uninstall {
+                onUnsuppressAppName(appBundleName)
+            }
+        }
+
+        // 0. Re-validate all candidate paths through Rust guardrails.
+        onProgress(L10n.tr("Validating selected paths against safety guardrails…"))
+        let validatedMap = await validateTargets(
+            request.selectedItems.map { DeletionTargetRequestDTO(path: $0.path, rmdirOnly: $0.rmdirOnly) },
+            homeDir: home,
+            protectedApps: request.protectedApps,
+            callRust: callRust
+        )
+
+        var allowedItems: [ResidualItemDTO] = []
+        for item in request.selectedItems {
+            if let v = validatedMap[item.path], v.allowed {
+                var copy = item
+                copy.requiresAdmin = item.requiresAdmin || v.requiresAdmin
+                allowedItems.append(copy)
+            } else {
+                let reason = validatedMap[item.path]?.reason ?? L10n.tr("Blocked by safety guardrails")
+                outcomes.append(ExecutionItemOutcomeDTO(path: item.path, status: .skipped, sizeBytes: item.sizeBytes, note: reason))
+            }
+        }
+
+        // 1. Pre-flight: quit running app & unload user LaunchAgents.
+        if request.quitRunningAndUnloadAgents, let app = request.app, request.mode != .orphanCleanup {
+            if !app.bundleID.isEmpty {
+                onProgress(String(format: L10n.tr("Quitting %@…"), app.name))
+                await terminateRunningApp(bundleID: app.bundleID)
+            }
+            for item in allowedItems where item.path.hasPrefix("\(home)/Library/LaunchAgents/") && item.path.hasSuffix(".plist") {
+                let uid = getuid()
+                _ = await ProcessRunner.runAsync("/bin/launchctl", arguments: ["bootout", "gui/\(uid)", item.path])
+            }
+        }
+
+        // 2. Stage 1: Homebrew Cask uninstall (without --zap) in Uninstall mode.
+        var handledByBrew = false
+        if request.mode == .uninstall,
+           request.useHomebrewUninstall,
+           let cask = request.app?.cask,
+           let brewPath = request.brewPath {
+            handledByBrew = true
+            onProgress(String(format: L10n.tr("Running brew uninstall --cask %@…"), cask.token))
+            let brewRes = await ProcessRunner.runAsync(brewPath, arguments: ["uninstall", "--cask", cask.token])
+            if brewRes.succeeded {
+                caskResult = "Uninstalled via Homebrew (no --zap)"
+            } else {
+                let snippet = brewRes.stderr.isEmpty ? "exit \(brewRes.exitCode)" : brewRes.stderr
+                caskResult = "Failed: \(snippet)"
+                if let app = request.app {
+                    outcomes.append(ExecutionItemOutcomeDTO(path: app.path, status: .failed, sizeBytes: app.sizeBytes ?? 0, note: snippet))
+                }
+            }
+        }
+
+        // 3. Stage 2: Split residuals into user-deletable vs root-owned batch.
+        var userItems: [ResidualItemDTO] = []
+        var rootItems: [ResidualItemDTO] = []
+        var removedAnyPlist = false
+
+        for item in allowedItems {
+            if handledByBrew && item.category == .appBundle {
+                // Skip explicit app bundle delete because Homebrew Stage 1 already uninstalled it.
+                if let app = request.app, !fm.fileExists(atPath: app.path) {
+                    outcomes.append(ExecutionItemOutcomeDTO(path: item.path, status: .removed, sizeBytes: item.sizeBytes, note: "Removed by Homebrew"))
+                }
+                continue
+            }
+            if !fm.fileExists(atPath: item.path) {
+                outcomes.append(ExecutionItemOutcomeDTO(path: item.path, status: .skipped, sizeBytes: item.sizeBytes, note: "Already removed"))
+                continue
+            }
+            if item.requiresAdmin || !fm.isDeletableFile(atPath: item.path) {
+                rootItems.append(item)
+            } else {
+                userItems.append(item)
+            }
+        }
+
+        for item in userItems {
+            onProgress(String(format: L10n.tr("Removing %@…"), URL(fileURLWithPath: item.path).lastPathComponent))
+            let res = removeUserItem(item, deleteMode: request.deleteMode)
+            outcomes.append(res)
+            if res.status == .removed && item.path.contains("/Preferences/") && item.path.hasSuffix(".plist") {
+                removedAnyPlist = true
+            }
+        }
+
+        // Single batched native Admin prompt for any root-owned checked items.
+        if !rootItems.isEmpty {
+            onProgress(String(format: L10n.tr("Requesting administrator permission for %d system item(s)…"), rootItems.count))
+            let rootOutcomes = await removeRootItemsWithAdminPrompt(rootItems, deleteMode: request.deleteMode)
+            for out in rootOutcomes {
+                outcomes.append(out)
+                if out.status == .removed && out.path.contains("/Preferences/") && out.path.hasSuffix(".plist") {
+                    removedAnyPlist = true
+                }
+            }
+        }
+
+        // 4. Stage 3: Flush cfprefsd cache when preference plist files were deleted.
+        if request.flushCfprefsd && removedAnyPlist {
+            onProgress(L10n.tr("Flushing cfprefsd preferences cache…"))
+            if let bundleID = request.app?.bundleID, !bundleID.isEmpty {
+                _ = await ProcessRunner.runAsync("/usr/bin/defaults", arguments: ["delete", bundleID])
+            }
+            _ = await ProcessRunner.runAsync("/usr/bin/killall", arguments: ["cfprefsd"])
+        }
+
+        // 5. Generate Markdown + JSON report in Rust.
+        let modeLabel: String = {
+            switch request.mode {
+            case .uninstall: return "Uninstall"
+            case .resetData: return "Reset App Data"
+            case .orphanCleanup: return "Orphan Cleanup"
+            }
+        }()
+
+        let report = await generateReport(
+            mode: modeLabel,
+            appName: request.app?.name ?? "",
+            bundleID: request.app?.bundleID ?? "",
+            caskToken: request.useHomebrewUninstall ? request.app?.cask?.token : nil,
+            caskResult: caskResult,
+            outcomes: outcomes,
+            callRust: callRust
+        )
+
+        return ExecutionResult(outcomes: outcomes, caskResult: caskResult, report: report)
+    }
+
+    // MARK: - Helpers
+
+    private static func validateTargets(
+        _ targets: [DeletionTargetRequestDTO],
+        homeDir: String,
+        protectedApps: [String],
+        callRust: AppUninstallerScanner.RustEnvelopeCaller
+    ) async -> [String: ValidatedTargetDTO] {
+        struct Payload: Encodable {
+            let home_dir: String
+            let protected_apps: [String]
+            let targets: [DeletionTargetRequestDTO]
+        }
+        struct Response: Decodable {
+            let ok: Bool
+            let results: [ValidatedTargetDTO]
+        }
+        guard let data = try? JSONEncoder().encode(
+            Payload(home_dir: homeDir, protected_apps: protectedApps, targets: targets)
+        ),
+              let json = String(data: data, encoding: .utf8),
+              let respData = await callRust("kuranne.uninstaller.validate_targets/1", json),
+              let decoded = try? JSONDecoder().decode(Response.self, from: respData) else {
+            return [:]
+        }
+        var map: [String: ValidatedTargetDTO] = [:]
+        for r in decoded.results { map[r.path] = r }
+        return map
+    }
+
+    private static func terminateRunningApp(bundleID: String) async {
+        let running = await MainActor.run {
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        }
+        guard !running.isEmpty else { return }
+        await MainActor.run {
+            for app in running { app.terminate() }
+        }
+        for _ in 0..<10 {
+            let stillAlive = await MainActor.run {
+                NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).contains { !$0.isTerminated }
+            }
+            if !stillAlive { return }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        await MainActor.run {
+            for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) where !app.isTerminated {
+                app.forceTerminate()
+            }
+        }
+    }
+
+    private static func removeUserItem(_ item: ResidualItemDTO, deleteMode: UninstallerDeleteMode) -> ExecutionItemOutcomeDTO {
+        let fm = FileManager.default
+        let url = URL(fileURLWithPath: item.path)
+        do {
+            if item.rmdirOnly {
+                let contents = try fm.contentsOfDirectory(atPath: item.path)
+                guard contents.isEmpty else {
+                    return ExecutionItemOutcomeDTO(path: item.path, status: .skipped, sizeBytes: item.sizeBytes, note: "Directory not empty (rmdir only)")
+                }
+            }
+            switch deleteMode {
+            case .trash:
+                try fm.trashItem(at: url, resultingItemURL: nil)
+            case .permanent:
+                try fm.removeItem(at: url)
+            }
+            return ExecutionItemOutcomeDTO(path: item.path, status: .removed, sizeBytes: item.sizeBytes, note: nil)
+        } catch {
+            return ExecutionItemOutcomeDTO(path: item.path, status: .failed, sizeBytes: item.sizeBytes, note: error.localizedDescription)
+        }
+    }
+
+    /// Removes root-owned files via a single `osascript` admin prompt passing paths in a `0600` temp file.
+    private static func removeRootItemsWithAdminPrompt(
+        _ items: [ResidualItemDTO],
+        deleteMode: UninstallerDeleteMode
+    ) async -> [ExecutionItemOutcomeDTO] {
+        let fm = FileManager.default
+        let manifestURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("maitils-uninstaller-\(UUID().uuidString).manifest")
+        let scriptURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("maitils-uninstaller-\(UUID().uuidString).sh")
+        defer {
+            try? fm.removeItem(at: manifestURL)
+            try? fm.removeItem(at: scriptURL)
+        }
+
+        // Manifest format: "<mode>\t<path>" where mode is "trash", "rm", or "rmdir".
+        var lines: [String] = []
+        for item in items {
+            let safeMode = item.rmdirOnly ? "rmdir" : (deleteMode == .permanent ? "rm" : "trash")
+            let sanitized = item.path.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\t", with: "")
+            lines.append("\(safeMode)\t\(sanitized)")
+        }
+
+        let script = """
+        #!/bin/sh
+        set -u
+        MANIFEST="$1"
+        TRASH_DIR="$2"
+        while IFS="$(printf '\\t')" read -r mode target; do
+            [ -n "$target" ] || continue
+            case "$target" in
+                /Library/LaunchDaemons/*.plist)
+                    /bin/launchctl bootout system "$target" >/dev/null 2>&1 || true
+                    ;;
+                /private/var/db/receipts/*.plist)
+                    pkg="$(basename "$target" .plist)"
+                    /usr/sbin/pkgutil --forget "$pkg" >/dev/null 2>&1 || true
+                    ;;
+            esac
+            if [ ! -e "$target" ] && [ ! -L "$target" ]; then
+                continue
+            fi
+            if [ "$mode" = "rmdir" ]; then
+                rmdir "$target" >/dev/null 2>&1 || true
+            elif [ "$mode" = "trash" ] && [ -d "$TRASH_DIR" ]; then
+                base="$(basename "$target")"
+                dest="$TRASH_DIR/$base"
+                if [ -e "$dest" ]; then
+                    dest="$TRASH_DIR/${base}.$(date +%s)"
+                fi
+                mv "$target" "$dest" >/dev/null 2>&1 || rm -rf -- "$target"
+            else
+                rm -rf -- "$target"
+            fi
+        done < "$MANIFEST"
+        """
+
+        do {
+            try lines.joined(separator: "\n").appending("\n").write(to: manifestURL, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: manifestURL.path)
+            try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
+        } catch {
+            return items.map { ExecutionItemOutcomeDTO(path: $0.path, status: .failed, sizeBytes: $0.sizeBytes, note: error.localizedDescription) }
+        }
+
+        let trashDir = fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash").path
+        let appleScript = """
+        on run argv
+            set scriptPath to item 1 of argv
+            set manifestPath to item 2 of argv
+            set trashPath to item 3 of argv
+            do shell script "/bin/sh " & quoted form of scriptPath & " " & quoted form of manifestPath & " " & quoted form of trashPath with administrator privileges
+        end run
+        """
+
+        let res = await ProcessRunner.runAsync(
+            "/usr/bin/osascript",
+            arguments: ["-e", appleScript, scriptURL.path, manifestURL.path, trashDir]
+        )
+
+        if !res.succeeded {
+            let cancelled = res.stderr.contains("-128") || res.stderr.lowercased().contains("cancel")
+            let note = cancelled ? L10n.tr("Administrator authorization cancelled") : res.stderr
+            let status: ExecutionStatusDTO = cancelled ? .skipped : .failed
+            return items.map { ExecutionItemOutcomeDTO(path: $0.path, status: status, sizeBytes: $0.sizeBytes, note: note) }
+        }
+
+        return items.map { item in
+            let gone = !fm.fileExists(atPath: item.path)
+            if gone {
+                return ExecutionItemOutcomeDTO(path: item.path, status: .removed, sizeBytes: item.sizeBytes, note: "Removed with administrator approval")
+            } else {
+                return ExecutionItemOutcomeDTO(path: item.path, status: .skipped, sizeBytes: item.sizeBytes, note: item.rmdirOnly ? "Directory not empty" : "Item remained on disk")
+            }
+        }
+    }
+
+    private static func generateReport(
+        mode: String,
+        appName: String,
+        bundleID: String,
+        caskToken: String?,
+        caskResult: String?,
+        outcomes: [ExecutionItemOutcomeDTO],
+        callRust: AppUninstallerScanner.RustEnvelopeCaller
+    ) async -> ReportOutputDTO {
+        let iso = ISO8601DateFormatter().string(from: Date())
+        struct Payload: Encodable {
+            let mode: String
+            let timestamp: String
+            let app_name: String
+            let bundle_id: String
+            let cask_token: String?
+            let cask_result: String?
+            let items: [ExecutionItemOutcomeDTO]
+        }
+        struct Response: Decodable {
+            let ok: Bool
+            let report: ReportOutputDTO
+        }
+        if let data = try? JSONEncoder().encode(
+            Payload(
+                mode: mode,
+                timestamp: iso,
+                app_name: appName,
+                bundle_id: bundleID,
+                cask_token: caskToken,
+                cask_result: caskResult,
+                items: outcomes
+            )
+        ),
+           let json = String(data: data, encoding: .utf8),
+           let respData = await callRust("kuranne.uninstaller.format_report/1", json),
+           let decoded = try? JSONDecoder().decode(Response.self, from: respData) {
+            return decoded.report
+        }
+
+        let removed = outcomes.filter { $0.status == .removed }
+        let reclaimed = removed.reduce(UInt64(0)) { $0 &+ $1.sizeBytes }
+        return ReportOutputDTO(
+            markdown: "# Maitils App Uninstaller Report\n\n- **Mode**: \(mode)\n- **Removed**: \(removed.count)\n",
+            json: "{}",
+            totalReclaimedBytes: reclaimed,
+            formattedReclaimed: formatUninstallerBytes(reclaimed),
+            removedCount: removed.count,
+            skippedCount: outcomes.filter { $0.status == .skipped }.count,
+            failedCount: outcomes.filter { $0.status == .failed }.count
+        )
+    }
+}
