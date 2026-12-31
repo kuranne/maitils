@@ -497,6 +497,44 @@ final class AutomationCapability: HostPluginCapability {
         runRule(id: ruleID, ignoreCooldown: true, isExternalURL: false)
     }
 
+    func handleServiceCall(capability: String, action: String, payload: [String: Any]) -> Any? {
+        guard capability == "palette.widget" else { return nil }
+        switch action {
+        case "get_widgets":
+            guard isEnabled else { return nil }
+            let quickRules = Array(config.rules.filter(\.enabled).prefix(4))
+            if quickRules.isEmpty {
+                return [[String: Any]]()
+            }
+            let buttons: [[String: Any]] = quickRules.map { rule in
+                [
+                    "id": "run_rule:\(rule.id)",
+                    "label": rule.name,
+                    "system_image": "play.fill",
+                ]
+            }
+            let widget: [String: Any] = [
+                "kind": "maitils.widget.action_strip/1",
+                "id": "kuranne/automation.widget",
+                "plugin_id": id,
+                "title": "Automation",
+                "subtitle": "\(quickRules.count) rules",
+                "system_image": "bolt.horizontal.fill",
+                "tint": "orange",
+                "payload": ["buttons": buttons],
+            ]
+            return [widget]
+        case "invoke_widget_action":
+            guard isEnabled, let actionID = payload["action_id"] as? String else { return false }
+            guard actionID.hasPrefix("run_rule:") else { return false }
+            let ruleID = String(actionID.dropFirst("run_rule:".count))
+            runRule(id: ruleID, ignoreCooldown: true, isExternalURL: false)
+            return true
+        default:
+            return nil
+        }
+    }
+
     func runRule(id ruleID: String, ignoreCooldown: Bool, isExternalURL: Bool) {
         guard let rule = config.rules.first(where: { $0.id == ruleID }) else { return }
         if rule.matchMode == "expr",

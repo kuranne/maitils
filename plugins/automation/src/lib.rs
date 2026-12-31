@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use maitils_plugin_sdk::{
     export_maitils_plugin, platform_library_filename, resolve_locale, t,
     AutomationActionContribution, AutomationParamKind, AutomationParamSpec, HostEffect,
-    MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission, UiEvent, UiPage, UiRow,
-    UiSection, UrlActionContribution, PLUGIN_API_VERSION,
+    MaitilsPlugin, PluginActionResponse, PluginManifest, PluginPermission, ServiceContribution,
+    ServiceRole, UiEvent, UiPage, UiRow, UiSection, UrlActionContribution, PLUGIN_API_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -77,6 +77,11 @@ impl MaitilsPlugin for AutomationPlugin {
                     dynamic_source: Some("kuranne/automation.rules".into()),
                 }],
             }),
+                maitils_plugin_sdk::ContractEntry::service("kuranne/automation", ServiceContribution {
+                    capability: "palette.widget".into(),
+                    role: ServiceRole::Provider,
+                    actions: vec!["get_widgets".into(), "invoke_widget_action".into()],
+                }),
             ],
         }
     }

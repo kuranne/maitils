@@ -504,6 +504,55 @@ final class AudioRouterCapability: HostPluginCapability {
         }
     }
 
+    func handleServiceCall(capability: String, action: String, payload: [String: Any]) -> Any? {
+        guard capability == "palette.widget" else { return nil }
+        switch action {
+        case "get_widgets":
+            guard enabled else { return nil }
+            let outputName = lastSnapshot.defaultOutput?.name ?? "Audio"
+            let inputName = lastSnapshot.defaultInput?.name ?? "Microphone"
+            let subtitle = globalMicMuted ? "Mic Muted" : inputName
+            let widget: [String: Any] = [
+                "kind": "maitils.widget.tile/1",
+                "id": "kuranne/audio-router.widget",
+                "plugin_id": id,
+                "title": outputName,
+                "subtitle": subtitle,
+                "system_image": globalMicMuted ? "mic.slash.fill" : "speaker.wave.2.fill",
+                "tint": globalMicMuted ? "red" : "blue",
+                "payload": [
+                    "buttons": [
+                        [
+                            "id": "toggle_mic_mute",
+                            "label": globalMicMuted ? "Unmute" : "Mute Mic",
+                            "system_image": globalMicMuted ? "mic.fill" : "mic.slash.fill",
+                        ],
+                        [
+                            "id": "open_switcher",
+                            "label": "Switch",
+                            "system_image": "hifispeaker.2",
+                        ],
+                    ],
+                ],
+            ]
+            return [widget]
+        case "invoke_widget_action":
+            guard enabled, let actionID = payload["action_id"] as? String else { return false }
+            switch actionID {
+            case "toggle_mic_mute":
+                _ = toggleMicMute(showToast: showToast)
+                return true
+            case "open_switcher":
+                openSwitcher()
+                return true
+            default:
+                return false
+            }
+        default:
+            return nil
+        }
+    }
+
     func handleUrlAction(
         action: String,
         args: [String],

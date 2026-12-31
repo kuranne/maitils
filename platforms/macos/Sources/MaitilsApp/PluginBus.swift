@@ -460,6 +460,7 @@ final class PluginBus {
         action: String,
         payload: [String: Any] = [:]
     ) -> Any? {
+        let shouldRefresh = (action != "get_widgets" && action != "query")
         let declared = providerIDs(for: capability)
         for pluginID in declared {
             if let result = capabilities[pluginID]?.value?.handleServiceCall(
@@ -467,7 +468,9 @@ final class PluginBus {
                 action: action,
                 payload: payload
             ) {
-                refreshHandlers[pluginID]?()
+                if shouldRefresh {
+                    refreshHandlers[pluginID]?()
+                }
                 return result
             }
         }
@@ -479,11 +482,70 @@ final class PluginBus {
                 action: action,
                 payload: payload
             ) {
-                refreshHandlers[pluginID]?()
+                if shouldRefresh {
+                    refreshHandlers[pluginID]?()
+                }
                 return result
             }
         }
         return nil
+    }
+
+    /// Targets a single plugin's service handler (used when multiple plugins provide the same capability).
+    @discardableResult
+    func invokeService(
+        pluginID: String,
+        capability: String,
+        action: String,
+        payload: [String: Any] = [:]
+    ) -> Any? {
+        let result = capabilities[pluginID]?.value?.handleServiceCall(
+            capability: capability,
+            action: action,
+            payload: payload
+        )
+        if result != nil && action != "get_widgets" && action != "query" {
+            refreshHandlers[pluginID]?()
+        }
+        return result
+    }
+
+    /// Fans out a service call across every provider of `capability` (e.g. `palette.widget`, `palette.provider`).
+    /// Does not invoke `refreshHandlers` on read-only `"get_widgets"` or `"query"` calls.
+    func invokeAllServices(
+        capability: String,
+        action: String,
+        payload: [String: Any] = [:]
+    ) -> [(pluginID: String, result: Any)] {
+        let shouldRefresh = (action != "get_widgets" && action != "query")
+        var results: [(pluginID: String, result: Any)] = []
+        let declared = providerIDs(for: capability)
+        for pluginID in declared {
+            if let result = capabilities[pluginID]?.value?.handleServiceCall(
+                capability: capability,
+                action: action,
+                payload: payload
+            ) {
+                if shouldRefresh {
+                    refreshHandlers[pluginID]?()
+                }
+                results.append((pluginID: pluginID, result: result))
+            }
+        }
+        let declaredSet = Set(declared)
+        for pluginID in capabilities.keys.sorted() where !declaredSet.contains(pluginID) {
+            if let result = capabilities[pluginID]?.value?.handleServiceCall(
+                capability: capability,
+                action: action,
+                payload: payload
+            ) {
+                if shouldRefresh {
+                    refreshHandlers[pluginID]?()
+                }
+                results.append((pluginID: pluginID, result: result))
+            }
+        }
+        return results
     }
 
     func tryIntercept(capability: String, action: String, payload: [String: Any] = [:]) -> Bool {

@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreGraphics
 import Foundation
 import MaitilsBridge
 import Observation
@@ -19,6 +20,10 @@ final class CommandPaletteRegistry {
 @Observable
 @MainActor
 final class CommandPaletteCapability: HostPluginCapability {
+    static let glassGridColumns = 8
+    static let curtainGridColumns = 16
+    static let maxWidgetSpan = 8
+
     static let defaultToggleHotkey = HotkeyBindingDTO(
         keyCode: 49, // Space
         modifiers: 2, // Option (Alt)
@@ -33,7 +38,9 @@ final class CommandPaletteCapability: HostPluginCapability {
     @ObservationIgnored private let hotkeyManager = GlobalHotkeyManager(signature: 0x4D54_4350) // 'MTCP'
     @ObservationIgnored private let subject = PassthroughSubject<Void, Never>()
     @ObservationIgnored private let index = CommandPaletteIndex()
+    @ObservationIgnored private var session: CommandPaletteSession!
     @ObservationIgnored private var panelController: CommandPalettePanelController!
+    @ObservationIgnored private var curtainController: CommandPaletteCurtainController!
     @ObservationIgnored private var frecencyEntries: [PaletteFrecencyEntryDTO] = []
 
     private(set) var stateRevision: UInt64 = 0
@@ -48,7 +55,7 @@ final class CommandPaletteCapability: HostPluginCapability {
             guard enabled != newValue else { return }
             enabled = newValue
             if !newValue {
-                panelController.hide(restoreFocus: false)
+                hideAllPresentations(restoreFocus: false)
             } else {
                 index.refreshAppsIfNeeded()
             }
@@ -69,6 +76,26 @@ final class CommandPaletteCapability: HostPluginCapability {
     var showHostCommands: Bool { (values["show_host_commands"] as? Bool) ?? true }
     var showCalculator: Bool { (values["show_calculator"] as? Bool) ?? true }
     var allowUrlTriggers: Bool { (values["allow_url_triggers"] as? Bool) ?? false }
+    var presentationMode: PalettePresentationMode {
+        PalettePresentationMode(rawValue: (values["presentation_mode"] as? String) ?? "glass_stage") ?? .glassStage
+    }
+    var allowCurtainOnExternalDisplays: Bool {
+        (values["allow_curtain_on_external_displays"] as? Bool) ?? false
+    }
+    var pinWidgetsVisible: Bool {
+        (values["pin_widgets_visible"] as? Bool) ?? false
+    }
+    var hiddenWidgets: [String] {
+        (values["hidden_widgets"] as? [String]) ?? []
+    }
+    var hasCustomWidgetLayout: Bool {
+        let glass = (values["glass_widget_layout"] as? [[String: Any]]) ?? []
+        let curtain = (values["curtain_widget_layout"] as? [[String: Any]]) ?? []
+        return !glass.isEmpty || !curtain.isEmpty
+    }
+    var hasScreenRecordingPermission: Bool {
+        CGPreflightScreenCaptureAccess()
+    }
     var maxResults: Int {
         let raw = (values["max_results"] as? Int) ?? 12
         return min(max(raw, 5), 30)
@@ -106,7 +133,9 @@ final class CommandPaletteCapability: HostPluginCapability {
         }
 
         self.frecencyEntries = loadFrecencyFromDisk()
-        self.panelController = CommandPalettePanelController(capability: self)
+        self.session = CommandPaletteSession(capability: self)
+        self.panelController = CommandPalettePanelController(session: self.session)
+        self.curtainController = CommandPaletteCurtainController(session: self.session)
         CommandPaletteRegistry.shared.active = self
 
         syncHotkeys()
@@ -117,18 +146,206 @@ final class CommandPaletteCapability: HostPluginCapability {
 
     // MARK: - Public Actions
 
+    private func shouldUseCurtainOnActiveScreen() -> Bool {
+        guard presentationMode == .desktopCurtain else { return false }
+        let screen = CommandPaletteCurtainController.activeScreen()
+        return ((screen?.safeAreaInsets.top ?? 0) > 0) || allowCurtainOnExternalDisplays
+    }
+
+    private func hideAllPresentations(restoreFocus: Bool) {
+        if panelController.isVisible {
+            panelController.hide(restoreFocus: restoreFocus)
+        }
+        if curtainController.isVisible {
+            curtainController.hide(restoreFocus: restoreFocus)
+        }
+    }
+
     func openPalette(initialQuery: String? = nil) {
         guard enabled else { return }
-        panelController.show(initialQuery: initialQuery)
+        if shouldUseCurtainOnActiveScreen() {
+            if panelController.isVisible { panelController.hide(restoreFocus: false) }
+            curtainController.show(initialQuery: initialQuery)
+        } else {
+            if curtainController.isVisible { curtainController.hide(restoreFocus: false) }
+            panelController.show(initialQuery: initialQuery)
+        }
     }
 
     func togglePalette() {
         guard enabled else { return }
-        panelController.toggle()
+        if panelController.isVisible || curtainController.isVisible {
+            hideAllPresentations(restoreFocus: true)
+        } else {
+            openPalette(initialQuery: nil)
+        }
     }
 
     func refreshAppsIfNeeded(force: Bool = false, onUpdated: (@MainActor () -> Void)? = nil) {
         index.refreshAppsIfNeeded(force: force, onUpdated: onUpdated)
+    }
+
+    // MARK: - Variable-Span Widget Grid Persistence
+
+    private func layoutKey(for mode: PaletteGridLayoutMode) -> String {
+        switch mode {
+        case .glassStage: return "glass_widget_layout"
+        case .desktopCurtain: return "curtain_widget_layout"
+        }
+    }
+
+    func savedWidgetLayout(for mode: PaletteGridLayoutMode) -> [PaletteWidgetPlacement] {
+        let key = layoutKey(for: mode)
+        guard let rawList = values[key] as? [[String: Any]] else { return [] }
+        var result: [PaletteWidgetPlacement] = []
+        var occupied = Set<Int>()
+        var seenIDs = Set<String>()
+
+        for entry in rawList {
+            guard let wid = entry["id"] as? String, !wid.isEmpty, seenIDs.insert(wid).inserted,
+                  let rawSlot = entry["slot"] as? Int,
+                  let rawSpan = entry["span"] as? Int else { continue }
+            let clampedSlot = min(max(rawSlot, 0), mode.columnCount - 1)
+            let zone = mode.zoneBounds(for: clampedSlot)
+            let maxSpanInZone = min(Self.maxWidgetSpan, zone.upperBound - clampedSlot)
+            let clampedSpan = min(max(rawSpan, 1), max(1, maxSpanInZone))
+            let range = clampedSlot..<(clampedSlot + clampedSpan)
+            guard range.allSatisfy({ !occupied.contains($0) }) else { continue }
+            for cell in range { occupied.insert(cell) }
+            result.append(PaletteWidgetPlacement(id: wid, slot: clampedSlot, span: clampedSpan))
+        }
+        return result.sorted { $0.slot < $1.slot }
+    }
+
+    func saveWidgetLayout(_ placements: [PaletteWidgetPlacement], for mode: PaletteGridLayoutMode) {
+        let key = layoutKey(for: mode)
+        values[key] = placements.sorted { $0.slot < $1.slot }.map {
+            ["id": $0.id, "slot": $0.slot, "span": $0.span]
+        }
+        persistConfig()
+        notifyChanged()
+    }
+
+    private func rangeOverlaps(_ a: Range<Int>, _ b: Range<Int>) -> Bool {
+        a.lowerBound < b.upperBound && b.lowerBound < a.upperBound
+    }
+
+    private func maxFreeSpan(
+        at slot: Int,
+        excluding widgetID: String,
+        in placements: [PaletteWidgetPlacement],
+        mode: PaletteGridLayoutMode
+    ) -> Int {
+        let zone = mode.zoneBounds(for: slot)
+        var upper = min(zone.upperBound, slot + Self.maxWidgetSpan)
+        for p in placements where p.id != widgetID && p.slot >= slot && p.slot < upper {
+            upper = min(upper, p.slot)
+        }
+        return max(1, upper - slot)
+    }
+
+    func moveWidget(
+        id widgetID: String,
+        to rawTargetSlot: Int,
+        mode: PaletteGridLayoutMode,
+        currentPlacements: [PaletteWidgetPlacement]
+    ) {
+        var list = currentPlacements
+        guard let idx = list.firstIndex(where: { $0.id == widgetID }) else { return }
+        let moving = list[idx]
+        let clampedTarget = min(max(rawTargetSlot, 0), mode.columnCount - 1)
+        let targetZone = mode.zoneBounds(for: clampedTarget)
+        let startSlot = min(max(clampedTarget, targetZone.lowerBound), max(targetZone.lowerBound, targetZone.upperBound - moving.span))
+        let targetRange = startSlot..<(startSlot + moving.span)
+
+        guard startSlot != moving.slot else { return }
+        let collisions = list.indices.filter { otherIdx in
+            otherIdx != idx && rangeOverlaps(targetRange, list[otherIdx].slot..<(list[otherIdx].slot + list[otherIdx].span))
+        }
+
+        if collisions.isEmpty {
+            list[idx].slot = startSlot
+            saveWidgetLayout(list, for: mode)
+        } else if collisions.count == 1 {
+            // Attempt clean swap with the single colliding widget inside the moved widget's old zone.
+            let otherIdx = collisions[0]
+            let other = list[otherIdx]
+            let oldZone = mode.zoneBounds(for: moving.slot)
+            let swapSlot = min(max(moving.slot, oldZone.lowerBound), max(oldZone.lowerBound, oldZone.upperBound - other.span))
+            let swapRange = swapSlot..<(swapSlot + other.span)
+            let otherBlocked = list.indices.contains { k in
+                k != idx && k != otherIdx && rangeOverlaps(swapRange, list[k].slot..<(list[k].slot + list[k].span))
+            }
+            if !otherBlocked && !rangeOverlaps(targetRange, swapRange) {
+                list[idx].slot = startSlot
+                list[otherIdx].slot = swapSlot
+                saveWidgetLayout(list, for: mode)
+            }
+        }
+    }
+
+    func resizeWidget(
+        id widgetID: String,
+        toSpan rawSpan: Int,
+        mode: PaletteGridLayoutMode,
+        currentPlacements: [PaletteWidgetPlacement]
+    ) {
+        var list = currentPlacements
+        guard let idx = list.firstIndex(where: { $0.id == widgetID }) else { return }
+        let maxSpan = maxFreeSpan(at: list[idx].slot, excluding: widgetID, in: list, mode: mode)
+        let nextSpan = min(max(rawSpan, 1), maxSpan)
+        guard nextSpan != list[idx].span else { return }
+        list[idx].span = nextSpan
+        saveWidgetLayout(list, for: mode)
+    }
+
+    func hideWidget(
+        id widgetID: String,
+        mode: PaletteGridLayoutMode,
+        currentPlacements: [PaletteWidgetPlacement]
+    ) {
+        let updated = currentPlacements.filter { $0.id != widgetID }
+        var hidden = hiddenWidgets
+        if !hidden.contains(widgetID) {
+            hidden.append(widgetID)
+        }
+        values["hidden_widgets"] = hidden
+        values[layoutKey(for: mode)] = updated.sorted { $0.slot < $1.slot }.map {
+            ["id": $0.id, "slot": $0.slot, "span": $0.span]
+        }
+        persistConfig()
+        notifyChanged()
+    }
+
+    func placeWidget(
+        id widgetID: String,
+        at rawSlot: Int,
+        span desiredSpan: Int,
+        mode: PaletteGridLayoutMode,
+        currentPlacements: [PaletteWidgetPlacement]
+    ) {
+        var list = currentPlacements.filter { $0.id != widgetID }
+        let slot = min(max(rawSlot, 0), mode.columnCount - 1)
+        let maxSpan = maxFreeSpan(at: slot, excluding: widgetID, in: list, mode: mode)
+        let finalSpan = min(max(desiredSpan, 1), maxSpan)
+        let range = slot..<(slot + finalSpan)
+        guard !list.contains(where: { rangeOverlaps(range, $0.slot..<($0.slot + $0.span)) }) else {
+            return
+        }
+        list.append(PaletteWidgetPlacement(id: widgetID, slot: slot, span: finalSpan))
+        var hidden = hiddenWidgets
+        hidden.removeAll { $0 == widgetID }
+        values["hidden_widgets"] = hidden
+        saveWidgetLayout(list, for: mode)
+    }
+
+    func resetWidgetLayout() {
+        values["glass_widget_layout"] = [[String: Any]]()
+        values["curtain_widget_layout"] = [[String: Any]]()
+        values["widget_slots"] = [String]()
+        values["hidden_widgets"] = [String]()
+        persistConfig()
+        notifyChanged()
     }
 
     func buildIndexedItems() -> [PaletteItem] {
@@ -241,6 +458,12 @@ final class CommandPaletteCapability: HostPluginCapability {
             "show_calculator": showCalculator,
             "max_results": maxResults,
             "allow_url_triggers": allowUrlTriggers,
+            "presentation_mode": presentationMode.rawValue,
+            "allow_curtain_on_external_displays": allowCurtainOnExternalDisplays,
+            "pin_widgets_visible": pinWidgetsVisible,
+            "has_screen_recording": hasScreenRecordingPermission,
+            "hidden_widget_count": hiddenWidgets.count,
+            "has_custom_widget_layout": hasCustomWidgetLayout,
             "indexed_count": count,
             "frecency_count": frecencyEntries.count,
             "config_path": configPath,
@@ -264,8 +487,14 @@ final class CommandPaletteCapability: HostPluginCapability {
                      ("show_plugin_actions", .bool(let v)),
                      ("show_host_commands", .bool(let v)),
                      ("show_calculator", .bool(let v)),
-                     ("allow_url_triggers", .bool(let v)):
+                     ("allow_url_triggers", .bool(let v)),
+                     ("allow_curtain_on_external_displays", .bool(let v)),
+                     ("pin_widgets_visible", .bool(let v)):
                     values[key] = v
+                    persistConfig()
+                case ("presentation_mode", .string(let mode)):
+                    values[key] = (mode == "desktop_curtain") ? "desktop_curtain" : "glass_stage"
+                    hideAllPresentations(restoreFocus: false)
                     persistConfig()
                 case ("max_results", .int(let v)):
                     values[key] = min(max(v, 5), 30)
@@ -292,6 +521,14 @@ final class CommandPaletteCapability: HostPluginCapability {
                     if !configPath.isEmpty {
                         NSWorkspace.shared.open(URL(fileURLWithPath: configPath))
                     }
+                case "request_screen_recording":
+                    _ = CGRequestScreenCaptureAccess()
+                case "open_screen_recording_settings":
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                        NSWorkspace.shared.open(url)
+                    }
+                case "reset_widgets":
+                    resetWidgetLayout()
                 default:
                     break
                 }
@@ -322,11 +559,14 @@ final class CommandPaletteCapability: HostPluginCapability {
         }
     }
 
-    func refreshPermissionStatus() {}
+    func refreshPermissionStatus() {
+        notifyChanged()
+    }
 
     func shutdown() {
         hotkeyManager.unregisterAll()
         panelController.tearDown()
+        curtainController.tearDown()
         if CommandPaletteRegistry.shared.active === self {
             CommandPaletteRegistry.shared.active = nil
         }
@@ -337,6 +577,9 @@ final class CommandPaletteCapability: HostPluginCapability {
     func onBusTopologyChanged() {
         if panelController.isVisible {
             panelController.refreshResults()
+        }
+        if curtainController.isVisible {
+            curtainController.refreshResults()
         }
     }
 
@@ -463,6 +706,12 @@ final class CommandPaletteCapability: HostPluginCapability {
             "show_calculator": true,
             "max_results": 12,
             "allow_url_triggers": false,
+            "presentation_mode": "glass_stage",
+            "allow_curtain_on_external_displays": false,
+            "pin_widgets_visible": false,
+            "hidden_widgets": [String](),
+            "glass_widget_layout": [[String: Any]](),
+            "curtain_widget_layout": [[String: Any]](),
             "open_hotkey": [
                 "key_code": Int(defaultToggleHotkey.keyCode),
                 "modifiers": Int(defaultToggleHotkey.modifiers),

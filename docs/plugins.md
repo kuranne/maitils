@@ -8,8 +8,10 @@ Optional host-level **Unified Command Palette** packaged as a standalone Store p
 
 - **Categories**: `Productivity`, `Utilities`, `System`
 - **Launcher & Shortcut**: `⌥Space` (customizable in **Shortcuts**) + Apple Spotlight `Open Command Palette` (slot **9/10**).
-- **Engine (Pure Rust)**: Subsequence/acronym fuzzy matcher, exponential-decay frecency (`~/.local/share/maitils/palette-frecency.json`), prefix routing (`@` apps, `:` plugin actions, `=` calc), math evaluator, and unit converter (`256 MB to GB`, `100 C to F`, etc.).
-- **Zero-Hardcoding Sources**: `PluginBus` automation actions & live `dynamic_source` options (with `Tab` inline argument chips), Maitils host controls (enable/disable/open settings/reload/updates), and installed macOS apps.
+- **Engine (Pure Rust)**: Subsequence/acronym fuzzy matcher, exponential-decay frecency (`~/.local/share/maitils/palette-frecency.json`), prefix routing (`@` apps, `:` plugin actions, `>` live app menus via `palette.provider`, `cb ` live clipboard history via `palette.provider`, `=` calc), math evaluator, and unit converter (`256 MB to GB`, `100 C to F`, etc.).
+- **Presentation Modes**: **Glass Stage** (default `.nonactivatingPanel` floating Liquid Glass + detached `palette.widget` strip inside a single `GlassEffectContainer`) and opt-in **Desktop Curtain** (2× notch pull-down ≈ 72–76pt using single-shot `SCScreenshotManager.captureImage` with zero persistent stream; auto-falls back to Glass Stage on non-notch external displays unless enabled, or to a zero-permission black Top Bezel Curtain without Screen Recording).
+- **Extensible Widgets & `⌘K` Action Drawer**: Consumes `palette.widget` (`maitils.widget.{tile,meter,action_strip,key_value}/1`) from `audio-router`, `keep-awake`, `workspace-flow`, and `automation`. Press **`⌘K`** on any result for secondary actions (Apps: Reveal / Copy Path / Uninstall in `kuranne/app-uninstaller`; Actions: Run / Copy `maitils://` URL / Open Plugin Settings).
+- **Zero-Hardcoding Sources**: `PluginBus` automation actions & live `dynamic_source` options (with `Tab` inline argument chips), live `palette.provider` plugins, Maitils host controls (enable/disable/open settings/reload/updates), and installed macOS apps.
 - **Contributions**: Service provider `palette.command`, automation action `open_palette`, URL actions `maitils://kuranne/command-palette/open|toggle|search/<query>` (gated by opt-in `allow_url_triggers = false`).
 
 ## App Uninstaller (`kuranne/app-uninstaller`, `v0.1.0`)

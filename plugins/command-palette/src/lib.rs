@@ -13,7 +13,8 @@ use maitils_plugin_sdk::{
     export_maitils_plugin, platform_library_filename, resolve_locale, t,
     AutomationActionContribution, ContractEntry, HostEffect, HostEffectEnvelope, MaitilsPlugin,
     PluginActionResponse, PluginManifest, ServiceContribution, ServiceRole, UiActionButton,
-    UiEvent, UiEventEnvelope, UiPage, UiRow, UiSection, UrlActionContribution, PLUGIN_API_VERSION,
+    UiEvent, UiEventEnvelope, UiPage, UiPickerOption, UiRow, UiSection, UrlActionContribution,
+    PLUGIN_API_VERSION,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -141,9 +142,128 @@ impl MaitilsPlugin for CommandPalettePlugin {
         let show_calculator = ctx_bool(ctx, "show_calculator", true);
         let max_results = ctx_i64(ctx, "max_results", 12).clamp(5, 30);
         let allow_url = ctx_bool(ctx, "allow_url_triggers", false);
+        let presentation_mode = match ctx_str(ctx, "presentation_mode", "glass_stage") {
+            "desktop_curtain" => "desktop_curtain",
+            _ => "glass_stage",
+        };
+        let allow_curtain_external = ctx_bool(ctx, "allow_curtain_on_external_displays", false);
+        let pin_widgets_visible = ctx_bool(ctx, "pin_widgets_visible", false);
+        let has_screen_recording = ctx_bool(ctx, "has_screen_recording", false);
+        let hidden_widget_count = ctx_i64(ctx, "hidden_widget_count", 0);
+        let has_custom_widget_layout = ctx_bool(ctx, "has_custom_widget_layout", false);
         let indexed_count = ctx_i64(ctx, "indexed_count", 0);
         let frecency_count = ctx_i64(ctx, "frecency_count", 0);
         let config_path = ctx_str(ctx, "config_path", "");
+
+        let mut appearance_rows = vec![
+            UiRow::Picker {
+                id: "presentation_mode".into(),
+                label: t(loc, "Presentation Mode", &[("th", "รูปแบบการแสดงผล")]).into(),
+                value: presentation_mode.into(),
+                segmented: false,
+                options: vec![
+                    UiPickerOption {
+                        value: "glass_stage".into(),
+                        label: "Glass Stage".into(),
+                        system_image: Some("macwindow".into()),
+                    },
+                    UiPickerOption {
+                        value: "desktop_curtain".into(),
+                        label: "Desktop Curtain".into(),
+                        system_image: Some("rectangle.topthird.inset.filled".into()),
+                    },
+                ],
+            }
+            .into(),
+            UiRow::Toggle {
+                id: "pin_widgets_visible".into(),
+                label: t(
+                    loc,
+                    "Keep Widget Strip Visible While Typing",
+                    &[("th", "แสดงแถบ Widget ค้างไว้ขณะพิมพ์ค้นหา")],
+                )
+                .into(),
+                value: pin_widgets_visible,
+                info_text: None,
+                path_preview: None,
+            }
+            .into(),
+        ];
+
+        if presentation_mode == "desktop_curtain" {
+            if has_screen_recording {
+                appearance_rows.push(
+                    UiRow::Status {
+                        label: t(loc, "Screen Recording", &[("th", "สิทธิ์บันทึกหน้าจอ")]).into(),
+                        value: t(
+                            loc,
+                            "Granted — Full 2× Notch Pull-Down active",
+                            &[("th", "อนุญาตแล้ว — โหมดดึงหน้าจอลงเต็มรูปแบบพร้อมใช้")],
+                        )
+                        .into(),
+                        is_warning: false,
+                        monospace: false,
+                    }
+                    .into(),
+                );
+            } else {
+                appearance_rows.push(
+                    UiRow::StatusWithActions {
+                        label: t(loc, "Screen Recording", &[("th", "สิทธิ์บันทึกหน้าจอ")]).into(),
+                        value: t(
+                            loc,
+                            "Using Top Bezel Curtain — grant Screen Recording for live Desktop pull-down",
+                            &[(
+                                "th",
+                                "ใช้แถบ Top Bezel ชั่วคราว — อนุญาตบันทึกหน้าจอเพื่อดึงภาพ Desktop ลงจริง",
+                            )],
+                        )
+                        .into(),
+                        is_warning: true,
+                        actions: vec![
+                            UiActionButton {
+                                id: "request_screen_recording".into(),
+                                label: t(loc, "Grant Access", &[("th", "ขอสิทธิ์")]).into(),
+                                disabled: false,
+                            },
+                            UiActionButton {
+                                id: "open_screen_recording_settings".into(),
+                                label: t(loc, "Open Settings…", &[("th", "เปิดการตั้งค่า…")]).into(),
+                                disabled: false,
+                            },
+                        ],
+                    }
+                    .into(),
+                );
+            }
+            appearance_rows.push(
+                UiRow::Toggle {
+                    id: "allow_curtain_on_external_displays".into(),
+                    label: t(
+                        loc,
+                        "Allow Curtain on Non-Notch / External Displays",
+                        &[("th", "อนุญาต Curtain บนจอนอก / จอที่ไม่มี Notch")],
+                    )
+                    .into(),
+                    value: allow_curtain_external,
+                    info_text: None,
+                    path_preview: None,
+                }
+                .into(),
+            );
+        }
+
+        appearance_rows.push(
+            UiRow::ActionBar {
+                leading: vec![],
+                trailing: vec![UiActionButton {
+                    id: "reset_widgets".into(),
+                    label: t(loc, "Reset Widget Layout", &[("th", "รีเซ็ตตำแหน่ง Widget")]).into(),
+                    disabled: hidden_widget_count == 0 && !has_custom_widget_layout,
+                }],
+            }
+            .into(),
+        );
 
         UiPage {
             title: "Command Palette".into(),
@@ -160,10 +280,10 @@ impl MaitilsPlugin for CommandPalettePlugin {
             tint: "blue".into(),
             help_text: t(
                 loc,
-                "Press ⌥Space to open. Prefixes: '@' apps, ':' plugin actions, '=' calculator. Press Tab on parameterized actions to fill arguments inline.",
+                "Press ⌥Space to open. Prefixes: '@' apps, ':' plugin actions, '>' app menus, 'cb ' clipboard, '=' calculator. Hold ⌘ for ⌘1–9 quick run, click × to remove, drag widgets across the grid (8 cells in Glass Stage, 16 in Desktop Curtain), and drag a widget edge to resize (1–8u).",
                 &[(
                     "th",
-                    "กด ⌥Space เพื่อเปิด ใช้ '@' ค้นหาแอป, ':' คำสั่งปลั๊กอิน, '=' เครื่องคิดเลข กด Tab เพื่อกรอกพารามิเตอร์แบบชิป",
+                    "กด ⌥Space เพื่อเปิด ใช้ '@' แอป, ':' คำสั่งปลั๊กอิน, '>' เมนูแอป, 'cb ' คลิปบอร์ด, '=' คิดเลข กด ⌘ ค้างเพื่อกด ⌘1–9, กด × ลบ, ลากย้ายช่อง (Glass Stage 8 ช่อง / Desktop Curtain 16 ช่อง) และลากขอบเพื่อปรับขนาด (1–8u)",
                 )],
             )
             .into(),
@@ -201,6 +321,21 @@ impl MaitilsPlugin for CommandPalettePlugin {
                         }
                         .into(),
                     ],
+                },
+                UiSection {
+                    title: Some(t(loc, "Appearance & Widgets", &[("th", "รูปแบบและ Widget")]).into()),
+                    info_text: Some(
+                        t(
+                            loc,
+                            "Desktop Curtain pulls the active display down by 2× notch height on MacBooks and falls back to Glass Stage on non-notch external displays unless enabled above.",
+                            &[(
+                                "th",
+                                "Desktop Curtain จะดึงหน้าจอลง 2× ความสูง Notch บน MacBook และสลับกลับเป็น Glass Stage บนจอนอกที่ไม่มี Notch โดยอัตโนมัติ",
+                            )],
+                        )
+                        .into(),
+                    ),
+                    rows: appearance_rows,
                 },
                 UiSection {
                     title: Some(t(loc, "Search Sources", &[("th", "แหล่งข้อมูลค้นหา")]).into()),
@@ -380,12 +515,24 @@ impl MaitilsPlugin for CommandPalettePlugin {
                 | "show_plugin_actions"
                 | "show_host_commands"
                 | "show_calculator"
-                | "allow_url_triggers" => PluginActionResponse::single(HostEffect::SetField {
+                | "allow_url_triggers"
+                | "allow_curtain_on_external_displays"
+                | "pin_widgets_visible" => PluginActionResponse::single(HostEffect::SetField {
                     key: id,
                     value: json!(value),
                 }),
                 _ => PluginActionResponse::none(),
             },
+            UiEvent::SetString { id, value } if id == "presentation_mode" => {
+                let normalized = match value.as_str() {
+                    "desktop_curtain" => "desktop_curtain",
+                    _ => "glass_stage",
+                };
+                PluginActionResponse::single(HostEffect::SetField {
+                    key: id,
+                    value: json!(normalized),
+                })
+            }
             UiEvent::SetInt { id, value } if id == "max_results" => {
                 PluginActionResponse::single(HostEffect::SetField {
                     key: id,
@@ -393,8 +540,14 @@ impl MaitilsPlugin for CommandPalettePlugin {
                 })
             }
             UiEvent::TriggerAction { id } => match id.as_str() {
-                "open_palette" | "rebuild_index" | "clear_frecency" | "reveal_config"
-                | "open_config" => {
+                "open_palette"
+                | "rebuild_index"
+                | "clear_frecency"
+                | "reveal_config"
+                | "open_config"
+                | "request_screen_recording"
+                | "open_screen_recording_settings"
+                | "reset_widgets" => {
                     PluginActionResponse::single(HostEffect::CapabilityAction { action: id })
                 }
                 _ => PluginActionResponse::none(),
@@ -499,7 +652,27 @@ mod tests {
         let mut plugin = CommandPalettePlugin;
         let ui_en = plugin.render_ui(&json!({ "locale": "en", "enabled": true }));
         assert_eq!(ui_en.title, "Command Palette");
-        assert_eq!(ui_en.sections.len(), 3);
+        assert_eq!(ui_en.sections.len(), 4);
+
+        let ui_curtain = plugin.render_ui(&json!({
+            "locale": "en",
+            "enabled": true,
+            "presentation_mode": "desktop_curtain",
+            "has_screen_recording": false
+        }));
+        assert_eq!(ui_curtain.sections[1].rows.len(), 5);
+
+        let mode_resp = plugin.handle_event(
+            &json!({}),
+            UiEventEnvelope::custom(
+                maitils_plugin_sdk::event_kinds::SET_STRING,
+                json!({
+                    "id": "presentation_mode",
+                    "value": "desktop_curtain",
+                }),
+            ),
+        );
+        assert_eq!(mode_resp.effects[0].payload["value"], "desktop_curtain");
 
         let ui_th = plugin.render_ui(&json!({ "locale": "th", "enabled": true }));
         assert!(ui_th.subtitle.contains("Maitils"));
