@@ -274,3 +274,20 @@
 "Cleaning selected leftovers…" = "Cleaning selected leftovers…";
 "Back to Apps" = "Back to Apps";
 "%d skipped, %d failed" = "%d skipped, %d failed";
+
+/* Command Palette */
+"Search plugins, apps, commands, or = math…" = "Search plugins, apps, commands, or = math…";
+"↵ Copy" = "↵ Copy";
+"Copied %@" = "Copied %@";
+"Enter %@ for %@" = "Enter %@ for %@";
+"Press ↵ to run or Esc to go back" = "Press ↵ to run or Esc to go back";
+"No matching commands." = "No matching commands.";
+"Open Maitils — Installed" = "Open Maitils — Installed";
+"Open Maitils — Store" = "Open Maitils — Store";
+"Open Maitils — Shortcuts" = "Open Maitils — Shortcuts";
+"Open Maitils — Settings" = "Open Maitils — Settings";
+"Open %@ Settings" = "Open %@ Settings";
+"Enable" = "Enable";
+"Disable" = "Disable";
+"Enabled" = "Enabled";
+"Disabled" = "Disabled";

@@ -8,6 +8,7 @@ members = [
     "plugins/automation",
     "plugins/superkey",
     "plugins/clipboard",
+    "plugins/command-palette",
     "plugins/drop-shelf",
     "plugins/keep-awake",
     "plugins/layout-fixer",
