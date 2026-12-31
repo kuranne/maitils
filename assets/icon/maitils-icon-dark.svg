@@ -1,70 +1,108 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
-  <title>Maitils App Icon — Dark Mode Liquid Glass</title>
+  <title>Maitils App Icon — Dark Mode</title>
   <defs>
-    <!-- Deep outer grounding shadow -->
+    <!-- Deep obsidian squircle grounding shadow -->
     <filter id="plate-shadow" x="-10%" y="-8%" width="120%" height="122%">
-      <feDropShadow dx="0" dy="20" stdDeviation="28" flood-color="#020617" flood-opacity="0.58"/>
+      <feDropShadow dx="0" dy="20" stdDeviation="28" flood-color="#050404" flood-opacity="0.62"/>
     </filter>
-    <!-- Pillar contact shadow on obsidian glass -->
-    <filter id="pillar-shadow" x="-20%" y="-15%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#020617" flood-opacity="0.62"/>
+    <!-- Outer copper blades warm bounce + elevation -->
+    <filter id="outer-shadow" x="-22%" y="-20%" width="144%" height="148%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#050404" flood-opacity="0.58"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="16" flood-color="#D97745" flood-opacity="0.22"/>
     </filter>
-    <!-- Luminous refraction shadow beneath Liquid Glass chevron -->
-    <filter id="chevron-shadow" x="-25%" y="-25%" width="150%" height="160%">
-      <feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#020617" flood-opacity="0.65"/>
-      <feDropShadow dx="0" dy="8" stdDeviation="18" flood-color="#38BDF8" flood-opacity="0.34"/>
+    <!-- Inner parchment ivory blades shadow -->
+    <filter id="inner-shadow" x="-22%" y="-18%" width="144%" height="146%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#080605" flood-opacity="0.50"/>
+    </filter>
+    <!-- Center warm gunmetal spine shadow -->
+    <filter id="center-shadow" x="-25%" y="-18%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#050404" flood-opacity="0.60"/>
+    </filter>
+    <!-- Luminous copper pivot ring shadow -->
+    <filter id="ring-shadow" x="-40%" y="-40%" width="180%" height="190%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#050404" flood-opacity="0.65"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="12" flood-color="#D97745" flood-opacity="0.34"/>
     </filter>
 
-    <!-- Obsidian graphite glass plate -->
+    <!-- Warm obsidian glass plate -->
     <linearGradient id="bg-dark" x1="160" y1="64" x2="864" y2="960" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1A2233"/>
-      <stop offset="48%" stop-color="#0F1420"/>
-      <stop offset="100%" stop-color="#080B12"/>
+      <stop offset="0%" stop-color="#272523"/>
+      <stop offset="52%" stop-color="#1C1B1A"/>
+      <stop offset="100%" stop-color="#11100F"/>
     </linearGradient>
-    <radialGradient id="bg-top-spec" cx="50%" cy="6%" r="60%">
-      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.18"/>
-      <stop offset="55%" stop-color="#6366F1" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#0F1420" stop-opacity="0"/>
+    <radialGradient id="bg-top-spec" cx="50%" cy="6%" r="58%">
+      <stop offset="0%" stop-color="#F5EBE0" stop-opacity="0.14"/>
+      <stop offset="55%" stop-color="#D97745" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#1C1B1A" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="bg-bottom-bounce" cx="50%" cy="94%" r="55%">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.18"/>
-      <stop offset="65%" stop-color="#4F46E5" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#080B12" stop-opacity="0"/>
+    <radialGradient id="bg-bottom-bounce" cx="50%" cy="92%" r="52%">
+      <stop offset="0%" stop-color="#D97745" stop-opacity="0.18"/>
+      <stop offset="65%" stop-color="#8C4320" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#11100F" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="plate-rim" x1="512" y1="64" x2="512" y2="960" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E2E8F0" stop-opacity="0.46"/>
-      <stop offset="35%" stop-color="#94A3B8" stop-opacity="0.16"/>
-      <stop offset="78%" stop-color="#334155" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.34"/>
+      <stop offset="0%" stop-color="#F0DFCE" stop-opacity="0.34"/>
+      <stop offset="38%" stop-color="#A39990" stop-opacity="0.12"/>
+      <stop offset="76%" stop-color="#3D3834" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#D97745" stop-opacity="0.30"/>
     </linearGradient>
 
-    <!-- Mid-plane cool ice-silver glass pillars -->
-    <linearGradient id="pillar-grad" x1="278" y1="228" x2="278" y2="796" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E8F0FC"/>
-      <stop offset="52%" stop-color="#C2D2EA"/>
-      <stop offset="100%" stop-color="#8CA2C4"/>
+    <!-- Anodized copper outer blades -->
+    <linearGradient id="outer-left" x1="144" y1="244" x2="496" y2="726" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F08D58"/>
+      <stop offset="52%" stop-color="#D97745"/>
+      <stop offset="100%" stop-color="#B5562A"/>
     </linearGradient>
-    <linearGradient id="pillar-rim" x1="512" y1="228" x2="512" y2="796" gradientUnits="userSpaceOnUse">
+    <linearGradient id="outer-right" x1="880" y1="244" x2="528" y2="726" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F49662"/>
+      <stop offset="52%" stop-color="#D97745"/>
+      <stop offset="100%" stop-color="#AA4F25"/>
+    </linearGradient>
+    <linearGradient id="copper-rim" x1="512" y1="244" x2="512" y2="726" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFE8D6" stop-opacity="0.72"/>
+      <stop offset="48%" stop-color="#F5B28B" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#7A3618" stop-opacity="0.16"/>
+    </linearGradient>
+
+    <!-- Luminous parchment ivory inner blades -->
+    <linearGradient id="inner-left" x1="288" y1="244" x2="508" y2="726" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FCF3E8"/>
+      <stop offset="55%" stop-color="#F0DFCE"/>
+      <stop offset="100%" stop-color="#D4BBA6"/>
+    </linearGradient>
+    <linearGradient id="inner-right" x1="736" y1="244" x2="516" y2="726" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF8F0"/>
+      <stop offset="55%" stop-color="#F0DFCE"/>
+      <stop offset="100%" stop-color="#CEB49E"/>
+    </linearGradient>
+    <linearGradient id="ivory-rim" x1="512" y1="244" x2="512" y2="726" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/>
-      <stop offset="35%" stop-color="#E2E8F0" stop-opacity="0.40"/>
-      <stop offset="100%" stop-color="#BAE6FD" stop-opacity="0.22"/>
+      <stop offset="52%" stop-color="#F5E6D6" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#A68B76" stop-opacity="0.18"/>
     </linearGradient>
 
-    <!-- Front-plane electric cyan-indigo Liquid Glass V-chevron -->
-    <linearGradient id="chevron-grad" x1="222" y1="238" x2="802" y2="632" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#7DD3FC"/>
-      <stop offset="38%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#6366F1"/>
+    <!-- Brushed warm gunmetal center spine -->
+    <linearGradient id="center-grad" x1="512" y1="364" x2="512" y2="722" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8F8A84"/>
+      <stop offset="52%" stop-color="#6E6A66"/>
+      <stop offset="100%" stop-color="#4E4A47"/>
     </linearGradient>
-    <linearGradient id="chevron-sheen" x1="512" y1="228" x2="512" y2="610" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.56"/>
-      <stop offset="42%" stop-color="#E0F2FE" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    <linearGradient id="gunmetal-rim" x1="512" y1="364" x2="512" y2="722" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#DDD7D0" stop-opacity="0.58"/>
+      <stop offset="48%" stop-color="#9A948E" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#2E2B29" stop-opacity="0.12"/>
     </linearGradient>
-    <linearGradient id="chevron-rim" x1="512" y1="228" x2="512" y2="648" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
-      <stop offset="45%" stop-color="#BAE6FD" stop-opacity="0.55"/>
-      <stop offset="100%" stop-color="#A5B4FC" stop-opacity="0.42"/>
+
+    <!-- Burnished copper pivot ring -->
+    <linearGradient id="ring-grad" x1="452" y1="672" x2="572" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F4935E"/>
+      <stop offset="52%" stop-color="#D97745"/>
+      <stop offset="100%" stop-color="#B05428"/>
+    </linearGradient>
+    <linearGradient id="ring-rim" x1="512" y1="668" x2="512" y2="804" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFEAD9" stop-opacity="0.80"/>
+      <stop offset="48%" stop-color="#F5B28B" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#7A3618" stop-opacity="0.18"/>
     </linearGradient>
 
     <clipPath id="squircle-clip">
@@ -82,18 +120,34 @@
     <rect x="66" y="66" width="892" height="892" rx="198" ry="198" stroke="url(#plate-rim)" stroke-width="4"/>
   </g>
 
-  <!-- Mid-plane ice-silver pillars -->
-  <g filter="url(#pillar-shadow)">
-    <rect x="204" y="228" width="148" height="568" rx="74" ry="74" fill="url(#pillar-grad)" fill-opacity="0.92"/>
-    <rect x="672" y="228" width="148" height="568" rx="74" ry="74" fill="url(#pillar-grad)" fill-opacity="0.92"/>
-    <rect x="206" y="230" width="144" height="564" rx="72" ry="72" stroke="url(#pillar-rim)" stroke-width="3"/>
-    <rect x="674" y="230" width="144" height="564" rx="72" ry="72" stroke="url(#pillar-rim)" stroke-width="3"/>
-  </g>
+  <!-- 4-layer fan-pivot artwork scaled subtly (1.04) around center -->
+  <g transform="translate(512 512) scale(1.04) translate(-512 -512)">
+    <!-- Layer 4 (back): Anodized copper outer blades -->
+    <g filter="url(#outer-shadow)">
+      <path d="M 144 340 L 288 244 L 496 696 L 460 712 Z" fill="url(#outer-left)"/>
+      <path d="M 880 340 L 736 244 L 528 696 L 564 712 Z" fill="url(#outer-right)"/>
+      <path d="M 144 340 L 288 244 L 496 696 L 460 712 Z" stroke="url(#copper-rim)" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M 880 340 L 736 244 L 528 696 L 564 712 Z" stroke="url(#copper-rim)" stroke-width="2.5" stroke-linejoin="round"/>
+    </g>
 
-  <!-- Front-plane electric cyan-indigo Liquid Glass V-chevron -->
-  <g filter="url(#chevron-shadow)">
-    <path d="M 334.10 253.74 L 502.87 449.92 Q 512 460.53 521.13 449.92 L 689.90 253.74 A 74 74 0 0 1 802.10 350.26 L 568.10 622.26 A 74 74 0 0 1 455.90 622.26 L 221.90 350.26 A 74 74 0 0 1 334.10 253.74 Z" fill="url(#chevron-grad)" fill-opacity="0.94"/>
-    <path d="M 334.10 253.74 L 502.87 449.92 Q 512 460.53 521.13 449.92 L 689.90 253.74 A 74 74 0 0 1 802.10 350.26 L 568.10 622.26 A 74 74 0 0 1 455.90 622.26 L 221.90 350.26 A 74 74 0 0 1 334.10 253.74 Z" fill="url(#chevron-sheen)"/>
-    <path d="M 334.10 253.74 L 502.87 449.92 Q 512 460.53 521.13 449.92 L 689.90 253.74 A 74 74 0 0 1 802.10 350.26 L 568.10 622.26 A 74 74 0 0 1 455.90 622.26 L 221.90 350.26 A 74 74 0 0 1 334.10 253.74 Z" stroke="url(#chevron-rim)" stroke-width="3.5"/>
+    <!-- Layer 3: Luminous parchment ivory inner blades -->
+    <g filter="url(#inner-shadow)">
+      <path d="M 288 244 L 436 364 L 500 694 L 474 702 Z" fill="url(#inner-left)"/>
+      <path d="M 736 244 L 588 364 L 524 694 L 550 702 Z" fill="url(#inner-right)"/>
+      <path d="M 288 244 L 436 364 L 500 694 L 474 702 Z" stroke="url(#ivory-rim)" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M 736 244 L 588 364 L 524 694 L 550 702 Z" stroke="url(#ivory-rim)" stroke-width="2.2" stroke-linejoin="round"/>
+    </g>
+
+    <!-- Layer 2: Brushed warm gunmetal center spine -->
+    <g filter="url(#center-shadow)">
+      <path d="M 436 364 L 512 452 L 588 364 L 532 694 L 492 694 Z" fill="url(#center-grad)"/>
+      <path d="M 436 364 L 512 452 L 588 364 L 532 694 L 492 694 Z" stroke="url(#gunmetal-rim)" stroke-width="2.2" stroke-linejoin="round"/>
+    </g>
+
+    <!-- Layer 1 (front): Burnished copper pivot ring -->
+    <g filter="url(#ring-shadow)">
+      <path fill-rule="evenodd" clip-rule="evenodd" d="M 512 668 A 68 68 0 1 0 512 804 A 68 68 0 1 0 512 668 Z M 512 700 A 36 36 0 1 1 512 772 A 36 36 0 1 1 512 700 Z" fill="url(#ring-grad)"/>
+      <path fill-rule="evenodd" clip-rule="evenodd" d="M 512 668 A 68 68 0 1 0 512 804 A 68 68 0 1 0 512 668 Z M 512 700 A 36 36 0 1 1 512 772 A 36 36 0 1 1 512 700 Z" stroke="url(#ring-rim)" stroke-width="2.5"/>
+    </g>
   </g>
 </svg>

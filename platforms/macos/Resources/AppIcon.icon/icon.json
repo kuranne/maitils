@@ -3,8 +3,8 @@
     {
       "value" : {
         "linear-gradient" : [
-          "extended-srgb:0.96078,0.97647,0.99608,1.00000",
-          "extended-srgb:0.83922,0.88627,0.95686,1.00000"
+          "extended-srgb:0.98824,0.97647,0.95686,1.00000",
+          "extended-srgb:0.92941,0.90196,0.86275,1.00000"
         ]
       }
     },
@@ -12,15 +12,15 @@
       "appearance" : "dark",
       "value" : {
         "linear-gradient" : [
-          "extended-srgb:0.09804,0.12941,0.19608,1.00000",
-          "extended-srgb:0.03137,0.04314,0.07059,1.00000"
+          "extended-srgb:0.14118,0.13333,0.12549,1.00000",
+          "extended-srgb:0.07059,0.06667,0.06275,1.00000"
         ]
       }
     },
     {
       "appearance" : "tinted",
       "value" : {
-        "solid" : "extended-srgb:0.09020,0.10980,0.14902,1.00000"
+        "solid" : "extended-srgb:0.10980,0.10196,0.09412,1.00000"
       }
     }
   ],
@@ -39,10 +39,10 @@
               "value" : true
             }
           ],
-          "image-name" : "chevron-light.svg",
-          "name" : "chevron-light",
+          "image-name" : "pivot-ring-light.svg",
+          "name" : "pivot-ring-light",
           "position" : {
-            "scale" : 1.16,
+            "scale" : 1.08,
             "translation-in-points" : [
               0,
               0
@@ -64,10 +64,10 @@
               "value" : false
             }
           ],
-          "image-name" : "chevron-dark.svg",
-          "name" : "chevron-dark",
+          "image-name" : "pivot-ring-dark.svg",
+          "name" : "pivot-ring-dark",
           "position" : {
-            "scale" : 1.16,
+            "scale" : 1.08,
             "translation-in-points" : [
               0,
               0
@@ -76,15 +76,15 @@
         }
       ],
       "lighting" : "individual",
-      "name" : "Chevron",
+      "name" : "PivotRing",
       "shadow" : {
         "kind" : "neutral",
-        "opacity" : 0.5
+        "opacity" : 0.45
       },
       "specular" : true,
       "translucency" : {
         "enabled" : true,
-        "value" : 0.16
+        "value" : 0.12
       }
     },
     {
@@ -101,10 +101,10 @@
               "value" : true
             }
           ],
-          "image-name" : "pillars-light.svg",
-          "name" : "pillars-light",
+          "image-name" : "center-blade-light.svg",
+          "name" : "center-blade-light",
           "position" : {
-            "scale" : 1.16,
+            "scale" : 1.08,
             "translation-in-points" : [
               0,
               0
@@ -126,10 +126,10 @@
               "value" : false
             }
           ],
-          "image-name" : "pillars-dark.svg",
-          "name" : "pillars-dark",
+          "image-name" : "center-blade-dark.svg",
+          "name" : "center-blade-dark",
           "position" : {
-            "scale" : 1.16,
+            "scale" : 1.08,
             "translation-in-points" : [
               0,
               0
@@ -137,15 +137,138 @@
           }
         }
       ],
-      "name" : "Pillars",
+      "lighting" : "individual",
+      "name" : "CenterSpine",
       "shadow" : {
         "kind" : "neutral",
-        "opacity" : 0.35
+        "opacity" : 0.42
       },
       "specular" : true,
       "translucency" : {
         "enabled" : true,
-        "value" : 0.2
+        "value" : 0.14
+      }
+    },
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "hidden-specializations" : [
+            {
+              "appearance" : "dark",
+              "value" : true
+            },
+            {
+              "appearance" : "tinted",
+              "value" : true
+            }
+          ],
+          "image-name" : "inner-blades-light.svg",
+          "name" : "inner-blades-light",
+          "position" : {
+            "scale" : 1.08,
+            "translation-in-points" : [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "glass" : true,
+          "hidden-specializations" : [
+            {
+              "value" : true
+            },
+            {
+              "appearance" : "dark",
+              "value" : false
+            },
+            {
+              "appearance" : "tinted",
+              "value" : false
+            }
+          ],
+          "image-name" : "inner-blades-dark.svg",
+          "name" : "inner-blades-dark",
+          "position" : {
+            "scale" : 1.08,
+            "translation-in-points" : [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "name" : "InnerBlades",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.32
+      },
+      "specular" : true,
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.18
+      }
+    },
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "hidden-specializations" : [
+            {
+              "appearance" : "dark",
+              "value" : true
+            },
+            {
+              "appearance" : "tinted",
+              "value" : true
+            }
+          ],
+          "image-name" : "outer-blades-light.svg",
+          "name" : "outer-blades-light",
+          "position" : {
+            "scale" : 1.08,
+            "translation-in-points" : [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "glass" : true,
+          "hidden-specializations" : [
+            {
+              "value" : true
+            },
+            {
+              "appearance" : "dark",
+              "value" : false
+            },
+            {
+              "appearance" : "tinted",
+              "value" : false
+            }
+          ],
+          "image-name" : "outer-blades-dark.svg",
+          "name" : "outer-blades-dark",
+          "position" : {
+            "scale" : 1.08,
+            "translation-in-points" : [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "name" : "OuterBlades",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.38
+      },
+      "specular" : true,
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.16
       }
     }
   ],

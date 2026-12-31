@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="ring-dark" x1="464" y1="672" x2="560" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F28E58"/>
+      <stop offset="52%" stop-color="#D97745"/>
+      <stop offset="100%" stop-color="#B8582B"/>
+    </linearGradient>
+  </defs>
+  <path fill-rule="evenodd" clip-rule="evenodd" d="M 512 668 A 68 68 0 1 0 512 804 A 68 68 0 1 0 512 668 Z M 512 700 A 36 36 0 1 1 512 772 A 36 36 0 1 1 512 700 Z" fill="url(#ring-dark)"/>
+</svg>
