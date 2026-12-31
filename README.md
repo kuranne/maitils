@@ -92,13 +92,15 @@ Maitils requests **zero permissions out of the box**. You only grant permissions
 ### Option 1: Homebrew (Recommended)
 
 ```bash
-brew install --cask --no-quarantine kuranne/tap/maitils
+brew install --cask kuranne/tap/maitils
+# Required on first install while releases are ad-hoc signed:
+xattr -dr com.apple.quarantine /Applications/Maitils.app
 ```
 
 To upgrade later (or use **Maitils → Check for Updates…** in-app with SHA-256 verification and **Update All Plugins**):
 
 ```bash
-brew upgrade --cask --no-quarantine maitils
+brew upgrade --cask maitils
 ```
 
 ### Option 2: Pre-built Release (`.dmg` / `.tar.gz`)
@@ -119,7 +121,7 @@ open /Applications/Maitils.app
 ```
 
 > [!NOTE]
-> **Gatekeeper & Accessibility**: GitHub Release builds are not yet notarized with an Apple Developer ID, so `--no-quarantine` (Homebrew) or the `xattr` command above is required on first install. If you update an ad-hoc/unsigned build later, macOS may require re-toggling Maitils in **System Settings → Privacy & Security → Accessibility**.
+> **Gatekeeper & Accessibility**: GitHub Release builds are not yet notarized with an Apple Developer ID, so running `xattr -dr com.apple.quarantine /Applications/Maitils.app` is required on first install for both Homebrew and manual downloads. If you update an ad-hoc/unsigned build later, macOS may require re-toggling Maitils in **System Settings → Privacy & Security → Accessibility**.
 
 4. Open Maitils and visit the **Store** tab to install any of the 14 official plugins with one click (verified via SHA-256 checksums).
 
