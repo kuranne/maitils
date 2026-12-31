@@ -84,6 +84,13 @@ enum SettingsSearchRegistry {
 
         // Diagnostics & About
         SettingsSearchItem(
+            id: "about.updates",
+            section: .diagnosticsAndAbout,
+            titleKey: "Software Update",
+            summaryKey: "Check GitHub Releases for app updates (SHA-256 verified) or update all installed plugins.",
+            keywords: ["update", "upgrade", "release", "homebrew", "brew", "version", "check", "download"]
+        ),
+        SettingsSearchItem(
             id: "diagnostics.report",
             section: .diagnosticsAndAbout,
             titleKey: "Diagnostics",

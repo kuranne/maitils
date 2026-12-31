@@ -55,6 +55,7 @@ Signing & notarization are **conditional**:
   - `APPLE_NOTARY_KEY_BASE64` — Base64-encoded App Store Connect API key (`.p8`)
   - `APPLE_NOTARY_KEY_ID` — Key ID for the `.p8` key
   - `APPLE_NOTARY_ISSUER_ID` — Issuer ID for the App Store Connect API key
+- Adding `HOMEBREW_TAP_TOKEN` (a GitHub token with `contents:write` on `kuranne/homebrew-tap`) automatically bumps `Casks/maitils.rb` (`version` and `sha256`) after each published release via `scripts/ci/update-homebrew-tap.sh`.
 
 ## Xcode Project
 

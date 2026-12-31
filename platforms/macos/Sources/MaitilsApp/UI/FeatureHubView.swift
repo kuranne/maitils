@@ -97,6 +97,29 @@ private struct InstalledPluginsListView: View {
                 }
             }
 
+            let updatable = plugins.updatableEntries()
+            if !updatable.isEmpty {
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .foregroundStyle(Color.accentColor)
+                        Text(String(format: L10n.tr("%d plugin update(s) available"), updatable.count))
+                            .font(.callout.weight(.medium))
+                        Spacer()
+                        if plugins.isUpdatingAll {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Button(L10n.tr("Update All")) {
+                                Task { await plugins.updateAllPlugins() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            }
+
             if groupedEntries.isEmpty {
                 Section {
                     VStack(spacing: 10) {

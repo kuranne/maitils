@@ -18,6 +18,9 @@ final class AppModel {
     /// Dynamic `.maitilsplugin` loader, installer, and uninstaller.
     let plugins: PluginHostManager
 
+    /// On-demand, SHA-256 verified GitHub Releases self-updater.
+    let updater = AppUpdater()
+
     /// Root XDG configuration directory.
     let configDir: String
 
@@ -245,6 +248,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func reloadAllConfigs(_ sender: Any?) {
         appModel?.reloadAllConfigs()
+    }
+
+    @objc func checkForUpdates(_ sender: Any?) {
+        appModel?.router.openSettings(.diagnosticsAndAbout)
+        mainWindowController?.showAndActivate()
+        Task { await appModel?.updater.checkForUpdates() }
     }
 }
 

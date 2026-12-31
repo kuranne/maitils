@@ -105,6 +105,13 @@ jobs:
           generate_release_notes: true
           files: release-assets/*
 
+      - name: Update Homebrew Tap
+        if: ${{ inputs.dry_run != true }}
+        env:
+          RELEASE_TAG: ${{ needs.verify-release.outputs.release_tag }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: bash scripts/ci/update-homebrew-tap.sh
+
       - name: Clean up temporary signing credentials
         if: always()
         run: bash scripts/ci/setup-macos-signing.sh cleanup
