@@ -203,7 +203,7 @@ mod tests {
                 menubar_autohide: "hide when full".into(),
             },
             plugin_overrides: overrides,
-            on_enter_urls: vec!["maitils://kuranne/music-spotlight/volume/40".into()],
+            on_enter_urls: vec!["maitils://kuranne/audio-router/mute".into()],
             on_exit_urls: vec![],
             on_enter_shell: vec!["echo enter".into()],
             on_exit_shell: vec!["echo exit".into()],

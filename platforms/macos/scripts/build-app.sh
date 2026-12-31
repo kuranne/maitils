@@ -82,7 +82,7 @@ resolve_sign_info
 echo "Using code-signing identity: $SIGN_IDENTITY (hardened runtime: $HARDENED_RUNTIME)"
 
 cd "$ROOT_DIR"
-cargo build --release -p maitils-ffi -p maitils-plugin-automation -p maitils-plugin-audio-router -p maitils-plugin-drop-shelf -p maitils-plugin-menu-action -p maitils-plugin-menu-bar -p maitils-plugin-music-spotlight -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-screen-ocr -p maitils-plugin-window-layout -p maitils-plugin-workspace-flow
+cargo build --release -p maitils-ffi -p maitils-plugin-automation -p maitils-plugin-audio-router -p maitils-plugin-drop-shelf -p maitils-plugin-menu-action -p maitils-plugin-menu-bar -p maitils-plugin-superkey -p maitils-plugin-clipboard -p maitils-plugin-keep-awake -p maitils-plugin-layout-fixer -p maitils-plugin-agent-noti -p maitils-plugin-quicklook -p maitils-plugin-screen-ocr -p maitils-plugin-window-layout -p maitils-plugin-workspace-flow
 
 swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$APP_NAME"
 
@@ -477,7 +477,6 @@ package_rust_plugin "automation"      "maitils_plugin_automation"
 package_rust_plugin "audio-router"    "maitils_plugin_audio_router"
 package_rust_plugin "menu-action"     "maitils_plugin_menu_action"
 package_rust_plugin "menu-bar"        "maitils_plugin_menu_bar"
-package_rust_plugin "music-spotlight" "maitils_plugin_music_spotlight"
 package_rust_plugin "superkey"        "maitils_plugin_superkey"
 package_rust_plugin "clipboard"       "maitils_plugin_clipboard"
 package_rust_plugin "drop-shelf"      "maitils_plugin_drop_shelf"

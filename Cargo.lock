@@ -405,14 +405,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "maitils-plugin-music-spotlight"
-version = "0.3.0"
-dependencies = [
- "maitils-plugin-sdk",
- "serde_json",
-]
-
-[[package]]
 name = "maitils-plugin-quicklook"
 version = "0.3.0"
 dependencies = [

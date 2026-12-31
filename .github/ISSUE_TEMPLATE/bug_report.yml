@@ -29,7 +29,6 @@ body:
         - Super Key (kuranne/superkey)
         - Layout Typo Fixer (kuranne/layout-fixer)
         - Keep Awake (kuranne/keep-awake)
-        - Music Spotlight (kuranne/music-spotlight)
         - Agent Noti (kuranne/agent-noti)
         - Build / Packaging / CI
     validations:

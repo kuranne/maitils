@@ -1,6 +1,6 @@
 # Plugin Guide
 
-All 15 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
+All 14 official plugins ship as pure-Rust `.maitilsplugin` bundles (ABI v5) built from `plugins/<id>/` with scoped `kuranne/<id>` identifiers, independent SemVer versions, stateful `MaitilsPlugin` instances exporting `maitils_plugin_entry()`, generic `[[contracts]]` registered on the Rust Neutral `PluginBus`, Open Capability-ID UI/effect envelopes, and 2-level storage (`modules/kuranne/<id>.toml`, `plugins/kuranne/<id>.maitilsplugin`).
 
 ## Workspace Flow (`kuranne/workspace-flow`, `v0.5.0`)
 
@@ -25,15 +25,6 @@ Sandboxed read-only Finder preview and document-card thumbnail extensions bundle
 - **Categories**: `Utilities`
 - **Supported formats**: Markdown (pure-CSS `Preview | Code` toggle), source code with light/dark syntax highlighting, JSON, TOML/YAML/config files, binary `.plist` decoding, archives (`zip`, `rar`, `tar.*`, `zst`, magic-byte sniffing, optional macOS AppleDouble filter), folder peek, and executable/binary inspection.
 - **Activation**: Enable once in **System Settings → Login Items & Extensions → Quick Look**. Maitils mirrors config into the sandboxed containers and manages registration via `lsregister` and `pluginkit`.
-
-## Music Spotlight (`kuranne/music-spotlight`, `v0.3.0`)
-
-Non-OAuth Spotify playback controls and Now Playing snippet directly inside macOS Spotlight via `AppIntents` and `CoreSpotlight`, plus lightweight URL scheme controls.
-
-- **Categories**: `Media`, `Spotlight`
-- **Actions**: `Now Playing` (`ShowsSnippetView` with bordered controls), `Play / Pause`, `Next Track`, `Previous Track`, `Toggle Shuffle`, `Toggle Repeat`, `Set Volume` (inline parameter summary), `Copy Track Link`, `Open Music Player`.
-- **URL Scheme**: `maitils://kuranne/music-spotlight/play`, `pause`, `toggle`, `next`, `previous`, and `volume/<0-100>` (`maitils-dev://` on Dev). Always works in-process from `Workspace Flow` and `Automation`; external calls require opting into **Allow External URL Scheme Triggers** (off by default).
-- **Permissions**: Automation (Apple Events) only — no OAuth, API keys, or background polling.
 
 ## Automation (`kuranne/automation`, `v0.5.0`)
 

@@ -558,7 +558,7 @@ final class MaitilsFFIBridgeTests: XCTestCase {
                 AutomationConditionDTO(kind: "alice/pomodoro.state.running", value: "", negate: true),
                 AutomationConditionDTO(kind: "kuranne/workspace-flow.active", value: "coding", negate: false),
             ],
-            thenActions: [AutomationStepDTO(kind: "open_url", url: "maitils://kuranne/music-spotlight/pause")],
+            thenActions: [AutomationStepDTO(kind: "open_url", url: "maitils://kuranne/audio-router/mute")],
             elseActions: [AutomationStepDTO(kind: "open_url", url: "https://example.com/still-busy")]
         )
         let pluginCfg = AutomationConfigDTO(enabled: true, rules: [pluginRule])
@@ -574,7 +574,7 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         )
         XCTAssertEqual(matchedPlans.count, 1)
         XCTAssertEqual(matchedPlans[0].branch, "then")
-        XCTAssertEqual(matchedPlans[0].steps.first?.url, "maitils://kuranne/music-spotlight/pause")
+        XCTAssertEqual(matchedPlans[0].steps.first?.url, "maitils://kuranne/audio-router/mute")
 
         let busyPlans = RustRuntime.evaluateAutomation(
             config: pluginCfg,

@@ -40,12 +40,10 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
-	<key>CoreSpotlightContinuation</key>
-	<true/>
 	<key>LSMinimumSystemVersion</key>
 	<string>27.0</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Maitils checks active browser tab URLs for Music Hook and reads/controls Spotify playback for Music Spotlight.</string>
+	<string>Maitils checks active browser tab URLs and runs scriptable app commands configured in Automation.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Maitils captures selected screen regions on demand for offline OCR text recognition and QR/barcode decoding.</string>
 	<key>NSHighResolutionCapable</key>

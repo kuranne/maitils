@@ -82,7 +82,7 @@ Maitils requests **zero permissions out of the box**. You only grant permissions
 | **Quick Look Extension** | `Quick Look` | One-time toggle in **System Settings → Login Items & Extensions → Quick Look** |
 | **Screen Recording** | `Screen OCR & QR` | In-process `ScreenCaptureKit` region capture (Clipboard/file scans need no permission) |
 | **Accessibility** | `Clipboard`, `Super Key`, `Layout Typo Fixer`, `Menu Action`, `Window Layout`, `Workspace Flow` (Dock/Menu Bar toggles) | `CGEventTap` hotkeys, synthetic `⌘V` auto-paste, `AXUIElement` window layout & `AXMenuBar` scanning |
-| **Automation (Apple Events)** | `Music Spotlight`, `Automation` (`sdef` App Commands & browser domain) | Non-OAuth app control & scriptable property queries |
+| **Automation (Apple Events)** | `Automation` (`sdef` App Commands & browser domain) | Non-OAuth app control & scriptable property queries |
 | **Admin / Scoped `sudoers`** *(optional)* | `Keep Awake` (Closed-Lid Mode only) | Runs `/usr/bin/pmset -a disablesleep 0/1` with automatic crash & low-battery recovery |
 
 ---
@@ -109,7 +109,7 @@ open /Applications/Maitils.app
 > [!NOTE]
 > **Gatekeeper & Accessibility**: GitHub Release builds are not yet notarized with an Apple Developer ID, so the `xattr` command above is required on first install. If you update an ad-hoc/unsigned build later, macOS may require re-toggling Maitils in **System Settings → Privacy & Security → Accessibility**.
 
-4. Open Maitils and visit the **Store** tab to install any of the 15 official plugins with one click (verified via SHA-256 checksums).
+4. Open Maitils and visit the **Store** tab to install any of the 14 official plugins with one click (verified via SHA-256 checksums).
 
 ### Option 2: Build from Source
 
@@ -137,7 +137,7 @@ open dist/Maitils.app
 
 ## Official Plugins
 
-All 15 official plugins live under `plugins/` as standalone pure-Rust crates (ABI v5) and can be installed, updated, or removed independently from the in-app **Store**. See the [Plugin Guide](docs/plugins.md) for defaults, hotkeys, URL schemes, and storage paths.
+All 14 official plugins live under `plugins/` as standalone pure-Rust crates (ABI v5) and can be installed, updated, or removed independently from the in-app **Store**. See the [Plugin Guide](docs/plugins.md) for defaults, hotkeys, URL schemes, and storage paths.
 
 | Category | Plugin | Version | Highlights |
 | --- | --- | :---: | --- |
@@ -154,7 +154,6 @@ All 15 official plugins live under `plugins/` as standalone pure-Rust crates (AB
 | **Input** | **Clipboard** (`kuranne/clipboard`) | `0.5.0` | Searchable floating popup (`⌥V`), always-on FIFO/LIFO sequential paste (`⌥⇧V`), `⌘`-hold reorder, direct real-file drag-out, screen-share pause override & inline `text.transform` integration |
 | **Input** | **Super Key** (`kuranne/superkey`) | `0.4.0` | Zero-allocation Rust `CGEventTap` state machine: hold Right Option (or Caps Lock) for `⌃⌥⌘` Super chord; quick-tap for Escape |
 | **Input** | **Layout Typo Fixer** (`kuranne/layout-fixer`) | `0.4.0` | Instant EN QWERTY ↔ TH Kedmanee/Pattachote text conversion (mixed EN+TH Auto mode) + `text.transform` service provider for Clipboard |
-| **Media** | **Music Spotlight** (`kuranne/music-spotlight`) | `0.3.0` | Non-OAuth Spotify Now Playing snippet & playback controls in Spotlight / Apple Shortcuts, plus `maitils://kuranne/music-spotlight/...` URL actions |
 | **AI** | **Agent Noti** (`kuranne/agent-noti`) | `0.7.0` | Floating token HUD (Antigravity, Claude Code, Codex local JSONL logs) + Liquid Glass/sound pings, `power.keep_awake` consumer & Focus mute override |
 
 ---
@@ -162,7 +161,7 @@ All 15 official plugins live under `plugins/` as standalone pure-Rust crates (AB
 ## Documentation
 
 - [Architecture & Configuration](docs/architecture.md) — Workspace layout, ABI v5 & `PluginBus`, 2-level XDG TOML, live reload
-- [Plugin Guide](docs/plugins.md) — Detailed reference, hotkeys, permissions & storage paths for all 15 plugins
+- [Plugin Guide](docs/plugins.md) — Detailed reference, hotkeys, permissions & storage paths for all 14 plugins
 - [Plugin Development Guide](docs/plugin-development.md) — Build, test & package ABI v5 plugins (see `examples/demo-plugin/`)
 - [Development & Build](docs/development.md) — Manual build commands, Xcode project, signing, `AppIntents` & TCC notes
 - [App Icon & Assets](docs/app-icon.md) — SVGs, Liquid Glass layers, Icon Composer bundle & `actool` pipeline
