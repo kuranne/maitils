@@ -43,7 +43,9 @@ RELEASE_BASE_URL="https://github.com/kuranne/maitils/releases/download/vX.Y.Z" \
 
 ## Automated Release Pipeline (`xcode-27`)
 
-Pushing a tag `v*` triggers `.github/workflows/release.yml`, which verifies version parity and Rust tests on `ubuntu-latest`, builds `Maitils.app`, all 15 ABI v5 plugins, `Maitils-vX.Y.Z-macos-arm64.dmg`, `Maitils-vX.Y.Z-macos-arm64.tar.gz`, `catalog.json`, and `SHA256SUMS.txt` on GitHub's `xcode-27` runner, and publishes them to the GitHub Release (use `workflow_dispatch` with `dry_run: true` to test without publishing).
+Pushing a tag `v*` triggers `.github/workflows/release.yml` (2 jobs to minimize runner time):
+1. `verify-release` (`ubuntu-latest`): validates SemVer tag format and version parity across the 4 core crates, `Info.plist`, and plugin manifests.
+2. `build-macos-release` (`xcode-27`): caches Rust and SwiftPM build artifacts, builds `Maitils.app`, all 15 ABI v5 plugins, `Maitils-vX.Y.Z-macos-arm64.dmg`, `Maitils-vX.Y.Z-macos-arm64.tar.gz`, `catalog.json`, and `SHA256SUMS.txt`, runs single-pass DMG notarization when configured (stapling both `.dmg` and `.app`), and publishes directly to the GitHub Release (use `workflow_dispatch` with `dry_run: true` to upload a 3-day artifact without publishing).
 
 Signing & notarization are **conditional**:
 - Without secrets configured, CI falls back automatically to ad-hoc signing (`-`).
