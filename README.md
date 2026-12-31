@@ -16,7 +16,7 @@
   <a href="https://github.com/kuranne/maitils/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/kuranne/maitils?display_name=tag&style=flat-square&color=0a84ff"></a>
   <a href="https://github.com/kuranne/maitils/actions/workflows/ci.yml"><img alt="CI Status" src="https://img.shields.io/github/actions/workflow/status/kuranne/maitils/ci.yml?branch=dev&style=flat-square&label=CI"></a>
   <img alt="Platform" src="https://img.shields.io/badge/macOS-27.0%2B%20(Apple%20Silicon)-000000?style=flat-square&logo=apple&logoColor=white">
-  <img alt="Plugin ABI" src="https://img.shields.io/badge/Plugin%20ABI-v4%20(Pure%20Rust)-dea584?style=flat-square&logo=rust&logoColor=white">
+  <img alt="Plugin ABI" src="https://img.shields.io/badge/Plugin%20ABI-v5%20(Pure%20Rust)-dea584?style=flat-square&logo=rust&logoColor=white">
   <a href="#license"><img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square"></a>
 </p>
 
@@ -163,6 +163,7 @@ All 15 official plugins live under `plugins/` as standalone pure-Rust crates (AB
 
 - [Architecture & Configuration](docs/architecture.md) — Workspace layout, ABI v5 & `PluginBus`, 2-level XDG TOML, live reload
 - [Plugin Guide](docs/plugins.md) — Detailed reference, hotkeys, permissions & storage paths for all 15 plugins
+- [Plugin Development Guide](docs/plugin-development.md) — Build, test & package ABI v5 plugins (see `examples/demo-plugin/`)
 - [Development & Build](docs/development.md) — Manual build commands, Xcode project, signing, `AppIntents` & TCC notes
 - [App Icon & Assets](docs/app-icon.md) — SVGs, Liquid Glass layers, Icon Composer bundle & `actool` pipeline
 - [Contributing](CONTRIBUTING.md) — Fork workflow, coding standards, plugin authoring & release promotion

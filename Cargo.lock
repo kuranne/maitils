@@ -356,6 +356,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "maitils-plugin-demo"
+version = "0.1.0"
+dependencies = [
+ "maitils-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
 name = "maitils-plugin-drop-shelf"
 version = "0.1.0"
 dependencies = [

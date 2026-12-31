@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Lint shell syntax across macOS and CI scripts.
-for script in platforms/macos/scripts/*.sh scripts/ci/*.sh; do
+# Lint shell syntax across macOS, CI, and example plugin scripts.
+for script in platforms/macos/scripts/*.sh scripts/ci/*.sh examples/*/package.sh; do
     if [[ -f "$script" ]]; then
         bash -n "$script"
     fi
