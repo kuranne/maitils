@@ -6,14 +6,7 @@ import SwiftUI
 @Observable
 @MainActor
 final class CommandPaletteSession {
-    var searchQuery: String = "" {
-        didSet {
-            if searchQuery != oldValue {
-                showDropdownOnEmpty = false
-                refreshResults()
-            }
-        }
-    }
+    var searchQuery: String = ""
     var displayedItems: [PaletteItem] = []
     var calcResult: PaletteCalcResultDTO?
     var widgets: [PaletteWidgetDTO] = []
@@ -111,6 +104,12 @@ final class CommandPaletteSession {
         )
         refreshWidgets()
         showToast(button.label)
+    }
+
+    func handleSearchQueryChanged() {
+        showDropdownOnEmpty = false
+        selectedIndex = 0
+        refreshResults()
     }
 
     func refreshResults() {
@@ -729,6 +728,9 @@ private struct CommandPaletteGlassStageView: View {
                 .textFieldStyle(.plain)
                 .font(.title3)
                 .focused($searchFocused)
+                .onChange(of: session.searchQuery) { _, _ in
+                    session.handleSearchQueryChanged()
+                }
             }
 
             if let toast = session.toastMessage {
@@ -794,17 +796,25 @@ struct PaletteResultsListView: View {
     let session: CommandPaletteSession
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                if session.displayedItems.isEmpty {
-                    Text(L10n.tr("No matching commands."))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 48)
-                } else {
+        // Read @Observable properties synchronously before ScrollViewReader so SwiftUI tracks changes.
+        let items = session.displayedItems
+        let selectedIdx = session.selectedIndex
+
+        if items.isEmpty {
+            VStack {
+                Text(L10n.tr("No matching commands."))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 48)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(Array(session.displayedItems.enumerated()), id: \.element.id) { idx, item in
-                            PaletteResultRow(item: item, isSelected: idx == session.selectedIndex)
-                                .id(idx)
+                        ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                            PaletteResultRow(item: item, isSelected: idx == selectedIdx)
+                                .id(item.id)
                                 .onTapGesture {
                                     session.selectedIndex = idx
                                     session.execute(item: item)
@@ -814,10 +824,11 @@ struct PaletteResultsListView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 8)
                 }
-            }
-            .onChange(of: session.selectedIndex) { _, newIdx in
-                withAnimation(.easeOut(duration: 0.1)) {
-                    proxy.scrollTo(newIdx)
+                .onChange(of: selectedIdx) { _, newIdx in
+                    guard items.indices.contains(newIdx) else { return }
+                    withAnimation(.easeOut(duration: 0.1)) {
+                        proxy.scrollTo(items[newIdx].id)
+                    }
                 }
             }
         }

@@ -450,6 +450,9 @@ private struct CommandPaletteCurtainView: View {
                 .font(.body)
                 .foregroundStyle(.white)
                 .focused($searchFocused)
+                .onChange(of: session.searchQuery) { _, _ in
+                    session.handleSearchQueryChanged()
+                }
             }
 
             if let toast = session.toastMessage {
