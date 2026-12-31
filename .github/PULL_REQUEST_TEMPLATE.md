@@ -8,7 +8,7 @@
 - [ ] New feature or plugin (`feat`)
 - [ ] Documentation (`docs`)
 - [ ] Refactoring (`refactor`)
-- [ ] Tooling / CI / chore (`chore`)
+- [ ] Tooling / CI / chore (`ci` / `chore`)
 
 ## Verification
 
@@ -18,8 +18,9 @@
 - [ ] `RUSTFLAGS="-D warnings" cargo test --workspace` passes with zero warnings
 - [ ] `swift test --package-path platforms/macos` passes (if macOS shell or FFI changed)
 - [ ] `./platforms/macos/scripts/build-app.sh release dev` builds cleanly (if app or plugin changed)
+- [ ] `bash scripts/ci/lint-repo.sh` passes (shell syntax, plists, and no `MenuBarExtra` / `LSUIElement` UI)
+- [ ] `python3 scripts/ci/check-versions.py` passes (if versions or manifests changed)
 - [ ] No hardcoded personal paths, URLs, or bundle IDs; disabled modules have zero idle overhead
-- [ ] No `MenuBarExtra` or `LSUIElement` UI introduced in `core/` or `platforms/`
 - [ ] Documentation (`README.md`, `docs/*.md`) updated if user-facing behavior changed
 
 ## Screenshots / Demo (if UI changed)
