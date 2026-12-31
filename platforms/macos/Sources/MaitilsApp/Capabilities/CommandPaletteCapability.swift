@@ -20,6 +20,8 @@ final class CommandPaletteRegistry {
 @Observable
 @MainActor
 final class CommandPaletteCapability: HostPluginCapability {
+    static let widgetSlotCount = 4
+
     static let defaultToggleHotkey = HotkeyBindingDTO(
         keyCode: 49, // Space
         modifiers: 2, // Option (Alt)
@@ -83,6 +85,14 @@ final class CommandPaletteCapability: HostPluginCapability {
     }
     var hiddenWidgets: [String] {
         (values["hidden_widgets"] as? [String]) ?? []
+    }
+    var widgetSlots: [String] {
+        let raw = (values["widget_slots"] as? [String]) ?? []
+        var slots = Array(raw.prefix(Self.widgetSlotCount))
+        while slots.count < Self.widgetSlotCount {
+            slots.append("")
+        }
+        return slots
     }
     var hasScreenRecordingPermission: Bool {
         CGPreflightScreenCaptureAccess()
@@ -174,6 +184,64 @@ final class CommandPaletteCapability: HostPluginCapability {
 
     func refreshAppsIfNeeded(force: Bool = false, onUpdated: (@MainActor () -> Void)? = nil) {
         index.refreshAppsIfNeeded(force: force, onUpdated: onUpdated)
+    }
+
+    // MARK: - Widget Grid Persistence
+
+    private func normalizedSlots(_ raw: [String]) -> [String] {
+        var slots = Array(raw.prefix(Self.widgetSlotCount))
+        while slots.count < Self.widgetSlotCount {
+            slots.append("")
+        }
+        return slots
+    }
+
+    func moveWidget(from sourceSlot: Int, to targetSlot: Int, currentSlots: [String]) {
+        var slots = normalizedSlots(currentSlots)
+        guard slots.indices.contains(sourceSlot), slots.indices.contains(targetSlot), sourceSlot != targetSlot else {
+            return
+        }
+        slots.swapAt(sourceSlot, targetSlot)
+        values["widget_slots"] = slots
+        persistConfig()
+        notifyChanged()
+    }
+
+    func hideWidget(id widgetID: String, currentSlots: [String]) {
+        var slots = normalizedSlots(currentSlots)
+        for idx in slots.indices where slots[idx] == widgetID {
+            slots[idx] = ""
+        }
+        var hidden = hiddenWidgets
+        if !hidden.contains(widgetID) {
+            hidden.append(widgetID)
+        }
+        values["widget_slots"] = slots
+        values["hidden_widgets"] = hidden
+        persistConfig()
+        notifyChanged()
+    }
+
+    func placeWidget(id widgetID: String, into slotIndex: Int, currentSlots: [String]) {
+        var slots = normalizedSlots(currentSlots)
+        guard slots.indices.contains(slotIndex) else { return }
+        for idx in slots.indices where slots[idx] == widgetID {
+            slots[idx] = ""
+        }
+        slots[slotIndex] = widgetID
+        var hidden = hiddenWidgets
+        hidden.removeAll { $0 == widgetID }
+        values["widget_slots"] = slots
+        values["hidden_widgets"] = hidden
+        persistConfig()
+        notifyChanged()
+    }
+
+    func resetWidgetLayout() {
+        values["widget_slots"] = [String]()
+        values["hidden_widgets"] = [String]()
+        persistConfig()
+        notifyChanged()
     }
 
     func buildIndexedItems() -> [PaletteItem] {
@@ -290,6 +358,8 @@ final class CommandPaletteCapability: HostPluginCapability {
             "allow_curtain_on_external_displays": allowCurtainOnExternalDisplays,
             "pin_widgets_visible": pinWidgetsVisible,
             "has_screen_recording": hasScreenRecordingPermission,
+            "hidden_widget_count": hiddenWidgets.count,
+            "has_custom_widget_layout": !widgetSlots.allSatisfy(\.isEmpty),
             "indexed_count": count,
             "frecency_count": frecencyEntries.count,
             "config_path": configPath,
@@ -353,6 +423,8 @@ final class CommandPaletteCapability: HostPluginCapability {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                         NSWorkspace.shared.open(url)
                     }
+                case "reset_widgets":
+                    resetWidgetLayout()
                 default:
                     break
                 }
@@ -534,6 +606,7 @@ final class CommandPaletteCapability: HostPluginCapability {
             "allow_curtain_on_external_displays": false,
             "pin_widgets_visible": false,
             "hidden_widgets": [String](),
+            "widget_slots": [String](),
             "open_hotkey": [
                 "key_code": Int(defaultToggleHotkey.keyCode),
                 "modifiers": Int(defaultToggleHotkey.modifiers),

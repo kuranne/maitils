@@ -10,6 +10,10 @@ final class CommandPaletteSession {
     var displayedItems: [PaletteItem] = []
     var calcResult: PaletteCalcResultDTO?
     var widgets: [PaletteWidgetDTO] = []
+    var widgetSlots: [PaletteWidgetDTO?] = Array(repeating: nil, count: CommandPaletteCapability.widgetSlotCount)
+    var unplacedWidgets: [PaletteWidgetDTO] = []
+    var isCommandHeld: Bool = false
+    var draggingSlotIndex: Int? = nil
     var selectedIndex: Int = 0
     var inlineArgSession: PaletteInlineArgSession?
     var showActionDrawer: Bool = false
@@ -71,6 +75,8 @@ final class CommandPaletteSession {
         inlineArgSession = nil
         closeActionDrawer()
         showDropdownOnEmpty = false
+        isCommandHeld = false
+        draggingSlotIndex = nil
         toastMessage = nil
         selectedIndex = 0
         searchQuery = initialQuery ?? ""
@@ -89,11 +95,68 @@ final class CommandPaletteSession {
         inlineArgSession = nil
         closeActionDrawer()
         showDropdownOnEmpty = false
+        isCommandHeld = false
+        draggingSlotIndex = nil
+    }
+
+    func updateCommandHeld(_ held: Bool) {
+        if isCommandHeld != held {
+            isCommandHeld = held
+            if !held {
+                draggingSlotIndex = nil
+            }
+        }
+    }
+
+    private func currentSlotIDs() -> [String] {
+        var ids = widgetSlots.map { $0?.id ?? "" }
+        while ids.count < CommandPaletteCapability.widgetSlotCount {
+            ids.append("")
+        }
+        return Array(ids.prefix(CommandPaletteCapability.widgetSlotCount))
     }
 
     func refreshWidgets() {
-        let hidden = Set(capability.hiddenWidgets)
-        widgets = PaletteWidgetLoader.loadWidgets(hiddenIDs: hidden)
+        let all = PaletteWidgetLoader.loadAllWidgets()
+        let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+        let hiddenSet = Set(capability.hiddenWidgets)
+
+        var resolved = capability.widgetSlots
+        var seen = Set<String>()
+        for idx in resolved.indices {
+            let wid = resolved[idx]
+            if wid.isEmpty || hiddenSet.contains(wid) || byID[wid] == nil || !seen.insert(wid).inserted {
+                resolved[idx] = ""
+            }
+        }
+
+        for candidate in all where !hiddenSet.contains(candidate.id) && !seen.contains(candidate.id) {
+            if let emptyIdx = resolved.firstIndex(where: \.isEmpty) {
+                resolved[emptyIdx] = candidate.id
+                seen.insert(candidate.id)
+            }
+        }
+
+        widgetSlots = resolved.map { $0.isEmpty ? nil : byID[$0] }
+        widgets = widgetSlots.compactMap { $0 }
+        let placedSet = Set(resolved.filter { !$0.isEmpty })
+        unplacedWidgets = all.filter { !placedSet.contains($0.id) }
+    }
+
+    func moveWidgetSlot(from source: Int, to target: Int) {
+        capability.moveWidget(from: source, to: target, currentSlots: currentSlotIDs())
+        refreshWidgets()
+    }
+
+    func hideWidgetFromSlot(id widgetID: String) {
+        capability.hideWidget(id: widgetID, currentSlots: currentSlotIDs())
+        refreshWidgets()
+        showToast(L10n.tr("Widget removed"))
+    }
+
+    func placeWidget(id widgetID: String, into slot: Int) {
+        capability.placeWidget(id: widgetID, into: slot, currentSlots: currentSlotIDs())
+        refreshWidgets()
     }
 
     func invokeWidgetButton(widget: PaletteWidgetDTO, button: PaletteWidgetButtonDTO) {
@@ -534,7 +597,7 @@ final class CommandPalettePanelController {
     private func ensurePanel() -> MaitilsFloatingPanel {
         if let panel { return panel }
         let created = MaitilsFloatingPanel.make(
-            contentRect: NSRect(x: 0, y: 0, width: 672, height: 518),
+            contentRect: NSRect(x: 0, y: 0, width: 672, height: 530),
             styleMask: [.borderless],
             level: .floating,
             acceptsKey: true,
@@ -571,8 +634,12 @@ final class CommandPalettePanelController {
 
     private func installMonitors() {
         removeMonitors()
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             guard let self, self.isVisible else { return event }
+            if event.type == .flagsChanged {
+                self.session.updateCommandHeld(event.modifierFlags.contains(.command))
+                return event
+            }
             return self.session.handleKeyDown(event)
         }
 
@@ -606,26 +673,23 @@ private struct CommandPaletteGlassStageView: View {
     @FocusState private var searchFocused: Bool
 
     private var shouldShowWidgets: Bool {
-        guard !session.widgets.isEmpty, session.inlineArgSession == nil else { return false }
+        guard session.inlineArgSession == nil else { return false }
+        guard !session.widgets.isEmpty || !session.unplacedWidgets.isEmpty else { return false }
         return session.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty
             || session.capability.pinWidgetsVisible
+            || session.isCommandHeld
+            || session.draggingSlotIndex != nil
     }
 
     var body: some View {
         VStack(spacing: 10) {
             if shouldShowWidgets {
-                CommandPaletteWidgetStripView(
-                    widgets: session.widgets,
-                    isCompact: false,
-                    useGlassCards: true,
-                    onInvokeButton: { widget, button in
-                        session.invokeWidgetButton(widget: widget, button: button)
-                    }
-                )
-                .frame(width: 640, height: 52, alignment: .leading)
+                CommandPaletteWidgetGridBar(session: session)
+                    .frame(width: 640, height: 64, alignment: .leading)
+                    .zIndex(10)
             } else {
                 Spacer()
-                    .frame(height: 52)
+                    .frame(height: 64)
             }
 
             ZStack(alignment: .bottomTrailing) {
@@ -645,9 +709,9 @@ private struct CommandPaletteGlassStageView: View {
                 }
             }
         }
-        .frame(width: 640, height: 486)
+        .frame(width: 640, height: 498)
         .padding(16)
-        .frame(width: 672, height: 518)
+        .frame(width: 672, height: 530)
         .ignoresSafeArea()
         .onChange(of: session.focusTrigger) { _, _ in
             searchFocused = true
@@ -677,7 +741,7 @@ private struct CommandPaletteGlassStageView: View {
 
             Divider()
                 .opacity(0.45)
-            PaletteFooterBarView()
+            PaletteFooterBarView(isCommandHeld: session.isCommandHeld)
         }
         .frame(width: 640, height: 420)
         .background {
@@ -837,15 +901,23 @@ struct PaletteResultsListView: View {
 
 /// Shared keyboard-shortcut footer bar rendered inside both palette presentations.
 struct PaletteFooterBarView: View {
+    var isCommandHeld: Bool = false
+
     var body: some View {
         HStack(spacing: 12) {
-            Text("↑↓ Navigate")
-            Text("↵ Run")
-            Text("Tab Arg")
-            Text("⌘K Actions")
-            Text("Esc Close")
-            Spacer()
-            Text("@ Apps · : Plugins · > Menus · cb Clip · = Calc")
+            if isCommandHeld {
+                Text(L10n.tr("Hold ⌘: Drag to move · Click × to remove · + to add"))
+                    .foregroundStyle(Color.accentColor)
+                Spacer()
+            } else {
+                Text("↑↓ Navigate")
+                Text("↵ Run")
+                Text("Tab Arg")
+                Text("⌘K Actions")
+                Text(L10n.tr("⌘ Edit Widgets"))
+                Spacer()
+                Text("@ Apps · : Plugins · > Menus · cb Clip · = Calc")
+            }
         }
         .font(.caption2)
         .foregroundStyle(.secondary)

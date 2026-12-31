@@ -302,3 +302,9 @@
 "Press ↵ again to confirm" = "กด ↵ อีกครั้งเพื่อยืนยัน";
 "Pull-Down" = "ดึงจอลง";
 "Grant Screen Recording for live Desktop pull-down" = "อนุญาตบันทึกหน้าจอเพื่อใช้โหมดดึงภาพ Desktop ลงจริง";
+"Widget removed" = "ลบ Widget แล้ว";
+"Remove widget" = "ลบ Widget";
+"Add Widget" = "เพิ่ม Widget";
+"Drop here" = "วางที่นี่";
+"⌘ Edit Widgets" = "⌘ แก้ไข Widget";
+"Hold ⌘: Drag to move · Click × to remove · + to add" = "กด ⌘ ค้าง: ลากเพื่อย้ายช่อง · กด × เพื่อลบ · กด + เพื่อเพิ่ม";

@@ -149,6 +149,8 @@ impl MaitilsPlugin for CommandPalettePlugin {
         let allow_curtain_external = ctx_bool(ctx, "allow_curtain_on_external_displays", false);
         let pin_widgets_visible = ctx_bool(ctx, "pin_widgets_visible", false);
         let has_screen_recording = ctx_bool(ctx, "has_screen_recording", false);
+        let hidden_widget_count = ctx_i64(ctx, "hidden_widget_count", 0);
+        let has_custom_widget_layout = ctx_bool(ctx, "has_custom_widget_layout", false);
         let indexed_count = ctx_i64(ctx, "indexed_count", 0);
         let frecency_count = ctx_i64(ctx, "frecency_count", 0);
         let config_path = ctx_str(ctx, "config_path", "");
@@ -261,6 +263,18 @@ impl MaitilsPlugin for CommandPalettePlugin {
             );
         }
 
+        appearance_rows.push(
+            UiRow::ActionBar {
+                leading: vec![],
+                trailing: vec![UiActionButton {
+                    id: "reset_widgets".into(),
+                    label: t(loc, "Reset Widget Layout", &[("th", "รีเซ็ตตำแหน่ง Widget")]).into(),
+                    disabled: hidden_widget_count == 0 && !has_custom_widget_layout,
+                }],
+            }
+            .into(),
+        );
+
         UiPage {
             title: "Command Palette".into(),
             subtitle: t(
@@ -276,10 +290,10 @@ impl MaitilsPlugin for CommandPalettePlugin {
             tint: "blue".into(),
             help_text: t(
                 loc,
-                "Press ⌥Space to open. Prefixes: '@' apps, ':' plugin actions, '>' app menus, 'cb ' clipboard, '=' calculator. Press Tab for inline arguments and ⌘K for secondary actions.",
+                "Press ⌥Space to open. Prefixes: '@' apps, ':' plugin actions, '>' app menus, 'cb ' clipboard, '=' calculator. Hold ⌘ to remove or add widgets and drag any widget to another grid slot. Press Tab for inline arguments and ⌘K for secondary actions.",
                 &[(
                     "th",
-                    "กด ⌥Space เพื่อเปิด ใช้ '@' แอป, ':' คำสั่งปลั๊กอิน, '>' เมนูแอป, 'cb ' คลิปบอร์ด, '=' คิดเลข กด Tab กรอกพารามิเตอร์ และ ⌘K ดูคำสั่งเพิ่มเติม",
+                    "กด ⌥Space เพื่อเปิด ใช้ '@' แอป, ':' คำสั่งปลั๊กอิน, '>' เมนูแอป, 'cb ' คลิปบอร์ด, '=' คิดเลข กด ⌘ ค้างเพื่อลบ/เพิ่ม Widget และลากย้ายช่องได้ กด Tab กรอกพารามิเตอร์ และ ⌘K ดูคำสั่งเพิ่มเติม",
                 )],
             )
             .into(),
@@ -542,7 +556,8 @@ impl MaitilsPlugin for CommandPalettePlugin {
                 | "reveal_config"
                 | "open_config"
                 | "request_screen_recording"
-                | "open_screen_recording_settings" => {
+                | "open_screen_recording_settings"
+                | "reset_widgets" => {
                     PluginActionResponse::single(HostEffect::CapabilityAction { action: id })
                 }
                 _ => PluginActionResponse::none(),
@@ -655,7 +670,7 @@ mod tests {
             "presentation_mode": "desktop_curtain",
             "has_screen_recording": false
         }));
-        assert_eq!(ui_curtain.sections[1].rows.len(), 4);
+        assert_eq!(ui_curtain.sections[1].rows.len(), 5);
 
         let mode_resp = plugin.handle_event(
             &json!({}),

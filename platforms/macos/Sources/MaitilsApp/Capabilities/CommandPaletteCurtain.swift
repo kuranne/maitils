@@ -180,8 +180,12 @@ final class CommandPaletteCurtainController {
 
     private func installMonitors() {
         removeMonitors()
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             guard let self, self.isVisible else { return event }
+            if event.type == .flagsChanged {
+                self.session.updateCommandHeld(event.modifierFlags.contains(.command))
+                return event
+            }
             return self.session.handleKeyDown(event)
         }
 
@@ -249,6 +253,9 @@ private struct CommandPaletteCurtainView: View {
     let controller: CommandPaletteCurtainController
     @Bindable var session: CommandPaletteSession
     @FocusState private var searchFocused: Bool
+    @State private var slotFrames: [Int: CGRect] = [:]
+    @State private var dragOffset: CGSize = .zero
+    @State private var hoveredSlotIndex: Int? = nil
 
     private var shouldShowDropdown: Bool {
         !session.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty
@@ -300,6 +307,7 @@ private struct CommandPaletteCurtainView: View {
 
             VStack(spacing: 10) {
                 topCurtainStrip
+                    .zIndex(10)
                 if shouldShowDropdown {
                     dropdownCard
                         .transition(.opacity.combined(with: .move(edge: .top)))
@@ -335,31 +343,25 @@ private struct CommandPaletteCurtainView: View {
             }
 
             HStack(spacing: 12) {
-                // Left zone: compact palette.widget tiles
-                HStack {
-                    if !session.widgets.isEmpty {
-                        CommandPaletteWidgetStripView(
-                            widgets: session.widgets,
-                            isCompact: true,
-                            useGlassCards: false,
-                            onInvokeButton: { widget, button in
-                                session.invokeWidgetButton(widget: widget, button: button)
-                            }
-                        )
+                // Left zone: grid slots 0 and 1
+                HStack(spacing: 6) {
+                    ForEach(0..<2, id: \.self) { idx in
+                        curtainWidgetSlot(idx)
                     }
-                    Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.bottom, 10)
+                .padding(.bottom, 8)
 
                 // Center zone: Search pill directly beneath the physical notch clearance
                 searchPill
-                    .frame(width: 360)
+                    .frame(width: 340)
                     .padding(.bottom, 8)
 
-                // Right zone: dynamic quick plugin icons + Settings + optional permission link
+                // Right zone: grid slots 2 and 3 + compact Settings / permission button
                 HStack(spacing: 6) {
-                    Spacer(minLength: 0)
+                    ForEach(2..<4, id: \.self) { idx in
+                        curtainWidgetSlot(idx)
+                    }
 
                     if controller.showScreenRecordingHint {
                         Button {
@@ -368,30 +370,14 @@ private struct CommandPaletteCurtainView: View {
                                 NSWorkspace.shared.open(url)
                             }
                         } label: {
-                            Label(L10n.tr("Pull-Down"), systemImage: "record.circle")
-                                .font(.caption2.weight(.medium))
+                            Image(systemName: "record.circle")
+                                .font(.caption)
                                 .foregroundStyle(.orange)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(Color.orange.opacity(0.16), in: Capsule())
+                                .frame(width: 28, height: 28)
+                                .background(Color.orange.opacity(0.16), in: Circle())
                         }
                         .buttonStyle(.plain)
                         .help(L10n.tr("Grant Screen Recording for live Desktop pull-down"))
-                    }
-
-                    ForEach(quickPlugins) { plugin in
-                        Button {
-                            controller.hide(restoreFocus: false)
-                            session.capability.hostCallbacks.openFeatureSheet(plugin.id)
-                        } label: {
-                            Image(systemName: plugin.systemImage)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(plugin.isEnabled ? 0.88 : 0.42))
-                                .frame(width: 28, height: 28)
-                                .background(Color.white.opacity(0.12), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(plugin.name)
                     }
 
                     Button {
@@ -408,12 +394,56 @@ private struct CommandPaletteCurtainView: View {
                     .help(L10n.tr("Settings"))
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.bottom, 10)
+                .padding(.bottom, 8)
             }
             .padding(.horizontal, 18)
+            .padding(.top, 6)
+            .coordinateSpace(name: "paletteWidgetGrid")
+            .onPreferenceChange(PaletteWidgetSlotFrameKey.self) { frames in
+                slotFrames = frames
+            }
             .frame(height: controller.curtainHeight, alignment: .bottom)
         }
         .offset(y: controller.isExpanded ? 0 : -controller.curtainHeight)
+    }
+
+    private func curtainWidgetSlot(_ idx: Int) -> some View {
+        let widget = session.widgetSlots.indices.contains(idx) ? session.widgetSlots[idx] : nil
+        return PaletteWidgetGridSlotView(
+            slotIndex: idx,
+            widget: widget,
+            unplacedWidgets: session.unplacedWidgets,
+            isCompact: true,
+            useGlassCards: false,
+            isEditMode: session.isCommandHeld,
+            isDraggingAny: session.draggingSlotIndex != nil,
+            isBeingDragged: session.draggingSlotIndex == idx,
+            isDropTarget: hoveredSlotIndex == idx && session.draggingSlotIndex != idx && session.draggingSlotIndex != nil,
+            dragOffset: dragOffset,
+            onInvokeButton: { w, btn in
+                session.invokeWidgetButton(widget: w, button: btn)
+            },
+            onDelete: { widgetID in
+                session.hideWidgetFromSlot(id: widgetID)
+            },
+            onAddWidget: { widgetID in
+                session.placeWidget(id: widgetID, into: idx)
+            },
+            onDragChanged: { slotIdx, point, translation in
+                session.draggingSlotIndex = slotIdx
+                dragOffset = translation
+                hoveredSlotIndex = slotFrames.first(where: { $0.value.contains(point) })?.key
+            },
+            onDragEnded: { slotIdx, point in
+                let target = slotFrames.first(where: { $0.value.contains(point) })?.key
+                session.draggingSlotIndex = nil
+                dragOffset = .zero
+                hoveredSlotIndex = nil
+                if let target, target != slotIdx {
+                    session.moveWidgetSlot(from: slotIdx, to: target)
+                }
+            }
+        )
     }
 
     private var searchPill: some View {
@@ -525,7 +555,7 @@ private struct CommandPaletteCurtainView: View {
                 }
 
                 Divider().opacity(0.45)
-                PaletteFooterBarView()
+                PaletteFooterBarView(isCommandHeld: session.isCommandHeld)
             }
             .frame(width: 620)
             .background {
