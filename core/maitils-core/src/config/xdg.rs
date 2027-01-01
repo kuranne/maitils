@@ -47,13 +47,105 @@ pub fn config_directory(xdg_config_home: Option<&str>, home_dir: &Path) -> PathB
     config_directory_with_app_dir(xdg_config_home, home_dir, APP_DIR_NAME)
 }
 
+fn non_empty_env(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Resolves the Windows config directory (`XDG_CONFIG_HOME` -> `APPDATA` -> `USERPROFILE/.config`).
+pub fn resolve_windows_config_dir(
+    xdg_config_home: Option<&str>,
+    appdata: Option<&str>,
+    userprofile: Option<&str>,
+    app_dir_name: &str,
+) -> Option<PathBuf> {
+    if let Some(xdg) = xdg_config_home.map(str::trim).filter(|s| !s.is_empty()) {
+        let home = userprofile
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(xdg));
+        return Some(expand_tilde(xdg, &home).join(app_dir_name));
+    }
+    if let Some(base) = appdata.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(PathBuf::from(base).join(app_dir_name));
+    }
+    userprofile
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|u| PathBuf::from(u).join(".config").join(app_dir_name))
+}
+
+/// Resolves the Windows data directory (`XDG_DATA_HOME` -> `LOCALAPPDATA` -> `USERPROFILE/.local/share`).
+pub fn resolve_windows_data_dir(
+    xdg_data_home: Option<&str>,
+    localappdata: Option<&str>,
+    userprofile: Option<&str>,
+    app_dir_name: &str,
+) -> Option<PathBuf> {
+    if let Some(xdg) = xdg_data_home.map(str::trim).filter(|s| !s.is_empty()) {
+        let home = userprofile
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(xdg));
+        return Some(expand_tilde(xdg, &home).join(app_dir_name));
+    }
+    if let Some(base) = localappdata.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(PathBuf::from(base).join(app_dir_name));
+    }
+    userprofile
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|u| PathBuf::from(u).join(".local").join("share").join(app_dir_name))
+}
+
+/// Never falls back to `.` (CWD hijacking) when `HOME` / `USERPROFILE` is absent (`C-04`).
+fn default_home_directory() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(profile) = non_empty_env("USERPROFILE") {
+            return PathBuf::from(profile);
+        }
+        if let (Some(drive), Some(path)) = (non_empty_env("HOMEDRIVE"), non_empty_env("HOMEPATH")) {
+            return PathBuf::from(format!("{drive}{path}"));
+        }
+        if let Some(home) = non_empty_env("HOME") {
+            return PathBuf::from(home);
+        }
+        return std::env::temp_dir();
+    }
+    #[cfg(not(windows))]
+    {
+        non_empty_env("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+    }
+}
+
 /// Resolves the default Maitils configuration directory from the current process environment.
 pub fn default_config_directory() -> PathBuf {
-    let xdg = std::env::var("XDG_CONFIG_HOME").ok();
-    let home = std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."));
-    config_directory_with_app_dir(xdg.as_deref(), &home, &resolved_app_dir_name())
+    let app_dir = resolved_app_dir_name();
+    let xdg = non_empty_env("XDG_CONFIG_HOME");
+    #[cfg(windows)]
+    {
+        let appdata = non_empty_env("APPDATA");
+        let userprofile = non_empty_env("USERPROFILE");
+        return resolve_windows_config_dir(
+            xdg.as_deref(),
+            appdata.as_deref(),
+            userprofile.as_deref(),
+            &app_dir,
+        )
+        .unwrap_or_else(|| std::env::temp_dir().join(&app_dir));
+    }
+    #[cfg(not(windows))]
+    {
+        let home = default_home_directory();
+        config_directory_with_app_dir(xdg.as_deref(), &home, &app_dir)
+    }
 }
 
 /// Resolves the Maitils data directory using an explicit app subdirectory name.
@@ -76,11 +168,25 @@ pub fn data_directory(xdg_data_home: Option<&str>, home_dir: &Path) -> PathBuf {
 
 /// Resolves the default Maitils data directory from the current process environment.
 pub fn default_data_directory() -> PathBuf {
-    let xdg = std::env::var("XDG_DATA_HOME").ok();
-    let home = std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."));
-    data_directory_with_app_dir(xdg.as_deref(), &home, &resolved_app_dir_name())
+    let app_dir = resolved_app_dir_name();
+    let xdg = non_empty_env("XDG_DATA_HOME");
+    #[cfg(windows)]
+    {
+        let localappdata = non_empty_env("LOCALAPPDATA");
+        let userprofile = non_empty_env("USERPROFILE");
+        return resolve_windows_data_dir(
+            xdg.as_deref(),
+            localappdata.as_deref(),
+            userprofile.as_deref(),
+            &app_dir,
+        )
+        .unwrap_or_else(|| std::env::temp_dir().join(&app_dir));
+    }
+    #[cfg(not(windows))]
+    {
+        let home = default_home_directory();
+        data_directory_with_app_dir(xdg.as_deref(), &home, &app_dir)
+    }
 }
 
 /// Returns the path to `general.toml` inside `config_dir`.
@@ -133,12 +239,12 @@ pub fn plugins_directory(data_dir: &Path) -> PathBuf {
     data_dir.join("plugins")
 }
 
-/// Expands a leading `~` or `~/` prefix relative to `home_dir`.
+/// Expands a leading `~`, `~/`, or `~\` prefix relative to `home_dir`.
 fn expand_tilde(raw: &str, home_dir: &Path) -> PathBuf {
     if raw == "~" {
         return home_dir.to_path_buf();
     }
-    if let Some(rest) = raw.strip_prefix("~/") {
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
         return home_dir.join(rest);
     }
     PathBuf::from(raw)
@@ -205,5 +311,45 @@ mod tests {
             data_directory_with_app_dir(None, home, "maitils-dev"),
             PathBuf::from("/Users/tester/.local/share/maitils-dev")
         );
+    }
+
+    #[test]
+    fn resolves_windows_dirs_and_backslash_tilde() {
+        assert_eq!(
+            expand_tilde("~\\configs", Path::new("C:\\Users\\Alice")),
+            Path::new("C:\\Users\\Alice").join("configs")
+        );
+        assert_eq!(
+            resolve_windows_config_dir(
+                None,
+                Some("C:\\Users\\Alice\\AppData\\Roaming"),
+                Some("C:\\Users\\Alice"),
+                "maitils"
+            ),
+            Some(PathBuf::from("C:\\Users\\Alice\\AppData\\Roaming").join("maitils"))
+        );
+        assert_eq!(
+            resolve_windows_config_dir(
+                Some("D:\\cfg"),
+                Some("C:\\Users\\Alice\\AppData\\Roaming"),
+                Some("C:\\Users\\Alice"),
+                "maitils"
+            ),
+            Some(PathBuf::from("D:\\cfg").join("maitils"))
+        );
+        assert_eq!(
+            resolve_windows_config_dir(None, None, Some("C:\\Users\\Alice"), "maitils"),
+            Some(PathBuf::from("C:\\Users\\Alice").join(".config").join("maitils"))
+        );
+        assert_eq!(
+            resolve_windows_data_dir(
+                None,
+                Some("C:\\Users\\Alice\\AppData\\Local"),
+                Some("C:\\Users\\Alice"),
+                "maitils"
+            ),
+            Some(PathBuf::from("C:\\Users\\Alice\\AppData\\Local").join("maitils"))
+        );
+        assert_eq!(resolve_windows_config_dir(None, None, None, "maitils"), None);
     }
 }

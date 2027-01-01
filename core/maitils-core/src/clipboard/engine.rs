@@ -1114,5 +1114,25 @@ fn ensure_private_dir(path: &Path) -> Result<(), String> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))
             .map_err(|err| err.to_string())?;
     }
+    #[cfg(windows)]
+    {
+        // Restrict directory DACL to Owner Rights (S-1-3-4) and SYSTEM (S-1-5-18) (`H-05`).
+        let status = std::process::Command::new("icacls")
+            .arg(path)
+            .args([
+                "/inheritance:r",
+                "/grant:r",
+                "*S-1-3-4:(OI)(CI)F",
+                "*S-1-5-18:(OI)(CI)F",
+            ])
+            .output()
+            .map_err(|err| format!("Failed to invoke icacls: {err}"))?;
+        if !status.status.success() {
+            return Err(format!(
+                "Failed to restrict clipboard directory ACL: {}",
+                String::from_utf8_lossy(&status.stderr).trim()
+            ));
+        }
+    }
     Ok(())
 }

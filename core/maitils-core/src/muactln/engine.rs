@@ -6,7 +6,8 @@ use crate::config::{HookLink, MuactlnConfig};
 
 use super::model::{MediaEvent, MuactlnDecision, MuactlnStatus, ScheduledHookLink};
 
-/// Supported browser bundle identifiers queried when `website_whitelist` is non-empty.
+/// Supported browser bundle identifiers queried when `website_whitelist` is non-empty (macOS).
+#[cfg(target_os = "macos")]
 const SUPPORTED_BROWSERS: &[&str] = &[
     "com.google.Chrome",
     "com.google.Chrome.canary",
@@ -18,6 +19,8 @@ const SUPPORTED_BROWSERS: &[&str] = &[
     "com.apple.Safari",
     "com.apple.SafariTechnologyPreview",
 ];
+#[cfg(not(target_os = "macos"))]
+const SUPPORTED_BROWSERS: &[&str] = &[];
 
 /// Side-effect flags returned when updating `MuactlnEngine`'s active configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
