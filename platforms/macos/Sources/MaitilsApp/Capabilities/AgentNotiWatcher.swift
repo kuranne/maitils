@@ -7,6 +7,8 @@ import Foundation
 ///
 /// Emits both token usage updates (`MeterUpdate`) using accurate per-line timestamp rolling windows
 /// and lifecycle alerts (`Signal`: `done` / `approval` / `error`) with automatic source app learning.
+/// All JSONL file I/O and parsing execute off the main thread inside `AgentNotiLogScanner` using
+/// chunked byte-offset streaming, byte pre-filtering, and `autoreleasepool` to keep memory flat.
 @MainActor
 final class AgentNotiWatcher {
     struct MeterUpdate: Sendable {
@@ -25,9 +27,26 @@ final class AgentNotiWatcher {
         let isForeground: Bool
     }
 
-    private struct TokenEntry {
-        let ts: TimeInterval
-        let tokens: UInt64
+    fileprivate struct ScanConfig: Sendable {
+        let meterEnabled: Bool
+        let pingEnabled: Bool
+        let watchAntigravity: Bool
+        let watchClaude: Bool
+        let watchCodex: Bool
+        let defaultLimit: UInt64
+        let usageBasis: String
+        let quotaWindowHours: Int
+    }
+
+    fileprivate struct SignalEvent: Sendable {
+        let source: String
+        let state: String
+    }
+
+    fileprivate struct ScanOutcome: Sendable {
+        var meterUpdates: [MeterUpdate] = []
+        var signals: [SignalEvent] = []
+        var activeSources: [String] = []
     }
 
     static var defaultFeedURL: URL {
@@ -40,62 +59,19 @@ final class AgentNotiWatcher {
             .appendingPathComponent(".cache/maitils/agent-meter.json")
     }
 
-    private static let sevenDaysSeconds: TimeInterval = 7 * 24 * 3600
-
-    private static let isoFormatterFractional: ISO8601DateFormatter = {
-        let fmt = ISO8601DateFormatter()
-        fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fmt
-    }()
-
-    private static let isoFormatterStandard: ISO8601DateFormatter = {
-        let fmt = ISO8601DateFormatter()
-        fmt.formatOptions = [.withInternetDateTime]
-        return fmt
-    }()
-
-    private static let antigravityApprovalTools: Set<String> = [
-        "ask_question",
-        "notify_user",
-        "request_approval",
-    ]
-
-    private static let claudeApprovalTools: Set<String> = [
-        "AskUserQuestion",
-        "ExitPlanMode",
-    ]
-
-    private static let codexDoneTypes: Set<String> = [
-        "task_complete",
-        "agent_message",
-    ]
-
-    private static let codexApprovalTypes: Set<String> = [
-        "exec_approval_request",
-        "apply_patch_approval_request",
-        "request_user_input",
-    ]
-
-    private static let codexErrorTypes: Set<String> = [
-        "error",
-        "turn_aborted",
-    ]
-
     private let onMeterUpdate: @MainActor (MeterUpdate) -> Void
     private let onSignal: @MainActor (Signal) -> Void
+    private let scanner = AgentNotiLogScanner()
 
     private var feedSource: DispatchSourceFileSystemObject?
     private var feedDirSource: DispatchSourceFileSystemObject?
     private var feedFD: Int32 = -1
     private var feedDirFD: Int32 = -1
-    private var logTimer: DispatchSourceTimer?
+    private var scanTask: Task<Void, Never>?
 
     private var lastFeedUsed: UInt64 = 0
     private var lastFeedSource: String = ""
     private var lastFeedFingerprint: String = ""
-    private var logOffsets: [String: UInt64] = [:]
-    private var logTotals: [String: UInt64] = [:]
-    private var windowCache: [String: (mtime: Date, size: UInt64, entries: [TokenEntry])] = [:]
     private var lastActiveAppBySource: [String: String] = [:]
     private var lastSignalDateByKey: [String: Date] = [:]
 
@@ -167,7 +143,6 @@ final class AgentNotiWatcher {
         isRunning = false
         stopFeedWatcher()
         stopLogWatcher()
-        windowCache.removeAll()
         lastSignalDateByKey.removeAll()
     }
 
@@ -344,419 +319,54 @@ final class AgentNotiWatcher {
         feedDirFD = -1
     }
 
-    // MARK: - Log Watcher (Single Pass for Meter + Signals)
+    // MARK: - Background Log Watcher
+
+    private func currentScanConfig() -> ScanConfig {
+        ScanConfig(
+            meterEnabled: meterEnabled,
+            pingEnabled: pingEnabled,
+            watchAntigravity: watchAntigravity,
+            watchClaude: watchClaude,
+            watchCodex: watchCodex,
+            defaultLimit: defaultLimit,
+            usageBasis: usageBasis,
+            quotaWindowHours: quotaWindowHours
+        )
+    }
 
     private func startLogWatcher() {
-        guard logTimer == nil else { return }
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + 2.0, repeating: 2.0)
-        timer.setEventHandler { [weak self] in
-            MainActor.assumeIsolated {
-                self?.scanLatestLogs()
+        guard scanTask == nil else { return }
+        scanTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, !Task.isCancelled, self.isRunning else { break }
+                let config = self.currentScanConfig()
+                let outcome = await self.scanner.scan(config: config)
+                guard !Task.isCancelled, self.isRunning else { break }
+                self.apply(outcome: outcome)
             }
         }
-        timer.resume()
-        logTimer = timer
     }
 
     private func stopLogWatcher() {
-        logTimer?.cancel()
-        logTimer = nil
-    }
-
-    private func scanLatestLogs() {
-        guard isRunning else { return }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let cutoff = Date().addingTimeInterval(-Double(quotaWindowHours) * 3600.0)
-        let sevenDayCutoff = Date().addingTimeInterval(-Self.sevenDaysSeconds)
-        let needsWindowSum = meterEnabled && usageBasis == "subscription"
-
-        if watchAntigravity {
-            let root = home.appendingPathComponent(".gemini/antigravity/brain")
-            if let file = newestAntigravityTranscript(under: root) {
-                let windowSum = needsWindowSum
-                    ? sumAntigravityWindowTokens(under: root, since: cutoff, cacheSince: sevenDayCutoff)
-                    : nil
-                readIncrementalAntigravityJSONL(file, windowUsed: windowSum)
-            }
-        }
-        if watchClaude {
-            let root = home.appendingPathComponent(".claude/projects")
-            if let file = newestJSONL(under: root) {
-                let windowSum = needsWindowSum
-                    ? sumJSONLWindowTokens(under: root, since: cutoff, cacheSince: sevenDayCutoff)
-                    : nil
-                readIncrementalJSONL(file, sourceLabel: "claude", windowUsed: windowSum)
-            }
-        }
-        if watchCodex {
-            let root = home.appendingPathComponent(".codex/sessions")
-            if let file = newestJSONL(under: root) {
-                let windowSum = needsWindowSum
-                    ? sumJSONLWindowTokens(under: root, since: cutoff, cacheSince: sevenDayCutoff)
-                    : nil
-                readIncrementalJSONL(file, sourceLabel: "codex", windowUsed: windowSum)
-            }
+        scanTask?.cancel()
+        scanTask = nil
+        let scanner = self.scanner
+        Task {
+            await scanner.reset()
         }
     }
 
-    /// Checks only direct conversation directories to avoid enumerating media/artifacts.
-    private func newestAntigravityTranscript(under brainRoot: URL) -> URL? {
-        let fm = FileManager.default
-        guard let children = try? fm.contentsOfDirectory(
-            at: brainRoot,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return nil
+    private func apply(outcome: ScanOutcome) {
+        for sourceKey in outcome.activeSources {
+            recordFrontmostApp(for: sourceKey)
         }
-
-        var newestURL: URL?
-        var newestDate: Date = .distantPast
-        for child in children {
-            let candidate = child.appendingPathComponent(".system_generated/logs/transcript.jsonl")
-            guard let vals = try? candidate.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
-                  vals.isRegularFile == true,
-                  let modified = vals.contentModificationDate else {
-                continue
-            }
-            if modified > newestDate {
-                newestDate = modified
-                newestURL = candidate
-            }
+        for update in outcome.meterUpdates {
+            onMeterUpdate(update)
         }
-        return newestURL
-    }
-
-    private func sumAntigravityWindowTokens(under brainRoot: URL, since cutoff: Date, cacheSince: Date) -> UInt64 {
-        let fm = FileManager.default
-        guard let children = try? fm.contentsOfDirectory(
-            at: brainRoot,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return 0
+        for signal in outcome.signals {
+            emitLogSignal(source: signal.source, state: signal.state)
         }
-        let cutoffTs = cutoff.timeIntervalSince1970
-        let cacheCutoffTs = cacheSince.timeIntervalSince1970
-        var total: UInt64 = 0
-        for child in children {
-            let candidate = child.appendingPathComponent(".system_generated/logs/transcript.jsonl")
-            guard let vals = try? candidate.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]),
-                  vals.isRegularFile == true,
-                  let modified = vals.contentModificationDate,
-                  modified >= cutoff else {
-                continue
-            }
-            let size = UInt64(vals.fileSize ?? 0)
-            total += cachedWindowTokens(
-                url: candidate,
-                mtime: modified,
-                size: size,
-                antigravity: true,
-                cutoffTs: cutoffTs,
-                cacheCutoffTs: cacheCutoffTs
-            )
-        }
-        return total
-    }
-
-    private func sumJSONLWindowTokens(under root: URL, since cutoff: Date, cacheSince: Date) -> UInt64 {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: root.path),
-              let enumerator = fm.enumerator(
-                  at: root,
-                  includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey],
-                  options: [.skipsHiddenFiles]
-              ) else {
-            return 0
-        }
-        let cutoffTs = cutoff.timeIntervalSince1970
-        let cacheCutoffTs = cacheSince.timeIntervalSince1970
-        var total: UInt64 = 0
-        for case let url as URL in enumerator where url.pathExtension == "jsonl" {
-            guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]),
-                  vals.isRegularFile == true,
-                  let modified = vals.contentModificationDate,
-                  modified >= cutoff else {
-                continue
-            }
-            let size = UInt64(vals.fileSize ?? 0)
-            total += cachedWindowTokens(
-                url: url,
-                mtime: modified,
-                size: size,
-                antigravity: false,
-                cutoffTs: cutoffTs,
-                cacheCutoffTs: cacheCutoffTs
-            )
-        }
-        return total
-    }
-
-    /// Parses and caches per-line `(timestamp, tokens)` entries for the last 7 days so multi-day
-    /// conversations accurately count only lines inside the active 5h or 7d rolling window.
-    private func cachedWindowTokens(
-        url: URL,
-        mtime: Date,
-        size: UInt64,
-        antigravity: Bool,
-        cutoffTs: TimeInterval,
-        cacheCutoffTs: TimeInterval
-    ) -> UInt64 {
-        let key = url.path
-        let entries: [TokenEntry]
-        if let hit = windowCache[key], hit.mtime == mtime && hit.size == size {
-            entries = hit.entries
-        } else {
-            guard let data = try? Data(contentsOf: url),
-                  let text = String(data: data, encoding: .utf8) else {
-                return 0
-            }
-            let fallbackTs = mtime.timeIntervalSince1970
-            var parsed: [TokenEntry] = []
-            for line in text.split(separator: "\n") {
-                guard let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else {
-                    continue
-                }
-                let tokens = antigravity
-                    ? Self.extractAntigravityTokens(from: obj)
-                    : Self.extractGenericTokens(from: obj)
-                guard tokens > 0 else { continue }
-                let ts = Self.parseLineTimestamp(from: obj) ?? fallbackTs
-                if ts >= cacheCutoffTs {
-                    parsed.append(TokenEntry(ts: ts, tokens: tokens))
-                }
-            }
-            windowCache[key] = (mtime: mtime, size: size, entries: parsed)
-            entries = parsed
-        }
-        return entries.reduce(into: UInt64(0)) { acc, entry in
-            if entry.ts >= cutoffTs {
-                acc &+= entry.tokens
-            }
-        }
-    }
-
-    private func readIncrementalAntigravityJSONL(_ url: URL, windowUsed: UInt64?) {
-        let path = url.path
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-              let fileSize = attrs[.size] as? UInt64 else {
-            return
-        }
-
-        // First sighting jumps to EOF so opening Maitils never triggers a stale HUD or alert.
-        guard let prevOffset = logOffsets[path] else {
-            logOffsets[path] = fileSize
-            return
-        }
-        guard fileSize > prevOffset, let handle = try? FileHandle(forReadingFrom: url) else {
-            return
-        }
-        defer { try? handle.close() }
-
-        do {
-            try handle.seek(toOffset: prevOffset)
-            let data = try handle.readToEnd() ?? Data()
-            logOffsets[path] = prevOffset + UInt64(data.count)
-            guard let text = String(data: data, encoding: .utf8) else { return }
-
-            var delta: UInt64 = 0
-            var latestContextUsed: UInt64 = 0
-            var detectedModel = ""
-            var sourceLabel = "antigravity"
-            var pendingSignal: String?
-
-            for line in text.split(separator: "\n") {
-                guard let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else {
-                    continue
-                }
-                let type = (obj["type"] as? String) ?? ""
-                let status = (obj["status"] as? String) ?? ""
-
-                if type == "USER_INPUT" {
-                    recordFrontmostApp(for: "antigravity")
-                }
-
-                if pingEnabled {
-                    if status == "ERROR" || type == "ERROR" {
-                        pendingSignal = "error"
-                    } else if type == "PLANNER_RESPONSE" {
-                        if let toolCalls = obj["tool_calls"] as? [[String: Any]], !toolCalls.isEmpty {
-                            let needsApproval = toolCalls.contains { tc in
-                                let name = (tc["name"] as? String)
-                                    ?? ((tc["function"] as? [String: Any])?["name"] as? String)
-                                    ?? ""
-                                return Self.antigravityApprovalTools.contains(name)
-                            }
-                            if needsApproval {
-                                pendingSignal = "approval"
-                            }
-                        } else if status == "DONE" {
-                            let content = (obj["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                            if !content.isEmpty {
-                                pendingSignal = "done"
-                            }
-                        }
-                    }
-                }
-
-                if meterEnabled {
-                    let inp = (obj["input_tokens"] as? NSNumber)?.uint64Value ?? 0
-                    let cache = (obj["cache_read_tokens"] as? NSNumber)?.uint64Value ?? 0
-                    let out = (obj["output_tokens"] as? NSNumber)?.uint64Value ?? 0
-                    let contextTotal = inp + cache + out
-                    let fresh = inp + out
-                    if contextTotal > 0 {
-                        delta += fresh > 0 ? fresh : contextTotal
-                        latestContextUsed = contextTotal
-                        if let model = obj["model"] as? String {
-                            let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !trimmed.isEmpty {
-                                detectedModel = trimmed
-                                sourceLabel = "antigravity (\(trimmed))"
-                            }
-                        }
-                    }
-                }
-            }
-
-            if meterEnabled && delta > 0 {
-                if usageBasis == "subscription" {
-                    let totalUsed = windowUsed ?? delta
-                    onMeterUpdate(MeterUpdate(source: sourceLabel, used: totalUsed, limit: 0, delta: delta))
-                } else {
-                    let used = latestContextUsed > 0 ? latestContextUsed : delta
-                    let limit = Self.inferredContextLimit(forModel: detectedModel, fallback: 1_000_000)
-                    onMeterUpdate(MeterUpdate(source: sourceLabel, used: used, limit: limit, delta: delta))
-                }
-            }
-
-            if let pendingSignal {
-                emitLogSignal(source: "antigravity", state: pendingSignal)
-            }
-        } catch {
-            return
-        }
-    }
-
-    private func readIncrementalJSONL(_ url: URL, sourceLabel: String, windowUsed: UInt64?) {
-        let path = url.path
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-              let fileSize = attrs[.size] as? UInt64 else {
-            return
-        }
-
-        // First sighting jumps to EOF so opening Maitils never triggers a stale HUD or alert.
-        guard let prevOffset = logOffsets[path] else {
-            logOffsets[path] = fileSize
-            logTotals[path] = 0
-            return
-        }
-        guard fileSize > prevOffset, let handle = try? FileHandle(forReadingFrom: url) else {
-            return
-        }
-        defer { try? handle.close() }
-
-        do {
-            try handle.seek(toOffset: prevOffset)
-            let data = try handle.readToEnd() ?? Data()
-            logOffsets[path] = prevOffset + UInt64(data.count)
-            guard let text = String(data: data, encoding: .utf8) else { return }
-
-            var delta: UInt64 = 0
-            var pendingSignal: String?
-            for line in text.split(separator: "\n") {
-                guard let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else {
-                    continue
-                }
-                if sourceLabel == "claude" {
-                    if let sig = inspectClaudeLine(obj) {
-                        pendingSignal = sig
-                    }
-                } else if sourceLabel == "codex" {
-                    if let sig = inspectCodexLine(obj) {
-                        pendingSignal = sig
-                    }
-                }
-                if meterEnabled {
-                    delta += Self.extractGenericTokens(from: obj)
-                }
-            }
-
-            if meterEnabled && delta > 0 {
-                let nextTotal = (logTotals[path] ?? 0) + delta
-                logTotals[path] = nextTotal
-                if usageBasis == "subscription" {
-                    let totalUsed = windowUsed ?? nextTotal
-                    onMeterUpdate(MeterUpdate(source: sourceLabel, used: totalUsed, limit: 0, delta: delta))
-                } else {
-                    onMeterUpdate(MeterUpdate(source: sourceLabel, used: nextTotal, limit: defaultLimit, delta: delta))
-                }
-            }
-
-            if let pendingSignal {
-                emitLogSignal(source: sourceLabel, state: pendingSignal)
-            }
-        } catch {
-            return
-        }
-    }
-
-    private func inspectClaudeLine(_ obj: [String: Any]) -> String? {
-        let type = (obj["type"] as? String) ?? ""
-        let subtype = (obj["subtype"] as? String) ?? ""
-
-        if type == "user" {
-            recordFrontmostApp(for: "claude")
-            return nil
-        }
-        guard pingEnabled else { return nil }
-
-        if type == "result" && ((obj["is_error"] as? Bool) == true || subtype == "error") {
-            return "error"
-        }
-        if subtype == "permission_request" {
-            return "approval"
-        }
-        if type == "assistant", let message = obj["message"] as? [String: Any] {
-            let contentBlocks = message["content"] as? [[String: Any]] ?? []
-            var hasToolUse = false
-            for block in contentBlocks where (block["type"] as? String) == "tool_use" {
-                hasToolUse = true
-                if let name = block["name"] as? String, Self.claudeApprovalTools.contains(name) {
-                    return "approval"
-                }
-            }
-            if !hasToolUse && (message["stop_reason"] as? String) == "end_turn" {
-                return "done"
-            }
-        }
-        return nil
-    }
-
-    private func inspectCodexLine(_ obj: [String: Any]) -> String? {
-        guard (obj["type"] as? String) == "event_msg",
-              let payload = obj["payload"] as? [String: Any],
-              let pType = payload["type"] as? String else {
-            return nil
-        }
-        if pType == "user_message" {
-            recordFrontmostApp(for: "codex")
-            return nil
-        }
-        guard pingEnabled else { return nil }
-
-        if Self.codexErrorTypes.contains(pType) {
-            return "error"
-        }
-        if Self.codexApprovalTypes.contains(pType) {
-            return "approval"
-        }
-        if Self.codexDoneTypes.contains(pType) {
-            return "done"
-        }
-        return nil
     }
 
     private func recordFrontmostApp(for sourceKey: String) {
@@ -795,6 +405,655 @@ final class AgentNotiWatcher {
         return front.caseInsensitiveCompare(target) == .orderedSame
     }
 
+    // MARK: - Helpers
+
+    fileprivate static func canonicalSourceKey(_ raw: String) -> String {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.hasPrefix("antigravity") { return "antigravity" }
+        if lower.hasPrefix("claude") { return "claude" }
+        if lower.hasPrefix("codex") { return "codex" }
+        return lower.isEmpty ? "agent" : lower
+    }
+
+    /// Returns deduplicated normalized aliases so URL Hook target filters match either
+    /// display labels (e.g. `"Claude Code"`) or short names (e.g. `"claude"`).
+    static func sourceAliases(for rawSource: String) -> [String] {
+        let trimmed = rawSource.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let lower = trimmed.lowercased()
+        var aliases: [String] = []
+        func appendUnique(_ value: String) {
+            if !value.isEmpty && !aliases.contains(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) {
+                aliases.append(value)
+            }
+        }
+        appendUnique(trimmed)
+        appendUnique(lower)
+        if lower.contains("claude") {
+            appendUnique("claude")
+            appendUnique("Claude Code")
+        } else if lower.contains("antigravity") || lower.contains("gemini") {
+            appendUnique("antigravity")
+            appendUnique("Antigravity")
+        } else if lower.contains("codex") {
+            appendUnique("codex")
+            appendUnique("Codex")
+        }
+        return aliases
+    }
+}
+
+/// Off-main-thread JSONL tailer and rolling-window token accountant.
+///
+/// Streams only newly appended bytes in 64 KB chunks, pre-filters lines before calling
+/// `JSONSerialization`, and wraps per-line parsing in `autoreleasepool` so large transcripts
+/// never inflate process memory or block the main run loop.
+private actor AgentNotiLogScanner {
+    private struct TokenEntry {
+        let ts: TimeInterval
+        let tokens: UInt64
+    }
+
+    private struct WindowCacheEntry {
+        var mtime: Date
+        var offset: UInt64
+        var entries: [TokenEntry]
+    }
+
+    private enum LogSource: String {
+        case antigravity
+        case claude
+        case codex
+    }
+
+    private static let sevenDaysSeconds: TimeInterval = 7 * 24 * 3600
+    private static let antigravityApprovalTools: Set<String> = [
+        "ask_question",
+        "notify_user",
+        "request_approval",
+    ]
+    private static let claudeApprovalTools: Set<String> = [
+        "AskUserQuestion",
+        "ExitPlanMode",
+    ]
+    private static let codexDoneTypes: Set<String> = [
+        "task_complete",
+        "agent_message",
+    ]
+    private static let codexApprovalTypes: Set<String> = [
+        "exec_approval_request",
+        "apply_patch_approval_request",
+        "request_user_input",
+    ]
+    private static let codexErrorTypes: Set<String> = [
+        "error",
+        "turn_aborted",
+    ]
+    private static let readChunkSize = 65_536
+    private static let maxLineBytes = 4 * 1024 * 1024
+    private static let newlineByte: UInt8 = 0x0A
+    private static let inputTokensNeedle = Data("\"input_tokens\"".utf8)
+    private static let outputTokensNeedle = Data("\"output_tokens\"".utf8)
+    private static let usageNeedle = Data("\"usage\"".utf8)
+
+    // Instance-owned formatters stay strictly isolated to this actor (safe under Swift 6).
+    private let isoFormatterFractional: ISO8601DateFormatter = {
+        let fmt = ISO8601DateFormatter()
+        fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fmt
+    }()
+
+    private let isoFormatterStandard: ISO8601DateFormatter = {
+        let fmt = ISO8601DateFormatter()
+        fmt.formatOptions = [.withInternetDateTime]
+        return fmt
+    }()
+
+    private var logOffsets: [String: UInt64] = [:]
+    private var logTotals: [String: UInt64] = [:]
+    private var windowCaches: [LogSource: [String: WindowCacheEntry]] = [:]
+
+    func reset() {
+        logOffsets.removeAll()
+        logTotals.removeAll()
+        windowCaches.removeAll()
+    }
+
+    func scan(config: AgentNotiWatcher.ScanConfig) -> AgentNotiWatcher.ScanOutcome {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let cutoff = Date().addingTimeInterval(-Double(config.quotaWindowHours) * 3600.0)
+        let sevenDayCutoff = Date().addingTimeInterval(-Self.sevenDaysSeconds)
+        let needsWindowSum = config.meterEnabled && config.usageBasis == "subscription"
+
+        var outcome = AgentNotiWatcher.ScanOutcome()
+
+        if config.watchAntigravity {
+            let root = home.appendingPathComponent(".gemini/antigravity/brain")
+            if let file = newestAntigravityTranscript(under: root) {
+                scanAntigravity(
+                    file: file,
+                    root: root,
+                    config: config,
+                    needsWindowSum: needsWindowSum,
+                    cutoff: cutoff,
+                    cacheSince: sevenDayCutoff,
+                    outcome: &outcome
+                )
+            }
+        }
+        if config.watchClaude {
+            let root = home.appendingPathComponent(".claude/projects")
+            if let file = newestJSONL(under: root) {
+                scanGeneric(
+                    file: file,
+                    root: root,
+                    source: .claude,
+                    config: config,
+                    needsWindowSum: needsWindowSum,
+                    cutoff: cutoff,
+                    cacheSince: sevenDayCutoff,
+                    outcome: &outcome
+                )
+            }
+        }
+        if config.watchCodex {
+            let root = home.appendingPathComponent(".codex/sessions")
+            if let file = newestJSONL(under: root) {
+                scanGeneric(
+                    file: file,
+                    root: root,
+                    source: .codex,
+                    config: config,
+                    needsWindowSum: needsWindowSum,
+                    cutoff: cutoff,
+                    cacheSince: sevenDayCutoff,
+                    outcome: &outcome
+                )
+            }
+        }
+
+        return outcome
+    }
+
+    // MARK: - Incremental Tailers
+
+    private func scanAntigravity(
+        file url: URL,
+        root: URL,
+        config: AgentNotiWatcher.ScanConfig,
+        needsWindowSum: Bool,
+        cutoff: Date,
+        cacheSince: Date,
+        outcome: inout AgentNotiWatcher.ScanOutcome
+    ) {
+        let path = url.path
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let fileSize = attrs[.size] as? UInt64 else {
+            return
+        }
+
+        // First sighting jumps to EOF so opening Maitils never triggers a stale HUD or alert.
+        guard let prevOffset = logOffsets[path] else {
+            logOffsets[path] = fileSize
+            return
+        }
+        let startOffset = fileSize < prevOffset ? 0 : prevOffset
+        guard fileSize > startOffset else { return }
+
+        var delta: UInt64 = 0
+        var latestContextUsed: UInt64 = 0
+        var detectedModel = ""
+        var sourceLabel = "antigravity"
+        var pendingSignal: String?
+        var sawUserInput = false
+
+        let nextOffset = forEachCompleteLine(in: url, fromOffset: startOffset) { line in
+            guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
+                return
+            }
+            let type = (obj["type"] as? String) ?? ""
+            let status = (obj["status"] as? String) ?? ""
+
+            if type == "USER_INPUT" {
+                sawUserInput = true
+            }
+
+            if config.pingEnabled {
+                if status == "ERROR" || type == "ERROR" {
+                    pendingSignal = "error"
+                } else if type == "PLANNER_RESPONSE" {
+                    if let toolCalls = obj["tool_calls"] as? [[String: Any]], !toolCalls.isEmpty {
+                        let needsApproval = toolCalls.contains { tc in
+                            let name = (tc["name"] as? String)
+                                ?? ((tc["function"] as? [String: Any])?["name"] as? String)
+                                ?? ""
+                            return Self.antigravityApprovalTools.contains(name)
+                        }
+                        if needsApproval {
+                            pendingSignal = "approval"
+                        }
+                    } else if status == "DONE" {
+                        let content = (obj["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        if !content.isEmpty {
+                            pendingSignal = "done"
+                        }
+                    }
+                }
+            }
+
+            if config.meterEnabled {
+                let inp = (obj["input_tokens"] as? NSNumber)?.uint64Value ?? 0
+                let cache = (obj["cache_read_tokens"] as? NSNumber)?.uint64Value ?? 0
+                let out = (obj["output_tokens"] as? NSNumber)?.uint64Value ?? 0
+                let contextTotal = inp + cache + out
+                let fresh = inp + out
+                if contextTotal > 0 {
+                    delta += fresh > 0 ? fresh : contextTotal
+                    latestContextUsed = contextTotal
+                    if let model = obj["model"] as? String {
+                        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            detectedModel = trimmed
+                            sourceLabel = "antigravity (\(trimmed))"
+                        }
+                    }
+                }
+            }
+        }
+
+        if let nextOffset {
+            logOffsets[path] = nextOffset
+        }
+        if sawUserInput {
+            outcome.activeSources.append("antigravity")
+        }
+
+        if config.meterEnabled && delta > 0 {
+            if needsWindowSum {
+                let totalUsed = sumAntigravityWindowTokens(under: root, since: cutoff, cacheSince: cacheSince)
+                outcome.meterUpdates.append(
+                    AgentNotiWatcher.MeterUpdate(source: sourceLabel, used: totalUsed, limit: 0, delta: delta)
+                )
+            } else if config.usageBasis == "subscription" {
+                outcome.meterUpdates.append(
+                    AgentNotiWatcher.MeterUpdate(source: sourceLabel, used: delta, limit: 0, delta: delta)
+                )
+            } else {
+                let used = latestContextUsed > 0 ? latestContextUsed : delta
+                let limit = Self.inferredContextLimit(forModel: detectedModel, fallback: 1_000_000)
+                outcome.meterUpdates.append(
+                    AgentNotiWatcher.MeterUpdate(source: sourceLabel, used: used, limit: limit, delta: delta)
+                )
+            }
+        }
+
+        if let pendingSignal {
+            outcome.signals.append(AgentNotiWatcher.SignalEvent(source: "antigravity", state: pendingSignal))
+        }
+    }
+
+    private func scanGeneric(
+        file url: URL,
+        root: URL,
+        source: LogSource,
+        config: AgentNotiWatcher.ScanConfig,
+        needsWindowSum: Bool,
+        cutoff: Date,
+        cacheSince: Date,
+        outcome: inout AgentNotiWatcher.ScanOutcome
+    ) {
+        let path = url.path
+        let sourceLabel = source.rawValue
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let fileSize = attrs[.size] as? UInt64 else {
+            return
+        }
+
+        // First sighting jumps to EOF so opening Maitils never triggers a stale HUD or alert.
+        guard let prevOffset = logOffsets[path] else {
+            logOffsets[path] = fileSize
+            logTotals[path] = 0
+            return
+        }
+        let startOffset = fileSize < prevOffset ? 0 : prevOffset
+        guard fileSize > startOffset else { return }
+
+        var delta: UInt64 = 0
+        var pendingSignal: String?
+        var sawUserMessage = false
+
+        let nextOffset = forEachCompleteLine(in: url, fromOffset: startOffset) { line in
+            guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
+                return
+            }
+            let result: (signal: String?, sawUser: Bool) = switch source {
+            case .claude:
+                inspectClaudeLine(obj, pingEnabled: config.pingEnabled)
+            case .codex:
+                inspectCodexLine(obj, pingEnabled: config.pingEnabled)
+            case .antigravity:
+                (nil, false)
+            }
+            if result.sawUser {
+                sawUserMessage = true
+            }
+            if let sig = result.signal {
+                pendingSignal = sig
+            }
+            if config.meterEnabled {
+                delta += Self.extractGenericTokens(from: obj)
+            }
+        }
+
+        if let nextOffset {
+            logOffsets[path] = nextOffset
+        }
+        if sawUserMessage {
+            outcome.activeSources.append(sourceLabel)
+        }
+
+        if config.meterEnabled && delta > 0 {
+            let nextTotal = (logTotals[path] ?? 0) + delta
+            logTotals[path] = nextTotal
+            if needsWindowSum {
+                let totalUsed = sumJSONLWindowTokens(under: root, source: source, since: cutoff, cacheSince: cacheSince)
+                outcome.meterUpdates.append(
+                    AgentNotiWatcher.MeterUpdate(source: sourceLabel, used: totalUsed, limit: 0, delta: delta)
+                )
+            } else if config.usageBasis == "subscription" {
+                outcome.meterUpdates.append(
+                    AgentNotiWatcher.MeterUpdate(source: sourceLabel, used: nextTotal, limit: 0, delta: delta)
+                )
+            } else {
+                outcome.meterUpdates.append(
+                    AgentNotiWatcher.MeterUpdate(source: sourceLabel, used: nextTotal, limit: config.defaultLimit, delta: delta)
+                )
+            }
+        }
+
+        if let pendingSignal {
+            outcome.signals.append(AgentNotiWatcher.SignalEvent(source: sourceLabel, state: pendingSignal))
+        }
+    }
+
+    // MARK: - Rolling Window Accounting (Incremental Byte-Offset Cache)
+
+    private func sumAntigravityWindowTokens(under brainRoot: URL, since cutoff: Date, cacheSince: Date) -> UInt64 {
+        let fm = FileManager.default
+        guard let children = try? fm.contentsOfDirectory(
+            at: brainRoot,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            windowCaches[.antigravity] = nil
+            return 0
+        }
+        let cutoffTs = cutoff.timeIntervalSince1970
+        let cacheCutoffTs = cacheSince.timeIntervalSince1970
+        var seenPaths = Set<String>()
+        var total: UInt64 = 0
+        for child in children {
+            let candidate = child.appendingPathComponent(".system_generated/logs/transcript.jsonl")
+            guard let vals = try? candidate.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]),
+                  vals.isRegularFile == true,
+                  let modified = vals.contentModificationDate,
+                  modified >= cutoff else {
+                continue
+            }
+            seenPaths.insert(candidate.path)
+            let size = UInt64(vals.fileSize ?? 0)
+            total += cachedWindowTokens(
+                url: candidate,
+                source: .antigravity,
+                mtime: modified,
+                size: size,
+                cutoffTs: cutoffTs,
+                cacheCutoffTs: cacheCutoffTs
+            )
+        }
+        pruneCache(for: .antigravity, keeping: seenPaths)
+        return total
+    }
+
+    private func sumJSONLWindowTokens(
+        under root: URL,
+        source: LogSource,
+        since cutoff: Date,
+        cacheSince: Date
+    ) -> UInt64 {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: root.path),
+              let enumerator = fm.enumerator(
+                  at: root,
+                  includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey],
+                  options: [.skipsHiddenFiles]
+              ) else {
+            windowCaches[source] = nil
+            return 0
+        }
+        let cutoffTs = cutoff.timeIntervalSince1970
+        let cacheCutoffTs = cacheSince.timeIntervalSince1970
+        var seenPaths = Set<String>()
+        var total: UInt64 = 0
+        for case let url as URL in enumerator where url.pathExtension == "jsonl" {
+            guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]),
+                  vals.isRegularFile == true,
+                  let modified = vals.contentModificationDate,
+                  modified >= cutoff else {
+                continue
+            }
+            seenPaths.insert(url.path)
+            let size = UInt64(vals.fileSize ?? 0)
+            total += cachedWindowTokens(
+                url: url,
+                source: source,
+                mtime: modified,
+                size: size,
+                cutoffTs: cutoffTs,
+                cacheCutoffTs: cacheCutoffTs
+            )
+        }
+        pruneCache(for: source, keeping: seenPaths)
+        return total
+    }
+
+    /// Incrementally parses only newly appended bytes for each JSONL file and caches
+    /// compact `(timestamp, tokens)` pairs for the last 7 days.
+    private func cachedWindowTokens(
+        url: URL,
+        source: LogSource,
+        mtime: Date,
+        size: UInt64,
+        cutoffTs: TimeInterval,
+        cacheCutoffTs: TimeInterval
+    ) -> UInt64 {
+        let key = url.path
+        var sourceCache = windowCaches[source] ?? [:]
+        var entry = sourceCache[key] ?? WindowCacheEntry(mtime: mtime, offset: 0, entries: [])
+
+        if size < entry.offset {
+            entry.offset = 0
+            entry.entries.removeAll(keepingCapacity: false)
+        }
+
+        if size == entry.offset && mtime == entry.mtime {
+            // Exact cache hit: zero disk I/O.
+        } else if size > entry.offset {
+            let fallbackTs = mtime.timeIntervalSince1970
+            let isAntigravity = (source == .antigravity)
+            var appended: [TokenEntry] = []
+
+            let nextOffset = forEachCompleteLine(in: url, fromOffset: entry.offset) { line in
+                if isAntigravity {
+                    guard line.range(of: Self.inputTokensNeedle) != nil
+                        || line.range(of: Self.outputTokensNeedle) != nil else {
+                        return
+                    }
+                } else {
+                    guard line.range(of: Self.usageNeedle) != nil else {
+                        return
+                    }
+                }
+                guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
+                    return
+                }
+                let tokens = isAntigravity
+                    ? Self.extractAntigravityTokens(from: obj)
+                    : Self.extractGenericTokens(from: obj)
+                guard tokens > 0 else { return }
+                let ts = parseLineTimestamp(from: obj) ?? fallbackTs
+                if ts >= cacheCutoffTs {
+                    appended.append(TokenEntry(ts: ts, tokens: tokens))
+                }
+            }
+
+            if let nextOffset {
+                entry.offset = nextOffset
+            }
+            entry.mtime = mtime
+            if !appended.isEmpty {
+                entry.entries.append(contentsOf: appended)
+            }
+            if !entry.entries.isEmpty {
+                entry.entries.removeAll { $0.ts < cacheCutoffTs }
+            }
+            sourceCache[key] = entry
+            windowCaches[source] = sourceCache
+        } else {
+            entry.mtime = mtime
+            if !entry.entries.isEmpty {
+                entry.entries.removeAll { $0.ts < cacheCutoffTs }
+            }
+            sourceCache[key] = entry
+            windowCaches[source] = sourceCache
+        }
+
+        return entry.entries.reduce(into: UInt64(0)) { acc, item in
+            if item.ts >= cutoffTs {
+                acc &+= item.tokens
+            }
+        }
+    }
+
+    private func pruneCache(for source: LogSource, keeping seenPaths: Set<String>) {
+        guard var cache = windowCaches[source] else { return }
+        if seenPaths.isEmpty {
+            cache.removeAll()
+        } else {
+            cache = cache.filter { seenPaths.contains($0.key) }
+        }
+        windowCaches[source] = cache.isEmpty ? nil : cache
+    }
+
+    /// Streams complete `\n`-terminated lines starting at `startOffset` in 64 KB chunks.
+    /// Returns the new byte offset immediately past the last processed byte (or past skipped
+    /// bytes of an oversized single line), leaving any partial trailing line for the next tick.
+    private func forEachCompleteLine(
+        in url: URL,
+        fromOffset startOffset: UInt64,
+        handler: (Data) -> Void
+    ) -> UInt64? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else {
+            return nil
+        }
+        defer { try? handle.close() }
+
+        do {
+            try handle.seek(toOffset: startOffset)
+        } catch {
+            return nil
+        }
+
+        var consumedBytes = startOffset
+        var pending = Data()
+        var droppingOversizedLine = false
+
+        while true {
+            let chunk: Data?
+            do {
+                chunk = try handle.read(upToCount: Self.readChunkSize)
+            } catch {
+                return consumedBytes
+            }
+            guard let chunk, !chunk.isEmpty else {
+                break
+            }
+
+            var lineStart = chunk.startIndex
+            while let nlIndex = chunk[lineStart...].firstIndex(of: Self.newlineByte) {
+                let segment = chunk[lineStart..<nlIndex]
+                if droppingOversizedLine {
+                    consumedBytes &+= UInt64(segment.count + 1)
+                    droppingOversizedLine = false
+                    pending = Data()
+                } else {
+                    let lineData: Data
+                    if pending.isEmpty {
+                        lineData = Data(segment)
+                        consumedBytes &+= UInt64(segment.count + 1)
+                    } else {
+                        pending.append(segment)
+                        lineData = pending
+                        consumedBytes &+= UInt64(pending.count + 1)
+                        pending = Data()
+                    }
+                    if !lineData.isEmpty {
+                        autoreleasepool {
+                            handler(lineData)
+                        }
+                    }
+                }
+                lineStart = chunk.index(after: nlIndex)
+            }
+
+            if lineStart < chunk.endIndex {
+                let tail = chunk[lineStart..<chunk.endIndex]
+                if droppingOversizedLine {
+                    // Advance past discarded oversized bytes so the next tick does not re-scan them.
+                    consumedBytes &+= UInt64(tail.count)
+                } else if pending.count + tail.count > Self.maxLineBytes {
+                    consumedBytes &+= UInt64(pending.count + tail.count)
+                    pending = Data()
+                    droppingOversizedLine = true
+                } else {
+                    pending.append(tail)
+                }
+            }
+        }
+
+        return consumedBytes
+    }
+
+    // MARK: - Discovery
+
+    /// Checks only direct conversation directories to avoid enumerating media/artifacts.
+    private func newestAntigravityTranscript(under brainRoot: URL) -> URL? {
+        let fm = FileManager.default
+        guard let children = try? fm.contentsOfDirectory(
+            at: brainRoot,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+
+        var newestURL: URL?
+        var newestDate: Date = .distantPast
+        for child in children {
+            let candidate = child.appendingPathComponent(".system_generated/logs/transcript.jsonl")
+            guard let vals = try? candidate.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+                  vals.isRegularFile == true,
+                  let modified = vals.contentModificationDate else {
+                continue
+            }
+            if modified > newestDate {
+                newestDate = modified
+                newestURL = candidate
+            }
+        }
+        return newestURL
+    }
+
     private func newestJSONL(under root: URL) -> URL? {
         let fm = FileManager.default
         guard fm.fileExists(atPath: root.path),
@@ -822,14 +1081,77 @@ final class AgentNotiWatcher {
         return newestURL
     }
 
-    // MARK: - Parsing Helpers
+    // MARK: - Line Inspection & Parsing Helpers
 
-    private static func canonicalSourceKey(_ raw: String) -> String {
-        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if lower.hasPrefix("antigravity") { return "antigravity" }
-        if lower.hasPrefix("claude") { return "claude" }
-        if lower.hasPrefix("codex") { return "codex" }
-        return lower.isEmpty ? "agent" : lower
+    private func inspectClaudeLine(_ obj: [String: Any], pingEnabled: Bool) -> (signal: String?, sawUser: Bool) {
+        let type = (obj["type"] as? String) ?? ""
+        let subtype = (obj["subtype"] as? String) ?? ""
+
+        if type == "user" {
+            return (nil, true)
+        }
+        guard pingEnabled else { return (nil, false) }
+
+        if type == "result" && ((obj["is_error"] as? Bool) == true || subtype == "error") {
+            return ("error", false)
+        }
+        if subtype == "permission_request" {
+            return ("approval", false)
+        }
+        if type == "assistant", let message = obj["message"] as? [String: Any] {
+            let contentBlocks = message["content"] as? [[String: Any]] ?? []
+            var hasToolUse = false
+            for block in contentBlocks where (block["type"] as? String) == "tool_use" {
+                hasToolUse = true
+                if let name = block["name"] as? String, Self.claudeApprovalTools.contains(name) {
+                    return ("approval", false)
+                }
+            }
+            if !hasToolUse && (message["stop_reason"] as? String) == "end_turn" {
+                return ("done", false)
+            }
+        }
+        return (nil, false)
+    }
+
+    private func inspectCodexLine(_ obj: [String: Any], pingEnabled: Bool) -> (signal: String?, sawUser: Bool) {
+        guard (obj["type"] as? String) == "event_msg",
+              let payload = obj["payload"] as? [String: Any],
+              let pType = payload["type"] as? String else {
+            return (nil, false)
+        }
+        if pType == "user_message" {
+            return (nil, true)
+        }
+        guard pingEnabled else { return (nil, false) }
+
+        if Self.codexErrorTypes.contains(pType) {
+            return ("error", false)
+        }
+        if Self.codexApprovalTypes.contains(pType) {
+            return ("approval", false)
+        }
+        if Self.codexDoneTypes.contains(pType) {
+            return ("done", false)
+        }
+        return (nil, false)
+    }
+
+    private func parseLineTimestamp(from obj: [String: Any]) -> TimeInterval? {
+        for key in ["created_at", "timestamp"] {
+            if let raw = obj[key] as? String {
+                if let date = isoFormatterFractional.date(from: raw) ?? isoFormatterStandard.date(from: raw) {
+                    return date.timeIntervalSince1970
+                }
+            } else if let num = obj[key] as? NSNumber {
+                let value = num.doubleValue
+                if value > 0 {
+                    // Normalize millisecond epochs (> year 3000 in seconds) to seconds.
+                    return value > 10_000_000_000 ? value / 1000.0 : value
+                }
+            }
+        }
+        return nil
     }
 
     private static func extractAntigravityTokens(from obj: [String: Any]) -> UInt64 {
@@ -858,55 +1180,11 @@ final class AgentNotiWatcher {
         return 0
     }
 
-    private static func parseLineTimestamp(from obj: [String: Any]) -> TimeInterval? {
-        for key in ["created_at", "timestamp"] {
-            if let raw = obj[key] as? String {
-                if let date = isoFormatterFractional.date(from: raw) ?? isoFormatterStandard.date(from: raw) {
-                    return date.timeIntervalSince1970
-                }
-            } else if let num = obj[key] as? NSNumber {
-                let value = num.doubleValue
-                if value > 0 {
-                    // Normalize millisecond epochs (> year 3000 in seconds) to seconds.
-                    return value > 10_000_000_000 ? value / 1000.0 : value
-                }
-            }
-        }
-        return nil
-    }
-
     private static func inferredContextLimit(forModel model: String, fallback: UInt64) -> UInt64 {
         let lower = model.lowercased()
         if lower.contains("gemini") || lower.contains("antigravity") || lower.contains("1m") {
             return 1_000_000
         }
         return fallback
-    }
-
-    /// Returns deduplicated normalized aliases so URL Hook target filters match either
-    /// display labels (e.g. `"Claude Code"`) or short names (e.g. `"claude"`).
-    static func sourceAliases(for rawSource: String) -> [String] {
-        let trimmed = rawSource.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        let lower = trimmed.lowercased()
-        var aliases: [String] = []
-        func appendUnique(_ value: String) {
-            if !value.isEmpty && !aliases.contains(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) {
-                aliases.append(value)
-            }
-        }
-        appendUnique(trimmed)
-        appendUnique(lower)
-        if lower.contains("claude") {
-            appendUnique("claude")
-            appendUnique("Claude Code")
-        } else if lower.contains("antigravity") || lower.contains("gemini") {
-            appendUnique("antigravity")
-            appendUnique("Antigravity")
-        } else if lower.contains("codex") {
-            appendUnique("codex")
-            appendUnique("Codex")
-        }
-        return aliases
     }
 }
