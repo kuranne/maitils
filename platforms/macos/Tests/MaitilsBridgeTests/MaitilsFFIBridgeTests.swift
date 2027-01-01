@@ -1343,6 +1343,59 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertTrue(MaitilsSecurityValidators.isAllowedExternalWebURL(URL(string: "http://localhost:3000")!))
         XCTAssertFalse(MaitilsSecurityValidators.isAllowedExternalWebURL(URL(string: "file:///Applications/Terminal.app")!))
         XCTAssertFalse(MaitilsSecurityValidators.isAllowedExternalWebURL(URL(string: "ssh://host")!))
+
+        // MAC-05: Workspace & Dock profile ID slug validation and containment
+        XCTAssertTrue(MaitilsSecurityValidators.isValidProfileSlug("coding-mode"))
+        XCTAssertTrue(MaitilsSecurityValidators.isValidProfileSlug("work_2"))
+        XCTAssertFalse(MaitilsSecurityValidators.isValidProfileSlug("../general"))
+        XCTAssertFalse(MaitilsSecurityValidators.isValidProfileSlug("a/b"))
+        XCTAssertFalse(MaitilsSecurityValidators.isValidProfileSlug(""))
+        let wsBase = root.appendingPathComponent("workspaces", isDirectory: true)
+        XCTAssertNotNil(MaitilsSecurityValidators.safeChildFileURL(baseDir: wsBase, id: "coding-mode", ext: "toml"))
+        XCTAssertNil(MaitilsSecurityValidators.safeChildFileURL(baseDir: wsBase, id: "../general", ext: "toml"))
+
+        // MAC-01: tar -tvzf pre-validation & Team ID extraction
+        let safeListing = """
+        drwxr-xr-x  0 user staff       0 Jan  1 16:36 Maitils.app/
+        -rwxr-xr-x  0 user staff    1234 Jan  1 16:36 Maitils.app/Contents/MacOS/Maitils
+        -rw-r--r--  0 user staff      42 Jan  1 16:36 Maitils.app/Contents/Resources/App Icon.icns
+        """
+        XCTAssertTrue(MaitilsSecurityValidators.validateTarListing(safeListing))
+        let symlinkListing = """
+        drwxr-xr-x  0 user staff       0 Jan  1 16:36 Maitils.app/
+        lrwxr-xr-x  0 user staff       0 Jan  1 16:36 Maitils.app/Contents/evil -> /etc/passwd
+        """
+        XCTAssertFalse(MaitilsSecurityValidators.validateTarListing(symlinkListing))
+        let traversalListing = """
+        -rw-r--r--  0 user staff      42 Jan  1 16:36 Maitils.app/../../evil.txt
+        """
+        XCTAssertFalse(MaitilsSecurityValidators.validateTarListing(traversalListing))
+        let absListing = """
+        -rw-r--r--  0 user staff      42 Jan  1 16:36 /tmp/evil.txt
+        """
+        XCTAssertFalse(MaitilsSecurityValidators.validateTarListing(absListing))
+        XCTAssertFalse(MaitilsSecurityValidators.validateTarListing(safeListing, maxEntries: 2))
+
+        XCTAssertEqual(
+            MaitilsSecurityValidators.extractTeamIdentifier(fromCodesignOutput: "Authority=Developer ID\nTeamIdentifier=AB12CD34EF\n"),
+            "AB12CD34EF"
+        )
+        XCTAssertNil(
+            MaitilsSecurityValidators.extractTeamIdentifier(fromCodesignOutput: "Signature=adhoc\nTeamIdentifier=not set\n")
+        )
+
+        // MAC-01: Post-extraction disk tree audit
+        let cleanExtract = root.appendingPathComponent("clean-extract", isDirectory: true)
+        let cleanApp = cleanExtract.appendingPathComponent("Maitils.app/Contents/MacOS", isDirectory: true)
+        try fm.createDirectory(at: cleanApp, withIntermediateDirectories: true)
+        try Data("bin".utf8).write(to: cleanApp.appendingPathComponent("Maitils"))
+        XCTAssertTrue(MaitilsSecurityValidators.validateExtractedAppTree(at: cleanExtract))
+        XCTAssertFalse(MaitilsSecurityValidators.validateExtractedAppTree(at: cleanExtract, maxEntries: 1))
+
+        let badExtract = root.appendingPathComponent("bad-extract", isDirectory: true)
+        try fm.createDirectory(at: badExtract, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: badExtract.appendingPathComponent("link"), withDestinationURL: outsideLib)
+        XCTAssertFalse(MaitilsSecurityValidators.validateExtractedAppTree(at: badExtract))
     }
 }
 
