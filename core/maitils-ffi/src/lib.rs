@@ -170,6 +170,9 @@ pub struct MaitilsCorePluginsV1 {
         Option<unsafe extern "C" fn(*mut MaitilsRuntime, *const c_char) -> *mut c_char>,
     pub clear_quarantine_json:
         Option<unsafe extern "C" fn(*mut MaitilsRuntime, *const c_char) -> *mut c_char>,
+    /// Optional additive field (`M-04`): JSON array of supported UI/effect capability IDs (`null` clears).
+    pub set_supported_ui_kinds_json:
+        Option<unsafe extern "C" fn(*mut MaitilsRuntime, *const c_char) -> bool>,
 }
 
 #[repr(C)]
@@ -289,6 +292,7 @@ pub struct MaitilsRuntime {
     plugin_loader: Mutex<NativePluginLoader>,
     loading_plugins: Mutex<HashSet<String>>,
     loading_cv: Condvar,
+    supported_ui_kinds: Arc<std::sync::RwLock<Option<HashSet<String>>>>,
     inner: Mutex<RuntimeInner>,
 }
 
@@ -449,6 +453,7 @@ pub extern "C" fn maitils_runtime_new(config_dir: *const c_char) -> *mut Maitils
             plugin_loader: Mutex::new(plugin_loader),
             loading_plugins: Mutex::new(HashSet::new()),
             loading_cv: Condvar::new(),
+            supported_ui_kinds: Arc::new(std::sync::RwLock::new(None)),
             inner: Mutex::new(RuntimeInner {
                 store,
                 superkey,
@@ -1034,12 +1039,20 @@ unsafe extern "C" fn core_plugins_load(
         };
 
         let config_dir = handle.config_dir.clone();
+        let ui_caps_store = Arc::clone(&handle.supported_ui_kinds);
+        let ui_caps: maitils_core::bus::UiCapsCheck = Box::new(move |kind: &str| {
+            let guard = ui_caps_store.read().unwrap_or_else(|e| e.into_inner());
+            match guard.as_ref() {
+                Some(allowed) => allowed.contains(kind),
+                None => true,
+            }
+        });
         let load_res = maitils_core::plugins::NativePluginLoader::instantiate_plugin(
             Arc::clone(&handle.bus),
             &PathBuf::from(&info.bundle_path),
             &info.manifest,
             Some(make_plugin_config_hooks(config_dir)),
-            None,
+            Some(ui_caps),
         );
 
         let result_json = match load_res {
@@ -1296,6 +1309,33 @@ unsafe extern "C" fn core_plugins_clear_quarantine(
     })
 }
 
+unsafe extern "C" fn core_plugins_set_supported_ui_kinds(
+    runtime: *mut MaitilsRuntime,
+    kinds_json: *const c_char,
+) -> bool {
+    if runtime.is_null() {
+        return false;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let handle = &*runtime;
+        let next = match read_optional_str(kinds_json) {
+            None => None,
+            Some(raw) if raw.trim().is_empty() || raw.trim() == "null" => None,
+            Some(raw) => match serde_json::from_str::<Vec<String>>(&raw) {
+                Ok(list) => Some(list.into_iter().collect::<HashSet<String>>()),
+                Err(_) => return false,
+            },
+        };
+        let mut guard = handle
+            .supported_ui_kinds
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = next;
+        true
+    }))
+    .unwrap_or(false)
+}
+
 static CORE_PLUGINS_VTABLE: MaitilsCorePluginsV1 = MaitilsCorePluginsV1 {
     struct_size: size_of::<MaitilsCorePluginsV1>() as u32,
     list_installed_json: Some(core_plugins_list_installed),
@@ -1309,6 +1349,7 @@ static CORE_PLUGINS_VTABLE: MaitilsCorePluginsV1 = MaitilsCorePluginsV1 {
     crash_guard_begin_json: Some(core_plugins_crash_guard_begin),
     crash_guard_end_json: Some(core_plugins_crash_guard_end),
     clear_quarantine_json: Some(core_plugins_clear_quarantine),
+    set_supported_ui_kinds_json: Some(core_plugins_set_supported_ui_kinds),
 };
 
 /* -------------------------------------------------------------------------- */
@@ -2201,6 +2242,15 @@ mod tests {
             ));
             assert!(rctx.entered);
             (bus.unwatch_topology.unwrap())(runtime, watch_id);
+
+            // UI capability registration via additive plugins vtable field (M-04).
+            let plugins_cap = CString::new(CAP_CORE_PLUGINS_V1).unwrap();
+            let plugins = &*(maitils_runtime_get_extension(runtime, plugins_cap.as_ptr())
+                as *const MaitilsCorePluginsV1);
+            let kinds = CString::new(r#"["maitils.ui.toggle/1","maitils.ui.section/1"]"#).unwrap();
+            assert!((plugins.set_supported_ui_kinds_json.unwrap())(runtime, kinds.as_ptr()));
+            let invalid = CString::new("not-json").unwrap();
+            assert!(!(plugins.set_supported_ui_kinds_json.unwrap())(runtime, invalid.as_ptr()));
         }
 
         maitils_runtime_free(runtime);

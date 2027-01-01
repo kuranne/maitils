@@ -6,7 +6,8 @@ use crate::config::{HookLink, MuactlnConfig};
 
 use super::model::{MediaEvent, MuactlnDecision, MuactlnStatus, ScheduledHookLink};
 
-/// Supported browser bundle identifiers queried when `website_whitelist` is non-empty.
+/// Supported browser bundle identifiers queried when `website_whitelist` is non-empty (macOS).
+#[cfg(target_os = "macos")]
 const SUPPORTED_BROWSERS: &[&str] = &[
     "com.google.Chrome",
     "com.google.Chrome.canary",
@@ -18,6 +19,8 @@ const SUPPORTED_BROWSERS: &[&str] = &[
     "com.apple.Safari",
     "com.apple.SafariTechnologyPreview",
 ];
+#[cfg(not(target_os = "macos"))]
+const SUPPORTED_BROWSERS: &[&str] = &[];
 
 /// Side-effect flags returned when updating `MuactlnEngine`'s active configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -674,6 +677,7 @@ mod tests {
     #[test]
     fn gates_browser_lookup_and_evaluates_transitions() {
         let mut config = MuactlnConfig::default();
+        config.app_whitelist = vec!["com.spotify.client".to_string()];
         config.play_url = "myapp://play".to_string();
         config.pause_url = "myapp://pause".to_string();
         config.website_whitelist = vec!["youtube.com".to_string()];
@@ -694,10 +698,13 @@ mod tests {
             parent_bundle_id: String::new(),
             is_playing: true,
         };
+        #[cfg(target_os = "macos")]
         assert_eq!(
             engine.needs_browser_tab_lookup(&chrome, &[]),
             Some("com.google.Chrome".to_string())
         );
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(engine.needs_browser_tab_lookup(&chrome, &[]), None);
 
         let decision = engine.evaluate_event(&spotify, &[], None);
         assert_eq!(
@@ -747,6 +754,7 @@ mod tests {
     #[test]
     fn schedules_multiple_links_with_staggered_delays_and_dedups() {
         let mut config = MuactlnConfig::default();
+        config.app_whitelist = vec!["com.spotify.client".to_string()];
         config.play_delay = 3.0;
         config.play_links = vec![
             HookLink {
@@ -809,6 +817,7 @@ mod tests {
     #[test]
     fn reevaluates_immediately_after_config_changes() {
         let mut config = MuactlnConfig::default();
+        config.app_whitelist = vec!["com.spotify.client".to_string()];
         config.play_url = "myapp://play".to_string();
         config.pause_url = "myapp://pause".to_string();
         let mut engine = MuactlnEngine::new(config);
@@ -901,23 +910,28 @@ mod tests {
         };
         let _ = engine.evaluate_event(&chrome, &[], None);
         assert!(engine.add_website("youtube.com"));
-        assert_eq!(
-            engine.needs_browser_tab_lookup_for_last_event(),
-            Some("com.google.Chrome".to_string())
-        );
-        assert_eq!(
-            engine.reevaluate_current_state(Some("https://www.youtube.com/watch?v=1")),
-            MuactlnDecision::Schedule {
-                url: "https://example.com/instant".to_string(),
-                delay_ms: 0,
-                links: vec![ScheduledHookLink {
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(
+                engine.needs_browser_tab_lookup_for_last_event(),
+                Some("com.google.Chrome".to_string())
+            );
+            assert_eq!(
+                engine.reevaluate_current_state(Some("https://www.youtube.com/watch?v=1")),
+                MuactlnDecision::Schedule {
                     url: "https://example.com/instant".to_string(),
                     delay_ms: 0,
-                }],
-                label: "Playing (youtube.com)".to_string(),
-                requires_any_running_apps: Vec::new(),
-            }
-        );
+                    links: vec![ScheduledHookLink {
+                        url: "https://example.com/instant".to_string(),
+                        delay_ms: 0,
+                    }],
+                    label: "Playing (youtube.com)".to_string(),
+                    requires_any_running_apps: Vec::new(),
+                }
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        assert!(engine.needs_browser_tab_lookup_for_last_event().is_none());
 
         // Changing adapter_script flags restart needed.
         let mut new_adapter = engine.config().clone();

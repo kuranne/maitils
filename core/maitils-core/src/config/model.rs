@@ -23,16 +23,25 @@ pub const DEFAULT_PAUSE_URL: &str = "";
 /// Default debounce delay in seconds before firing trigger links.
 pub const DEFAULT_DELAY_SECS: f64 = 3.0;
 
-/// Default media application whitelist for `Muactln`.
+/// Default media application whitelist for `Muactln` (macOS-only default; configurable via TOML).
+#[cfg(target_os = "macos")]
 pub const DEFAULT_APP_WHITELIST: &[&str] = &["com.spotify.client"];
+#[cfg(not(target_os = "macos"))]
+pub const DEFAULT_APP_WHITELIST: &[&str] = &[];
 
-/// Default macOS path to MediaRemoteAdapter's perl entry point.
+/// Default macOS path to MediaRemoteAdapter's perl entry point (configurable via TOML).
+#[cfg(target_os = "macos")]
 pub const DEFAULT_ADAPTER_SCRIPT: &str =
     "/Applications/WallpaperMachine.app/Contents/Resources/mediaremote-adapter.pl";
+#[cfg(not(target_os = "macos"))]
+pub const DEFAULT_ADAPTER_SCRIPT: &str = "";
 
-/// Default macOS path to MediaRemoteAdapter.framework.
+/// Default macOS path to MediaRemoteAdapter.framework (configurable via TOML).
+#[cfg(target_os = "macos")]
 pub const DEFAULT_ADAPTER_FRAMEWORK: &str =
     "/Applications/WallpaperMachine.app/Contents/Frameworks/MediaRemoteAdapter.framework";
+#[cfg(not(target_os = "macos"))]
+pub const DEFAULT_ADAPTER_FRAMEWORK: &str = "";
 
 /// Default GitHub Releases plugin catalog URL stored in `general.toml`.
 pub const DEFAULT_PLUGIN_REGISTRY_URL: &str =

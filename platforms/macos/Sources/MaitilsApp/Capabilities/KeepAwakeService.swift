@@ -234,8 +234,9 @@ final class KeepAwakeService {
         }
 
         let target = Self.sudoersTargetPath
+        // Stage dot-prefixed inside /etc/sudoers.d so sudo ignores it and mv is guaranteed same-FS.
         let shellScript = """
-        TMP=$(/usr/bin/mktemp /tmp/maitils-pmset.XXXXXX) && \
+        TMP=$(/usr/bin/mktemp /etc/sudoers.d/.maitils-pmset.XXXXXX) && \
         printf '%s ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1\\n' '\(username)' > "$TMP" && \
         /bin/chmod 0440 "$TMP" && \
         /usr/sbin/visudo -cf "$TMP" && \

@@ -3222,6 +3222,20 @@ public final class RustRuntime: @unchecked Sendable {
         return res?.ok ?? false
     }
 
+    /// Registers the host shell's supported declarative UI/effect capability IDs with Rust core (`M-04`).
+    @discardableResult
+    public func setSupportedUIKinds(_ kinds: [String]) -> Bool {
+        guard Int(pluginsExt.pointee.struct_size) >= MemoryLayout<MaitilsCorePluginsV1>.size,
+              let setter = pluginsExt.pointee.set_supported_ui_kinds_json,
+              let data = try? JSONEncoder().encode(kinds),
+              let json = String(data: data, encoding: .utf8) else {
+            return false
+        }
+        return json.withCString { jsonPtr in
+            setter(handle, jsonPtr)
+        }
+    }
+
     public func listInstalledPlugins() -> [InstalledPluginDTO] {
         decodeJSON(pluginsExt.pointee.list_installed_json?(handle), as: [InstalledPluginDTO].self) ?? []
     }

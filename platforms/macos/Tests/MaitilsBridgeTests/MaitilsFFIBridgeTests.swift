@@ -1396,6 +1396,15 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         try fm.createDirectory(at: badExtract, withIntermediateDirectories: true)
         try fm.createSymbolicLink(at: badExtract.appendingPathComponent("link"), withDestinationURL: outsideLib)
         XCTAssertFalse(MaitilsSecurityValidators.validateExtractedAppTree(at: badExtract))
+
+        // M-04: Host UI capability registration via additive plugins vtable field
+        let cfgDir = root.appendingPathComponent("cfg", isDirectory: true)
+        try fm.createDirectory(at: cfgDir, withIntermediateDirectories: true)
+        if let rt = RustRuntime(configDir: cfgDir.path) {
+            XCTAssertTrue(rt.setSupportedUIKinds(["maitils.ui.section/1", "maitils.ui.toggle/1"]))
+        } else {
+            XCTFail("Failed to initialize RustRuntime for UI caps test")
+        }
     }
 }
 

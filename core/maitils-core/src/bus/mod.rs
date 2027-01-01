@@ -9,12 +9,13 @@
 //! Deadlock guarantee: the internal `Mutex<BusState>` is NEVER held while invoking any callback.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::mem::size_of;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 /// Upper bound for `unregister_owner` waiting on other threads' in-flight callbacks.
@@ -207,6 +208,7 @@ pub type TopologyHandler = Arc<dyn Fn() + Send + Sync>;
 struct Subscription {
     owner_id: String,
     pattern: String,
+    passive: bool,
     handler: EventHandler,
 }
 
@@ -271,8 +273,9 @@ impl BusState {
                 .subscriptions
                 .values()
                 .filter(|sub| {
-                    topic_matches(&sub.pattern, &watcher.topic_prefix)
-                        || topic_matches(&watcher.topic_prefix, &sub.pattern)
+                    !sub.passive
+                        && (topic_matches(&sub.pattern, &watcher.topic_prefix)
+                            || topic_matches(&watcher.topic_prefix, &sub.pattern))
                 })
                 .count() as u32;
             if new_count != watcher.last_count {
@@ -347,6 +350,27 @@ impl NeutralPluginBus {
         pattern: &str,
         handler: EventHandler,
     ) -> Result<u64, String> {
+        self.subscribe_inner(participant, pattern, false, handler)
+    }
+
+    /// Registers a passive observer subscription (e.g. `"*"` debugger) that receives matching
+    /// events without inflating lazy `watch_interest` subscriber counts (`L-01`).
+    pub fn subscribe_passive(
+        &self,
+        participant: &BusParticipant,
+        pattern: &str,
+        handler: EventHandler,
+    ) -> Result<u64, String> {
+        self.subscribe_inner(participant, pattern, true, handler)
+    }
+
+    fn subscribe_inner(
+        &self,
+        participant: &BusParticipant,
+        pattern: &str,
+        passive: bool,
+        handler: EventHandler,
+    ) -> Result<u64, String> {
         if !is_valid_bus_identifier(pattern, true) {
             return Err(format!("Invalid bus topic pattern: {pattern:?}"));
         }
@@ -358,10 +382,15 @@ impl NeutralPluginBus {
                 Subscription {
                     owner_id: participant.owner_id.clone(),
                     pattern: pattern.to_string(),
+                    passive,
                     handler,
                 },
             );
-            let updates = state.collect_interest_changes();
+            let updates = if passive {
+                Vec::new()
+            } else {
+                state.collect_interest_changes()
+            };
             (id, updates)
         };
         self.dispatch_interest(interest_updates);
@@ -455,8 +484,9 @@ impl NeutralPluginBus {
             .subscriptions
             .values()
             .filter(|sub| {
-                topic_matches(&sub.pattern, topic_prefix)
-                    || topic_matches(topic_prefix, &sub.pattern)
+                !sub.passive
+                    && (topic_matches(&sub.pattern, topic_prefix)
+                        || topic_matches(topic_prefix, &sub.pattern))
             })
             .count() as u32;
         state.interest_watchers.insert(
@@ -813,13 +843,39 @@ pub fn wrap_c_event_handler(cb: MaitilsBusEventFn, user_data: *mut c_void) -> Ev
     })
 }
 
+/// Heap-backed reply token registry eliminating stack-pointer UAF if a C RPC handler
+/// invokes `reply_fn` asynchronously after returning or more than once (`M-06`).
+fn pending_rpc_replies() -> &'static Mutex<HashMap<usize, Arc<Mutex<Option<BusRpcReply>>>>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<usize, Arc<Mutex<Option<BusRpcReply>>>>>> =
+        OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn next_rpc_reply_token() -> usize {
+    static NEXT_TOKEN: AtomicUsize = AtomicUsize::new(1);
+    loop {
+        let token = NEXT_TOKEN.fetch_add(1, AtomicOrdering::Relaxed);
+        if token != 0 {
+            return token;
+        }
+    }
+}
+
+struct PendingReplyGuard(usize);
+
+impl Drop for PendingReplyGuard {
+    fn drop(&mut self) {
+        let mut map = pending_rpc_replies()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        map.remove(&self.0);
+    }
+}
+
 /// Helper wrapping a raw C RPC callback into a thread-safe `RpcHandler`.
 pub fn wrap_c_rpc_handler(cb: MaitilsBusRpcFn, user_data: *mut c_void) -> RpcHandler {
     let ud = user_data as usize;
     Arc::new(move |endpoint, req, content_type, ext| {
-        struct ReplyBox {
-            reply: Option<BusRpcReply>,
-        }
         unsafe extern "C" fn capture_reply(
             ok: bool,
             payload: MaitilsByteSlice,
@@ -827,23 +883,47 @@ pub fn wrap_c_rpc_handler(cb: MaitilsBusRpcFn, user_data: *mut c_void) -> RpcHan
             err_ptr: *const c_char,
             reply_ctx: *mut c_void,
         ) {
-            if reply_ctx.is_null() {
+            let token = reply_ctx as usize;
+            if token == 0 {
                 return;
             }
-            let rbox = &mut *(reply_ctx as *mut ReplyBox);
+            let slot = {
+                let map = pending_rpc_replies()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                map.get(&token).map(Arc::clone)
+            };
+            let Some(slot) = slot else {
+                // Late async reply after the handler already returned — ignore safely.
+                return;
+            };
+            let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.is_some() {
+                // Ignore duplicate replies, preserving the first reply.
+                return;
+            }
             if ok {
                 let ct = cstr_to_str(ct_ptr).unwrap_or("application/json").to_string();
-                rbox.reply = Some(BusRpcReply::Ok {
+                *guard = Some(BusRpcReply::Ok {
                     payload: payload.as_bytes().to_vec(),
                     content_type: ct,
                 });
             } else {
                 let msg = cstr_to_str(err_ptr).unwrap_or("RPC error").to_string();
-                rbox.reply = Some(BusRpcReply::Err(msg));
+                *guard = Some(BusRpcReply::Err(msg));
             }
         }
 
-        let mut rbox = ReplyBox { reply: None };
+        let token = next_rpc_reply_token();
+        let slot: Arc<Mutex<Option<BusRpcReply>>> = Arc::new(Mutex::new(None));
+        {
+            let mut map = pending_rpc_replies()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            map.insert(token, Arc::clone(&slot));
+        }
+        let guard = PendingReplyGuard(token);
+
         let c_ep = CString::new(endpoint.replace('\0', "")).unwrap_or_default();
         let c_ct = CString::new(content_type.replace('\0', "")).unwrap_or_default();
         let slice = MaitilsByteSlice::from_bytes(req);
@@ -854,12 +934,13 @@ pub fn wrap_c_rpc_handler(cb: MaitilsBusRpcFn, user_data: *mut c_void) -> RpcHan
                 c_ct.as_ptr(),
                 ext,
                 Some(capture_reply),
-                &mut rbox as *mut ReplyBox as *mut c_void,
+                token as *mut c_void,
                 ud as *mut c_void,
             );
         }
-        rbox.reply
-            .unwrap_or_else(|| BusRpcReply::Err("RPC handler did not invoke reply_fn".into()))
+        drop(guard);
+        let result = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+        result.unwrap_or_else(|| BusRpcReply::Err("RPC handler did not invoke reply_fn".into()))
     })
 }
 
@@ -1509,5 +1590,81 @@ mod tests {
             state.in_flight.remove("kuranne/stuck");
         }
         assert!(bus.unregister_owner_timeout("kuranne/stuck", Duration::from_millis(50)));
+    }
+
+    #[test]
+    fn passive_wildcard_subscriber_does_not_inflate_lazy_interest() {
+        let bus = NeutralPluginBus::new();
+        let producer = BusParticipant::plugin("kuranne/audio", false);
+        let observer = BusParticipant::host();
+        let seen = Arc::new(AtomicU32::new(0));
+        let seen_cb = Arc::clone(&seen);
+
+        bus.subscribe_passive(
+            &observer,
+            "*",
+            Arc::new(move |_, _, _, _| {
+                seen_cb.fetch_add(1, Ordering::SeqCst);
+            }),
+        )
+        .unwrap();
+
+        let counts: Arc<Mutex<Vec<u32>>> = Default::default();
+        let counts_cb = Arc::clone(&counts);
+        bus.watch_interest(
+            &producer,
+            "kuranne/audio.tick",
+            Arc::new(move |_, count| counts_cb.lock().unwrap().push(count)),
+        )
+        .unwrap();
+
+        bus.publish(&producer, "kuranne/audio.tick", b"{}", "application/json", ptr::null())
+            .unwrap();
+        assert_eq!(seen.load(Ordering::SeqCst), 1);
+        assert!(counts.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn c_rpc_ignores_duplicate_and_late_async_replies_safely() {
+        use std::thread;
+
+        unsafe extern "C" fn double_and_late_rpc(
+            _endpoint: *const c_char,
+            _req: MaitilsByteSlice,
+            ct: *const c_char,
+            _ext: *const MaitilsExtHeader,
+            reply_fn: Option<MaitilsBusReplyFn>,
+            reply_ctx: *mut c_void,
+            _ud: *mut c_void,
+        ) {
+            let reply = reply_fn.unwrap();
+            reply(true, MaitilsByteSlice::from_bytes(b"first"), ct, ptr::null(), reply_ctx);
+            reply(true, MaitilsByteSlice::from_bytes(b"second"), ct, ptr::null(), reply_ctx);
+            let ctx_addr = reply_ctx as usize;
+            let _ = thread::spawn(move || {
+                let late_ct = CString::new("text/plain").unwrap();
+                reply(
+                    true,
+                    MaitilsByteSlice::from_bytes(b"late"),
+                    late_ct.as_ptr(),
+                    ptr::null(),
+                    ctx_addr as *mut c_void,
+                );
+            })
+            .join();
+        }
+
+        let bus = NeutralPluginBus::new();
+        let handler = wrap_c_rpc_handler(double_and_late_rpc, ptr::null_mut());
+        bus.register_rpc(&BusParticipant::host(), "demo/late.ping", handler)
+            .unwrap();
+        let reply = bus.call_rpc("demo/late.ping", b"", "text/plain", ptr::null());
+        assert_eq!(
+            reply,
+            BusRpcReply::Ok {
+                payload: b"first".to_vec(),
+                content_type: "text/plain".into(),
+            }
+        );
     }
 }
