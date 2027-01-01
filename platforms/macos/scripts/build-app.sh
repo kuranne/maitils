@@ -66,6 +66,14 @@ resolve_sign_info() {
         HARDENED_RUNTIME="${MAITILS_HARDENED_RUNTIME:-0}"
         return
     fi
+    local local_cert_name="${MAITILS_LOCAL_CERT_NAME:-Maitils Signing}"
+    local local_id
+    local_id="$(security find-identity -v -p codesigning 2>/dev/null | awk -v name="\"${local_cert_name}\"" 'index($0, name) > 0 {print $2; exit}')"
+    if [[ -n "$local_id" ]]; then
+        SIGN_IDENTITY="$local_id"
+        HARDENED_RUNTIME="${MAITILS_HARDENED_RUNTIME:-0}"
+        return
+    fi
     SIGN_IDENTITY="-"
     HARDENED_RUNTIME="${MAITILS_HARDENED_RUNTIME:-0}"
 }
