@@ -99,3 +99,18 @@ description = "Stop Maitils Dev, rebuild release dist/Maitils Dev.app, verify si
 cmd = "sh -c 'pkill -f \"/Applications/Maitils.app/Contents/MacOS/Maitils\" 2>/dev/null || true; sleep 0.3' && ./platforms/macos/scripts/build-app.sh release prod && rm -rf /Applications/Maitils.app && ditto dist/Maitils.app /Applications/Maitils.app && bash scripts/ci/verify-app.sh /Applications/Maitils.app && open /Applications/Maitils.app"
 timeout_secs = 600
 description = "Stop installed Maitils, rebuild release bundle, replace /Applications/Maitils.app, verify, and launch"
+
+[tasks.setup-signing]
+cmd = "./scripts/setup-local-signing.sh"
+timeout_secs = 120
+description = "Create and trust a 10-year local self-signed Code Signing cert (Maitils Signing)"
+
+[tasks.setup-signing-ci]
+cmd = "./scripts/setup-local-signing.sh --copy-base64"
+timeout_secs = 120
+description = "Create/trust local signing cert and copy base64 .p12 to clipboard for MACOS_CERT_P12_BASE64"
+
+[tasks.reset-tcc]
+cmd = "tccutil reset Accessibility local.kuranne.Maitils && open \"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility\""
+timeout_secs = 30
+description = "Reset stale macOS Accessibility entry for Maitils and open Privacy settings"

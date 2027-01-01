@@ -36,7 +36,18 @@ rm -f "$OUTPUT_DMG"
 
 SIGN_IDENTITY="${MAITILS_SIGN_IDENTITY:-}"
 if [[ -n "$SIGN_IDENTITY" && "$SIGN_IDENTITY" != "-" ]]; then
-    codesign --force --timestamp --sign "$SIGN_IDENTITY" "$OUTPUT_DMG"
+    if [[ -n "${MAITILS_HARDENED_RUNTIME:-}" ]]; then
+        HARDENED_RUNTIME="$MAITILS_HARDENED_RUNTIME"
+    elif [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then
+        HARDENED_RUNTIME="1"
+    else
+        HARDENED_RUNTIME="0"
+    fi
+    if [[ "$HARDENED_RUNTIME" == "1" ]]; then
+        codesign --force --timestamp --sign "$SIGN_IDENTITY" "$OUTPUT_DMG"
+    else
+        codesign --force --sign "$SIGN_IDENTITY" "$OUTPUT_DMG"
+    fi
 fi
 
 /usr/bin/hdiutil verify "$OUTPUT_DMG"
