@@ -250,6 +250,7 @@ final class CommandPaletteCurtainController {
 }
 
 private struct CommandPaletteCurtainView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let controller: CommandPaletteCurtainController
     @Bindable var session: CommandPaletteSession
     @FocusState private var searchFocused: Bool
@@ -401,6 +402,7 @@ private struct CommandPaletteCurtainView: View {
             }
             .frame(height: controller.curtainHeight, alignment: .bottom)
         }
+        .environment(\.colorScheme, .dark)
         .offset(y: controller.isExpanded ? 0 : -controller.curtainHeight)
     }
 
@@ -547,16 +549,18 @@ private struct CommandPaletteCurtainView: View {
             }
             .frame(width: 620)
             .background {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(.clear)
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                PaletteGlassSurfaceBackground(cornerRadius: 16)
             }
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.12), lineWidth: 0.75)
             )
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .shadow(color: .black.opacity(0.32), radius: 24, y: 12)
+            .shadow(
+                color: .black.opacity(colorScheme == .dark ? 0.32 : 0.16),
+                radius: colorScheme == .dark ? 24 : 18,
+                y: colorScheme == .dark ? 12 : 8
+            )
 
             if session.showActionDrawer {
                 CommandPaletteActionDrawerView(
