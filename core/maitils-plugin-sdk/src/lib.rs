@@ -1402,6 +1402,10 @@ impl HostHandle {
         if ptr.is_null() {
             return None;
         }
+        let struct_size = *(ptr as *const u32) as usize;
+        if struct_size < ::std::mem::size_of::<T>() {
+            return None;
+        }
         Some(&*(ptr as *const T))
     }
 

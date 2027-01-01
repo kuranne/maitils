@@ -11,8 +11,8 @@ final class WorkspaceStore: @unchecked Sendable {
             .appendingPathComponent("workspaces", isDirectory: true)
     }
 
-    func fileURL(for id: String) -> URL {
-        workspacesDir.appendingPathComponent("\(id).toml")
+    func fileURL(for id: String) -> URL? {
+        MaitilsSecurityValidators.safeChildFileURL(baseDir: workspacesDir, id: id, ext: "toml")
     }
 
     func listIDs() -> [String] {
@@ -26,12 +26,13 @@ final class WorkspaceStore: @unchecked Sendable {
         return entries
             .filter { $0.pathExtension.lowercased() == "toml" }
             .map { $0.deletingPathExtension().lastPathComponent }
+            .filter { MaitilsSecurityValidators.isValidProfileSlug($0) }
             .sorted()
     }
 
     func load(id: String) -> WorkspaceProfileDTO? {
-        let url = fileURL(for: id)
-        guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        guard let url = fileURL(for: id),
+              let raw = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         switch RustRuntime.parseWorkspaceTOML(raw, fallbackID: id) {
         case .success(let profile):
             return profile
@@ -41,13 +42,26 @@ final class WorkspaceStore: @unchecked Sendable {
     }
 
     func save(_ ws: WorkspaceProfileDTO) throws {
+        guard let url = fileURL(for: ws.id) else {
+            throw NSError(
+                domain: "WorkspaceFlow",
+                code: 5,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid workspace ID."]
+            )
+        }
         try FileManager.default.createDirectory(at: workspacesDir, withIntermediateDirectories: true)
         let text = try RustRuntime.serializeWorkspaceTOML(ws).get()
-        try text.write(to: fileURL(for: ws.id), atomically: true, encoding: .utf8)
+        try text.write(to: url, atomically: true, encoding: .utf8)
     }
 
     func delete(id: String) throws {
-        let url = fileURL(for: id)
+        guard let url = fileURL(for: id) else {
+            throw NSError(
+                domain: "WorkspaceFlow",
+                code: 5,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid workspace ID."]
+            )
+        }
         if FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
         }
@@ -74,7 +88,13 @@ final class WorkspaceStore: @unchecked Sendable {
             try save(ws)
             return ws
         }
-        let targetURL = fileURL(for: newID)
+        guard let targetURL = fileURL(for: newID) else {
+            throw NSError(
+                domain: "WorkspaceFlow",
+                code: 5,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid workspace ID."]
+            )
+        }
         if FileManager.default.fileExists(atPath: targetURL.path) {
             throw NSError(
                 domain: "WorkspaceFlow",

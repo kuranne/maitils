@@ -1461,8 +1461,8 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     }
 
     func openWorkspaceTOML(id: String) {
-        guard !id.isEmpty else { return }
-        NSWorkspace.shared.open(workspaceStore.fileURL(for: id))
+        guard !id.isEmpty, let url = workspaceStore.fileURL(for: id) else { return }
+        NSWorkspace.shared.open(url)
     }
 
     func revealWorkspacesDir() {
@@ -1616,8 +1616,9 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         case "trigger_workspace":
             activateWorkspace(id: selectedWorkspaceID, toggleIfActive: true)
         case "open_workspace_toml":
-            guard !selectedWorkspaceID.isEmpty else { return }
-            NSWorkspace.shared.open(workspaceStore.fileURL(for: selectedWorkspaceID))
+            guard !selectedWorkspaceID.isEmpty,
+                  let url = workspaceStore.fileURL(for: selectedWorkspaceID) else { return }
+            NSWorkspace.shared.open(url)
         case "reveal_workspaces_dir":
             try? FileManager.default.createDirectory(at: workspaceStore.workspacesDir, withIntermediateDirectories: true)
             NSWorkspace.shared.open(workspaceStore.workspacesDir)

@@ -45,7 +45,8 @@ final class DockManager: @unchecked Sendable {
     }
 
     var hasOriginalBackup: Bool {
-        FileManager.default.fileExists(atPath: profileURL(for: Self.originalProfileID).path)
+        guard let url = profileURL(for: Self.originalProfileID) else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
     }
 
     /// Delegates slug sanitization to `maitils-core` so Rust and Swift stay identical.
@@ -53,8 +54,8 @@ final class DockManager: @unchecked Sendable {
         RustRuntime.sanitizeWorkspaceID(raw)
     }
 
-    func profileURL(for id: String) -> URL {
-        profilesDir.appendingPathComponent("\(id).plist")
+    func profileURL(for id: String) -> URL? {
+        MaitilsSecurityValidators.safeChildFileURL(baseDir: profilesDir, id: id, ext: "plist")
     }
 
     func listProfiles() -> [String] {
@@ -99,7 +100,13 @@ final class DockManager: @unchecked Sendable {
                 userInfo: [NSLocalizedDescriptionKey: "Cannot delete original Dock backup."]
             )
         }
-        let url = profileURL(for: id)
+        guard let url = profileURL(for: id) else {
+            throw NSError(
+                domain: "WorkspaceFlowDock",
+                code: 6,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid Dock profile ID."]
+            )
+        }
         if FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
         }
@@ -123,8 +130,14 @@ final class DockManager: @unchecked Sendable {
         if newID == oldID {
             return oldID
         }
-        let sourceURL = profileURL(for: oldID)
-        let targetURL = profileURL(for: newID)
+        guard let sourceURL = profileURL(for: oldID),
+              let targetURL = profileURL(for: newID) else {
+            throw NSError(
+                domain: "WorkspaceFlowDock",
+                code: 6,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid Dock profile ID."]
+            )
+        }
         guard FileManager.default.fileExists(atPath: sourceURL.path) else {
             throw NSError(
                 domain: "WorkspaceFlowDock",
@@ -145,8 +158,8 @@ final class DockManager: @unchecked Sendable {
 
     /// Reads a saved Dock profile `.plist` into a lightweight display summary.
     func summarizeProfile(id: String) -> DockProfileSummary? {
-        let url = profileURL(for: id)
-        guard let data = try? Data(contentsOf: url),
+        guard let url = profileURL(for: id),
+              let data = try? Data(contentsOf: url),
               let dict = (try? PropertyListSerialization.propertyList(
                   from: data,
                   options: [],
@@ -197,7 +210,13 @@ final class DockManager: @unchecked Sendable {
     @MainActor
     @discardableResult
     func applyProfile(id: String, restartDock: Bool = true) throws -> DockApplyResult {
-        let url = profileURL(for: id)
+        guard let url = profileURL(for: id) else {
+            throw NSError(
+                domain: "WorkspaceFlowDock",
+                code: 6,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid Dock profile ID."]
+            )
+        }
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw NSError(
                 domain: "WorkspaceFlowDock",
@@ -414,8 +433,15 @@ final class DockManager: @unchecked Sendable {
     }
 
     private func saveSnapshot(_ snapshot: [String: Any], id: String) throws {
+        guard let url = profileURL(for: id) else {
+            throw NSError(
+                domain: "WorkspaceFlowDock",
+                code: 6,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid Dock profile ID."]
+            )
+        }
         try FileManager.default.createDirectory(at: profilesDir, withIntermediateDirectories: true)
         let data = try PropertyListSerialization.data(fromPropertyList: snapshot, format: .xml, options: 0)
-        try data.write(to: profileURL(for: id), options: .atomic)
+        try data.write(to: url, options: .atomic)
     }
 }

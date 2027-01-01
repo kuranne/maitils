@@ -68,4 +68,33 @@ public enum MaitilsSecurityValidators {
         guard let scheme = url.scheme?.lowercased() else { return false }
         return scheme == "http" || scheme == "https"
     }
+
+    /// Strict slug allowlist (`^[a-z0-9][a-z0-9_-]{0,63}$`) for workspace & Dock profile IDs (`MAC-05`).
+    public static func isValidProfileSlug(_ raw: String) -> Bool {
+        guard !raw.isEmpty, raw.count <= 64 else { return false }
+        let scalars = Array(raw.unicodeScalars)
+        guard let first = scalars.first,
+              (first.value >= 0x30 && first.value <= 0x39)
+                  || (first.value >= 0x61 && first.value <= 0x7A) else {
+            return false
+        }
+        return scalars.allSatisfy { s in
+            let v = s.value
+            return (v >= 0x30 && v <= 0x39)
+                || (v >= 0x61 && v <= 0x7A)
+                || v == 0x2D // hyphen
+                || v == 0x5F // underscore
+        }
+    }
+
+    /// Builds `<baseDir>/<id>.<ext>` only when `id` passes `isValidProfileSlug` and stays strictly inside `baseDir` (`MAC-05`).
+    public static func safeChildFileURL(baseDir: URL, id: String, ext: String) -> URL? {
+        guard isValidProfileSlug(id), isSafeSingleFilename(ext) else { return nil }
+        let base = baseDir.standardizedFileURL
+        let basePrefix = base.path.hasSuffix("/") ? base.path : base.path + "/"
+        let candidate = base.appendingPathComponent("\(id).\(ext)").standardizedFileURL
+        guard candidate.path.hasPrefix(basePrefix) else { return nil }
+        return candidate
+    }
+
 }

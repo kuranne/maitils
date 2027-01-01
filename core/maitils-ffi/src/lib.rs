@@ -588,18 +588,16 @@ fn make_plugin_config_hooks(config_dir: PathBuf) -> BoundConfigHooks {
     let write_dir = config_dir;
     BoundConfigHooks {
         read: Box::new(move |plugin_id| {
-            let store = ConfigStore::open(read_dir.clone());
-            match store.read_plugin_config_json(plugin_id) {
+            match ConfigStore::read_plugin_config_file(&read_dir, plugin_id) {
                 Ok((_, val)) => to_json(&val),
                 Err(_) => "{}".to_string(),
             }
         }),
         write: Box::new(move |plugin_id, json_text| {
-            let mut store = ConfigStore::open(write_dir.clone());
             let Ok(val) = serde_json::from_str::<serde_json::Value>(json_text) else {
                 return "{\"ok\":false,\"error\":\"Invalid JSON\"}".to_string();
             };
-            match store.write_plugin_config_json(plugin_id, &val) {
+            match ConfigStore::write_plugin_config_file(&write_dir, plugin_id, &val) {
                 Ok(_) => "{\"ok\":true}".to_string(),
                 Err(err) => to_json(&serde_json::json!({ "ok": false, "error": err })),
             }
@@ -1945,7 +1943,8 @@ unsafe extern "C" fn core_workspace_parse_toml(
                 error: Some("Missing TOML input".into()),
             };
         };
-        let fallback = read_optional_str(fallback_id).unwrap_or_default();
+        let fallback_raw = read_optional_str(fallback_id).unwrap_or_default();
+        let fallback = sanitize_profile_id(&fallback_raw).unwrap_or_default();
         match WorkspaceProfile::from_toml_str(&raw) {
             Ok(mut profile) => {
                 if profile.id.trim().is_empty() {
@@ -2005,6 +2004,15 @@ unsafe extern "C" fn core_workspace_serialize_toml(profile_json: *const c_char) 
                 };
             }
         };
+        profile.id = sanitize_profile_id(&profile.id).unwrap_or_default();
+        if profile.id.is_empty() {
+            return SerializeResult {
+                ok: false,
+                toml: None,
+                error: Some("Invalid workspace profile ID".into()),
+            };
+        }
+        profile.dock_profile = sanitize_profile_id(&profile.dock_profile).unwrap_or_default();
         profile.environment = profile.environment.sanitized();
         match profile.to_toml_string() {
             Ok(toml) => SerializeResult {

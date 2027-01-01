@@ -109,17 +109,49 @@ pub fn normalize_trigger_url(raw: &str) -> Option<(String, String)> {
     None
 }
 
-/// Normalizes a website whitelist entry into a lowercased host/domain substring.
+/// Extracts a lowercased host component from a URL or bare domain (stripping scheme,
+/// `userinfo@`, `:port`, path, query, fragment, and trailing dot).
 pub fn normalize_website_entry(raw: &str) -> String {
-    let lower = raw.trim().to_ascii_lowercase();
-    let without_scheme = lower
-        .strip_prefix("https://")
-        .or_else(|| lower.strip_prefix("http://"))
-        .unwrap_or(&lower);
-    match without_scheme.split_once('/') {
-        Some((host, _)) => host.to_string(),
-        None => without_scheme.to_string(),
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return String::new();
     }
+    let lower = trimmed.to_ascii_lowercase();
+    let without_scheme = match lower.split_once("://") {
+        Some((_, rest)) => rest,
+        None => &lower,
+    };
+    let authority = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
+    let host_port = match authority.rsplit_once('@') {
+        Some((_, right)) => right,
+        None => authority,
+    };
+    let host = if host_port.starts_with('[') {
+        match host_port.find(']') {
+            Some(end) => &host_port[..=end],
+            None => return String::new(),
+        }
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    host.trim_end_matches('.').to_string()
+}
+
+/// Returns `true` only when `candidate_url_or_host`'s host equals `allowed_entry` or is a strict
+/// subdomain of it (`host == allowed || host.ends_with(".<allowed>")`) (`H-06`).
+pub fn domain_matches_host(candidate_url_or_host: &str, allowed_entry: &str) -> bool {
+    let host = normalize_website_entry(candidate_url_or_host);
+    let allowed = normalize_website_entry(allowed_entry);
+    if host.is_empty() || allowed.is_empty() {
+        return false;
+    }
+    host == allowed
+        || host
+            .strip_suffix(&allowed)
+            .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
 /// Matches event bundle identifiers or localized app names against `whitelist` case-insensitively.
@@ -149,12 +181,11 @@ pub fn match_app_whitelist(
     None
 }
 
-/// Matches a browser active tab URL against `whitelist` entries case-insensitively.
+/// Matches a browser active tab URL against `whitelist` entries using strict host boundaries.
 pub fn match_website_whitelist(tab_url: &str, whitelist: &[String]) -> Option<String> {
-    let lower_url = tab_url.to_lowercase();
     whitelist
         .iter()
-        .find(|entry| !entry.is_empty() && lower_url.contains(&entry.to_lowercase()))
+        .find(|entry| domain_matches_host(tab_url, entry))
         .cloned()
 }
 
@@ -921,5 +952,16 @@ mod tests {
             engine.evaluate_event(&play_event, &[], None),
             MuactlnDecision::Cancel { .. }
         ));
+    }
+
+    #[test]
+    fn domain_whitelist_blocks_substring_and_userinfo_bypasses() {
+        let wl = vec!["youtube.com".to_string()];
+        assert!(match_website_whitelist("https://youtube.com/watch?v=1", &wl).is_some());
+        assert!(match_website_whitelist("https://music.youtube.com:443/browse", &wl).is_some());
+        assert!(match_website_whitelist("https://evil-youtube.com/", &wl).is_none());
+        assert!(match_website_whitelist("https://youtube.com.attacker.tld/", &wl).is_none());
+        assert!(match_website_whitelist("https://untrusted.example/?ref=youtube.com", &wl).is_none());
+        assert!(match_website_whitelist("https://youtube.com@evil.example/", &wl).is_none());
     }
 }
