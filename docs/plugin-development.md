@@ -42,7 +42,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # Inside an external repo, pin a Maitils release tag:
-maitils-plugin-sdk = { git = "https://github.com/kuranne/maitils.git", tag = "v0.11.0" }
+maitils-plugin-sdk = { git = "https://github.com/kuranne/maitils.git", tag = "v0.11.1" }
 serde_json = "1"
 ```
 
