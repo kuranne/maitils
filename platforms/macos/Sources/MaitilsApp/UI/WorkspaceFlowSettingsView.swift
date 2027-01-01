@@ -203,7 +203,9 @@ struct WorkspaceFlowSettingsView: View {
                                         NSPasteboard.general.setString(wsURL, forType: .string)
                                     }
                                     Button(isTH ? "เปิดไฟล์ TOML" : "Open TOML") {
-                                        NSWorkspace.shared.open(capability.workspaceStore.fileURL(for: ws.id))
+                                        if let url = capability.workspaceStore.fileURL(for: ws.id) {
+                                            NSWorkspace.shared.open(url)
+                                        }
                                     }
                                     Divider()
                                     Button(isTH ? "ลบ" : "Delete", role: .destructive) {

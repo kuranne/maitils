@@ -15,6 +15,8 @@ use super::model::{parse_manifest_toml, InstalledPluginInfo, PluginManifest, PLU
 
 const MAX_PLUGIN_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PLUGIN_ARCHIVE_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_PLUGIN_ARCHIVE_ENTRIES: usize = 2048;
+const MAX_PLUGIN_ARCHIVE_DEPTH: usize = 16;
 
 /// Manages installed `.maitilsplugin` bundles inside a dedicated data directory.
 #[derive(Debug, Clone)]
@@ -122,13 +124,11 @@ impl PluginManager {
         fs::create_dir_all(&self.plugins_dir)
             .map_err(|err| format!("Failed to create plugins directory: {err}"))?;
 
-        let staging_dir = self
-            .plugins_dir
-            .join(format!(".staging-{author}--{name}-{}", std::process::id()));
-        if staging_dir.exists() {
-            let _ = fs::remove_dir_all(&staging_dir);
-        }
-        fs::create_dir_all(&staging_dir)
+        let staging_dir = self.plugins_dir.join(format!(
+            ".staging-{author}--{name}-{}",
+            crate::config::store::unique_temp_suffix()
+        ));
+        fs::create_dir(&staging_dir)
             .map_err(|err| format!("Failed to create plugin staging directory: {err}"))?;
 
         let install_result = (|| -> Result<InstalledPluginInfo, String> {
@@ -173,9 +173,10 @@ impl PluginManager {
             fs::create_dir_all(&author_dir)
                 .map_err(|err| format!("Failed to create author plugin directory: {err}"))?;
             let target_bundle = author_dir.join(&bundle_name);
-            let backup_bundle = self
-                .plugins_dir
-                .join(format!(".backup-{author}--{name}-{}", std::process::id()));
+            let backup_bundle = self.plugins_dir.join(format!(
+                ".backup-{author}--{name}-{}",
+                crate::config::store::unique_temp_suffix()
+            ));
             if backup_bundle.exists() {
                 let _ = fs::remove_dir_all(&backup_bundle);
             }
@@ -283,9 +284,49 @@ fn compute_sha256_hex(path: &Path) -> Result<String, String> {
     Ok(hex)
 }
 
+/// Rejects Windows reserved device names, trailing dots/spaces, control chars, and forbidden chars (`M-03`).
+fn is_windows_safe_component(name: &str) -> bool {
+    if name.is_empty() || name.ends_with('.') || name.ends_with(' ') {
+        return false;
+    }
+    if name.bytes().any(|b| {
+        b < 0x20
+            || b == 0x7f
+            || matches!(b, b':' | b'*' | b'?' | b'"' | b'<' | b'>' | b'|' | b'/' | b'\\')
+    }) {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    !matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
 /// Validates that `name` is a single safe filename component without traversal or leading dashes.
 pub(crate) fn is_safe_single_filename(name: &str) -> bool {
-    if name.is_empty() || name.starts_with('-') || name.contains('/') || name.contains('\\') {
+    if name.is_empty() || name.starts_with('-') || !is_windows_safe_component(name) {
         return false;
     }
     let mut comps = Path::new(name).components();
@@ -300,7 +341,15 @@ fn is_safe_relative_subpath(path: &str) -> bool {
     let mut saw_component = false;
     for comp in Path::new(path).components() {
         match comp {
-            Component::Normal(_) => saw_component = true,
+            Component::Normal(part) => {
+                let Some(name) = part.to_str() else {
+                    return false;
+                };
+                if !is_windows_safe_component(name) {
+                    return false;
+                }
+                saw_component = true;
+            }
             _ => return false,
         }
     }
@@ -377,8 +426,15 @@ fn extract_tar_gz_safely(archive_path: &Path, dest: &Path) -> Result<(), String>
         .map_err(|err| format!("Failed to read plugin archive entries: {err}"))?;
 
     let mut total_written: u64 = 0;
+    let mut entry_count: usize = 0;
 
     for entry_result in entries {
+        entry_count += 1;
+        if entry_count > MAX_PLUGIN_ARCHIVE_ENTRIES {
+            return Err(format!(
+                "Plugin archive exceeds max entry count ({MAX_PLUGIN_ARCHIVE_ENTRIES})"
+            ));
+        }
         let entry =
             entry_result.map_err(|err| format!("Corrupted plugin archive entry: {err}"))?;
         let entry_type = entry.header().entry_type();
@@ -394,9 +450,31 @@ fn extract_tar_gz_safely(archive_path: &Path, dest: &Path) -> Result<(), String>
             .into_owned();
 
         let mut normalized = PathBuf::new();
+        let mut depth: usize = 0;
         for component in rel_path.components() {
             match component {
-                Component::Normal(part) => normalized.push(part),
+                Component::Normal(part) => {
+                    let Some(part_str) = part.to_str() else {
+                        return Err(format!(
+                            "Refusing non-UTF-8 path inside plugin archive: {}",
+                            rel_path.display()
+                        ));
+                    };
+                    if !is_windows_safe_component(part_str) {
+                        return Err(format!(
+                            "Refusing unsafe cross-platform filename inside plugin archive: {}",
+                            rel_path.display()
+                        ));
+                    }
+                    depth += 1;
+                    if depth > MAX_PLUGIN_ARCHIVE_DEPTH {
+                        return Err(format!(
+                            "Plugin archive path exceeds max depth ({MAX_PLUGIN_ARCHIVE_DEPTH}): {}",
+                            rel_path.display()
+                        ));
+                    }
+                    normalized.push(part);
+                }
                 Component::CurDir => continue,
                 Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
                     return Err(format!(
@@ -780,6 +858,62 @@ descriptor = {{ label = "Run" }}
         assert!(validate_manifest_paths(&appex_manifest).is_err());
         appex_manifest.app_extension.as_mut().unwrap().config_mirror_subdir = "SafeDir".into();
         assert!(validate_manifest_paths(&appex_manifest).is_ok());
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_excessive_archive_entries_and_windows_reserved_names() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("maitils-tar-sec-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+
+        // 1. Archive exceeding MAX_PLUGIN_ARCHIVE_ENTRIES
+        let bomb_path = root.join("bomb.tar.gz");
+        {
+            let f = File::create(&bomb_path).unwrap();
+            let enc = GzEncoder::new(f, Compression::default());
+            let mut builder = tar::Builder::new(enc);
+            for i in 0..=MAX_PLUGIN_ARCHIVE_ENTRIES {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(0);
+                header.set_mode(0o644);
+                header.set_cksum();
+                builder
+                    .append_data(&mut header, format!("p/f{i}"), io::empty())
+                    .unwrap();
+            }
+            builder.into_inner().unwrap().finish().unwrap();
+        }
+        // Ensure destination dir exists for actual entry count check.
+        fs::create_dir_all(root.join("out1")).unwrap();
+        let err2 = extract_tar_gz_safely(&bomb_path, &root.join("out1")).expect_err("must reject tarbomb");
+        assert!(err2.contains("max entry count"), "unexpected: {err2}");
+
+        // 2. Windows reserved device names and forbidden characters
+        for bad_name in ["CON", "NUL.txt", "com1.dylib", "foo.", "bar "] {
+            assert!(!is_windows_safe_component(bad_name), "should reject {bad_name:?}");
+        }
+        let bad_path = root.join("reserved.tar.gz");
+        {
+            let f = File::create(&bad_path).unwrap();
+            let enc = GzEncoder::new(f, Compression::default());
+            let mut builder = tar::Builder::new(enc);
+            let mut header = tar::Header::new_gnu();
+            header.set_size(0);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "p/CON.txt", io::empty())
+                .unwrap();
+            builder.into_inner().unwrap().finish().unwrap();
+        }
+        fs::create_dir_all(root.join("out2")).unwrap();
+        let err3 = extract_tar_gz_safely(&bad_path, &root.join("out2")).expect_err("must reject reserved name");
+        assert!(err3.contains("unsafe cross-platform filename"), "unexpected: {err3}");
 
         let _ = fs::remove_dir_all(root);
     }

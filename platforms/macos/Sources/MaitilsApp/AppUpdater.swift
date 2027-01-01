@@ -141,12 +141,24 @@ final class AppUpdater {
                 return
             }
 
-            // 3. Extract and verify bundle structure + signature.
+            // 3. Pre-validate tar listing, extract with --no-same-owner, audit extracted tree on disk,
+            //    verify bundle ID + signature, and clear quarantine only AFTER verification succeeds (MAC-01).
             state = .installing(release)
+            let listing = try runProcessCapturingOutput("/usr/bin/tar", arguments: ["-tvzf", archiveURL.path])
+            guard MaitilsSecurityValidators.validateTarListing(listing) else {
+                state = .failed("Update archive rejected: unsafe entries, symlinks, or too many files.")
+                return
+            }
+
             let extractDir = stagingDir.appendingPathComponent("extracted", isDirectory: true)
             try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
 
-            try runProcess("/usr/bin/tar", arguments: ["-xzf", archiveURL.path, "-C", extractDir.path])
+            try runProcess("/usr/bin/tar", arguments: ["--no-same-owner", "-xzf", archiveURL.path, "-C", extractDir.path])
+            guard MaitilsSecurityValidators.validateExtractedAppTree(at: extractDir) else {
+                state = .failed("Extracted update rejected: unexpected symlink, hardlink, special file, or path escape.")
+                return
+            }
+
             let stagedApp = extractDir.appendingPathComponent("Maitils.app")
             let stagedBinary = stagedApp.appendingPathComponent("Contents/MacOS/Maitils")
             guard fm.fileExists(atPath: stagedBinary.path) else {
@@ -154,12 +166,37 @@ final class AppUpdater {
                 return
             }
 
-            _ = try? runProcess("/usr/bin/xattr", arguments: ["-dr", "com.apple.quarantine", stagedApp.path])
-            try runProcess("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", stagedApp.path])
+            if let expectedBundleID = Bundle.main.bundleIdentifier {
+                let stagedPlistURL = stagedApp.appendingPathComponent("Contents/Info.plist")
+                let stagedBundleID = (NSDictionary(contentsOf: stagedPlistURL)?["CFBundleIdentifier"] as? String)
+                guard stagedBundleID == expectedBundleID else {
+                    state = .failed("Update rejected: bundle identifier mismatch.")
+                    return
+                }
+            }
 
-            // 4. Spawn detached swap helper that waits for exit, swaps atomically, and relaunches.
+            let currentSigInfo = (try? runProcessCapturingOutput(
+                "/usr/bin/codesign",
+                arguments: ["-dvv", Bundle.main.bundleURL.path]
+            )) ?? ""
+            var verifyArgs = ["--verify", "--deep", "--strict"]
+            if let teamID = MaitilsSecurityValidators.extractTeamIdentifier(fromCodesignOutput: currentSigInfo) {
+                NSLog("Maitils AppUpdater: verifying staged update with TeamIdentifier=%@", teamID)
+                verifyArgs.append(contentsOf: [
+                    "-R",
+                    "anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\"",
+                ])
+            } else {
+                NSLog("Maitils AppUpdater: running app is ad-hoc signed (no TeamIdentifier); skipping Team ID pinning and relying on HTTPS + SHA256SUMS.txt + bundle ID + codesign --verify --deep --strict")
+            }
+            verifyArgs.append(stagedApp.path)
+            try runProcess("/usr/bin/codesign", arguments: verifyArgs)
+            _ = try? runProcess("/usr/bin/xattr", arguments: ["-dr", "com.apple.quarantine", stagedApp.path])
+
+            // 4. Spawn detached swap helper with same-volume backup, strict PID-exit wait, and failure alert.
             let targetApp = Bundle.main.bundleURL
-            let backupApp = stagingDir.appendingPathComponent("Maitils-backup.app")
+            let backupApp = targetApp.deletingLastPathComponent()
+                .appendingPathComponent(".Maitils-backup-\(ProcessInfo.processInfo.processIdentifier).app")
             let helperScript = stagingDir.appendingPathComponent("apply-update.sh")
             let scriptBody = """
             #!/bin/sh
@@ -170,8 +207,12 @@ final class AppUpdater {
             BACKUP="$4"
             STAGING_DIR="$5"
 
+            alert_failure() {
+              /usr/bin/osascript -e "display alert \\"Maitils Update Failed\\" message \\"$1\\" as warning" >/dev/null 2>&1 || true
+            }
+
             i=0
-            while [ "$i" -lt 40 ]; do
+            while [ "$i" -lt 60 ]; do
               if ! kill -0 "$PID" 2>/dev/null; then
                 break
               fi
@@ -179,15 +220,23 @@ final class AppUpdater {
               i=$((i + 1))
             done
 
-            rm -rf "$BACKUP"
-            mv "$TARGET" "$BACKUP"
-            if ! ditto "$STAGED" "$TARGET"; then
-              mv "$BACKUP" "$TARGET" || true
+            if kill -0 "$PID" 2>/dev/null; then
+              rm -rf -- "$STAGING_DIR"
+              alert_failure "Maitils did not finish quitting in time. Please quit Maitils manually and try updating again."
               exit 1
             fi
-            rm -rf "$BACKUP"
+
+            rm -rf -- "$BACKUP"
+            mv -- "$TARGET" "$BACKUP"
+            if ! ditto "$STAGED" "$TARGET"; then
+              mv -- "$BACKUP" "$TARGET" || true
+              rm -rf -- "$STAGING_DIR"
+              alert_failure "Failed to replace Maitils.app; the previous version was restored."
+              exit 1
+            fi
+            rm -rf -- "$BACKUP"
             open -n "$TARGET"
-            rm -rf "$STAGING_DIR"
+            rm -rf -- "$STAGING_DIR"
             """
             try scriptBody.write(to: helperScript, atomically: true, encoding: .utf8)
             try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helperScript.path)
@@ -243,6 +292,10 @@ final class AppUpdater {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    private final class PipeDataBox: @unchecked Sendable {
+        var data = Data()
+    }
+
     @discardableResult
     private func runProcess(_ executable: String, arguments: [String]) throws -> Int32 {
         let process = Process()
@@ -252,10 +305,20 @@ final class AppUpdater {
         let errPipe = Pipe()
         process.standardError = errPipe
         try process.run()
+
+        // Drain stderr concurrently before waiting for exit to prevent 64 KB pipe deadlocks.
+        let errBox = PipeDataBox()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            errBox.data = errPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
         process.waitUntilExit()
+        group.wait()
+
         guard process.terminationStatus == 0 else {
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-            let errMsg = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let errMsg = String(data: errBox.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             throw NSError(
                 domain: "MaitilsAppUpdater",
                 code: Int(process.terminationStatus),
@@ -263,5 +326,43 @@ final class AppUpdater {
             )
         }
         return process.terminationStatus
+    }
+
+    private func runProcessCapturingOutput(_ executable: String, arguments: [String]) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        try process.run()
+
+        // Read stdout and stderr concurrently to avoid pipe-buffer deadlocks.
+        let outBox = PipeDataBox()
+        let errBox = PipeDataBox()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            outBox.data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            errBox.data = errPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        process.waitUntilExit()
+        group.wait()
+
+        guard process.terminationStatus == 0 else {
+            let errMsg = String(data: errBox.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            throw NSError(
+                domain: "MaitilsAppUpdater",
+                code: Int(process.terminationStatus),
+                userInfo: [NSLocalizedDescriptionKey: errMsg.isEmpty ? "\(executable) exited with code \(process.terminationStatus)" : errMsg]
+            )
+        }
+        return (String(data: outBox.data, encoding: .utf8) ?? "") + (String(data: errBox.data, encoding: .utf8) ?? "")
     }
 }

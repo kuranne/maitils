@@ -15,7 +15,7 @@ use crate::config::{
     legacy_muactln_module_path, legacy_music_action_module_path, modules_directory, HookLink,
     MuactlnConfig, DEFAULT_ADAPTER_FRAMEWORK, DEFAULT_ADAPTER_SCRIPT,
 };
-use crate::muactln::normalize_website_entry;
+use crate::muactln::domain_matches_host;
 
 pub const TRIGGER_MEDIA_PLAY: &str = "system.media.play";
 pub const TRIGGER_MEDIA_PAUSE: &str = "system.media.pause";
@@ -417,11 +417,7 @@ fn evaluate_condition(cond: &AutomationCondition, ctx: &AutomationContext) -> bo
                         .any(|n| n.eq_ignore_ascii_case(raw)))
         }
         COND_MEDIA_PLAYING => ctx.media_playing,
-        COND_BROWSER_DOMAIN => {
-            let needle = normalize_website_entry(raw);
-            let haystack = normalize_website_entry(&ctx.browser_domain);
-            !needle.is_empty() && !haystack.is_empty() && haystack.contains(&needle)
-        }
+        COND_BROWSER_DOMAIN => domain_matches_host(&ctx.browser_domain, raw),
         COND_ON_AC_POWER => ctx.on_ac_power,
         COND_APP_PROPERTY => {
             let mut parts = raw.splitn(3, '|');
@@ -515,6 +511,9 @@ pub fn links_to_steps(base_delay: f64, links: &[HookLink]) -> Vec<AutomationStep
     steps
 }
 
+const MAX_EXPR_TOKENS: usize = 1024;
+const MAX_EXPR_DEPTH: usize = 64;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ExprToken {
     Index(usize),
@@ -534,6 +533,11 @@ fn tokenize_condition_expr(expr: &str) -> Result<Vec<ExprToken>, String> {
         if b.is_ascii_whitespace() {
             i += 1;
             continue;
+        }
+        if tokens.len() >= MAX_EXPR_TOKENS {
+            return Err(format!(
+                "Expression exceeds maximum token count ({MAX_EXPR_TOKENS})"
+            ));
         }
         match b {
             b'(' => {
@@ -592,6 +596,7 @@ fn tokenize_condition_expr(expr: &str) -> Result<Vec<ExprToken>, String> {
 struct ConditionExprParser<'a> {
     tokens: &'a [ExprToken],
     pos: usize,
+    depth: usize,
     condition_count: usize,
     evaluator: Option<&'a dyn Fn(usize) -> bool>,
 }
@@ -599,6 +604,16 @@ struct ConditionExprParser<'a> {
 impl<'a> ConditionExprParser<'a> {
     fn peek(&self) -> Option<&ExprToken> {
         self.tokens.get(self.pos)
+    }
+
+    fn enter_nesting(&mut self) -> Result<(), String> {
+        if self.depth >= MAX_EXPR_DEPTH {
+            return Err(format!(
+                "Expression exceeds maximum nesting depth ({MAX_EXPR_DEPTH})"
+            ));
+        }
+        self.depth += 1;
+        Ok(())
     }
 
     fn parse_or(&mut self) -> Result<bool, String> {
@@ -624,7 +639,10 @@ impl<'a> ConditionExprParser<'a> {
     fn parse_not(&mut self) -> Result<bool, String> {
         if matches!(self.peek(), Some(ExprToken::Not)) {
             self.pos += 1;
-            return Ok(!self.parse_not()?);
+            self.enter_nesting()?;
+            let res = self.parse_not();
+            self.depth -= 1;
+            return Ok(!res?);
         }
         self.parse_primary()
     }
@@ -644,7 +662,10 @@ impl<'a> ConditionExprParser<'a> {
             }
             Some(ExprToken::LParen) => {
                 self.pos += 1;
-                let value = self.parse_or()?;
+                self.enter_nesting()?;
+                let value = self.parse_or();
+                self.depth -= 1;
+                let value = value?;
                 if !matches!(self.peek(), Some(ExprToken::RParen)) {
                     return Err("Unclosed '(' in expression".into());
                 }
@@ -670,6 +691,7 @@ pub fn validate_condition_expr(expr: &str, condition_count: usize) -> Result<(),
     let mut parser = ConditionExprParser {
         tokens: &tokens,
         pos: 0,
+        depth: 0,
         condition_count,
         evaluator: None,
     };
@@ -704,6 +726,7 @@ fn evaluate_condition_expr(
     let mut parser = ConditionExprParser {
         tokens: &tokens,
         pos: 0,
+        depth: 0,
         condition_count: conditions.len(),
         evaluator: Some(&eval_fn),
     };
@@ -1307,5 +1330,53 @@ required_running_apps = ["com.microsoft.VSCode"]
         );
         assert_eq!(else_plans.len(), 1);
         assert_eq!(else_plans[0].branch, "else");
+    }
+
+    #[test]
+    fn enforces_expression_depth_and_token_limits() {
+        let deep_parens = format!("{}1{}", "(".repeat(200), ")".repeat(200));
+        let err_parens = validate_condition_expr(&deep_parens, 1).expect_err("deep parens must fail");
+        assert!(err_parens.contains("nesting depth"), "got: {err_parens}");
+
+        let deep_not = format!("{}1", "!".repeat(200));
+        let err_not = validate_condition_expr(&deep_not, 1).expect_err("deep not must fail");
+        assert!(err_not.contains("nesting depth"), "got: {err_not}");
+
+        let too_many_tokens = vec!["1"; 600].join(" & ");
+        let err_tok = validate_condition_expr(&too_many_tokens, 1).expect_err("too many tokens must fail");
+        assert!(err_tok.contains("token count"), "got: {err_tok}");
+    }
+
+    #[test]
+    fn browser_domain_condition_enforces_host_boundaries() {
+        let cond = AutomationCondition {
+            kind: COND_BROWSER_DOMAIN.into(),
+            value: "youtube.com".into(),
+            negate: false,
+        };
+        assert!(evaluate_condition(
+            &cond,
+            &AutomationContext {
+                browser_domain: "https://music.youtube.com/watch?v=1".into(),
+                ..Default::default()
+            }
+        ));
+        for evil in [
+            "https://evil-youtube.com/watch",
+            "https://youtube.com.attacker.tld/",
+            "https://untrusted.example/?ref=youtube.com",
+            "https://youtube.com@evil.example/",
+        ] {
+            assert!(
+                !evaluate_condition(
+                    &cond,
+                    &AutomationContext {
+                        browser_domain: evil.into(),
+                        ..Default::default()
+                    }
+                ),
+                "must reject {evil}"
+            );
+        }
     }
 }
