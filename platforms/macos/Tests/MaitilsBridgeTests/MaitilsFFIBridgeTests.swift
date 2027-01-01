@@ -1283,6 +1283,67 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertEqual(dynamicDTO.dynamicSource, "kuranne/audio-router.outputs")
         XCTAssertEqual(dynamicDTO.restoreMode, "snapshot_stack")
     }
+
+    func testSecurityValidatorsForSdefLibraryAndExternalURL() throws {
+        // MAC-06: AppleScript identifier allowlist
+        XCTAssertTrue(MaitilsSecurityValidators.isSafeAppleScriptIdentifier("play"))
+        XCTAssertTrue(MaitilsSecurityValidators.isSafeAppleScriptIdentifier("player state"))
+        XCTAssertTrue(MaitilsSecurityValidators.isSafeAppleScriptIdentifier("set_volume-2"))
+        XCTAssertFalse(MaitilsSecurityValidators.isSafeAppleScriptIdentifier(""))
+        XCTAssertFalse(MaitilsSecurityValidators.isSafeAppleScriptIdentifier("play\" & do shell script \"id\""))
+        XCTAssertFalse(MaitilsSecurityValidators.isSafeAppleScriptIdentifier("play\nend tell"))
+        XCTAssertFalse(MaitilsSecurityValidators.isSafeAppleScriptIdentifier("play;quit"))
+        XCTAssertFalse(MaitilsSecurityValidators.isSafeAppleScriptIdentifier("1bad"))
+        XCTAssertFalse(MaitilsSecurityValidators.isSafeAppleScriptIdentifier(String(repeating: "a", count: 65)))
+
+        // MAC-03: Canonical bundle library containment
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("maitils-sec-\(UUID().uuidString)")
+        let bundle = root.appendingPathComponent("demo.maitilsplugin")
+        let macosDir = bundle.appendingPathComponent("Contents/MacOS")
+        let outsideDir = root.appendingPathComponent("outside")
+        try fm.createDirectory(at: macosDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let validLib = macosDir.appendingPathComponent("libdemo.dylib")
+        try Data("ok".utf8).write(to: validLib)
+        let outsideLib = outsideDir.appendingPathComponent("evil.dylib")
+        try Data("evil".utf8).write(to: outsideLib)
+        let symlinkEscape = macosDir.appendingPathComponent("escape.dylib")
+        try fm.createSymbolicLink(at: symlinkEscape, withDestinationURL: outsideLib)
+
+        XCTAssertNotNil(
+            MaitilsSecurityValidators.resolveCanonicalBundleLibrary(
+                bundlePath: bundle.path,
+                libraryName: "libdemo.dylib"
+            )
+        )
+        XCTAssertNil(
+            MaitilsSecurityValidators.resolveCanonicalBundleLibrary(
+                bundlePath: bundle.path,
+                libraryName: "escape.dylib"
+            )
+        )
+        XCTAssertNil(
+            MaitilsSecurityValidators.resolveCanonicalBundleLibrary(
+                bundlePath: bundle.path,
+                libraryName: "../outside/evil.dylib"
+            )
+        )
+        XCTAssertNil(
+            MaitilsSecurityValidators.resolveCanonicalBundleLibrary(
+                bundlePath: bundle.path,
+                libraryName: "/etc/passwd"
+            )
+        )
+
+        // MAC-04: External web URL scheme allowlist
+        XCTAssertTrue(MaitilsSecurityValidators.isAllowedExternalWebURL(URL(string: "https://example.com")!))
+        XCTAssertTrue(MaitilsSecurityValidators.isAllowedExternalWebURL(URL(string: "http://localhost:3000")!))
+        XCTAssertFalse(MaitilsSecurityValidators.isAllowedExternalWebURL(URL(string: "file:///Applications/Terminal.app")!))
+        XCTAssertFalse(MaitilsSecurityValidators.isAllowedExternalWebURL(URL(string: "ssh://host")!))
+    }
 }
 
 @objc(MaitilsTestExtID)

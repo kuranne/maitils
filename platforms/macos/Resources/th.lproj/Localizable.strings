@@ -266,6 +266,8 @@
 "Removing %@…" = "กำลังลบ %@…";
 "Requesting administrator permission for %d system item(s)…" = "กำลังขอสิทธิ์ผู้ดูแลระบบสำหรับไฟล์ระบบ %d รายการ…";
 "Administrator authorization cancelled" = "ยกเลิกการขอสิทธิ์ผู้ดูแลระบบ";
+"Blocked invalid target path" = "บล็อกพาธปลายทางที่ไม่ถูกต้อง";
+"Target validator unavailable (python3 missing); nothing was removed" = "ไม่พบตัวตรวจสอบพาธ (python3 ไม่พร้อมใช้งาน) จึงไม่มีการลบไฟล์ใดๆ";
 "Flushing cfprefsd preferences cache…" = "กำลังล้างแคช cfprefsd…";
 "Filter residual paths…" = "กรองเส้นทางไฟล์ตกค้าง…";
 "Search orphaned apps or paths…" = "ค้นหาแอปหรือไฟล์ตกค้าง…";

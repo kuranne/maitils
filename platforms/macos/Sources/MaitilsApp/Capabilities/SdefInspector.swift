@@ -196,6 +196,9 @@ actor SdefInspector {
             return .failure(PluginBridgeError("Command '\(commandName)' is not allowed by \(dict.appName) sdef"))
         }
 
+        guard MaitilsSecurityValidators.isSafeAppleScriptIdentifier(cmd.name) else {
+            return .failure(PluginBridgeError("Blocked unsafe AppleScript command identifier '\(cmd.name)'"))
+        }
         var parts: [String] = [cmd.name]
         if let directSpec = cmd.directParameter {
             let trimmedDirect = directValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -219,6 +222,9 @@ actor SdefInspector {
             let strVal = Self.jsonValueString(rawVal)
             if strVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && paramSpec.optional {
                 continue
+            }
+            guard MaitilsSecurityValidators.isSafeAppleScriptIdentifier(paramSpec.name) else {
+                return .failure(PluginBridgeError("Blocked unsafe AppleScript parameter identifier '\(paramSpec.name)'"))
             }
             guard let literal = Self.appleScriptLiteral(from: strVal, type: paramSpec.type) else {
                 return .failure(PluginBridgeError("Invalid value '\(strVal)' for parameter '\(paramSpec.name)'"))
@@ -253,6 +259,9 @@ actor SdefInspector {
         guard let prop = dict.property(named: propertyName), prop.writable else {
             return .failure(PluginBridgeError("Writable property '\(propertyName)' not allowed by \(dict.appName) sdef"))
         }
+        guard MaitilsSecurityValidators.isSafeAppleScriptIdentifier(prop.name) else {
+            return .failure(PluginBridgeError("Blocked unsafe AppleScript property identifier '\(prop.name)'"))
+        }
         guard let literal = Self.appleScriptLiteral(from: value, type: prop.type) else {
             return .failure(PluginBridgeError("Invalid value '\(value)' for property '\(prop.name)'"))
         }
@@ -272,7 +281,8 @@ actor SdefInspector {
             return nil
         }
         guard let dict = await dictionary(for: bundleID),
-              let prop = dict.property(named: propertyName) else {
+              let prop = dict.property(named: propertyName),
+              MaitilsSecurityValidators.isSafeAppleScriptIdentifier(prop.name) else {
             return nil
         }
 
@@ -336,7 +346,8 @@ actor SdefInspector {
             default: return nil
             }
         case .enumeration(let allowed):
-            guard let exact = allowed.first(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) else {
+            guard let exact = allowed.first(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }),
+                  MaitilsSecurityValidators.isSafeAppleScriptIdentifier(exact) else {
                 return nil
             }
             return exact
@@ -491,12 +502,12 @@ private final class SdefXMLParser: NSObject, XMLParserDelegate {
         case "enumerator":
             if let enumName = currentEnumName,
                let val = attributeDict["name"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !val.isEmpty {
+               MaitilsSecurityValidators.isSafeAppleScriptIdentifier(val) {
                 enumerations[enumName, default: []].append(val)
             }
         case "command":
             if let name = attributeDict["name"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !name.isEmpty {
+               MaitilsSecurityValidators.isSafeAppleScriptIdentifier(name) {
                 currentCommand = RawCommand(
                     name: name,
                     description: attributeDict["description"] ?? ""
@@ -516,7 +527,7 @@ private final class SdefXMLParser: NSObject, XMLParserDelegate {
         case "parameter":
             guard currentCommand != nil,
                   let name = attributeDict["name"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !name.isEmpty else {
+                  MaitilsSecurityValidators.isSafeAppleScriptIdentifier(name) else {
                 return
             }
             let type = attributeDict["type"] ?? "text"
@@ -541,7 +552,7 @@ private final class SdefXMLParser: NSObject, XMLParserDelegate {
         case "property":
             guard inApplicationClass,
                   let name = attributeDict["name"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !name.isEmpty else {
+                  MaitilsSecurityValidators.isSafeAppleScriptIdentifier(name) else {
                 return
             }
             let type = attributeDict["type"] ?? "text"

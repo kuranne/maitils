@@ -1585,6 +1585,100 @@ impl HostHandle {
     }
 }
 
+/// Thread-safe cell wrapping a [`MaitilsPlugin`] instance inside `export_maitils_plugin!`.
+///
+/// Guarantees exclusive mutable access across concurrent UI and bus-interest threads
+/// (eliminating `&mut` aliasing UB on `!Sync` plugins). If `notify_interest` fires
+/// re-entrantly on the same thread already holding the lock, the update is queued and
+/// drained sequentially before the outer lock releases.
+pub struct PluginCell<T: MaitilsPlugin> {
+    inner: ::std::sync::Mutex<T>,
+    owner_thread: ::std::sync::atomic::AtomicU64,
+    pending_interests: ::std::sync::Mutex<Vec<(String, u32)>>,
+}
+
+fn current_sdk_thread_tag() -> u64 {
+    static NEXT_THREAD_TAG: ::std::sync::atomic::AtomicU64 =
+        ::std::sync::atomic::AtomicU64::new(1);
+    thread_local! {
+        static TAG: u64 = NEXT_THREAD_TAG.fetch_add(1, ::std::sync::atomic::Ordering::Relaxed);
+    }
+    TAG.with(|t| *t)
+}
+
+struct OwnerTagGuard<'a>(&'a ::std::sync::atomic::AtomicU64);
+
+impl Drop for OwnerTagGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(0, ::std::sync::atomic::Ordering::Release);
+    }
+}
+
+impl<T: MaitilsPlugin> PluginCell<T> {
+    /// Creates a new synchronized plugin cell.
+    pub fn new(value: T) -> Self {
+        Self {
+            inner: ::std::sync::Mutex::new(value),
+            owner_thread: ::std::sync::atomic::AtomicU64::new(0),
+            pending_interests: ::std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn drain_pending(&self, inst: &mut T) {
+        loop {
+            let batch = {
+                let mut q = self
+                    .pending_interests
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if q.is_empty() {
+                    break;
+                }
+                ::std::mem::take(&mut *q)
+            };
+            for (topic, count) in batch {
+                inst.on_topic_interest(&topic, count);
+            }
+        }
+    }
+
+    /// Acquires exclusive mutable access and drains any re-entrant interest notifications on exit.
+    pub fn with_lock<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        self.owner_thread
+            .store(current_sdk_thread_tag(), ::std::sync::atomic::Ordering::Release);
+        let _tag_guard = OwnerTagGuard(&self.owner_thread);
+        let out = f(&mut guard);
+        self.drain_pending(&mut guard);
+        out
+    }
+
+    /// Acquires synchronized shared access (serialized against `&mut` calls) and drains pending interests.
+    pub fn with_shared<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        self.owner_thread
+            .store(current_sdk_thread_tag(), ::std::sync::atomic::Ordering::Release);
+        let _tag_guard = OwnerTagGuard(&self.owner_thread);
+        let out = f(&*guard);
+        self.drain_pending(&mut guard);
+        out
+    }
+
+    /// Delivers `on_topic_interest`, queueing instead of deadlocking on same-thread re-entrancy.
+    pub fn notify_interest(&self, topic: &str, count: u32) {
+        let tag = current_sdk_thread_tag();
+        if self.owner_thread.load(::std::sync::atomic::Ordering::Acquire) == tag {
+            let mut q = self
+                .pending_interests
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            q.push((topic.to_string(), count));
+            return;
+        }
+        self.with_lock(|inst| inst.on_topic_interest(topic, count));
+    }
+}
+
 /// Core stateful trait implemented by every pure-Rust Maitils ABI v5 plugin.
 pub trait MaitilsPlugin: Sized + Send + 'static {
     /// Returns static manifest metadata describing this plugin and its initial contracts.
@@ -1660,8 +1754,8 @@ macro_rules! export_maitils_plugin {
                     if self_.is_null() || (*self_).plugin_data.is_null() {
                         return false;
                     }
-                    let inst = &mut *((*self_).plugin_data as *mut $ty);
-                    <$ty as $crate::MaitilsPlugin>::init(inst)
+                    let cell = &*((*self_).plugin_data as *const $crate::PluginCell<$ty>);
+                    cell.with_lock(|inst| <$ty as $crate::MaitilsPlugin>::init(inst))
                 }))
                 .unwrap_or(false)
             }
@@ -1671,8 +1765,8 @@ macro_rules! export_maitils_plugin {
                     if self_.is_null() || (*self_).plugin_data.is_null() {
                         return false;
                     }
-                    let inst = &mut *((*self_).plugin_data as *mut $ty);
-                    <$ty as $crate::MaitilsPlugin>::start(inst)
+                    let cell = &*((*self_).plugin_data as *const $crate::PluginCell<$ty>);
+                    cell.with_lock(|inst| <$ty as $crate::MaitilsPlugin>::start(inst))
                 }))
                 .unwrap_or(false)
             }
@@ -1682,8 +1776,8 @@ macro_rules! export_maitils_plugin {
                     if self_.is_null() || (*self_).plugin_data.is_null() {
                         return;
                     }
-                    let inst = &mut *((*self_).plugin_data as *mut $ty);
-                    <$ty as $crate::MaitilsPlugin>::stop(inst);
+                    let cell = &*((*self_).plugin_data as *const $crate::PluginCell<$ty>);
+                    cell.with_lock(|inst| <$ty as $crate::MaitilsPlugin>::stop(inst));
                 }));
             }
 
@@ -1694,7 +1788,7 @@ macro_rules! export_maitils_plugin {
                     }
                     let raw = Box::from_raw(self_);
                     if !raw.plugin_data.is_null() {
-                        drop(Box::from_raw(raw.plugin_data as *mut $ty));
+                        drop(Box::from_raw(raw.plugin_data as *mut $crate::PluginCell<$ty>));
                     }
                 }));
             }
@@ -1708,9 +1802,11 @@ macro_rules! export_maitils_plugin {
                     if self_.is_null() || (*self_).plugin_data.is_null() {
                         return $crate::MaitilsOwnedBuffer::empty();
                     }
-                    let inst = &*((*self_).plugin_data as *const $ty);
+                    let cell = &*((*self_).plugin_data as *const $crate::PluginCell<$ty>);
                     let context = $crate::read_slice_json_value(context_json);
-                    let page = <$ty as $crate::MaitilsPlugin>::render_ui(inst, &context);
+                    let page = cell.with_shared(|inst| {
+                        <$ty as $crate::MaitilsPlugin>::render_ui(inst, &context)
+                    });
                     $crate::into_owned_json(&page)
                 }))
                 .unwrap_or_else(|_| $crate::MaitilsOwnedBuffer::empty())
@@ -1726,12 +1822,14 @@ macro_rules! export_maitils_plugin {
                     if self_.is_null() || (*self_).plugin_data.is_null() {
                         return $crate::into_owned_json(&$crate::PluginActionResponse::none());
                     }
-                    let inst = &mut *((*self_).plugin_data as *mut $ty);
+                    let cell = &*((*self_).plugin_data as *const $crate::PluginCell<$ty>);
                     let context = $crate::read_slice_json_value(context_json);
                     let Some(event) = $crate::read_slice_event(event_json) else {
                         return $crate::into_owned_json(&$crate::PluginActionResponse::none());
                     };
-                    let resp = <$ty as $crate::MaitilsPlugin>::handle_event(inst, &context, event);
+                    let resp = cell.with_lock(|inst| {
+                        <$ty as $crate::MaitilsPlugin>::handle_event(inst, &context, event)
+                    });
                     $crate::into_owned_json(&resp)
                 }))
                 .unwrap_or_else(|_| $crate::into_owned_json(&$crate::PluginActionResponse::none()))
@@ -1746,13 +1844,9 @@ macro_rules! export_maitils_plugin {
                     if self_.is_null() || (*self_).plugin_data.is_null() || topic.is_null() {
                         return;
                     }
-                    let inst = &mut *((*self_).plugin_data as *mut $ty);
+                    let cell = &*((*self_).plugin_data as *const $crate::PluginCell<$ty>);
                     if let Ok(topic_str) = CStr::from_ptr(topic).to_str() {
-                        <$ty as $crate::MaitilsPlugin>::on_topic_interest(
-                            inst,
-                            topic_str,
-                            subscriber_count,
-                        );
+                        cell.notify_interest(topic_str, subscriber_count);
                     }
                 }));
             }
@@ -1806,7 +1900,9 @@ macro_rules! export_maitils_plugin {
             ) -> *mut $crate::RawMaitilsPlugin {
                 catch_unwind(AssertUnwindSafe(|| {
                     let handle = $crate::HostHandle::from_raw(host);
-                    let instance = Box::new(<$ty as $crate::MaitilsPlugin>::create(handle));
+                    let instance = Box::new($crate::PluginCell::new(
+                        <$ty as $crate::MaitilsPlugin>::create(handle),
+                    ));
                     let raw = Box::new($crate::RawMaitilsPlugin {
                         struct_size: size_of::<$crate::RawMaitilsPlugin>() as u32,
                         plugin_data: Box::into_raw(instance) as *mut c_void,
@@ -2104,5 +2200,111 @@ mod tests {
         assert_eq!(card_json["payload"]["default_span"], 8);
         assert_eq!(card_json["payload"]["priority"], 100);
         assert_eq!(card_json["payload"]["output_text"], "สวัสดี");
+    }
+
+    #[test]
+    fn plugin_cell_serializes_concurrent_access_and_queues_reentrant_interest() {
+        use std::sync::Arc;
+        use std::thread;
+
+        struct DummyPlugin {
+            counter: u64,
+            interests: Vec<(String, u32)>,
+        }
+
+        impl MaitilsPlugin for DummyPlugin {
+            fn manifest() -> PluginManifest {
+                PluginManifest {
+                    id: "demo/cell".into(),
+                    name: "Cell".into(),
+                    category: "Utility".into(),
+                    categories: vec![],
+                    version: "0.1.0".into(),
+                    plugin_api_version: PLUGIN_API_VERSION,
+                    summary: "test".into(),
+                    system_image: "gear".into(),
+                    tint: "blue".into(),
+                    library: String::new(),
+                    platforms: vec![],
+                    native_ui: BTreeMap::new(),
+                    permissions: vec![],
+                    app_extension: None,
+                    contracts: vec![],
+                }
+            }
+            fn create(_host: HostHandle) -> Self {
+                Self {
+                    counter: 0,
+                    interests: Vec::new(),
+                }
+            }
+            fn render_ui(&self, _context: &Value) -> UiPage {
+                UiPage {
+                    title: "Cell".into(),
+                    subtitle: String::new(),
+                    system_image: "gear".into(),
+                    tint: "blue".into(),
+                    help_text: String::new(),
+                    enabled: true,
+                    sections: vec![],
+                }
+            }
+            fn handle_event(
+                &mut self,
+                _context: &Value,
+                _event: UiEventEnvelope,
+            ) -> PluginActionResponse {
+                self.counter += 1;
+                PluginActionResponse::none()
+            }
+            fn on_topic_interest(&mut self, topic: &str, subscriber_count: u32) {
+                self.interests.push((topic.to_string(), subscriber_count));
+            }
+        }
+
+        let cell = Arc::new(PluginCell::new(DummyPlugin {
+            counter: 0,
+            interests: Vec::new(),
+        }));
+
+        // Same-thread re-entrant notify_interest must queue instead of deadlocking.
+        cell.with_lock(|inst| {
+            inst.counter += 1;
+            cell.notify_interest("demo/cell.a", 1);
+            cell.notify_interest("demo/cell.b", 0);
+            // Queued until outer lock finishes.
+            assert!(inst.interests.is_empty());
+        });
+        cell.with_shared(|inst| {
+            assert_eq!(inst.counter, 1);
+            assert_eq!(
+                inst.interests,
+                vec![("demo/cell.a".into(), 1), ("demo/cell.b".into(), 0)]
+            );
+        });
+
+        // Concurrent threads hammering with_lock, with_shared, and notify_interest.
+        let mut handles = Vec::new();
+        for i in 0..8u32 {
+            let c = Arc::clone(&cell);
+            handles.push(thread::spawn(move || {
+                for j in 0..50u32 {
+                    if (i + j) % 3 == 0 {
+                        c.with_lock(|inst| inst.counter += 1);
+                    } else if (i + j) % 3 == 1 {
+                        let _ = c.with_shared(|inst| inst.counter);
+                    } else {
+                        c.notify_interest("demo/cell.tick", j);
+                    }
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        cell.with_shared(|inst| {
+            assert!(inst.counter > 1);
+            assert!(!inst.interests.is_empty());
+        });
     }
 }

@@ -381,13 +381,13 @@ enum WorkspaceRunner {
     }
 
     @MainActor
-    static func openURLs(_ urls: [String]) {
+    static func openURLs(_ urls: [String], bypassExternalGate: Bool = true) {
         for raw in urls {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, let url = URL(string: trimmed) else { continue }
             let scheme = url.scheme?.lowercased() ?? ""
             if scheme == "maitils" || scheme == "maitils-dev" {
-                // Skip self-recursive workspace enter/toggle loops while allowing all plugin URL actions.
+                // Skip self-recursive workspace enter/toggle loops while propagating external URL taint.
                 // Never fall through to NSWorkspace.shared.open, which would bounce back via LaunchServices.
                 let host = url.host?.lowercased() ?? ""
                 let parts = url.pathComponents.filter { $0 != "/" }
@@ -395,8 +395,11 @@ enum WorkspaceRunner {
                 let action = parts.dropFirst().first?.lowercased() ?? ""
                 let isSelfLoop = (host == "kuranne" && targetPlugin == "workspace-flow" && (action == "enter" || action == "toggle"))
                 if !isSelfLoop {
-                    _ = PluginBus.shared.dispatchURL(url, bypassExternalGate: true)
+                    _ = PluginBus.shared.dispatchURL(url, bypassExternalGate: bypassExternalGate)
                 }
+                continue
+            }
+            if !bypassExternalGate && !MaitilsSecurityValidators.isAllowedExternalWebURL(url) {
                 continue
             }
             NSWorkspace.shared.open(url)
