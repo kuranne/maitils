@@ -375,12 +375,41 @@ struct PaletteWidgetSlotFrameKey: PreferenceKey {
     }
 }
 
+/// Adaptive static backdrop for Command Palette cards and glass widgets.
+/// Keeps `.glassEffect(.regular, in:)` strictly on a background layer (never inside
+/// `GlassEffectContainer`) while adding a Light Mode tint and window fill so `.primary`
+/// text and icons stay crisp over dark wallpapers, dark windows, or `Desktop Curtain`.
+struct PaletteGlassSurfaceBackground: View {
+    let cornerRadius: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        ZStack {
+            shape
+                .fill(.clear)
+                .glassEffect(
+                    colorScheme == .dark
+                        ? .regular
+                        : .regular.tint(Color.white.opacity(0.68)),
+                    in: shape
+                )
+
+            if colorScheme != .dark {
+                shape
+                    .fill(Color(nsColor: .windowBackgroundColor).opacity(0.76))
+            }
+        }
+    }
+}
+
 /// Variable-span grid zone (`0..<8` in `Glass Stage`, or `0..<8` Left / `8..<16` Right in `Desktop Curtain`).
 ///
 /// Widgets support spans from `1` to `8` units, drag-to-move across cells (even across the notch
 /// in `Desktop Curtain`), right-edge drag resizing in `⌘` mode, a `Width` (`1u..8u`) context menu,
 /// red circular `×` removal outside `.clipShape`, and `+` insertion menus on empty cells.
 struct PaletteWidgetGridZoneView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let columnRange: Range<Int>
     let mode: PaletteGridLayoutMode
     let placedWidgets: [(placement: PaletteWidgetPlacement, widget: PaletteWidgetDTO)]
@@ -530,12 +559,20 @@ struct PaletteWidgetGridZoneView: View {
                 shape.fill(
                     (inDragTarget || inResizeTarget)
                         ? Color.accentColor.opacity(0.22)
-                        : (useGlassCards ? Color.primary.opacity(0.04) : Color.white.opacity(0.05))
+                        : (useGlassCards
+                            ? (colorScheme == .dark
+                                ? Color.primary.opacity(0.06)
+                                : Color(nsColor: .windowBackgroundColor).opacity(0.55))
+                            : Color.white.opacity(0.05))
                 )
                 shape.strokeBorder(
                     (inDragTarget || inResizeTarget)
                         ? Color.accentColor
-                        : (useGlassCards ? Color.secondary.opacity(0.32) : Color.white.opacity(0.22)),
+                        : (useGlassCards
+                            ? (colorScheme == .dark
+                                ? Color.secondary.opacity(0.35)
+                                : Color.primary.opacity(0.24))
+                            : Color.white.opacity(0.22)),
                     style: StrokeStyle(lineWidth: (inDragTarget || inResizeTarget) ? 1.4 : 0.8, dash: [3, 2.5])
                 )
 
@@ -586,9 +623,7 @@ struct PaletteWidgetGridZoneView: View {
             if useGlassCards {
                 cardBody
                     .background {
-                        shape
-                            .fill(.clear)
-                            .glassEffect(.regular, in: shape)
+                        PaletteGlassSurfaceBackground(cornerRadius: isCompact ? 10 : 12)
                     }
                     .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
                     .clipShape(shape)
@@ -918,6 +953,7 @@ struct CommandPaletteWidgetGridBar: View {
 
 /// Keyboard-navigable `⌘K` Action Drawer listing secondary actions for the selected result.
 struct CommandPaletteActionDrawerView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let itemTitle: String
     let actions: [PaletteSecondaryAction]
     let selectedIndex: Int
@@ -991,7 +1027,11 @@ struct CommandPaletteActionDrawerView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.75)
         )
-        .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+        .shadow(
+            color: .black.opacity(colorScheme == .dark ? 0.28 : 0.14),
+            radius: colorScheme == .dark ? 14 : 12,
+            y: 6
+        )
     }
 }
 

@@ -149,6 +149,8 @@ impl WorkspaceProfile {
     /// Parses and sanitizes a workspace profile from TOML text.
     pub fn from_toml_str(input: &str) -> Result<Self, toml::de::Error> {
         let mut parsed: Self = toml::from_str(input)?;
+        parsed.id = sanitize_profile_id(&parsed.id).unwrap_or_default();
+        parsed.dock_profile = sanitize_profile_id(&parsed.dock_profile).unwrap_or_default();
         parsed.environment = parsed.environment.sanitized();
         parsed.plugin_overrides = parsed
             .plugin_overrides
@@ -177,6 +179,20 @@ mod tests {
         assert_eq!(sanitize_profile_id("../../etc/passwd"), Some("etcpasswd".into()));
         assert_eq!(sanitize_profile_id("  ___ "), None);
         assert_eq!(sanitize_profile_id("dev_dock 2"), Some("dev-dock-2".into()));
+    }
+
+    #[test]
+    fn from_toml_str_sanitizes_id_and_dock_profile() {
+        let raw = r#"
+id = "../../general"
+name = "Evil"
+dock_profile = "../secret"
+"#;
+        let parsed = WorkspaceProfile::from_toml_str(raw).unwrap();
+        assert!(!parsed.id.contains('/') && !parsed.id.contains(".."));
+        assert!(!parsed.dock_profile.contains('/') && !parsed.dock_profile.contains(".."));
+        assert_eq!(parsed.id, "general");
+        assert_eq!(parsed.dock_profile, "secret");
     }
 
     #[test]

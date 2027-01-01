@@ -266,6 +266,8 @@
 "Removing %@…" = "Removing %@…";
 "Requesting administrator permission for %d system item(s)…" = "Requesting administrator permission for %d system item(s)…";
 "Administrator authorization cancelled" = "Administrator authorization cancelled";
+"Blocked invalid target path" = "Blocked invalid target path";
+"Target validator unavailable (python3 missing); nothing was removed" = "Target validator unavailable (python3 missing); nothing was removed";
 "Flushing cfprefsd preferences cache…" = "Flushing cfprefsd preferences cache…";
 "Filter residual paths…" = "Filter residual paths…";
 "Search orphaned apps or paths…" = "Search orphaned apps or paths…";

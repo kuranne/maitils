@@ -30,7 +30,16 @@ void maitils_runtime_free(MaitilsRuntime *runtime);
 /** Queries a `struct_size`-guarded Core extension vtable by capability ID (returns NULL if unsupported). */
 const void *maitils_runtime_get_extension(MaitilsRuntime *runtime, const char *cap_id);
 
-/** Frees a UTF-8 string previously returned by any Core extension method. */
+/**
+ * Frees a UTF-8 string previously returned by any Core extension method.
+ *
+ * String & Buffer Ownership Contract (L-03):
+ * - All `char *` return values from `maitils.core.*` vtables are heap-allocated, NUL-terminated
+ *   UTF-8 strings owned by the caller and MUST be released via `maitils_string_free`.
+ * - C# .NET P/Invoke callers MUST marshal `const char *` parameters as UTF-8
+ *   (`[MarshalAs(UnmanagedType.LPUTF8Str)]`) — never default ANSI/UTF-16.
+ * - Binary/length-delimited payloads use `MaitilsOwnedBuffer` released via `maitils_buffer_free`.
+ */
 void maitils_string_free(char *ptr);
 
 /** Releases an owned buffer returned by Core extensions via its `free_fn`. */
@@ -131,6 +140,8 @@ typedef struct MaitilsCorePluginsV1 {
     );
     char *(*crash_guard_end_json)(MaitilsRuntime *runtime, const char *plugin_id);
     char *(*clear_quarantine_json)(MaitilsRuntime *runtime, const char *plugin_id);
+    /** Additive (`M-04`): registers JSON array of supported UI/effect capability IDs (`NULL` clears). */
+    bool (*set_supported_ui_kinds_json)(MaitilsRuntime *runtime, const char *kinds_json);
 } MaitilsCorePluginsV1;
 
 /** XDG configuration, general settings, and generic plugin TOML storage (`maitils.core.config/1`). */

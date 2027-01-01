@@ -194,14 +194,21 @@ pub struct MaitilsExtHeader {
     pub next: *const MaitilsExtHeader,
 }
 
+/// Maximum nodes traversed in an extension chain before aborting to prevent cyclic hangs (`M-02`).
+pub const MAX_EXT_CHAIN_LEN: usize = 64;
+
+/// Sentinel error returned by [`walk_ext_chain`] for cyclic chains or truncated `struct_size`.
+pub const MAITILS_EXT_ERR_INVALID_CHAIN: u64 = u64::MAX;
+
 /// Walks an extension header chain.
 ///
 /// For each node, `visitor` returns `true` if it understood/handled the node or `false` if unknown.
 /// Unknown nodes flagged with [`MAITILS_EXT_FLAG_MUST_UNDERSTAND`] abort traversal and return `Err(type_id)`.
+/// Cycles exceeding [`MAX_EXT_CHAIN_LEN`] or headers smaller than `size_of::<MaitilsExtHeader>()`
+/// return `Err(MAITILS_EXT_ERR_INVALID_CHAIN)`.
 ///
 /// # Safety
-/// Every reachable `MaitilsExtHeader` pointer in the chain must be valid and properly aligned,
-/// with no cycles.
+/// Every reachable `MaitilsExtHeader` pointer in the chain must be valid and properly aligned.
 pub unsafe fn walk_ext_chain<F>(
     mut head: *const MaitilsExtHeader,
     mut visitor: F,
@@ -209,13 +216,21 @@ pub unsafe fn walk_ext_chain<F>(
 where
     F: FnMut(&MaitilsExtHeader) -> bool,
 {
+    let mut steps: usize = 0;
     while !head.is_null() {
+        if steps >= MAX_EXT_CHAIN_LEN {
+            return Err(MAITILS_EXT_ERR_INVALID_CHAIN);
+        }
         let header = &*head;
+        if (header.struct_size as usize) < size_of::<MaitilsExtHeader>() {
+            return Err(MAITILS_EXT_ERR_INVALID_CHAIN);
+        }
         let handled = visitor(header);
         if !handled && (header.flags & MAITILS_EXT_FLAG_MUST_UNDERSTAND) != 0 {
             return Err(header.type_id);
         }
         head = header.next;
+        steps += 1;
     }
     Ok(())
 }
@@ -309,6 +324,12 @@ pub type MaitilsBusEventFn = unsafe extern "C" fn(
     user_data: *mut c_void,
 );
 
+/// Callback invoked by an RPC handler to deliver its response.
+///
+/// # Safety / Lifetime
+/// `reply_fn` and `reply_ctx` are only guaranteed valid **synchronously** for the duration
+/// of the [`MaitilsBusRpcFn`] invocation. Handlers MUST NOT store `reply_ctx` or invoke
+/// `reply_fn` asynchronously after returning.
 pub type MaitilsBusReplyFn = unsafe extern "C" fn(
     ok: bool,
     payload: MaitilsByteSlice,
@@ -317,6 +338,10 @@ pub type MaitilsBusReplyFn = unsafe extern "C" fn(
     user_data: *mut c_void,
 );
 
+/// Dynamic RPC handler signature (`M-06`).
+///
+/// # Safety / Lifetime
+/// Callers MUST invoke `reply_fn` synchronously before returning (at most once).
 pub type MaitilsBusRpcFn = unsafe extern "C" fn(
     endpoint: *const c_char,
     req: MaitilsByteSlice,
@@ -523,5 +548,34 @@ mod tests {
         };
         let err = unsafe { walk_ext_chain(&must_unknown, |_| false) };
         assert_eq!(err, Err(fnv1a_64(b"demo.required_unknown/1")));
+    }
+
+    #[test]
+    fn ext_chain_rejects_cycles_and_truncated_struct_size() {
+        let mut a = MaitilsExtHeader {
+            type_id: fnv1a_64(b"demo.a/1"),
+            struct_size: size_of::<MaitilsExtHeader>() as u32,
+            flags: 0,
+            next: ptr::null(),
+        };
+        let b = MaitilsExtHeader {
+            type_id: fnv1a_64(b"demo.b/1"),
+            struct_size: size_of::<MaitilsExtHeader>() as u32,
+            flags: 0,
+            next: &a,
+        };
+        a.next = &b;
+
+        let cyc_err = unsafe { walk_ext_chain(&a, |_| true) };
+        assert_eq!(cyc_err, Err(MAITILS_EXT_ERR_INVALID_CHAIN));
+
+        let truncated = MaitilsExtHeader {
+            type_id: fnv1a_64(b"demo.trunc/1"),
+            struct_size: 4,
+            flags: 0,
+            next: ptr::null(),
+        };
+        let trunc_err = unsafe { walk_ext_chain(&truncated, |_| true) };
+        assert_eq!(trunc_err, Err(MAITILS_EXT_ERR_INVALID_CHAIN));
     }
 }

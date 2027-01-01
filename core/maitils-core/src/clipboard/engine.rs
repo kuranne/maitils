@@ -1,12 +1,13 @@
 //! Clipboard history store, deduplication, disk-safe blobs, and Always-on FIFO queue.
 
 use std::collections::{HashSet, VecDeque};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
+use crate::config::store::atomic_write_file;
 use crate::config::{clipboard_blobs_directory, clipboard_history_path};
 
 use super::model::{
@@ -205,7 +206,7 @@ impl ClipboardEngine {
             return false;
         }
 
-        let hash = format!("{:016x}", fnv1a_64(bytes));
+        let hash = sha256_hex(bytes);
         let safe_ext = sanitize_ext(ext);
         let blob_file = format!("{hash}.{safe_ext}");
         let blobs_dir = clipboard_blobs_directory(&self.data_dir);
@@ -216,7 +217,7 @@ impl ClipboardEngine {
                 self.last_event_note = format!("Image dir error: {err}");
                 return false;
             }
-            if let Err(err) = write_private_file(&blob_path, bytes) {
+            if let Err(err) = atomic_write_file(&blob_path, bytes, true) {
                 self.last_event_note = format!("Image write error: {err}");
                 return false;
             }
@@ -492,13 +493,8 @@ impl ClipboardEngine {
         let encoded = serde_json::to_string(&persisted)
             .map_err(|err| format!("Failed to serialize clipboard history: {err}"))?;
 
-        let tmp_path = history_path.with_file_name(format!(".history.json.tmp.{}", std::process::id()));
-        write_private_file(&tmp_path, encoded.as_bytes())
-            .map_err(|err| format!("Failed to write temp clipboard history: {err}"))?;
-        if let Err(err) = fs::rename(&tmp_path, &history_path) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(format!("Failed to replace clipboard history: {err}"));
-        }
+        atomic_write_file(&history_path, encoded.as_bytes(), true)
+            .map_err(|err| format!("Failed to persist clipboard history: {err}"))?;
         self.dirty = false;
         Ok(())
     }
@@ -588,6 +584,9 @@ impl ClipboardEngine {
         let ClipboardItemKind::Image { blob_file, .. } = payload else {
             return;
         };
+        if !is_safe_blob_filename(blob_file) {
+            return;
+        }
         let still_used = self.entries.iter().any(|entry| {
             matches!(&entry.payload, ClipboardItemKind::Image { blob_file: other, .. } if other == blob_file)
         });
@@ -597,10 +596,10 @@ impl ClipboardEngine {
         }
     }
 
-    /// Resolves the full on-disk path for an image entry payload, if any.
+    /// Resolves the full on-disk path for an image entry payload, if safe and valid.
     fn resolve_image_path(&self, payload: &ClipboardItemKind) -> Option<String> {
         match payload {
-            ClipboardItemKind::Image { blob_file, .. } => {
+            ClipboardItemKind::Image { blob_file, .. } if is_safe_blob_filename(blob_file) => {
                 let path = clipboard_blobs_directory(&self.data_dir).join(blob_file);
                 Some(path.to_string_lossy().into_owned())
             }
@@ -645,7 +644,15 @@ impl ClipboardEngine {
             return;
         };
         self.next_id = persisted.next_id.max(1);
-        self.entries = persisted.entries;
+        // Reject tampered history entries whose blob_file escapes the blobs directory (H-01).
+        self.entries = persisted
+            .entries
+            .into_iter()
+            .filter(|entry| match &entry.payload {
+                ClipboardItemKind::Image { blob_file, .. } => is_safe_blob_filename(blob_file),
+                _ => true,
+            })
+            .collect();
         let valid_ids: HashSet<u64> = self.entries.iter().map(|e| e.id).collect();
         self.fifo_queue = persisted
             .fifo_queue
@@ -694,7 +701,40 @@ fn make_files_preview(paths: &[String]) -> String {
     }
 }
 
-/// Computes a fast 64-bit FNV-1a hash for deduplication and blob filenames.
+/// Computes a lowercase SHA-256 hex digest for collision-resistant image blob filenames.
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// Validates that a persisted image blob filename is strictly a single safe filename (`H-01`).
+fn is_safe_blob_filename(name: &str) -> bool {
+    if name.is_empty()
+        || name.len() > 128
+        || name.starts_with('.')
+        || name.starts_with('-')
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+        || !name.contains('.')
+    {
+        return false;
+    }
+    if !name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return false;
+    }
+    let mut comps = Path::new(name).components();
+    matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
+}
+
+/// Computes a fast 64-bit FNV-1a hash for non-security text deduplication keys.
 fn fnv1a_64(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for &byte in bytes {
@@ -1002,6 +1042,68 @@ mod tests {
 
         let _ = fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn rejects_traversal_blob_filenames_and_uses_sha256_blobs() {
+        let dir = temp_data_dir("blob-sec");
+        let victim = dir.join("victim.txt");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&victim, b"do not delete").unwrap();
+
+        let history_path = clipboard_history_path(&dir);
+        fs::create_dir_all(history_path.parent().unwrap()).unwrap();
+        let malicious = serde_json::json!({
+            "next_id": 10,
+            "entries": [
+                {
+                    "id": 1,
+                    "created_unix_ms": 1,
+                    "source_app": null,
+                    "pinned": false,
+                    "dedupe_key": "img:rel",
+                    "preview": "evil rel",
+                    "payload": {
+                        "kind": "image",
+                        "blob_file": "../../victim.txt",
+                        "mime": "image/png",
+                        "byte_len": 12
+                    }
+                },
+                {
+                    "id": 2,
+                    "created_unix_ms": 2,
+                    "source_app": null,
+                    "pinned": false,
+                    "dedupe_key": "img:abs",
+                    "preview": "evil abs",
+                    "payload": {
+                        "kind": "image",
+                        "blob_file": victim.to_string_lossy(),
+                        "mime": "image/png",
+                        "byte_len": 12
+                    }
+                }
+            ],
+            "fifo_queue": [1, 2]
+        });
+        fs::write(&history_path, serde_json::to_string(&malicious).unwrap()).unwrap();
+
+        let mut engine = ClipboardEngine::new(ClipboardConfig::default(), dir.clone());
+        assert!(engine.search("").is_empty(), "traversal image entries must be dropped on load");
+        engine.clear_history(false);
+        assert!(victim.exists(), "victim file outside blobs/ must never be deleted");
+
+        // Also confirm new image blobs use 64-hex SHA-256 filenames.
+        assert!(engine.record_image_bytes(b"\x89PNG\r\n\x1a\npayload", "image/png", "png", None, 99));
+        let listed = engine.search("");
+        assert_eq!(listed.len(), 1);
+        let img_path = listed[0].image_path.as_ref().expect("image path");
+        let stem = Path::new(img_path).file_stem().unwrap().to_str().unwrap();
+        assert_eq!(stem.len(), 64);
+        assert!(stem.bytes().all(|b| b.is_ascii_hexdigit()));
+
+        let _ = fs::remove_dir_all(dir);
+    }
 }
 
 fn ensure_private_dir(path: &Path) -> Result<(), String> {
@@ -1012,24 +1114,25 @@ fn ensure_private_dir(path: &Path) -> Result<(), String> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))
             .map_err(|err| err.to_string())?;
     }
-    Ok(())
-}
-
-fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
+    #[cfg(windows)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut file = opts.open(path).map_err(|err| err.to_string())?;
-    file.write_all(bytes).map_err(|err| err.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-            .map_err(|err| err.to_string())?;
+        // Restrict directory DACL to Owner Rights (S-1-3-4) and SYSTEM (S-1-5-18) (`H-05`).
+        let status = std::process::Command::new("icacls")
+            .arg(path)
+            .args([
+                "/inheritance:r",
+                "/grant:r",
+                "*S-1-3-4:(OI)(CI)F",
+                "*S-1-5-18:(OI)(CI)F",
+            ])
+            .output()
+            .map_err(|err| format!("Failed to invoke icacls: {err}"))?;
+        if !status.status.success() {
+            return Err(format!(
+                "Failed to restrict clipboard directory ACL: {}",
+                String::from_utf8_lossy(&status.stderr).trim()
+            ));
+        }
     }
     Ok(())
 }

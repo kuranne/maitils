@@ -111,8 +111,9 @@ impl SuperKeyEngine {
                     self.state = HoldState::Idle;
                     let elapsed = timestamp_ms.saturating_sub(pressed_at_ms);
                     if elapsed <= self.config.tap_timeout_ms {
-                        if let Some(code) = self.config.tap_action.macos_key_code() {
-                            return SuperKeyAction::emit_tap_key(code);
+                        if let Some(action) = SuperKeyAction::emit_tap_action(self.config.tap_action)
+                        {
+                            return action;
                         }
                     }
                     SuperKeyAction::SUPPRESS
@@ -183,7 +184,7 @@ mod tests {
         assert!(engine.status().is_held);
         assert_eq!(
             engine.handle_event(SuperKeyEventKind::TriggerUp, 1150),
-            SuperKeyAction::emit_tap_key(53)
+            SuperKeyAction::emit_tap_action(TapAction::Escape).unwrap()
         );
         assert!(!engine.status().is_held);
 
@@ -245,7 +246,7 @@ mod tests {
         engine.handle_event(SuperKeyEventKind::TriggerDown, 0);
         assert_eq!(
             engine.handle_event(SuperKeyEventKind::TriggerUp, 200),
-            SuperKeyAction::emit_tap_key(57)
+            SuperKeyAction::emit_tap_action(TapAction::CapsLock).unwrap()
         );
 
         engine.handle_event(SuperKeyEventKind::TriggerDown, 300);
@@ -286,5 +287,17 @@ mod tests {
         let encoded = original.to_toml_string().expect("serialize");
         let decoded = SuperKeyConfig::from_toml_str(&encoded).expect("parse");
         assert_eq!(decoded, original);
+    }
+
+    #[test]
+    fn maps_logical_keys_across_platforms() {
+        use crate::superkey::LogicalKey;
+        assert_eq!(LogicalKey::Escape.macos_key_code(), 53);
+        assert_eq!(LogicalKey::Escape.windows_vk_code(), 0x1B);
+        assert_eq!(LogicalKey::Escape.linux_evdev_code(), 1);
+        assert_eq!(LogicalKey::Escape.usb_hid_usage(), 0x29);
+        assert_eq!(TapAction::CapsLock.logical_key(), Some(LogicalKey::CapsLock));
+        assert_eq!(TriggerKey::RightOption.windows_vk_code(), 0xA5);
+        assert_eq!(TriggerKey::LeftControl.linux_evdev_code(), 29);
     }
 }

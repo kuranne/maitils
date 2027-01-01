@@ -556,9 +556,19 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         }
     }
 
+    var allowsExternalUrlTriggers: Bool { allowUrlTriggers }
+
     func invokeAutomationAction(
         action: String,
         params: [String: PluginJSONValueDTO]
+    ) -> Result<String?, PluginBridgeError> {
+        invokeAutomationAction(action: action, params: params, isExternalURL: false)
+    }
+
+    func invokeAutomationAction(
+        action: String,
+        params: [String: PluginJSONValueDTO],
+        isExternalURL: Bool
     ) -> Result<String?, PluginBridgeError> {
         guard isEnabled else {
             return .failure(PluginBridgeError("Workspace Flow is disabled"))
@@ -568,13 +578,23 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             guard case .string(let wsID) = params["workspace_id"], !wsID.isEmpty else {
                 return .failure(PluginBridgeError("Missing 'workspace_id' parameter"))
             }
-            activateWorkspace(id: wsID, toggleIfActive: false, allowShellHooksOverride: false)
+            activateWorkspace(
+                id: wsID,
+                toggleIfActive: false,
+                allowShellHooksOverride: false,
+                isExternalURL: isExternalURL
+            )
             return .success("Entered workspace '\(wsID)'")
         case "toggle_workspace":
             guard case .string(let wsID) = params["workspace_id"], !wsID.isEmpty else {
                 return .failure(PluginBridgeError("Missing 'workspace_id' parameter"))
             }
-            activateWorkspace(id: wsID, toggleIfActive: true, allowShellHooksOverride: false)
+            activateWorkspace(
+                id: wsID,
+                toggleIfActive: true,
+                allowShellHooksOverride: false,
+                isExternalURL: isExternalURL
+            )
             return .success("Toggled workspace '\(wsID)'")
         case "apply_dock":
             guard case .string(let dockID) = params["dock_profile"], !dockID.isEmpty else {
@@ -608,12 +628,22 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         case "enter":
             guard let wsID = args.first, !wsID.isEmpty else { return false }
             let isToggle = args.dropFirst().first?.lowercased() == "toggle"
-            // Never execute shell hooks from external URL triggers.
-            activateWorkspace(id: wsID, toggleIfActive: isToggle, allowShellHooksOverride: false)
+            // Never execute shell hooks or escalate URL gates from external URL triggers.
+            activateWorkspace(
+                id: wsID,
+                toggleIfActive: isToggle,
+                allowShellHooksOverride: false,
+                isExternalURL: !bypassExternalGate
+            )
             return true
         case "toggle":
             guard let wsID = args.first, !wsID.isEmpty else { return false }
-            activateWorkspace(id: wsID, toggleIfActive: true, allowShellHooksOverride: false)
+            activateWorkspace(
+                id: wsID,
+                toggleIfActive: true,
+                allowShellHooksOverride: false,
+                isExternalURL: !bypassExternalGate
+            )
             return true
         case "dock":
             guard let dockID = args.first, !dockID.isEmpty else { return false }
@@ -831,9 +861,14 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     }
 
     /// Switches to `rawID`, or closes only the apps this workspace launched when toggled off.
-    func activateWorkspace(id rawID: String, toggleIfActive: Bool, allowShellHooksOverride: Bool? = nil) {
+    func activateWorkspace(
+        id rawID: String,
+        toggleIfActive: Bool,
+        allowShellHooksOverride: Bool? = nil,
+        isExternalURL: Bool = false
+    ) {
         guard isEnabled else { return }
-        let runHooks = allowShellHooksOverride ?? allowShellHooks
+        let runHooks = isExternalURL ? false : (allowShellHooksOverride ?? allowShellHooks)
         guard let slug = DockManager.sanitizeID(rawID),
               let target = workspaceStore.load(id: slug) else {
             statusIsWarning = true
@@ -843,7 +878,11 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         }
 
         if toggleIfActive && activeWorkspaceID == target.id && target.toggleMode {
-            closeWorkspace(target, allowShellHooksOverride: allowShellHooksOverride)
+            closeWorkspace(
+                target,
+                allowShellHooksOverride: allowShellHooksOverride,
+                isExternalURL: isExternalURL
+            )
             return
         }
 
@@ -856,7 +895,7 @@ final class WorkspaceFlowCapability: HostPluginCapability {
                 prevOverrides = prev.pluginOverrides
             }
             exitedWorkspaceInfo = (prev.id, prev.name)
-            WorkspaceRunner.openURLs(prev.onExitURLs)
+            WorkspaceRunner.openURLs(prev.onExitURLs, bypassExternalGate: !isExternalURL)
             WorkspaceRunner.runShellHooks(prev.onExitShell, allowed: runHooks) { [weak self] msg in
                 self?.reportHookWarning(msg)
             }
@@ -908,9 +947,15 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             activeWorkspaceLaunchedApps = launchOutcome.launched
         }
 
-        WorkspaceRunner.openURLs(target.openURLs)
-        WorkspaceRunner.openPaths(target.openPaths)
-        WorkspaceRunner.openURLs(target.onEnterURLs)
+        WorkspaceRunner.openURLs(target.openURLs, bypassExternalGate: !isExternalURL)
+        if isExternalURL {
+            if !target.openPaths.isEmpty {
+                warnings.append("Skipped open_paths for external URL trigger")
+            }
+        } else {
+            WorkspaceRunner.openPaths(target.openPaths)
+        }
+        WorkspaceRunner.openURLs(target.onEnterURLs, bypassExternalGate: !isExternalURL)
         WorkspaceRunner.runShellHooks(target.onEnterShell, allowed: runHooks) { [weak self] msg in
             self?.reportHookWarning(msg)
         }
@@ -946,21 +991,27 @@ final class WorkspaceFlowCapability: HostPluginCapability {
             PluginBus.shared.emitTrigger(
                 id: "kuranne/workspace-flow.exit",
                 target: exitedWorkspaceInfo.id,
-                targetNames: [exitedWorkspaceInfo.name]
+                targetNames: [exitedWorkspaceInfo.name],
+                isExternalURL: isExternalURL
             )
         }
         PluginBus.shared.emitTrigger(
             id: "kuranne/workspace-flow.enter",
             target: target.id,
-            targetNames: [target.name]
+            targetNames: [target.name],
+            isExternalURL: isExternalURL
         )
         notifyChanged()
     }
 
-    private func closeWorkspace(_ ws: WorkspaceProfileDTO, allowShellHooksOverride: Bool? = nil) {
-        let runHooks = allowShellHooksOverride ?? allowShellHooks
+    private func closeWorkspace(
+        _ ws: WorkspaceProfileDTO,
+        allowShellHooksOverride: Bool? = nil,
+        isExternalURL: Bool = false
+    ) {
+        let runHooks = isExternalURL ? false : (allowShellHooksOverride ?? allowShellHooks)
         var warnings: [String] = []
-        WorkspaceRunner.openURLs(ws.onExitURLs)
+        WorkspaceRunner.openURLs(ws.onExitURLs, bypassExternalGate: !isExternalURL)
         WorkspaceRunner.runShellHooks(ws.onExitShell, allowed: runHooks) { [weak self] msg in
             self?.reportHookWarning(msg)
         }
@@ -1027,7 +1078,8 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         PluginBus.shared.emitTrigger(
             id: "kuranne/workspace-flow.exit",
             target: ws.id,
-            targetNames: [ws.name]
+            targetNames: [ws.name],
+            isExternalURL: isExternalURL
         )
         notifyChanged()
     }
@@ -1409,8 +1461,8 @@ final class WorkspaceFlowCapability: HostPluginCapability {
     }
 
     func openWorkspaceTOML(id: String) {
-        guard !id.isEmpty else { return }
-        NSWorkspace.shared.open(workspaceStore.fileURL(for: id))
+        guard !id.isEmpty, let url = workspaceStore.fileURL(for: id) else { return }
+        NSWorkspace.shared.open(url)
     }
 
     func revealWorkspacesDir() {
@@ -1564,8 +1616,9 @@ final class WorkspaceFlowCapability: HostPluginCapability {
         case "trigger_workspace":
             activateWorkspace(id: selectedWorkspaceID, toggleIfActive: true)
         case "open_workspace_toml":
-            guard !selectedWorkspaceID.isEmpty else { return }
-            NSWorkspace.shared.open(workspaceStore.fileURL(for: selectedWorkspaceID))
+            guard !selectedWorkspaceID.isEmpty,
+                  let url = workspaceStore.fileURL(for: selectedWorkspaceID) else { return }
+            NSWorkspace.shared.open(url)
         case "reveal_workspaces_dir":
             try? FileManager.default.createDirectory(at: workspaceStore.workspacesDir, withIntermediateDirectories: true)
             NSWorkspace.shared.open(workspaceStore.workspacesDir)

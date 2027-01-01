@@ -1283,6 +1283,129 @@ final class MaitilsFFIBridgeTests: XCTestCase {
         XCTAssertEqual(dynamicDTO.dynamicSource, "kuranne/audio-router.outputs")
         XCTAssertEqual(dynamicDTO.restoreMode, "snapshot_stack")
     }
+
+    func testSecurityValidatorsForSdefLibraryAndExternalURL() throws {
+        // MAC-06: AppleScript identifier allowlist
+        XCTAssertTrue(MaitilsSecurityValidators.isSafeAppleScriptIdentifier("play"))
+        XCTAssertTrue(MaitilsSecurityValidators.isSafeAppleScriptIdentifier("player state"))
+        XCTAssertTrue(MaitilsSecurityValidators.isSafeAppleScriptIdentifier("set_volume-2"))
+        XCTAssertFalse(MaitilsSecurityValidators.isSafeAppleScriptIdentifier(""))
+        XCTAssertFalse(MaitilsSecurityValidators.isSafeAppleScriptIdentifier("play\" & do shell script \"id\""))
+        XCTAssertFalse(MaitilsSecurityValidators.isSafeAppleScriptIdentifier("play\nend tell"))
+        XCTAssertFalse(MaitilsSecurityValidators.isSafeAppleScriptIdentifier("play;quit"))
+        XCTAssertFalse(MaitilsSecurityValidators.isSafeAppleScriptIdentifier("1bad"))
+        XCTAssertFalse(MaitilsSecurityValidators.isSafeAppleScriptIdentifier(String(repeating: "a", count: 65)))
+
+        // MAC-03: Canonical bundle library containment
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("maitils-sec-\(UUID().uuidString)")
+        let bundle = root.appendingPathComponent("demo.maitilsplugin")
+        let macosDir = bundle.appendingPathComponent("Contents/MacOS")
+        let outsideDir = root.appendingPathComponent("outside")
+        try fm.createDirectory(at: macosDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let validLib = macosDir.appendingPathComponent("libdemo.dylib")
+        try Data("ok".utf8).write(to: validLib)
+        let outsideLib = outsideDir.appendingPathComponent("evil.dylib")
+        try Data("evil".utf8).write(to: outsideLib)
+        let symlinkEscape = macosDir.appendingPathComponent("escape.dylib")
+        try fm.createSymbolicLink(at: symlinkEscape, withDestinationURL: outsideLib)
+
+        XCTAssertNotNil(
+            MaitilsSecurityValidators.resolveCanonicalBundleLibrary(
+                bundlePath: bundle.path,
+                libraryName: "libdemo.dylib"
+            )
+        )
+        XCTAssertNil(
+            MaitilsSecurityValidators.resolveCanonicalBundleLibrary(
+                bundlePath: bundle.path,
+                libraryName: "escape.dylib"
+            )
+        )
+        XCTAssertNil(
+            MaitilsSecurityValidators.resolveCanonicalBundleLibrary(
+                bundlePath: bundle.path,
+                libraryName: "../outside/evil.dylib"
+            )
+        )
+        XCTAssertNil(
+            MaitilsSecurityValidators.resolveCanonicalBundleLibrary(
+                bundlePath: bundle.path,
+                libraryName: "/etc/passwd"
+            )
+        )
+
+        // MAC-04: External web URL scheme allowlist
+        XCTAssertTrue(MaitilsSecurityValidators.isAllowedExternalWebURL(URL(string: "https://example.com")!))
+        XCTAssertTrue(MaitilsSecurityValidators.isAllowedExternalWebURL(URL(string: "http://localhost:3000")!))
+        XCTAssertFalse(MaitilsSecurityValidators.isAllowedExternalWebURL(URL(string: "file:///Applications/Terminal.app")!))
+        XCTAssertFalse(MaitilsSecurityValidators.isAllowedExternalWebURL(URL(string: "ssh://host")!))
+
+        // MAC-05: Workspace & Dock profile ID slug validation and containment
+        XCTAssertTrue(MaitilsSecurityValidators.isValidProfileSlug("coding-mode"))
+        XCTAssertTrue(MaitilsSecurityValidators.isValidProfileSlug("work_2"))
+        XCTAssertFalse(MaitilsSecurityValidators.isValidProfileSlug("../general"))
+        XCTAssertFalse(MaitilsSecurityValidators.isValidProfileSlug("a/b"))
+        XCTAssertFalse(MaitilsSecurityValidators.isValidProfileSlug(""))
+        let wsBase = root.appendingPathComponent("workspaces", isDirectory: true)
+        XCTAssertNotNil(MaitilsSecurityValidators.safeChildFileURL(baseDir: wsBase, id: "coding-mode", ext: "toml"))
+        XCTAssertNil(MaitilsSecurityValidators.safeChildFileURL(baseDir: wsBase, id: "../general", ext: "toml"))
+
+        // MAC-01: tar -tvzf pre-validation & Team ID extraction
+        let safeListing = """
+        drwxr-xr-x  0 user staff       0 Jan  1 16:36 Maitils.app/
+        -rwxr-xr-x  0 user staff    1234 Jan  1 16:36 Maitils.app/Contents/MacOS/Maitils
+        -rw-r--r--  0 user staff      42 Jan  1 16:36 Maitils.app/Contents/Resources/App Icon.icns
+        """
+        XCTAssertTrue(MaitilsSecurityValidators.validateTarListing(safeListing))
+        let symlinkListing = """
+        drwxr-xr-x  0 user staff       0 Jan  1 16:36 Maitils.app/
+        lrwxr-xr-x  0 user staff       0 Jan  1 16:36 Maitils.app/Contents/evil -> /etc/passwd
+        """
+        XCTAssertFalse(MaitilsSecurityValidators.validateTarListing(symlinkListing))
+        let traversalListing = """
+        -rw-r--r--  0 user staff      42 Jan  1 16:36 Maitils.app/../../evil.txt
+        """
+        XCTAssertFalse(MaitilsSecurityValidators.validateTarListing(traversalListing))
+        let absListing = """
+        -rw-r--r--  0 user staff      42 Jan  1 16:36 /tmp/evil.txt
+        """
+        XCTAssertFalse(MaitilsSecurityValidators.validateTarListing(absListing))
+        XCTAssertFalse(MaitilsSecurityValidators.validateTarListing(safeListing, maxEntries: 2))
+
+        XCTAssertEqual(
+            MaitilsSecurityValidators.extractTeamIdentifier(fromCodesignOutput: "Authority=Developer ID\nTeamIdentifier=AB12CD34EF\n"),
+            "AB12CD34EF"
+        )
+        XCTAssertNil(
+            MaitilsSecurityValidators.extractTeamIdentifier(fromCodesignOutput: "Signature=adhoc\nTeamIdentifier=not set\n")
+        )
+
+        // MAC-01: Post-extraction disk tree audit
+        let cleanExtract = root.appendingPathComponent("clean-extract", isDirectory: true)
+        let cleanApp = cleanExtract.appendingPathComponent("Maitils.app/Contents/MacOS", isDirectory: true)
+        try fm.createDirectory(at: cleanApp, withIntermediateDirectories: true)
+        try Data("bin".utf8).write(to: cleanApp.appendingPathComponent("Maitils"))
+        XCTAssertTrue(MaitilsSecurityValidators.validateExtractedAppTree(at: cleanExtract))
+        XCTAssertFalse(MaitilsSecurityValidators.validateExtractedAppTree(at: cleanExtract, maxEntries: 1))
+
+        let badExtract = root.appendingPathComponent("bad-extract", isDirectory: true)
+        try fm.createDirectory(at: badExtract, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: badExtract.appendingPathComponent("link"), withDestinationURL: outsideLib)
+        XCTAssertFalse(MaitilsSecurityValidators.validateExtractedAppTree(at: badExtract))
+
+        // M-04: Host UI capability registration via additive plugins vtable field
+        let cfgDir = root.appendingPathComponent("cfg", isDirectory: true)
+        try fm.createDirectory(at: cfgDir, withIntermediateDirectories: true)
+        if let rt = RustRuntime(configDir: cfgDir.path) {
+            XCTAssertTrue(rt.setSupportedUIKinds(["maitils.ui.section/1", "maitils.ui.toggle/1"]))
+        } else {
+            XCTFail("Failed to initialize RustRuntime for UI caps test")
+        }
+    }
 }
 
 @objc(MaitilsTestExtID)

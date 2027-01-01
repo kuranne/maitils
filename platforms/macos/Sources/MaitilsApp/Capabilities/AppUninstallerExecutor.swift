@@ -265,35 +265,150 @@ enum AppUninstallerExecutor {
         }
     }
 
-    /// Removes root-owned files via a single `osascript` admin prompt passing paths in a `0600` temp file.
+    /// Removes root-owned files via a single `osascript` admin prompt using an immutable inline
+    /// `/bin/sh` script and a base64-encoded manifest passed via `argv` (zero writable temp files).
     private static func removeRootItemsWithAdminPrompt(
         _ items: [ResidualItemDTO],
         deleteMode: UninstallerDeleteMode
     ) async -> [ExecutionItemOutcomeDTO] {
         let fm = FileManager.default
-        let manifestURL = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("maitils-uninstaller-\(UUID().uuidString).manifest")
-        let scriptURL = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("maitils-uninstaller-\(UUID().uuidString).sh")
-        defer {
-            try? fm.removeItem(at: manifestURL)
-            try? fm.removeItem(at: scriptURL)
+        let homeDir = fm.homeDirectoryForCurrentUser.path
+        let trashDir = fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash").path
+
+        // Reject paths containing control characters or non-absolute prefixes instead of mutating them.
+        var validItems: [ResidualItemDTO] = []
+        var preFailed: [ExecutionItemOutcomeDTO] = []
+        for item in items {
+            let p = item.path
+            if p.isEmpty
+                || !p.hasPrefix("/")
+                || p.contains("\n")
+                || p.contains("\r")
+                || p.contains("\t")
+                || p.contains("\0")
+                || p.split(separator: "/", omittingEmptySubsequences: false).contains("..") {
+                preFailed.append(
+                    ExecutionItemOutcomeDTO(
+                        path: p,
+                        status: .failed,
+                        sizeBytes: item.sizeBytes,
+                        note: L10n.tr("Blocked invalid target path")
+                    )
+                )
+            } else {
+                validItems.append(item)
+            }
+        }
+        if validItems.isEmpty {
+            return preFailed
         }
 
         // Manifest format: "<mode>\t<path>" where mode is "trash", "rm", or "rmdir".
-        var lines: [String] = []
-        for item in items {
+        let manifestLines = validItems.map { item -> String in
             let safeMode = item.rmdirOnly ? "rmdir" : (deleteMode == .permanent ? "rm" : "trash")
-            let sanitized = item.path.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\t", with: "")
-            lines.append("\(safeMode)\t\(sanitized)")
+            return "\(safeMode)\t\(item.path)"
         }
+        guard let manifestData = manifestLines.joined(separator: "\n").appending("\n").data(using: .utf8) else {
+            return preFailed + validItems.map {
+                ExecutionItemOutcomeDTO(path: $0.path, status: .failed, sizeBytes: $0.sizeBytes, note: "Invalid UTF-8 path")
+            }
+        }
+        let manifestB64 = manifestData.base64EncodedString()
 
-        let script = """
-        #!/bin/sh
+        // Re-validate every target in root context right before acting to prevent symlink TOCTOU.
+        let inlineScript = """
         set -u
-        MANIFEST="$1"
+        MANIFEST_B64="$1"
         TRASH_DIR="$2"
-        while IFS="$(printf '\\t')" read -r mode target; do
+        HOME_DIR="$3"
+        # Fail closed and loudly when the validator runtime is unusable (e.g. missing CLT python3 shim).
+        /usr/bin/python3 -c 'pass' >/dev/null 2>&1 || { echo MAITILS_VALIDATOR_UNAVAILABLE >&2; exit 3; }
+        VALIDATOR_BODY="$(cat <<'PY'
+        import os, sys
+        target, home = sys.argv[1], sys.argv[2]
+        if not target.startswith("/") or any(c in target for c in "\\n\\r\\t\\0"):
+            sys.exit(1)
+        parts = [p for p in target.split("/") if p]
+        if ".." in parts:
+            sys.exit(1)
+        norm = "/" + "/".join(parts)
+        canon_home = os.path.realpath(home)
+        existing = norm
+        tail = []
+        while not os.path.lexists(existing):
+            parent, name = os.path.split(existing)
+            if parent == existing:
+                break
+            tail.append(name)
+            existing = parent
+        canon = os.path.realpath(existing)
+        for seg in reversed(tail):
+            canon = os.path.join(canon, seg)
+        cur = os.path.dirname(norm)
+        while cur and cur != "/" and cur != home and cur != canon_home:
+            if os.path.islink(cur):
+                link_canon = os.path.realpath(cur)
+                if not any(link_canon.startswith(p) for p in (
+                    "/Applications/", "/Library/", "/private/var/db/receipts/",
+                    canon_home + "/Library/", canon_home + "/Applications/", canon_home + "/."
+                )):
+                    sys.exit(1)
+            nxt = os.path.dirname(cur)
+            if nxt == cur:
+                break
+            cur = nxt
+        for check in (norm, canon):
+            low = check.lower().rstrip("/")
+            if low in ("/", "/system", "/usr", "/bin", "/sbin", "/etc", "/private/etc", "/private/var/vm", "/applications/safari.app") or any(
+                low.startswith(p) for p in ("/system/", "/usr/", "/bin/", "/sbin/", "/etc/", "/private/etc/", "/private/var/vm/", "/applications/utilities/")
+            ):
+                sys.exit(1)
+            leaf = low.rsplit("/", 1)[-1]
+            if leaf in ("maitils.app", "maitils dev.app") or "/.config/maitils" in low or "/.local/share/maitils" in low or "local.kuranne.maitils" in low:
+                sys.exit(1)
+            # Protect sensitive home dotfiles matching guardrails.rs.
+            home_norm = home.rstrip("/").lower()
+            canon_norm = canon_home.rstrip("/").lower()
+            protected_dots = (".ssh", ".gnupg", ".config", ".local", ".zshrc", ".zprofile", ".bashrc", ".bash_profile", ".gitconfig", ".trash", ".netrc", ".aws", ".kube")
+            for hb in (home_norm, canon_norm):
+                if low.startswith(hb + "/."):
+                    rel = low[len(hb) + 1:].split("/", 1)[0]
+                    if rel in protected_dots:
+                        sys.exit(1)
+            allowed = (
+                check.startswith("/Applications/")
+                or check.startswith("/Library/")
+                or (check.startswith("/private/var/db/receipts/") and (check.endswith(".bom") or check.endswith(".plist")))
+                or check.startswith(home.rstrip("/") + "/Library/")
+                or check.startswith(canon_home.rstrip("/") + "/Library/")
+                or check.startswith(home.rstrip("/") + "/Applications/")
+                or check.startswith(canon_home.rstrip("/") + "/Applications/")
+                or check.startswith(home.rstrip("/") + "/.")
+                or check.startswith(canon_home.rstrip("/") + "/.")
+            )
+            if not allowed:
+                sys.exit(1)
+        sys.exit(0)
+        PY
+        )"
+        # Single interpreter run validates the whole manifest and emits only accepted lines.
+        VALIDATOR_DRIVER='import sys
+        body, home = sys.argv[1], sys.argv[2]
+        for raw in sys.stdin.read().split("\\n"):
+            if "\\t" not in raw:
+                continue
+            target = raw.split("\\t", 1)[1]
+            sys.argv = ["validator", target, home]
+            try:
+                exec(body, {"__name__": "validator"})
+            except SystemExit as e:
+                if e.code == 0:
+                    print(raw)
+            except Exception:
+                pass
+        '
+        FILTERED="$(printf '%s' "$MANIFEST_B64" | /usr/bin/base64 -D | /usr/bin/python3 -c "$VALIDATOR_DRIVER" "$VALIDATOR_BODY" "$HOME_DIR")" || { echo MAITILS_VALIDATOR_UNAVAILABLE >&2; exit 3; }
+        printf '%s\\n' "$FILTERED" | while IFS="$(printf '\\t')" read -r mode target; do
             [ -n "$target" ] || continue
             case "$target" in
                 /Library/LaunchDaemons/*.plist)
@@ -301,59 +416,62 @@ enum AppUninstallerExecutor {
                     ;;
                 /private/var/db/receipts/*.plist)
                     pkg="$(basename "$target" .plist)"
-                    /usr/sbin/pkgutil --forget "$pkg" >/dev/null 2>&1 || true
+                    case "$pkg" in
+                        ""|-*|*/*) ;;
+                        *) /usr/sbin/pkgutil --forget "$pkg" >/dev/null 2>&1 || true ;;
+                    esac
                     ;;
             esac
             if [ ! -e "$target" ] && [ ! -L "$target" ]; then
                 continue
             fi
             if [ "$mode" = "rmdir" ]; then
-                rmdir "$target" >/dev/null 2>&1 || true
-            elif [ "$mode" = "trash" ] && [ -d "$TRASH_DIR" ]; then
-                base="$(basename "$target")"
+                rmdir -- "$target" >/dev/null 2>&1 || true
+            elif [ "$mode" = "trash" ] && [ -d "$TRASH_DIR" ] && [ ! -L "$TRASH_DIR" ]; then
+                base="$(basename -- "$target")"
                 dest="$TRASH_DIR/$base"
-                if [ -e "$dest" ]; then
-                    dest="$TRASH_DIR/${base}.$(date +%s)"
+                if [ -e "$dest" ] || [ -L "$dest" ]; then
+                    dest="$TRASH_DIR/${base}.$$.$(date +%s)"
                 fi
-                mv "$target" "$dest" >/dev/null 2>&1 || rm -rf -- "$target"
+                mv -- "$target" "$dest" >/dev/null 2>&1 || rm -rf -- "$target"
             else
                 rm -rf -- "$target"
             fi
-        done < "$MANIFEST"
+        done
         exit 0
         """
 
-        do {
-            try lines.joined(separator: "\n").appending("\n").write(to: manifestURL, atomically: true, encoding: .utf8)
-            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: manifestURL.path)
-            try script.write(to: scriptURL, atomically: true, encoding: .utf8)
-            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
-        } catch {
-            return items.map { ExecutionItemOutcomeDTO(path: $0.path, status: .failed, sizeBytes: $0.sizeBytes, note: error.localizedDescription) }
-        }
-
-        let trashDir = fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash").path
         let appleScript = """
         on run argv
-            set scriptPath to item 1 of argv
-            set manifestPath to item 2 of argv
+            set inlineScript to item 1 of argv
+            set manifestB64 to item 2 of argv
             set trashPath to item 3 of argv
-            do shell script "/bin/sh " & quoted form of scriptPath & " " & quoted form of manifestPath & " " & quoted form of trashPath with administrator privileges
+            set homePath to item 4 of argv
+            do shell script "/bin/sh -c " & quoted form of inlineScript & " -- " & quoted form of manifestB64 & " " & quoted form of trashPath & " " & quoted form of homePath with administrator privileges
         end run
         """
 
         let res = await ProcessRunner.runAsync(
             "/usr/bin/osascript",
-            arguments: ["-e", appleScript, scriptURL.path, manifestURL.path, trashDir]
+            arguments: ["-e", appleScript, inlineScript, manifestB64, trashDir, homeDir]
         )
+
+        if !res.succeeded && res.stderr.contains("MAITILS_VALIDATOR_UNAVAILABLE") {
+            let note = L10n.tr("Target validator unavailable (python3 missing); nothing was removed")
+            return preFailed + validItems.map {
+                ExecutionItemOutcomeDTO(path: $0.path, status: .failed, sizeBytes: $0.sizeBytes, note: note)
+            }
+        }
 
         let cancelled = !res.succeeded && (res.stderr.contains("-128") || res.stderr.lowercased().contains("cancel"))
         if cancelled {
             let note = L10n.tr("Administrator authorization cancelled")
-            return items.map { ExecutionItemOutcomeDTO(path: $0.path, status: .skipped, sizeBytes: $0.sizeBytes, note: note) }
+            return preFailed + validItems.map {
+                ExecutionItemOutcomeDTO(path: $0.path, status: .skipped, sizeBytes: $0.sizeBytes, note: note)
+            }
         }
 
-        return items.map { item in
+        return preFailed + validItems.map { item in
             let gone = !Self.itemExistsOnDisk(item.path)
             if gone {
                 return ExecutionItemOutcomeDTO(

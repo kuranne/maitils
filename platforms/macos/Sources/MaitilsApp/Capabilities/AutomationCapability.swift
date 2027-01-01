@@ -178,7 +178,7 @@ final class AutomationCapability: HostPluginCapability {
                         target: event.target,
                         targetNames: event.targetNames
                     ),
-                    isExternalURL: false
+                    isExternalURL: event.isExternalURL
                 )
             }
         reconfigureListeners()
@@ -314,9 +314,19 @@ final class AutomationCapability: HostPluginCapability {
         return config.rules.map { LocalizedOptionDTO(value: $0.id, label: $0.name) }
     }
 
+    var allowsExternalUrlTriggers: Bool { config.allowUrlTriggers }
+
     func invokeAutomationAction(
         action: String,
         params: [String: PluginJSONValueDTO]
+    ) -> Result<String?, PluginBridgeError> {
+        invokeAutomationAction(action: action, params: params, isExternalURL: false)
+    }
+
+    func invokeAutomationAction(
+        action: String,
+        params: [String: PluginJSONValueDTO],
+        isExternalURL: Bool
     ) -> Result<String?, PluginBridgeError> {
         guard config.enabled else {
             return .failure(PluginBridgeError("Automation is disabled"))
@@ -333,7 +343,7 @@ final class AutomationCapability: HostPluginCapability {
         guard activeDispatchDepth < config.maxLoopDepth else {
             return .failure(PluginBridgeError("Loop guard stopped rule '\(ruleID)' (depth ≥ \(config.maxLoopDepth))"))
         }
-        runRule(id: ruleID, ignoreCooldown: true, isExternalURL: false)
+        runRule(id: ruleID, ignoreCooldown: true, isExternalURL: isExternalURL)
         return .success("Started rule '\(ruleID)'")
     }
 
@@ -1193,6 +1203,9 @@ final class AutomationCapability: HostPluginCapability {
                 }
                 return .failure(PluginBridgeError("Unhandled Maitils URL: \(trimmed)"))
             }
+            if isExternalURL && !MaitilsSecurityValidators.isAllowedExternalWebURL(url) {
+                return .failure(PluginBridgeError("Non-HTTP(S) URL '\(trimmed)' is blocked for external URL triggers"))
+            }
             if NSWorkspace.shared.open(url) {
                 return .success(trimmed)
             }
@@ -1219,7 +1232,8 @@ final class AutomationCapability: HostPluginCapability {
             return PluginBus.shared.invokeAutomationAction(
                 pluginID: step.pluginID,
                 action: step.action,
-                params: step.params
+                params: step.params,
+                isExternalURL: isExternalURL
             )
 
         case "open_app":
@@ -1266,6 +1280,9 @@ final class AutomationCapability: HostPluginCapability {
             return .success("Quit \(raw)")
 
         case "open_path":
+            if isExternalURL {
+                return .failure(PluginBridgeError("Opening local paths is blocked for external URL triggers"))
+            }
             let raw = step.path.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !raw.isEmpty else { return .failure(PluginBridgeError("Empty path")) }
             let expanded = (raw as NSString).expandingTildeInPath
@@ -1278,6 +1295,9 @@ final class AutomationCapability: HostPluginCapability {
             return .failure(PluginBridgeError("Failed to open '\(raw)'"))
 
         case "run_shortcut":
+            if isExternalURL {
+                return .failure(PluginBridgeError("Shortcuts are blocked for external URL triggers"))
+            }
             let shortcutName = step.name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !shortcutName.isEmpty else { return .failure(PluginBridgeError("Empty Shortcut name")) }
             let res = await ProcessRunner.runAsync(
@@ -1311,6 +1331,9 @@ final class AutomationCapability: HostPluginCapability {
             return .success("Notified '\(finalTitle)'")
 
         case "app_command":
+            if isExternalURL {
+                return .failure(PluginBridgeError("App scripting commands are blocked for external URL triggers"))
+            }
             if step.operation == "set_property" {
                 return await SdefInspector.shared.setProperty(
                     bundleID: step.bundleID,

@@ -41,17 +41,97 @@ pub enum TriggerKey {
     CapsLock,
 }
 
+/// Platform-agnostic logical key identifier decoupled from OS-specific virtual key codes (`M-05`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogicalKey {
+    Escape,
+    CapsLock,
+    RightOption,
+    RightCommand,
+    RightControl,
+    LeftControl,
+}
+
+impl LogicalKey {
+    /// Returns the macOS Carbon virtual key code (`CGKeyCode`).
+    pub const fn macos_key_code(self) -> u16 {
+        match self {
+            LogicalKey::Escape => 53,
+            LogicalKey::CapsLock => 57,
+            LogicalKey::RightOption => 61,
+            LogicalKey::RightCommand => 54,
+            LogicalKey::RightControl => 62,
+            LogicalKey::LeftControl => 59,
+        }
+    }
+
+    /// Returns the Windows Win32 virtual key code (`VK_*`).
+    pub const fn windows_vk_code(self) -> u16 {
+        match self {
+            LogicalKey::Escape => 0x1B,       // VK_ESCAPE
+            LogicalKey::CapsLock => 0x14,     // VK_CAPITAL
+            LogicalKey::RightOption => 0xA5,  // VK_RMENU
+            LogicalKey::RightCommand => 0x5C, // VK_RWIN
+            LogicalKey::RightControl => 0xA3, // VK_RCONTROL
+            LogicalKey::LeftControl => 0xA2,  // VK_LCONTROL
+        }
+    }
+
+    /// Returns the Linux `input-event-codes.h` evdev key code (`KEY_*`).
+    pub const fn linux_evdev_code(self) -> u16 {
+        match self {
+            LogicalKey::Escape => 1,        // KEY_ESC
+            LogicalKey::CapsLock => 58,     // KEY_CAPSLOCK
+            LogicalKey::RightOption => 100, // KEY_RIGHTALT
+            LogicalKey::RightCommand => 126,// KEY_RIGHTMETA
+            LogicalKey::RightControl => 97, // KEY_RIGHTCTRL
+            LogicalKey::LeftControl => 29,  // KEY_LEFTCTRL
+        }
+    }
+
+    /// Returns the USB HID Keyboard/Keypad Usage ID (page `0x07`).
+    pub const fn usb_hid_usage(self) -> u16 {
+        match self {
+            LogicalKey::Escape => 0x29,
+            LogicalKey::CapsLock => 0x39,
+            LogicalKey::RightOption => 0xE6,
+            LogicalKey::RightCommand => 0xE7,
+            LogicalKey::RightControl => 0xE4,
+            LogicalKey::LeftControl => 0xE0,
+        }
+    }
+}
+
 impl TriggerKey {
+    /// Returns the platform-agnostic logical key represented by this trigger.
+    pub const fn logical_key(self) -> LogicalKey {
+        match self {
+            TriggerKey::RightOption => LogicalKey::RightOption,
+            TriggerKey::RightCommand => LogicalKey::RightCommand,
+            TriggerKey::RightControl => LogicalKey::RightControl,
+            TriggerKey::LeftControl => LogicalKey::LeftControl,
+            TriggerKey::CapsLock => LogicalKey::CapsLock,
+        }
+    }
+
     /// Returns the macOS virtual key code monitored by `CGEventTap`.
     pub fn macos_key_code(self) -> u16 {
         match self {
-            TriggerKey::RightOption => 61,
-            TriggerKey::RightCommand => 54,
-            TriggerKey::RightControl => 62,
-            TriggerKey::LeftControl => 59,
             // Caps Lock is remapped to F18 at HID level so the LED and input source do not toggle.
             TriggerKey::CapsLock => 79,
+            other => other.logical_key().macos_key_code(),
         }
+    }
+
+    /// Returns the Windows Win32 virtual key code (`VK_*`) for this trigger.
+    pub fn windows_vk_code(self) -> u16 {
+        self.logical_key().windows_vk_code()
+    }
+
+    /// Returns the Linux evdev key code (`KEY_*`) for this trigger.
+    pub fn linux_evdev_code(self) -> u16 {
+        self.logical_key().linux_evdev_code()
     }
 
     /// Returns true when macOS should apply a temporary HID remap while this trigger is active.
@@ -74,12 +154,43 @@ pub enum TapAction {
 }
 
 impl TapAction {
+    /// Returns the platform-agnostic logical key synthesized for a quick tap, if any.
+    pub const fn logical_key(self) -> Option<LogicalKey> {
+        match self {
+            TapAction::Escape => Some(LogicalKey::Escape),
+            TapAction::CapsLock => Some(LogicalKey::CapsLock),
+            TapAction::None => None,
+        }
+    }
+
     /// Returns the macOS virtual key code synthesized for a quick tap, if any.
     pub fn macos_key_code(self) -> Option<u16> {
-        match self {
-            TapAction::Escape => Some(53),
-            TapAction::CapsLock => Some(57),
-            TapAction::None => None,
+        self.logical_key().map(LogicalKey::macos_key_code)
+    }
+
+    /// Returns the Windows virtual key code synthesized for a quick tap, if any.
+    pub fn windows_vk_code(self) -> Option<u16> {
+        self.logical_key().map(LogicalKey::windows_vk_code)
+    }
+
+    /// Returns the Linux evdev key code synthesized for a quick tap, if any.
+    pub fn linux_evdev_code(self) -> Option<u16> {
+        self.logical_key().map(LogicalKey::linux_evdev_code)
+    }
+
+    /// Returns the key code for the current target OS.
+    pub fn platform_key_code(self) -> Option<u16> {
+        #[cfg(target_os = "windows")]
+        {
+            self.windows_vk_code()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.linux_evdev_code()
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        {
+            self.macos_key_code()
         }
     }
 }
@@ -199,8 +310,10 @@ pub struct SuperKeyAction {
     pub kind: SuperKeyActionKind,
     /// Modifier bitmask (`MOD_CTRL | MOD_ALT | MOD_CMD [| MOD_SHIFT]`).
     pub modifier_mask: u8,
-    /// macOS virtual key code to synthesize when `kind == EmitTapKey`.
+    /// Platform-native virtual key code to synthesize when `kind == EmitTapKey`.
     pub tap_key_code: u16,
+    /// Platform-agnostic logical key to synthesize when `kind == EmitTapKey`.
+    pub tap_key: Option<LogicalKey>,
 }
 
 impl SuperKeyAction {
@@ -209,6 +322,7 @@ impl SuperKeyAction {
         kind: SuperKeyActionKind::PassThrough,
         modifier_mask: 0,
         tap_key_code: 0,
+        tap_key: None,
     };
 
     /// Drops the incoming OS event.
@@ -216,6 +330,7 @@ impl SuperKeyAction {
         kind: SuperKeyActionKind::Suppress,
         modifier_mask: 0,
         tap_key_code: 0,
+        tap_key: None,
     };
 
     /// Constructs a modifier-injection action.
@@ -224,7 +339,20 @@ impl SuperKeyAction {
             kind: SuperKeyActionKind::InjectModifiers,
             modifier_mask,
             tap_key_code: 0,
+            tap_key: None,
         }
+    }
+
+    /// Constructs a synthetic quick-tap key emission action from a logical key.
+    pub fn emit_tap_action(action: TapAction) -> Option<Self> {
+        let logical = action.logical_key()?;
+        let code = action.platform_key_code()?;
+        Some(Self {
+            kind: SuperKeyActionKind::EmitTapKey,
+            modifier_mask: 0,
+            tap_key_code: code,
+            tap_key: Some(logical),
+        })
     }
 
     /// Constructs a synthetic quick-tap key emission action.
@@ -233,6 +361,11 @@ impl SuperKeyAction {
             kind: SuperKeyActionKind::EmitTapKey,
             modifier_mask: 0,
             tap_key_code,
+            tap_key: match tap_key_code {
+                53 => Some(LogicalKey::Escape),
+                57 => Some(LogicalKey::CapsLock),
+                _ => None,
+            },
         }
     }
 }

@@ -36,14 +36,51 @@ final class NativeUIEventBridge: @unchecked Sendable {
     }
 }
 
+/// Thread-safe token registry keeping `NativeUIEventBridge` references alive across the C ABI
+/// without passing dangling unmanaged pointers (`MAC-03`).
+private final class NativeUIEventBridgeRegistry: @unchecked Sendable {
+    static let shared = NativeUIEventBridgeRegistry()
+
+    private let lock = NSLock()
+    private var nextToken: UInt = 1
+    private var bridges: [UInt: NativeUIEventBridge] = [:]
+
+    private init() {}
+
+    func register(_ bridge: NativeUIEventBridge) -> UInt {
+        lock.lock()
+        defer { lock.unlock() }
+        let token = nextToken
+        nextToken &+= 1
+        if nextToken == 0 { nextToken = 1 }
+        bridges[token] = bridge
+        return token
+    }
+
+    func unregister(_ token: UInt) {
+        guard token != 0 else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        bridges.removeValue(forKey: token)
+    }
+
+    func forward(token: UInt, json: String) {
+        guard token != 0 else { return }
+        lock.lock()
+        let bridge = bridges[token]
+        lock.unlock()
+        bridge?.forward(json)
+    }
+}
+
 private func nativeUIEventTrampoline(
     eventJSON: UnsafePointer<CChar>?,
     userData: UnsafeMutableRawPointer?
 ) {
     guard let eventJSON, let userData else { return }
     let text = String(cString: eventJSON)
-    let bridge = Unmanaged<NativeUIEventBridge>.fromOpaque(userData).takeUnretainedValue()
-    bridge.forward(text)
+    let token = UInt(bitPattern: userData)
+    NativeUIEventBridgeRegistry.shared.forward(token: token, json: text)
 }
 
 /// Live handle owning a dynamically loaded optional macOS native UI library and its `NSViewController`.
@@ -54,7 +91,7 @@ final class LoadedNativePluginUI {
     private let vcPointer: UnsafeMutableRawPointer
     private let updateFn: NativeUIUpdateContextFn?
     private let destroyFn: NativeUIDestroyFn?
-    private let eventBridge: NativeUIEventBridge
+    private let bridgeToken: UInt
     private var isDestroyed = false
 
     fileprivate init(
@@ -63,14 +100,14 @@ final class LoadedNativePluginUI {
         vcPointer: UnsafeMutableRawPointer,
         updateFn: NativeUIUpdateContextFn?,
         destroyFn: NativeUIDestroyFn?,
-        eventBridge: NativeUIEventBridge
+        bridgeToken: UInt
     ) {
         self.viewController = viewController
         self.dlHandle = dlHandle
         self.vcPointer = vcPointer
         self.updateFn = updateFn
         self.destroyFn = destroyFn
-        self.eventBridge = eventBridge
+        self.bridgeToken = bridgeToken
     }
 
     func updateContext(_ contextJSON: String) {
@@ -83,8 +120,13 @@ final class LoadedNativePluginUI {
     func destroy() {
         guard !isDestroyed else { return }
         isDestroyed = true
+        // Unregister event bridge first so any late async callback becomes a safe no-op.
+        NativeUIEventBridgeRegistry.shared.unregister(bridgeToken)
+        viewController.view.removeFromSuperview()
         destroyFn?(vcPointer)
-        dlclose(dlHandle)
+        // Intentionally do NOT call `dlclose(dlHandle)` after Swift/ObjC classes from the dylib
+        // have been instantiated (Apple Mach-O/ObjC runtime safety prevents unloading active classes).
+        _ = dlHandle
     }
 
     isolated deinit {
@@ -95,20 +137,13 @@ final class LoadedNativePluginUI {
 /// Loads optional per-OS Swift/AppKit native UI `.dylib` bundles guarded by Rust's crash sentinel.
 @MainActor
 enum NativePluginUILoader {
-    /// Resolves `<bundlePath>/Contents/MacOS/<libraryName>` or `<bundlePath>/<libraryName>`.
+    /// Resolves `<bundlePath>/Contents/MacOS/<libraryName>` or `<bundlePath>/<libraryName>`
+    /// with strict single-filename validation and canonical symlink containment.
     static func resolveLibraryPath(bundlePath: String, libraryName: String) -> String? {
-        let trimmed = libraryName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains("..") else { return nil }
-        let base = URL(fileURLWithPath: bundlePath, isDirectory: true)
-        let macosCandidate = base.appendingPathComponent("Contents/MacOS").appendingPathComponent(trimmed).path
-        if FileManager.default.fileExists(atPath: macosCandidate) {
-            return macosCandidate
-        }
-        let flatCandidate = base.appendingPathComponent(trimmed).path
-        if FileManager.default.fileExists(atPath: flatCandidate) {
-            return flatCandidate
-        }
-        return nil
+        MaitilsSecurityValidators.resolveCanonicalBundleLibrary(
+            bundlePath: bundlePath,
+            libraryName: libraryName
+        )
     }
 
     /// Attempts to load and initialize a plugin's optional macOS native UI library.
@@ -155,11 +190,13 @@ enum NativePluginUILoader {
         }
 
         let bridge = NativeUIEventBridge(handler: onEventJSON)
-        let userData = Unmanaged.passUnretained(bridge).toOpaque()
+        let bridgeToken = NativeUIEventBridgeRegistry.shared.register(bridge)
+        let userData = UnsafeMutableRawPointer(bitPattern: bridgeToken)
         let vcPtr: UnsafeMutableRawPointer? = contextJSON.withCString { ctxPtr in
             createFn(ctxPtr, nativeUIEventTrampoline, userData)
         }
         guard let vcPtr else {
+            NativeUIEventBridgeRegistry.shared.unregister(bridgeToken)
             dlclose(handle)
             return nil
         }
@@ -171,7 +208,7 @@ enum NativePluginUILoader {
             vcPointer: vcPtr,
             updateFn: updateFn,
             destroyFn: destroyFn,
-            eventBridge: bridge
+            bridgeToken: bridgeToken
         )
     }
 }

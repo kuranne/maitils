@@ -1,8 +1,29 @@
 //! Atomic per-module TOML file store backed by an XDG configuration directory.
 
-use std::fs;
+use std::collections::hash_map::RandomState;
+use std::fs::{self, OpenOptions};
+use std::hash::{BuildHasher, Hasher};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static NEXT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Returns an unpredictable `<pid>.<seq>.<rand>` suffix for sibling temp/staging paths.
+pub(crate) fn unique_temp_suffix() -> String {
+    let pid = std::process::id();
+    let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut hasher = RandomState::new().build_hasher();
+    hasher.write_u32(pid);
+    hasher.write_u64(seq);
+    hasher.write_u128(nanos);
+    format!("{pid}.{seq}.{:016x}", hasher.finish())
+}
 
 use crate::clipboard::ClipboardConfig;
 use crate::modules::ModuleId;
@@ -192,19 +213,19 @@ impl ConfigStore {
     }
 
     /// Resolves `<config_dir>/modules/<author>/<plugin>.toml` for a scoped `<author>/<plugin>` ID.
-    pub fn plugin_config_path(&self, plugin_id: &str) -> Result<PathBuf, String> {
+    pub fn plugin_config_path_in(config_dir: &Path, plugin_id: &str) -> Result<PathBuf, String> {
         let (author, name) = maitils_plugin_sdk::parse_scoped_plugin_id(plugin_id)?;
-        Ok(modules_directory(&self.config_dir)
+        Ok(modules_directory(config_dir)
             .join(author)
             .join(format!("{name}.toml")))
     }
 
-    /// Reads `<config_dir>/modules/<author>/<plugin>.toml` as a JSON object (returning `{}` when absent).
-    pub fn read_plugin_config_json(
-        &self,
+    /// Reads `<config_dir>/modules/<author>/<plugin>.toml` directly without opening unrelated core TOMLs.
+    pub fn read_plugin_config_file(
+        config_dir: &Path,
         plugin_id: &str,
     ) -> Result<(PathBuf, serde_json::Value), String> {
-        let path = self.plugin_config_path(plugin_id)?;
+        let path = Self::plugin_config_path_in(config_dir, plugin_id)?;
         if !path.exists() {
             return Ok((path, serde_json::Value::Object(serde_json::Map::new())));
         }
@@ -217,13 +238,13 @@ impl ConfigStore {
         Ok((path, json_val))
     }
 
-    /// Atomically writes a JSON object (stripping nulls) into `<config_dir>/modules/<plugin_id>.toml`.
-    pub fn write_plugin_config_json(
-        &mut self,
+    /// Atomically writes a plugin config TOML directly without opening unrelated core TOMLs.
+    pub fn write_plugin_config_file(
+        config_dir: &Path,
         plugin_id: &str,
         value: &serde_json::Value,
     ) -> Result<PathBuf, String> {
-        let path = self.plugin_config_path(plugin_id)?;
+        let path = Self::plugin_config_path_in(config_dir, plugin_id)?;
         let cleaned = strip_json_nulls(value);
         let toml_val: toml::Value = serde_json::from_value(cleaned)
             .map_err(|err| format!("Failed to convert config to TOML for {plugin_id}: {err}"))?;
@@ -233,6 +254,29 @@ impl ConfigStore {
             "# Maitils plugin configuration for {plugin_id}.\n# Edits saved to this file take effect immediately.\n\n{body}"
         );
         atomic_write(&path, &content)?;
+        Ok(path)
+    }
+
+    /// Resolves `<config_dir>/modules/<author>/<plugin>.toml` for a scoped `<author>/<plugin>` ID.
+    pub fn plugin_config_path(&self, plugin_id: &str) -> Result<PathBuf, String> {
+        Self::plugin_config_path_in(&self.config_dir, plugin_id)
+    }
+
+    /// Reads `<config_dir>/modules/<author>/<plugin>.toml` as a JSON object (returning `{}` when absent).
+    pub fn read_plugin_config_json(
+        &self,
+        plugin_id: &str,
+    ) -> Result<(PathBuf, serde_json::Value), String> {
+        Self::read_plugin_config_file(&self.config_dir, plugin_id)
+    }
+
+    /// Atomically writes a JSON object (stripping nulls) into `<config_dir>/modules/<plugin_id>.toml`.
+    pub fn write_plugin_config_json(
+        &mut self,
+        plugin_id: &str,
+        value: &serde_json::Value,
+    ) -> Result<PathBuf, String> {
+        let path = Self::write_plugin_config_file(&self.config_dir, plugin_id, value)?;
         self.last_saved_unix_ms = current_unix_ms();
         Ok(path)
     }
@@ -424,11 +468,16 @@ fn migrate_legacy_wallpaper_machine(mut config: MuactlnConfig) -> MuactlnConfig 
     config
 }
 
-/// Writes `content` to a sibling temp file and atomically renames it over `target`.
-fn atomic_write(target: &Path, content: &str) -> Result<(), String> {
+/// Writes `bytes` to a unique sibling temp file, calls `sync_all()`, and atomically renames
+/// it over `target` (with brief backoff retries on Windows sharing/AV locks).
+pub(crate) fn atomic_write_file(
+    target: &Path,
+    bytes: &[u8],
+    private_mode: bool,
+) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)
-            .map_err(|err| format!("Failed to create config directory {}: {err}", parent.display()))?;
+            .map_err(|err| format!("Failed to create directory {}: {err}", parent.display()))?;
     }
 
     let tmp_name = format!(
@@ -437,18 +486,70 @@ fn atomic_write(target: &Path, content: &str) -> Result<(), String> {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("config.toml"),
-        std::process::id()
+        unique_temp_suffix()
     );
     let tmp_path = target.with_file_name(tmp_name);
 
-    fs::write(&tmp_path, content.as_bytes())
-        .map_err(|err| format!("Failed to write temp config {}: {err}", tmp_path.display()))?;
+    let write_res = (|| -> Result<(), String> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        if private_mode {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts
+            .open(&tmp_path)
+            .map_err(|err| format!("Failed to create temp file {}: {err}", tmp_path.display()))?;
+        file.write_all(bytes)
+            .map_err(|err| format!("Failed to write temp file {}: {err}", tmp_path.display()))?;
+        file.sync_all()
+            .map_err(|err| format!("Failed to sync temp file {}: {err}", tmp_path.display()))?;
+        #[cfg(unix)]
+        if private_mode {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))
+                .map_err(|err| format!("Failed to set permissions on {}: {err}", tmp_path.display()))?;
+        }
+        Ok(())
+    })();
 
-    if let Err(err) = fs::rename(&tmp_path, target) {
+    if let Err(err) = write_res {
         let _ = fs::remove_file(&tmp_path);
-        return Err(format!("Failed to replace {}: {err}", target.display()));
+        return Err(err);
     }
-    Ok(())
+
+    let mut last_err = None;
+    #[cfg(windows)]
+    let attempts = 5;
+    #[cfg(not(windows))]
+    let attempts = 1;
+
+    for attempt in 0..attempts {
+        match fs::rename(&tmp_path, target) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                #[cfg(windows)]
+                if err.kind() == std::io::ErrorKind::PermissionDenied && attempt + 1 < attempts {
+                    std::thread::sleep(std::time::Duration::from_millis(10u64 << attempt));
+                    last_err = Some(err);
+                    continue;
+                }
+                let _ = attempt;
+                last_err = Some(err);
+                break;
+            }
+        }
+    }
+
+    let _ = fs::remove_file(&tmp_path);
+    let err = last_err.unwrap_or_else(|| std::io::Error::other("rename failed"));
+    Err(format!("Failed to replace {}: {err}", target.display()))
+}
+
+/// Writes `content` to a sibling temp file and atomically renames it over `target`.
+fn atomic_write(target: &Path, content: &str) -> Result<(), String> {
+    atomic_write_file(target, content.as_bytes(), false)
 }
 
 /// Removes `null` entries from JSON objects/arrays so `toml::Value` serialization succeeds cleanly.
@@ -664,5 +765,38 @@ app_whitelist = ["com.spotify.client"]
             .expect("read scoped config");
         assert_eq!(loaded["enabled"], serde_json::json!(true));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn concurrent_direct_plugin_config_writes_do_not_collide() {
+        use std::sync::Arc;
+        use std::thread;
+
+        let dir = Arc::new(temp_dir("concurrent-atomic"));
+        let mut handles = Vec::new();
+        for i in 0..8usize {
+            let d = Arc::clone(&dir);
+            handles.push(thread::spawn(move || {
+                for j in 0..10usize {
+                    let payload = serde_json::json!({ "worker": i, "iter": j });
+                    ConfigStore::write_plugin_config_file(&d, "kuranne/atomic-test", &payload)
+                        .expect("atomic write should succeed without temp collision");
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let (_, final_val) =
+            ConfigStore::read_plugin_config_file(&dir, "kuranne/atomic-test").expect("read back");
+        assert!(final_val.get("worker").is_some());
+
+        // Confirm unique_temp_suffix emits distinct unpredictable suffixes.
+        let s1 = unique_temp_suffix();
+        let s2 = unique_temp_suffix();
+        assert_ne!(s1, s2);
+        assert_eq!(s1.split('.').count(), 3);
+
+        let _ = fs::remove_dir_all(&*dir);
     }
 }

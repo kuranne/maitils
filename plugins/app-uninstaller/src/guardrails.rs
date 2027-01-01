@@ -46,7 +46,12 @@ fn trim_trailing_slash(raw: &str) -> &str {
 }
 
 fn has_traversal_or_null(raw: &str) -> bool {
-    if raw.is_empty() || raw.contains('\0') {
+    if raw.is_empty()
+        || raw.contains('\0')
+        || raw.contains('\n')
+        || raw.contains('\r')
+        || raw.contains('\t')
+    {
         return true;
     }
     let path = Path::new(raw);
@@ -279,22 +284,119 @@ fn is_within_allowed_cleanup_area(path: &str, home: &str) -> bool {
     is_home_dotfile_child(norm, norm_home)
 }
 
+fn check_canonical_allowed(target: &Path, home: &str) -> Result<(), String> {
+    let target_str = target.to_string_lossy();
+    if is_protected_system_prefix(&target_str) || is_maitils_path(&target_str) {
+        return Err(format!("Symlink target resolves to protected location: {target_str}"));
+    }
+    // Canonical macOS system aliases (`/var` -> `/private/var`, `/tmp` -> `/private/tmp`) are fine
+    // as long as the resolved path itself still stays within allowed cleanup roots.
+    if !is_within_allowed_cleanup_area(&target_str, home) {
+        return Err(format!(
+            "Symlink target resolves outside allowed cleanup roots: {target_str}"
+        ));
+    }
+    Ok(())
+}
+
 fn check_symlink_escape(path: &str, home: &str) -> Result<(), String> {
     let p = Path::new(path);
-    // Only inspect if path currently exists on disk and is a symlink.
+
+    // 1. Walk upward to locate the deepest existing ancestor and collect trailing segments.
+    //    Canonicalize it so intermediate directory symlinks cannot escape allowed cleanup roots.
+    let mut existing = p;
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while !existing.exists() && std::fs::symlink_metadata(existing).is_err() {
+        if let Some(name) = existing.file_name() {
+            tail.push(name.to_os_string());
+        }
+        match existing.parent() {
+            Some(parent) if parent != existing => existing = parent,
+            _ => break,
+        }
+    }
+
+    if let Ok(mut resolved) = std::fs::canonicalize(existing) {
+        for seg in tail.into_iter().rev() {
+            resolved.push(seg);
+        }
+        // Only apply when the path actually traversed a symlink or alias (or verify parent chain).
+        let canonical_home = std::fs::canonicalize(home).unwrap_or_else(|_| PathBuf::from(home));
+        let home_str = canonical_home.to_string_lossy();
+        // Check against both configured home and canonicalized home (handles /var or symlinked homes).
+        if check_canonical_allowed(&resolved, home).is_err()
+            && check_canonical_allowed(&resolved, &home_str).is_err()
+        {
+            return check_canonical_allowed(&resolved, home);
+        }
+    }
+
+    // 2. If the leaf itself is a symlink (including dangling symlinks), inspect its target directly.
     if let Ok(meta) = std::fs::symlink_metadata(p) {
         if meta.file_type().is_symlink() {
             if let Ok(target) = std::fs::canonicalize(p) {
-                let target_str = target.to_string_lossy();
-                if is_protected_system_prefix(&target_str) || is_maitils_path(&target_str) {
-                    return Err(format!("Symlink target resolves to protected location: {target_str}"));
+                let canonical_home = std::fs::canonicalize(home).unwrap_or_else(|_| PathBuf::from(home));
+                let home_str = canonical_home.to_string_lossy();
+                if check_canonical_allowed(&target, home).is_err()
+                    && check_canonical_allowed(&target, &home_str).is_err()
+                {
+                    return check_canonical_allowed(&target, home);
                 }
-                if !is_within_allowed_cleanup_area(&target_str, home) {
-                    return Err(format!("Symlink target resolves outside allowed cleanup roots: {target_str}"));
+            } else if let Ok(raw_link) = std::fs::read_link(p) {
+                let joined = if raw_link.is_absolute() {
+                    raw_link
+                } else {
+                    p.parent().unwrap_or_else(|| Path::new("/")).join(raw_link)
+                };
+                if joined
+                    .components()
+                    .any(|c| matches!(c, Component::ParentDir))
+                {
+                    return Err(format!(
+                        "Dangling symlink contains parent traversal: {}",
+                        joined.display()
+                    ));
+                }
+                let joined_str = joined.to_string_lossy();
+                if is_protected_system_prefix(&joined_str) || is_maitils_path(&joined_str) {
+                    return Err(format!(
+                        "Dangling symlink points to protected location: {joined_str}"
+                    ));
                 }
             }
         }
     }
+
+    // 3. Reject any intermediate symlink between `home` (or allowed root) and the leaf if it
+    //    points outside allowed cleanup areas (already caught by canonicalize above for existing
+    //    paths; also inspect explicit ancestor metadata for broken parent links).
+    let mut cur = p.parent();
+    while let Some(dir) = cur {
+        if dir == Path::new("/") || dir == Path::new(home) {
+            break;
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(dir) {
+            if meta.file_type().is_symlink() {
+                let target = std::fs::canonicalize(dir).map_err(|_| {
+                    format!("Unresolvable symlink ancestor: {}", dir.display())
+                })?;
+                let canonical_home =
+                    std::fs::canonicalize(home).unwrap_or_else(|_| PathBuf::from(home));
+                let home_str = canonical_home.to_string_lossy();
+                if check_canonical_allowed(&target, home).is_err()
+                    && check_canonical_allowed(&target, &home_str).is_err()
+                {
+                    return Err(format!(
+                        "Intermediate symlink escapes allowed cleanup roots: {} -> {}",
+                        dir.display(),
+                        target.display()
+                    ));
+                }
+            }
+        }
+        cur = dir.parent();
+    }
+
     Ok(())
 }
 
@@ -423,4 +525,67 @@ pub fn validate_deletion_targets(
         .iter()
         .map(|t| validate_single_target(&t.path, t.rmdir_only, home_dir, protected_apps))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn rejects_control_characters_in_paths() {
+        for bad in [
+            "/Users/test/Library/Caches/foo\nbar",
+            "/Users/test/Library/Caches/foo\tbar",
+            "/Users/test/Library/Caches/foo\rbar",
+            "/Users/test/Library/Caches/foo\0bar",
+        ] {
+            let res = validate_single_target(bad, false, "/Users/test", &[]);
+            assert!(!res.allowed, "should reject {bad:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_intermediate_directory_symlink_escape() {
+        use std::os::unix::fs::symlink;
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("maitils-guard-{}-{nanos}", std::process::id()));
+        let home = base.join("home");
+        let outside = base.join("outside");
+        let app_support = home.join("Library/Application Support");
+        fs::create_dir_all(&app_support).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let secret = outside.join("keep.txt");
+        fs::write(&secret, b"important").unwrap();
+
+        let evil_dir = app_support.join("EvilLink");
+        symlink(&outside, &evil_dir).unwrap();
+
+        let candidate = evil_dir.join("keep.txt");
+        let res = validate_single_target(
+            candidate.to_str().unwrap(),
+            false,
+            home.to_str().unwrap(),
+            &[],
+        );
+        assert!(!res.allowed, "intermediate symlink escape must be blocked: {res:?}");
+
+        // Also test non-existent leaf under an escaping intermediate symlink.
+        let future_candidate = evil_dir.join("missing.txt");
+        let res2 = validate_single_target(
+            future_candidate.to_str().unwrap(),
+            false,
+            home.to_str().unwrap(),
+            &[],
+        );
+        assert!(!res2.allowed, "future leaf under escaping symlink must be blocked: {res2:?}");
+
+        let _ = fs::remove_dir_all(base);
+    }
 }
