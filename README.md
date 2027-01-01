@@ -33,9 +33,17 @@
 
 ## Showcase
 
-### Automation + Workspace Flow
+### Command Palette
 
-Chain event-driven **`WHEN / IF / THEN-ELSE`** rules across installed plugins with decoupled **Dock Profiles** and **Bunch-style TOML Workspaces**. A single trigger (media playback, app launch/focus, power state, hotkey, or Apple Shortcut) can switch workspaces, adjust your Dock and Menu Bar, invoke `sdef` App Commands, and temporarily mute or pause other plugins — then cleanly restore everything when you leave.
+One unified Liquid Glass launcher (`⌥Space`) that dynamically indexes installed `PluginBus` actions, host controls, macOS apps, menu items (`>`), and clipboard history (`cb `) — with zero hardcoding. Choose between two presentation modes sharing the same pure-Rust fuzzy/frecency core:
+
+- **`Glass Stage`** *(floating center, zero permissions)* — Detached Liquid Glass search card with an 8-column customizable `palette.widget` strip above it.
+- **`Desktop Curtain`** *(2× notch pull-down, optional Screen Recording)* — Single-frame `ScreenCaptureKit` snapshot slides down over `#000000` revealing a 16-cell widget bar flanking the centered search pill under the notch.
+- **Widgets & Instant Answers** — Drag, resize (`1–8u`), add (`+`), or remove (`×`) plugin widgets while holding `⌘`; live `8u` `result_card` hero cards unify built-in calculator/unit conversion with `Layout Typo Fixer` (`l;ylfu → สวัสดี`) and `Keep Awake` (`awake 45m`). Navigate fast with **`⌘1–9`**, inline **`Tab`** argument chips, and the **`⌘K`** Action Drawer.
+
+### Automation + Workspace Flow + WallpaperMachine.app
+
+Chain event-driven **`WHEN / IF / THEN-ELSE`** rules across installed plugins with decoupled **Dock Profiles**, **Bunch-style TOML Workspaces**, and external macOS apps such as **[WallpaperMachine.app](https://github.com/MMFoundation/WallpaperMachine)**. A single trigger (media playback via `MediaRemoteAdapter`, app launch/focus, power state, hotkey, or Apple Shortcut) can switch workspaces, adjust your Dock and Menu Bar, trigger live wallpaper changes in WallpaperMachine.app via URL hooks or `sdef` App Commands, and temporarily mute or pause other plugins — then cleanly restore everything when you leave.
 
 <p align="center">
   <img src="assets/demos/automation-workspace.gif" alt="Maitils Automation and Workspace Flow demo" width="760">
@@ -78,9 +86,9 @@ Maitils requests **zero permissions out of the box**. You only grant permissions
 
 | Permission | Used By | Purpose |
 | --- | --- | --- |
-| **None** | Host App, `Audio Router`, `Drop Shelf`, `Menu Bar`, `Keep Awake` (standard), `Agent Noti` | Runs with zero privacy prompts |
+| **None** | Host App, `Command Palette` (`Glass Stage`), `Audio Router`, `Drop Shelf`, `Menu Bar`, `Keep Awake` (standard), `Agent Noti` | Runs with zero privacy prompts |
 | **Quick Look Extension** | `Quick Look` | One-time toggle in **System Settings → Login Items & Extensions → Quick Look** |
-| **Screen Recording** | `Screen OCR & QR` | In-process `ScreenCaptureKit` region capture (Clipboard/file scans need no permission) |
+| **Screen Recording** | `Screen OCR & QR`, `Command Palette` (`Desktop Curtain` pull-down, optional) | In-process `ScreenCaptureKit` capture (OCR Clipboard/file scans and `Glass Stage` need no permission) |
 | **Accessibility** | `Clipboard`, `Super Key`, `Layout Typo Fixer`, `Menu Action`, `Window Layout`, `Workspace Flow` (Dock/Menu Bar toggles) | `CGEventTap` hotkeys, synthetic `⌘V` auto-paste, `AXUIElement` window layout & `AXMenuBar` scanning |
 | **Automation (Apple Events)** | `Automation` (`sdef` App Commands & browser domain) | Non-OAuth app control & scriptable property queries |
 | **Admin / Scoped `sudoers`** *(optional)* | `Keep Awake` (Closed-Lid Mode only) | Runs `/usr/bin/pmset -a disablesleep 0/1` with automatic crash & low-battery recovery |
@@ -156,7 +164,7 @@ All 16 official plugins live under `plugins/` as standalone pure-Rust crates (AB
 | Category | Plugin | Version | Highlights |
 | --- | --- | :---: | --- |
 | **Automation** | **Automation** (`kuranne/automation`) | `0.5.0` | Sequential `WHEN / IF / THEN-ELSE` engine with 10 step kinds (`sdef` App Commands, typed plugin actions, URLs, apps, files, Shortcuts, notify, wait, opt-in shell), `system.app.property` conditions, grouped expressions `1 & (2 \| 3)`, and Apple Shortcuts trigger |
-| **Productivity** | **Command Palette** (`kuranne/command-palette`) | `0.1.0` | Unified Liquid Glass command palette (`⌥Space`) with Rust fuzzy/frecency ranking, `PluginBus` dynamic actions, host controls, app launcher, inline argument chips & calculator/unit converter |
+| **Productivity** | **Command Palette** (`kuranne/command-palette`) | `0.1.0` | Unified Liquid Glass palette (`⌥Space`) with `Glass Stage` & `Desktop Curtain` (2× notch pull-down), customizable 8/16-cell widgets (`1–8u`), live `8u` `result_card` answers, `⌘K` Action Drawer, `⌘1–9` quick run, `PluginBus` dynamic search (`>`, `cb `), inline `Tab` arg chips & calculator/unit converter |
 | **Productivity** | **Workspace Flow** (`kuranne/workspace-flow`) | `0.5.0` | Decoupled Dock Profiles + Bunch-style TOML Workspaces, dynamic manifest-driven `[plugin_overrides]`, switcher HUD, Dock right-click menu, Apple Shortcuts, and `maitils://` URLs |
 | **Productivity** | **Menu Action** (`kuranne/menu-action`) | `0.1.0` | Floating fuzzy menu bar command popup (`⌥M`), `⌘C` canonical path copy, per-app Recent items, and `PluginBus` click / checked / enabled hooks |
 | **Productivity** | **Window Layout** (`kuranne/window-layout`) | `0.1.0` | Window snapping/tiling (18 presets, `50→66→33%` cycling), multi-display saved layouts keyed by Display UUID, live Workspace Flow restore & `AXUIElement` palette (`⌥W`) |
