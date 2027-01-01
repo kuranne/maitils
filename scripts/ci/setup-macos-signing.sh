@@ -28,17 +28,25 @@ case "$MODE" in
             # shellcheck disable=SC2046
             security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
 
-            IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application:/{print $2; exit}')"
-            if [[ -z "$IDENTITY" ]]; then
-                echo "Error: No 'Developer ID Application' identity found in imported certificate." >&2
-                exit 1
-            fi
-
-            export_env "MAITILS_SIGN_IDENTITY" "$IDENTITY"
-            export_env "MAITILS_HARDENED_RUNTIME" "1"
             export_env "MAITILS_TEMP_KEYCHAIN" "$KEYCHAIN_PATH"
             export_env "MAITILS_TEMP_CERT" "$CERT_PATH"
-            echo "Configured Developer ID signing with Hardened Runtime."
+
+            IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" 2>/dev/null | awk -F'"' '/Developer ID Application:/{print $2; exit}' || true)"
+            if [[ -n "$IDENTITY" ]]; then
+                export_env "MAITILS_SIGN_IDENTITY" "$IDENTITY"
+                export_env "MAITILS_HARDENED_RUNTIME" "1"
+                echo "Configured Developer ID signing with Hardened Runtime."
+            else
+                # Fallback for self-signed/local Code Signing certs (untrusted on fresh CI runners, so omit -v).
+                FALLBACK_IDENTITY="$(security find-identity -p codesigning "$KEYCHAIN_PATH" 2>/dev/null | awk '/^[[:space:]]*[0-9]+\)/{print $2; exit}' || true)"
+                if [[ -z "$FALLBACK_IDENTITY" ]]; then
+                    echo "Error: No code-signing identity found in imported certificate." >&2
+                    exit 1
+                fi
+                export_env "MAITILS_SIGN_IDENTITY" "$FALLBACK_IDENTITY"
+                export_env "MAITILS_HARDENED_RUNTIME" "0"
+                echo "Configured self-signed/local code signing (Hardened Runtime disabled)."
+            fi
         else
             export_env "MAITILS_SIGN_IDENTITY" "-"
             export_env "MAITILS_HARDENED_RUNTIME" "0"
