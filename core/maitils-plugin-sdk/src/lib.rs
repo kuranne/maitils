@@ -1516,6 +1516,9 @@ impl HostHandle {
             err_ptr: *const c_char,
             ctx: *mut c_void,
         ) {
+            if ctx.is_null() {
+                return;
+            }
             let cap = &mut *(ctx as *mut ReplyCapture);
             if ok {
                 let ct = if ct_ptr.is_null() {

@@ -324,6 +324,12 @@ pub type MaitilsBusEventFn = unsafe extern "C" fn(
     user_data: *mut c_void,
 );
 
+/// Callback invoked by an RPC handler to deliver its response.
+///
+/// # Safety / Lifetime
+/// `reply_fn` and `reply_ctx` are only guaranteed valid **synchronously** for the duration
+/// of the [`MaitilsBusRpcFn`] invocation. Handlers MUST NOT store `reply_ctx` or invoke
+/// `reply_fn` asynchronously after returning.
 pub type MaitilsBusReplyFn = unsafe extern "C" fn(
     ok: bool,
     payload: MaitilsByteSlice,
@@ -332,6 +338,10 @@ pub type MaitilsBusReplyFn = unsafe extern "C" fn(
     user_data: *mut c_void,
 );
 
+/// Dynamic RPC handler signature (`M-06`).
+///
+/// # Safety / Lifetime
+/// Callers MUST invoke `reply_fn` synchronously before returning (at most once).
 pub type MaitilsBusRpcFn = unsafe extern "C" fn(
     endpoint: *const c_char,
     req: MaitilsByteSlice,
