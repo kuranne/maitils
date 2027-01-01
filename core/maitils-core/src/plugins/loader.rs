@@ -12,7 +12,7 @@ use std::ffi::CString;
 use std::mem::size_of;
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use libloading::Library;
 use maitils_abi::{
@@ -24,11 +24,19 @@ use maitils_abi::{
 use super::model::{PluginManifest, PLUGIN_API_VERSION};
 use crate::bus::{BoundConfigHooks, BoundHostContext, BusParticipant, NeutralPluginBus, UiCapsCheck};
 
-struct LoadedNativePlugin {
-    plugin_id: String,
-    bus: Arc<NeutralPluginBus>,
+struct PluginPointers {
     plugin_ptr: *mut MaitilsPlugin,
     ui_vtable: *const MaitilsPluginDeclarativeUiV1,
+}
+
+/// Live handle owning an ABI v5 dynamic library and its stateful plugin instance.
+///
+/// Lock ordering: ALWAYS call `self.bus.unregister_owner(&self.plugin_id)` BEFORE acquiring
+/// `self.pointers.write()`, and never hold `self.pointers` across `unregister_owner`.
+pub struct LoadedNativePlugin {
+    plugin_id: String,
+    bus: Arc<NeutralPluginBus>,
+    pointers: RwLock<PluginPointers>,
     _host_box: Box<BoundHostContext>,
     _raw_host: Box<MaitilsHost>,
     _library: Library,
@@ -36,17 +44,28 @@ struct LoadedNativePlugin {
 }
 
 unsafe impl Send for LoadedNativePlugin {}
+unsafe impl Sync for LoadedNativePlugin {}
 
 impl LoadedNativePlugin {
-    fn invoke_render_ui(&self, context_json: &str) -> Result<String, String> {
-        if self.ui_vtable.is_null() {
+    /// Returns the live manifest JSON extracted from the plugin dylib on load.
+    pub fn manifest_json(&self) -> &str {
+        &self.manifest_json
+    }
+
+    /// Invokes `render_ui` while holding only a shared `pointers` read lock.
+    pub fn invoke_render_ui(&self, context_json: &str) -> Result<String, String> {
+        let ptrs = self.pointers.read().unwrap_or_else(|e| e.into_inner());
+        if ptrs.plugin_ptr.is_null() {
+            return Err(format!("Plugin {} has been unloaded", self.plugin_id));
+        }
+        if ptrs.ui_vtable.is_null() {
             return Err(format!(
                 "Plugin {} does not expose {CAP_PLUGIN_UI_DECLARATIVE_V1}",
                 self.plugin_id
             ));
         }
         unsafe {
-            let vtable = &*self.ui_vtable;
+            let vtable = &*ptrs.ui_vtable;
             let Some(render_fn) = vtable.render_ui else {
                 return Err(format!(
                     "Plugin {} declarative UI vtable is missing render_ui",
@@ -54,7 +73,7 @@ impl LoadedNativePlugin {
                 ));
             };
             let buf = render_fn(
-                self.plugin_ptr,
+                ptrs.plugin_ptr,
                 MaitilsByteSlice::from_bytes(context_json.as_bytes()),
                 ptr::null(),
             );
@@ -65,15 +84,20 @@ impl LoadedNativePlugin {
         }
     }
 
-    fn invoke_handle_event(&self, context_json: &str, event_json: &str) -> Result<String, String> {
-        if self.ui_vtable.is_null() {
+    /// Invokes `handle_event` while holding only a shared `pointers` read lock.
+    pub fn invoke_handle_event(&self, context_json: &str, event_json: &str) -> Result<String, String> {
+        let ptrs = self.pointers.read().unwrap_or_else(|e| e.into_inner());
+        if ptrs.plugin_ptr.is_null() {
+            return Err(format!("Plugin {} has been unloaded", self.plugin_id));
+        }
+        if ptrs.ui_vtable.is_null() {
             return Err(format!(
                 "Plugin {} does not expose {CAP_PLUGIN_UI_DECLARATIVE_V1}",
                 self.plugin_id
             ));
         }
         unsafe {
-            let vtable = &*self.ui_vtable;
+            let vtable = &*ptrs.ui_vtable;
             let Some(handle_fn) = vtable.handle_event else {
                 return Err(format!(
                     "Plugin {} declarative UI vtable is missing handle_event",
@@ -81,7 +105,7 @@ impl LoadedNativePlugin {
                 ));
             };
             let buf = handle_fn(
-                self.plugin_ptr,
+                ptrs.plugin_ptr,
                 MaitilsByteSlice::from_bytes(context_json.as_bytes()),
                 MaitilsByteSlice::from_bytes(event_json.as_bytes()),
                 ptr::null(),
@@ -93,25 +117,30 @@ impl LoadedNativePlugin {
         }
     }
 
-    fn teardown(&mut self) {
-        if !self.plugin_ptr.is_null() {
-            unsafe {
-                if let Some(stop_fn) = (*self.plugin_ptr).stop {
-                    stop_fn(self.plugin_ptr);
-                }
-            }
-        }
-        // Always remove bus handlers, RPC endpoints, contracts, and interest watchers BEFORE destroy/dlclose.
+    /// Drains all in-flight bus callbacks, stops, unregisters any leftovers, and destroys the plugin.
+    /// `_library` (`dlclose`) is dropped only after the final `Arc<LoadedNativePlugin>` drops.
+    pub fn teardown(&self) {
+        // 1. Drain all in-flight bus/RPC/interest callbacks FIRST (before taking write lock).
         self.bus.unregister_owner(&self.plugin_id);
-        if !self.plugin_ptr.is_null() {
+
+        // 2. Wait for any in-flight render_ui / handle_event calls to finish.
+        let mut ptrs = self.pointers.write().unwrap_or_else(|e| e.into_inner());
+        if !ptrs.plugin_ptr.is_null() {
             unsafe {
-                if let Some(destroy_fn) = (*self.plugin_ptr).destroy {
-                    destroy_fn(self.plugin_ptr);
+                if let Some(stop_fn) = (*ptrs.plugin_ptr).stop {
+                    stop_fn(ptrs.plugin_ptr);
                 }
             }
-            self.plugin_ptr = ptr::null_mut();
+            // Safety pass in case `stop()` registered anything on the bus.
+            self.bus.unregister_owner(&self.plugin_id);
+            unsafe {
+                if let Some(destroy_fn) = (*ptrs.plugin_ptr).destroy {
+                    destroy_fn(ptrs.plugin_ptr);
+                }
+            }
+            ptrs.plugin_ptr = ptr::null_mut();
         }
-        self.ui_vtable = ptr::null();
+        ptrs.ui_vtable = ptr::null();
     }
 }
 
@@ -124,7 +153,7 @@ impl Drop for LoadedNativePlugin {
 /// Owns live `libloading::Library` handles and stateful ABI v5 plugin instances.
 pub struct NativePluginLoader {
     bus: Arc<NeutralPluginBus>,
-    loaded: HashMap<String, LoadedNativePlugin>,
+    loaded: HashMap<String, Arc<LoadedNativePlugin>>,
 }
 
 impl Default for NativePluginLoader {
@@ -154,6 +183,34 @@ impl NativePluginLoader {
             .map(|p| p.manifest_json.as_str())
     }
 
+    /// Returns the cloned `Arc` handle for a loaded plugin so callers can invoke outside locks.
+    pub fn get_loaded(&self, plugin_id: &str) -> Option<Arc<LoadedNativePlugin>> {
+        self.loaded.get(plugin_id).map(Arc::clone)
+    }
+
+    /// Inserts `plugin` if `plugin_id` is not already loaded; returns the existing handle on race.
+    pub fn insert_loaded(
+        &mut self,
+        plugin_id: String,
+        plugin: Arc<LoadedNativePlugin>,
+    ) -> Result<Arc<LoadedNativePlugin>, Arc<LoadedNativePlugin>> {
+        if let Some(existing) = self.loaded.get(&plugin_id) {
+            return Err(Arc::clone(existing));
+        }
+        self.loaded.insert(plugin_id, Arc::clone(&plugin));
+        Ok(plugin)
+    }
+
+    /// Removes and returns a loaded plugin handle so teardown/dlclose runs outside loader locks.
+    pub fn take_loaded(&mut self, plugin_id: &str) -> Option<Arc<LoadedNativePlugin>> {
+        self.loaded.remove(plugin_id)
+    }
+
+    /// Drains and returns all loaded plugin handles for lock-free teardown.
+    pub fn drain_all(&mut self) -> Vec<Arc<LoadedNativePlugin>> {
+        self.loaded.drain().map(|(_, p)| p).collect()
+    }
+
     /// Resolves and loads an ABI v5 `cdylib`, validates manifest/contracts, binds a scoped
     /// `MaitilsHost`, registers static contracts on the bus, and initializes the plugin instance.
     pub fn load(&mut self, bundle_dir: &Path, manifest: &PluginManifest) -> Result<String, String> {
@@ -171,6 +228,26 @@ impl NativePluginLoader {
         if let Some(existing) = self.loaded.get(&manifest.id) {
             return Ok(existing.manifest_json.clone());
         }
+        let loaded = Self::instantiate_plugin(
+            Arc::clone(&self.bus),
+            bundle_dir,
+            manifest,
+            config_hooks,
+            ui_caps,
+        )?;
+        let json = loaded.manifest_json.clone();
+        self.loaded.insert(manifest.id.clone(), loaded);
+        Ok(json)
+    }
+
+    /// Loads, validates, initializes, and starts a plugin without holding any loader mutex.
+    pub fn instantiate_plugin(
+        bus: Arc<NeutralPluginBus>,
+        bundle_dir: &Path,
+        manifest: &PluginManifest,
+        config_hooks: Option<BoundConfigHooks>,
+        ui_caps: Option<UiCapsCheck>,
+    ) -> Result<Arc<LoadedNativePlugin>, String> {
         if manifest.library.trim().is_empty() {
             return Err(format!(
                 "Plugin {} manifest is missing library field",
@@ -286,7 +363,7 @@ impl NativePluginLoader {
             live_manifest.has_permission("bus.publish_any"),
         );
         let mut host_box = Box::new(BoundHostContext {
-            bus: Arc::clone(&self.bus),
+            bus: Arc::clone(&bus),
             participant: participant.clone(),
             config_hooks,
             ui_caps,
@@ -296,25 +373,25 @@ impl NativePluginLoader {
         // Auto-register static manifest contracts on the Neutral PluginBus before create/init.
         for contract in &live_manifest.contracts {
             let desc_bytes = serde_json::to_vec(&contract.descriptor).unwrap_or_else(|_| b"{}".to_vec());
-            if let Err(err) = self.bus.advertise_contract(
+            if let Err(err) = bus.advertise_contract(
                 &participant,
                 &contract.contract_type,
                 &contract.id,
                 &desc_bytes,
             ) {
-                self.bus.unregister_owner(&live_manifest.id);
+                bus.unregister_owner(&live_manifest.id);
                 return Err(err);
             }
         }
 
         let plugin_ptr = unsafe { create_plugin(raw_host.as_ref(), ptr::null()) };
         if plugin_ptr.is_null() {
-            self.bus.unregister_owner(&live_manifest.id);
+            bus.unregister_owner(&live_manifest.id);
             return Err(format!("Plugin {} create_plugin returned NULL", manifest.id));
         }
         let plugin = unsafe { &*plugin_ptr };
         if (plugin.struct_size as usize) < size_of::<MaitilsPlugin>() {
-            self.bus.unregister_owner(&live_manifest.id);
+            bus.unregister_owner(&live_manifest.id);
             unsafe {
                 if let Some(destroy_fn) = plugin.destroy {
                     destroy_fn(plugin_ptr);
@@ -328,7 +405,7 @@ impl NativePluginLoader {
 
         let init_ok = unsafe { plugin.init.map(|f| f(plugin_ptr)).unwrap_or(true) };
         if !init_ok {
-            self.bus.unregister_owner(&live_manifest.id);
+            bus.unregister_owner(&live_manifest.id);
             unsafe {
                 if let Some(destroy_fn) = plugin.destroy {
                     destroy_fn(plugin_ptr);
@@ -339,7 +416,7 @@ impl NativePluginLoader {
 
         let start_ok = unsafe { plugin.start.map(|f| f(plugin_ptr)).unwrap_or(true) };
         if !start_ok {
-            self.bus.unregister_owner(&live_manifest.id);
+            bus.unregister_owner(&live_manifest.id);
             unsafe {
                 if let Some(destroy_fn) = plugin.destroy {
                     destroy_fn(plugin_ptr);
@@ -351,7 +428,15 @@ impl NativePluginLoader {
         let ui_vtable = unsafe {
             if let Some(get_ext) = plugin.get_extension {
                 let c_ui = CString::new(CAP_PLUGIN_UI_DECLARATIVE_V1).unwrap();
-                get_ext(plugin_ptr, c_ui.as_ptr()) as *const MaitilsPluginDeclarativeUiV1
+                let candidate =
+                    get_ext(plugin_ptr, c_ui.as_ptr()) as *const MaitilsPluginDeclarativeUiV1;
+                if !candidate.is_null()
+                    && ((*candidate).struct_size as usize) >= size_of::<MaitilsPluginDeclarativeUiV1>()
+                {
+                    candidate
+                } else {
+                    ptr::null()
+                }
             } else {
                 ptr::null()
             }
@@ -363,11 +448,13 @@ impl NativePluginLoader {
                 let c_int = CString::new(CAP_PLUGIN_BUS_INTEREST_V1).unwrap();
                 let int_ptr =
                     get_ext(plugin_ptr, c_int.as_ptr()) as *const MaitilsPluginBusInterestV1;
-                if !int_ptr.is_null() {
+                if !int_ptr.is_null()
+                    && ((*int_ptr).struct_size as usize) >= size_of::<MaitilsPluginBusInterestV1>()
+                {
                     if let Some(notify_fn) = (*int_ptr).on_topic_interest {
                         let p_addr = plugin_ptr as usize;
                         let prefix = format!("{}.*", live_manifest.id);
-                        let _ = self.bus.watch_interest(
+                        let _ = bus.watch_interest(
                             &participant,
                             &prefix,
                             Arc::new(move |topic, count| {
@@ -381,25 +468,23 @@ impl NativePluginLoader {
             }
         }
 
-        self.loaded.insert(
-            manifest.id.clone(),
-            LoadedNativePlugin {
-                plugin_id: manifest.id.clone(),
-                bus: Arc::clone(&self.bus),
+        Ok(Arc::new(LoadedNativePlugin {
+            plugin_id: manifest.id.clone(),
+            bus,
+            pointers: RwLock::new(PluginPointers {
                 plugin_ptr,
                 ui_vtable,
-                _host_box: host_box,
-                _raw_host: raw_host,
-                _library: library,
-                manifest_json: live_json.clone(),
-            },
-        );
-        Ok(live_json)
+            }),
+            _host_box: host_box,
+            _raw_host: raw_host,
+            _library: library,
+            manifest_json: live_json,
+        }))
     }
 
-    /// Unloads `plugin_id` in strict order (`stop` -> `bus.unregister_owner` -> `destroy` -> `dlclose`).
+    /// Unloads `plugin_id` in strict order (`bus.unregister_owner` -> `stop` -> `destroy` -> `dlclose`).
     pub fn unload(&mut self, plugin_id: &str) -> bool {
-        if let Some(mut loaded) = self.loaded.remove(plugin_id) {
+        if let Some(loaded) = self.loaded.remove(plugin_id) {
             loaded.teardown();
             drop(loaded);
             true

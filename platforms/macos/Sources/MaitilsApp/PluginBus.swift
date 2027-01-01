@@ -9,6 +9,14 @@ struct PluginTriggerEvent: Sendable {
     let id: String
     let target: String
     let targetNames: [String]
+    let isExternalURL: Bool
+
+    init(id: String, target: String = "", targetNames: [String] = [], isExternalURL: Bool = false) {
+        self.id = id
+        self.target = target
+        self.targetNames = targetNames
+        self.isExternalURL = isExternalURL
+    }
 }
 
 /// URL action enriched with owning plugin metadata for generic action-picker menus.
@@ -41,6 +49,8 @@ extension HostPluginCapability {
         query: [String: String],
         bypassExternalGate: Bool
     ) -> Bool { false }
+    /// Whether this capability permits execution triggered via an external `maitils://` URL (`MAC-04`).
+    var allowsExternalUrlTriggers: Bool { false }
     func currentOverrideValue(id: String) -> String? { nil }
     func applyOverride(id: String, value: String) -> String? { nil }
     func handleServiceCall(capability: String, action: String, payload: [String: Any]) -> Any? { nil }
@@ -51,6 +61,13 @@ extension HostPluginCapability {
         params: [String: PluginJSONValueDTO]
     ) -> Result<String?, PluginBridgeError> {
         .failure(PluginBridgeError("Unsupported automation action '\(action)'"))
+    }
+    func invokeAutomationAction(
+        action: String,
+        params: [String: PluginJSONValueDTO],
+        isExternalURL: Bool
+    ) -> Result<String?, PluginBridgeError> {
+        invokeAutomationAction(action: action, params: params)
     }
 }
 
@@ -328,18 +345,31 @@ final class PluginBus {
     // MARK: - Triggers
 
     /// Broadcasts a plugin trigger event onto Rust's `NeutralPluginBus` and Swift subscribers.
-    func emitTrigger(id: String, target: String = "", targetNames: [String] = []) {
+    func emitTrigger(
+        id: String,
+        target: String = "",
+        targetNames: [String] = [],
+        isExternalURL: Bool = false
+    ) {
         if let runtime {
             let payload: [String: Any] = [
                 "id": id,
                 "target": target,
                 "target_names": targetNames,
+                "is_external_url": isExternalURL,
             ]
             if let data = try? JSONSerialization.data(withJSONObject: payload) {
                 runtime.busPublish(topic: id, payload: data, contentType: "application/json")
             }
         }
-        triggerSubject.send(PluginTriggerEvent(id: id, target: target, targetNames: targetNames))
+        triggerSubject.send(
+            PluginTriggerEvent(
+                id: id,
+                target: target,
+                targetNames: targetNames,
+                isExternalURL: isExternalURL
+            )
+        )
     }
 
     /// Updates the set of external trigger/condition IDs needed by `subscriberID`.
@@ -417,12 +447,16 @@ final class PluginBus {
     func invokeAutomationAction(
         pluginID: String,
         action: String,
-        params: [String: PluginJSONValueDTO]
+        params: [String: PluginJSONValueDTO],
+        isExternalURL: Bool = false
     ) -> Result<String?, PluginBridgeError> {
         guard let cap = capabilities[pluginID]?.value else {
             return .failure(PluginBridgeError("Plugin '\(pluginID)' is not installed"))
         }
-        let result = cap.invokeAutomationAction(action: action, params: params)
+        if isExternalURL && !cap.allowsExternalUrlTriggers {
+            return .failure(PluginBridgeError("Plugin '\(pluginID)' blocks actions from external URL triggers"))
+        }
+        let result = cap.invokeAutomationAction(action: action, params: params, isExternalURL: isExternalURL)
         refreshHandlers[pluginID]?()
         return result
     }

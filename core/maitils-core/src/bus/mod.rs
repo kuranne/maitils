@@ -8,12 +8,70 @@
 //!
 //! Deadlock guarantee: the internal `Mutex<BusState>` is NEVER held while invoking any callback.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::mem::size_of;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+
+thread_local! {
+    /// Tracks active bus callback owners on the current thread so re-entrant
+    /// `unregister_owner` calls never wait on themselves.
+    static ACTIVE_BUS_OWNERS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+fn active_owner_depth(owner_id: &str) -> usize {
+    ACTIVE_BUS_OWNERS.with(|cell| cell.borrow().iter().filter(|id| id.as_str() == owner_id).count())
+}
+
+struct InFlightGuard<'a> {
+    bus: &'a NeutralPluginBus,
+    owner_id: String,
+    active_on_thread: bool,
+}
+
+impl<'a> InFlightGuard<'a> {
+    /// Must only be constructed after `state.in_flight[owner_id]` has been incremented under lock.
+    fn new(bus: &'a NeutralPluginBus, owner_id: String) -> Self {
+        ACTIVE_BUS_OWNERS.with(|cell| cell.borrow_mut().push(owner_id.clone()));
+        Self {
+            bus,
+            owner_id,
+            active_on_thread: true,
+        }
+    }
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        if self.active_on_thread {
+            ACTIVE_BUS_OWNERS.with(|cell| {
+                let mut stack = cell.borrow_mut();
+                if let Some(pos) = stack.iter().rposition(|id| id == &self.owner_id) {
+                    stack.remove(pos);
+                }
+            });
+            self.active_on_thread = false;
+        }
+        let mut state = self.bus.state.lock().unwrap_or_else(|e| e.into_inner());
+        let notify = if let Some(count) = state.in_flight.get_mut(&self.owner_id) {
+            if *count <= 1 {
+                state.in_flight.remove(&self.owner_id);
+                true
+            } else {
+                *count -= 1;
+                false
+            }
+        } else {
+            false
+        };
+        if notify {
+            self.bus.drain_cv.notify_all();
+        }
+    }
+}
 
 use maitils_abi::{
     MaitilsBusDiscoverFn, MaitilsBusEventFn, MaitilsBusInterestFn, MaitilsBusReplyFn,
@@ -178,12 +236,18 @@ struct BusState {
     contracts: BTreeMap<(String, String), ContractRecord>,
     interest_watchers: BTreeMap<u64, InterestWatcher>,
     topology_watchers: BTreeMap<u64, TopologyWatcher>,
+    /// Active callbacks executing per owner ID (drained by `unregister_owner` before `dlclose`).
+    in_flight: BTreeMap<String, usize>,
 }
 
 impl BusState {
     fn alloc_id(&mut self) -> u64 {
         self.next_id = self.next_id.wrapping_add(1).max(1);
         self.next_id
+    }
+
+    fn bump_in_flight(&mut self, owner_id: &str) {
+        *self.in_flight.entry(owner_id.to_string()).or_insert(0) += 1;
     }
 
     fn count_subscribers_for(&self, topic: &str) -> u32 {
@@ -196,9 +260,8 @@ impl BusState {
         count
     }
 
-    fn collect_interest_changes(&mut self) -> Vec<(InterestHandler, String, u32)> {
+    fn collect_interest_changes(&mut self) -> Vec<(String, InterestHandler, String, u32)> {
         let mut pending = Vec::new();
-        // Collect unique topic prefixes matched by exact checks.
         for watcher in self.interest_watchers.values_mut() {
             let new_count = self
                 .subscriptions
@@ -211,20 +274,29 @@ impl BusState {
             if new_count != watcher.last_count {
                 watcher.last_count = new_count;
                 pending.push((
+                    watcher.owner_id.clone(),
                     Arc::clone(&watcher.handler),
                     watcher.topic_prefix.clone(),
                     new_count,
                 ));
             }
         }
+        for (owner_id, _, _, _) in &pending {
+            self.bump_in_flight(owner_id);
+        }
         pending
     }
 
-    fn collect_topology_handlers(&self) -> Vec<TopologyHandler> {
-        self.topology_watchers
+    fn collect_topology_handlers(&mut self) -> Vec<(String, TopologyHandler)> {
+        let pending: Vec<(String, TopologyHandler)> = self
+            .topology_watchers
             .values()
-            .map(|w| Arc::clone(&w.handler))
-            .collect()
+            .map(|w| (w.owner_id.clone(), Arc::clone(&w.handler)))
+            .collect();
+        for (owner_id, _) in &pending {
+            self.bump_in_flight(owner_id);
+        }
+        pending
     }
 }
 
@@ -232,12 +304,36 @@ impl BusState {
 #[derive(Default)]
 pub struct NeutralPluginBus {
     state: Mutex<BusState>,
+    drain_cv: Condvar,
 }
 
 impl NeutralPluginBus {
     /// Creates an empty bus with no subscriptions, RPC handlers, or contracts.
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+
+    fn dispatch_interest(&self, updates: Vec<(String, InterestHandler, String, u32)>) {
+        // Pre-wrap every entry in an RAII guard so a panic in one callback still releases all counts.
+        let guarded: Vec<_> = updates
+            .into_iter()
+            .map(|(owner, cb, topic, count)| (InFlightGuard::new(self, owner), cb, topic, count))
+            .collect();
+        for (guard, cb, topic, count) in guarded {
+            cb(&topic, count);
+            drop(guard);
+        }
+    }
+
+    fn dispatch_topology(&self, handlers: Vec<(String, TopologyHandler)>) {
+        let guarded: Vec<_> = handlers
+            .into_iter()
+            .map(|(owner, cb)| (InFlightGuard::new(self, owner), cb))
+            .collect();
+        for (guard, cb) in guarded {
+            cb();
+            drop(guard);
+        }
     }
 
     /// Registers a subscription pattern (`<exact>` or `<prefix>.*` or `*`).
@@ -264,9 +360,7 @@ impl NeutralPluginBus {
             let updates = state.collect_interest_changes();
             (id, updates)
         };
-        for (cb, topic, count) in interest_updates {
-            cb(&topic, count);
-        }
+        self.dispatch_interest(interest_updates);
         Ok(sub_id)
     }
 
@@ -284,9 +378,7 @@ impl NeutralPluginBus {
             state.subscriptions.remove(&sub_id);
             state.collect_interest_changes()
         };
-        for (cb, topic, count) in interest_updates {
-            cb(&topic, count);
-        }
+        self.dispatch_interest(interest_updates);
     }
 
     /// Publishes an event payload to all matching subscribers outside the bus lock.
@@ -312,17 +404,24 @@ impl NeutralPluginBus {
         } else {
             content_type
         };
-        let handlers: Vec<EventHandler> = {
-            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            state
+        let handlers: Vec<(InFlightGuard<'_>, EventHandler)> = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let raw: Vec<(String, EventHandler)> = state
                 .subscriptions
                 .values()
                 .filter(|sub| topic_matches(&sub.pattern, topic))
-                .map(|sub| Arc::clone(&sub.handler))
+                .map(|sub| (sub.owner_id.clone(), Arc::clone(&sub.handler)))
+                .collect();
+            for (owner_id, _) in &raw {
+                state.bump_in_flight(owner_id);
+            }
+            raw.into_iter()
+                .map(|(owner_id, handler)| (InFlightGuard::new(self, owner_id), handler))
                 .collect()
         };
-        for handler in handlers {
+        for (guard, handler) in handlers {
             handler(topic, payload, ct, ext);
+            drop(guard);
         }
         Ok(())
     }
@@ -468,19 +567,26 @@ impl NeutralPluginBus {
         if !is_valid_bus_identifier(endpoint, false) {
             return BusRpcReply::Err(format!("Invalid RPC endpoint: {endpoint:?}"));
         }
-        let handler = {
-            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            state.rpcs.get(endpoint).map(|entry| Arc::clone(&entry.handler))
-        };
-        let Some(handler) = handler else {
-            return BusRpcReply::Err(format!("RPC endpoint not found: {endpoint}"));
+        let (guard, handler) = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let Some((owner_id, handler)) = state
+                .rpcs
+                .get(endpoint)
+                .map(|entry| (entry.owner_id.clone(), Arc::clone(&entry.handler)))
+            else {
+                return BusRpcReply::Err(format!("RPC endpoint not found: {endpoint}"));
+            };
+            state.bump_in_flight(&owner_id);
+            (InFlightGuard::new(self, owner_id), handler)
         };
         let ct = if content_type.is_empty() {
             "application/json"
         } else {
             content_type
         };
-        handler(endpoint, req, ct, ext)
+        let reply = handler(endpoint, req, ct, ext);
+        drop(guard);
+        reply
     }
 
     /// Advertises a generic contract entry (`entry_id` strictly scoped to `participant`).
@@ -523,9 +629,7 @@ impl NeutralPluginBus {
             );
             state.collect_topology_handlers()
         };
-        for cb in topology_handlers {
-            cb();
-        }
+        self.dispatch_topology(topology_handlers);
         Ok(())
     }
 
@@ -549,9 +653,7 @@ impl NeutralPluginBus {
             state.contracts.remove(&key);
             state.collect_topology_handlers()
         };
-        for cb in topology_handlers {
-            cb();
-        }
+        self.dispatch_topology(topology_handlers);
     }
 
     /// Lists all advertised contracts matching `contract_type` (or all when `contract_type` is empty/`"*"`).
@@ -572,7 +674,8 @@ impl NeutralPluginBus {
     }
 
     /// Atomically removes EVERY subscription, RPC endpoint, contract, interest watcher,
-    /// and topology watcher owned by `owner_id` (MUST be called before `dlclose`).
+    /// and topology watcher owned by `owner_id`, then blocks until all in-flight callbacks
+    /// owned by `owner_id` on other threads finish (MUST be called before `destroy`/`dlclose`).
     pub fn unregister_owner(&self, owner_id: &str) {
         let (interest_updates, topology_handlers) = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -588,14 +691,15 @@ impl NeutralPluginBus {
             } else {
                 Vec::new()
             };
+
+            let self_depth = active_owner_depth(owner_id);
+            while state.in_flight.get(owner_id).copied().unwrap_or(0) > self_depth {
+                state = self.drain_cv.wait(state).unwrap_or_else(|e| e.into_inner());
+            }
             (interest, topo)
         };
-        for (cb, topic, count) in interest_updates {
-            cb(&topic, count);
-        }
-        for cb in topology_handlers {
-            cb();
-        }
+        self.dispatch_interest(interest_updates);
+        self.dispatch_topology(topology_handlers);
     }
 }
 
@@ -1288,5 +1392,82 @@ mod tests {
                 content_type: "text/plain".into(),
             }
         );
+    }
+
+    #[test]
+    fn unregister_owner_drains_in_flight_callbacks() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Barrier;
+        use std::thread;
+        use std::time::Duration;
+
+        let bus = NeutralPluginBus::new();
+        let owner = BusParticipant::plugin("kuranne/drain", false);
+        let entered = Arc::new(Barrier::new(2));
+        let callback_done = Arc::new(AtomicBool::new(false));
+        let unregister_done = Arc::new(AtomicBool::new(false));
+
+        let entered_cb = Arc::clone(&entered);
+        let done_cb = Arc::clone(&callback_done);
+        bus.register_rpc(
+            &owner,
+            "kuranne/drain.slow",
+            Arc::new(move |_, _, _, _| {
+                entered_cb.wait();
+                thread::sleep(Duration::from_millis(80));
+                done_cb.store(true, Ordering::SeqCst);
+                BusRpcReply::Ok {
+                    payload: b"ok".to_vec(),
+                    content_type: "text/plain".into(),
+                }
+            }),
+        )
+        .unwrap();
+
+        let bus_rpc = Arc::clone(&bus);
+        let rpc_handle = thread::spawn(move || {
+            let reply = bus_rpc.call_rpc("kuranne/drain.slow", b"", "text/plain", ptr::null());
+            assert!(matches!(reply, BusRpcReply::Ok { .. }));
+        });
+
+        // Wait until RPC handler is guaranteed in-flight.
+        entered.wait();
+
+        let bus_unreg = Arc::clone(&bus);
+        let unreg_done = Arc::clone(&unregister_done);
+        let cb_done_check = Arc::clone(&callback_done);
+        let unreg_handle = thread::spawn(move || {
+            bus_unreg.unregister_owner("kuranne/drain");
+            // Must NOT return until the in-flight RPC callback has completed.
+            assert!(cb_done_check.load(Ordering::SeqCst));
+            unreg_done.store(true, Ordering::SeqCst);
+        });
+
+        thread::sleep(Duration::from_millis(20));
+        assert!(!unregister_done.load(Ordering::SeqCst));
+
+        rpc_handle.join().unwrap();
+        unreg_handle.join().unwrap();
+        assert!(callback_done.load(Ordering::SeqCst));
+        assert!(unregister_done.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn unregister_owner_from_own_callback_does_not_deadlock() {
+        let bus = NeutralPluginBus::new();
+        let owner = BusParticipant::plugin("kuranne/self", false);
+        let bus_cb = Arc::clone(&bus);
+        bus.subscribe(
+            &owner,
+            "kuranne/self.go",
+            Arc::new(move |_, _, _, _| {
+                bus_cb.unregister_owner("kuranne/self");
+            }),
+        )
+        .unwrap();
+
+        bus.publish(&owner, "kuranne/self.go", b"", "text/plain", ptr::null())
+            .unwrap();
+        assert_eq!(bus.subscriber_count("kuranne/self.go"), 0);
     }
 }

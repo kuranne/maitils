@@ -8,14 +8,14 @@
 //! - `maitils_string_free`
 //! - `maitils_buffer_free`
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::mem::size_of;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::ptr;
 use std::slice;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use maitils_abi::{
     MaitilsBusDiscoverFn, MaitilsBusEventFn, MaitilsBusReplyFn, MaitilsBusRpcFn,
@@ -276,16 +276,19 @@ struct RuntimeInner {
     superkey: SuperKeyEngine,
     clipboard: ClipboardEngine,
     plugins: PluginManager,
-    plugin_loader: NativePluginLoader,
     crash_guard: PluginCrashGuard,
 }
 
 /// Opaque handle exported across the C ABI.
 ///
-/// `bus` lives OUTSIDE `inner` so bus callbacks can re-enter `runtime` without deadlocking.
+/// `bus` and `plugin_loader` live OUTSIDE `inner` so plugin FFI calls and bus callbacks
+/// never hold `inner` (eliminating ABBA and same-thread re-entrant deadlocks).
 pub struct MaitilsRuntime {
     bus: Arc<NeutralPluginBus>,
     config_dir: PathBuf,
+    plugin_loader: Mutex<NativePluginLoader>,
+    loading_plugins: Mutex<HashSet<String>>,
+    loading_cv: Condvar,
     inner: Mutex<RuntimeInner>,
 }
 
@@ -443,12 +446,14 @@ pub extern "C" fn maitils_runtime_new(config_dir: *const c_char) -> *mut Maitils
         Box::into_raw(Box::new(MaitilsRuntime {
             bus,
             config_dir: dir,
+            plugin_loader: Mutex::new(plugin_loader),
+            loading_plugins: Mutex::new(HashSet::new()),
+            loading_cv: Condvar::new(),
             inner: Mutex::new(RuntimeInner {
                 store,
                 superkey,
                 clipboard,
                 plugins,
-                plugin_loader,
                 crash_guard,
             }),
         }))
@@ -465,8 +470,16 @@ pub extern "C" fn maitils_runtime_free(runtime: *mut MaitilsRuntime) {
         let boxed = Box::from_raw(runtime);
         if let Ok(mut inner) = boxed.inner.lock() {
             let _ = inner.clipboard.flush_if_dirty();
-            // Drop loader explicitly while runtime/bus are still intact.
-            let _ = std::mem::take(&mut inner.plugin_loader);
+        }
+        // Drain loaded plugins under the loader lock, then tear down and dlclose outside all locks.
+        let drained = boxed
+            .plugin_loader
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain_all();
+        for loaded in drained {
+            loaded.teardown();
+            drop(loaded);
         }
         boxed.bus.unregister_owner("host");
         drop(boxed);
@@ -834,25 +847,42 @@ unsafe extern "C" fn core_plugins_install_archive(
     archive_path: *const c_char,
     expected_sha256: *const c_char,
 ) -> *mut c_char {
-    with_runtime(runtime, |inner| {
+    if runtime.is_null() {
+        return ptr::null_mut();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let handle = &*runtime;
         let Some(id) = read_optional_str(plugin_id) else {
-            return to_json(&PluginOperationResult {
+            return into_c_string(to_json(&PluginOperationResult {
                 ok: false,
                 error: Some("Missing plugin_id".to_string()),
                 installed: None,
                 removed: false,
-            });
+            }));
         };
         let Some(archive) = read_optional_str(archive_path) else {
-            return to_json(&PluginOperationResult {
+            return into_c_string(to_json(&PluginOperationResult {
                 ok: false,
                 error: Some("Missing archive_path".to_string()),
                 installed: None,
                 removed: false,
-            });
+            }));
         };
         let sha = read_optional_str(expected_sha256).unwrap_or_default();
-        match inner
+
+        // Always unload an active plugin outside all locks before overwriting its bundle (H-02).
+        let active = handle
+            .plugin_loader
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_loaded(&id);
+        if let Some(loaded) = active {
+            loaded.teardown();
+            drop(loaded);
+        }
+
+        let mut inner = handle.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let json = match inner
             .plugins
             .install_from_archive(&id, &PathBuf::from(archive), &sha)
         {
@@ -871,26 +901,43 @@ unsafe extern "C" fn core_plugins_install_archive(
                 installed: None,
                 removed: false,
             }),
-        }
-    })
+        };
+        into_c_string(json)
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 unsafe extern "C" fn core_plugins_uninstall(
     runtime: *mut MaitilsRuntime,
     plugin_id: *const c_char,
 ) -> *mut c_char {
-    with_runtime(runtime, |inner| {
+    if runtime.is_null() {
+        return ptr::null_mut();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let handle = &*runtime;
         let Some(id) = read_optional_str(plugin_id) else {
-            return to_json(&PluginOperationResult {
+            return into_c_string(to_json(&PluginOperationResult {
                 ok: false,
                 error: Some("Missing plugin_id".to_string()),
                 installed: None,
                 removed: false,
-            });
+            }));
         };
-        let _ = inner.plugin_loader.unload(&id);
+
+        let active = handle
+            .plugin_loader
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_loaded(&id);
+        if let Some(loaded) = active {
+            loaded.teardown();
+            drop(loaded);
+        }
+
+        let mut inner = handle.inner.lock().unwrap_or_else(|e| e.into_inner());
         let _ = inner.crash_guard.clear_quarantine(&id);
-        match inner.plugins.uninstall(&id) {
+        let json = match inner.plugins.uninstall(&id) {
             Ok(removed) => to_json(&PluginOperationResult {
                 ok: true,
                 error: None,
@@ -903,8 +950,10 @@ unsafe extern "C" fn core_plugins_uninstall(
                 installed: None,
                 removed: false,
             }),
-        }
-    })
+        };
+        into_c_string(json)
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 unsafe extern "C" fn core_plugins_load(
@@ -914,71 +963,152 @@ unsafe extern "C" fn core_plugins_load(
     if runtime.is_null() {
         return ptr::null_mut();
     }
-    let config_dir = (&*runtime).config_dir.clone();
-    with_runtime(runtime, |inner| {
+    catch_unwind(AssertUnwindSafe(|| {
+        let handle = &*runtime;
         let Some(id) = read_optional_str(plugin_id) else {
-            return to_json(&NativePluginCallResult {
+            return into_c_string(to_json(&NativePluginCallResult {
                 ok: false,
                 error: Some("Missing plugin_id".into()),
                 payload: None,
-            });
+            }));
         };
-        if let Some(record) = inner.crash_guard.quarantined_entry(&id) {
-            return to_json(&NativePluginCallResult {
-                ok: false,
-                error: Some(format!("Disabled after previous crash: {}", record.reason)),
-                payload: None,
-            });
+
+        // Serialize concurrent loads of the same plugin ID without holding `inner` or `plugin_loader`.
+        struct LoadingGuard<'a> {
+            set: &'a Mutex<HashSet<String>>,
+            cv: &'a Condvar,
+            id: String,
         }
-        let Some(info) = inner.plugins.list_installed().into_iter().find(|p| p.id == id) else {
-            return to_json(&NativePluginCallResult {
-                ok: false,
-                error: Some(format!("Plugin {id} is not installed")),
-                payload: None,
-            });
+        impl Drop for LoadingGuard<'_> {
+            fn drop(&mut self) {
+                let mut set = self.set.lock().unwrap_or_else(|e| e.into_inner());
+                set.remove(&self.id);
+                self.cv.notify_all();
+            }
+        }
+        let _loading_guard = {
+            let mut set = handle
+                .loading_plugins
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            while set.contains(&id) {
+                set = handle.loading_cv.wait(set).unwrap_or_else(|e| e.into_inner());
+            }
+            if let Some(existing) = handle
+                .plugin_loader
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_loaded(&id)
+            {
+                return into_c_string(to_json(&NativePluginCallResult {
+                    ok: true,
+                    error: None,
+                    payload: Some(existing.manifest_json().to_string()),
+                }));
+            }
+            set.insert(id.clone());
+            LoadingGuard {
+                set: &handle.loading_plugins,
+                cv: &handle.loading_cv,
+                id: id.clone(),
+            }
         };
-        let _ = inner.crash_guard.begin_operation(&id, "load");
-        let load_res = inner.plugin_loader.load_with_hooks(
+
+        // Snapshot metadata and mark crash-guard under `inner`, then drop `inner` before loading.
+        let info = {
+            let mut inner = handle.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(record) = inner.crash_guard.quarantined_entry(&id) {
+                return into_c_string(to_json(&NativePluginCallResult {
+                    ok: false,
+                    error: Some(format!("Disabled after previous crash: {}", record.reason)),
+                    payload: None,
+                }));
+            }
+            let Some(info) = inner.plugins.list_installed().into_iter().find(|p| p.id == id) else {
+                return into_c_string(to_json(&NativePluginCallResult {
+                    ok: false,
+                    error: Some(format!("Plugin {id} is not installed")),
+                    payload: None,
+                }));
+            };
+            let _ = inner.crash_guard.begin_operation(&id, "load");
+            info
+        };
+
+        let config_dir = handle.config_dir.clone();
+        let load_res = maitils_core::plugins::NativePluginLoader::instantiate_plugin(
+            Arc::clone(&handle.bus),
             &PathBuf::from(&info.bundle_path),
             &info.manifest,
             Some(make_plugin_config_hooks(config_dir)),
             None,
         );
-        let _ = inner.crash_guard.end_operation(&id);
-        match load_res {
-            Ok(manifest_json) => to_json(&NativePluginCallResult {
-                ok: true,
-                error: None,
-                payload: Some(manifest_json),
-            }),
+
+        let result_json = match load_res {
+            Ok(loaded) => {
+                let insert_res = handle
+                    .plugin_loader
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert_loaded(id.clone(), loaded);
+                let manifest_json = match insert_res {
+                    Ok(inserted) => inserted.manifest_json().to_string(),
+                    Err(existing) => existing.manifest_json().to_string(),
+                };
+                to_json(&NativePluginCallResult {
+                    ok: true,
+                    error: None,
+                    payload: Some(manifest_json),
+                })
+            }
             Err(err) => to_json(&NativePluginCallResult {
                 ok: false,
                 error: Some(err),
                 payload: None,
             }),
+        };
+
+        {
+            let mut inner = handle.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = inner.crash_guard.end_operation(&id);
         }
-    })
+        into_c_string(result_json)
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 unsafe extern "C" fn core_plugins_unload(
     runtime: *mut MaitilsRuntime,
     plugin_id: *const c_char,
 ) -> *mut c_char {
-    with_runtime(runtime, |inner| {
+    if runtime.is_null() {
+        return ptr::null_mut();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let handle = &*runtime;
         let Some(id) = read_optional_str(plugin_id) else {
-            return to_json(&NativePluginCallResult {
+            return into_c_string(to_json(&NativePluginCallResult {
                 ok: false,
                 error: Some("Missing plugin_id".into()),
                 payload: None,
-            });
+            }));
         };
-        let _ = inner.plugin_loader.unload(&id);
-        to_json(&NativePluginCallResult {
+        let active = handle
+            .plugin_loader
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_loaded(&id);
+        if let Some(loaded) = active {
+            loaded.teardown();
+            drop(loaded);
+        }
+        into_c_string(to_json(&NativePluginCallResult {
             ok: true,
             error: None,
             payload: None,
-        })
-    })
+        }))
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 unsafe extern "C" fn core_plugins_render_ui(
@@ -986,16 +1116,32 @@ unsafe extern "C" fn core_plugins_render_ui(
     plugin_id: *const c_char,
     context_json: *const c_char,
 ) -> *mut c_char {
-    with_runtime(runtime, |inner| {
+    if runtime.is_null() {
+        return ptr::null_mut();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let handle = &*runtime;
         let Some(id) = read_optional_str(plugin_id) else {
-            return to_json(&NativePluginCallResult {
+            return into_c_string(to_json(&NativePluginCallResult {
                 ok: false,
                 error: Some("Missing plugin_id".into()),
                 payload: None,
-            });
+            }));
+        };
+        let loaded = handle
+            .plugin_loader
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_loaded(&id);
+        let Some(loaded) = loaded else {
+            return into_c_string(to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some(format!("Plugin {id} is not loaded")),
+                payload: None,
+            }));
         };
         let ctx = read_optional_str(context_json).unwrap_or_else(|| "{}".into());
-        match inner.plugin_loader.render_ui_json(&id, &ctx) {
+        let json = match loaded.invoke_render_ui(&ctx) {
             Ok(payload) => to_json(&NativePluginCallResult {
                 ok: true,
                 error: None,
@@ -1006,8 +1152,10 @@ unsafe extern "C" fn core_plugins_render_ui(
                 error: Some(err),
                 payload: None,
             }),
-        }
-    })
+        };
+        into_c_string(json)
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 unsafe extern "C" fn core_plugins_handle_event(
@@ -1016,17 +1164,33 @@ unsafe extern "C" fn core_plugins_handle_event(
     context_json: *const c_char,
     event_json: *const c_char,
 ) -> *mut c_char {
-    with_runtime(runtime, |inner| {
+    if runtime.is_null() {
+        return ptr::null_mut();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let handle = &*runtime;
         let Some(id) = read_optional_str(plugin_id) else {
-            return to_json(&NativePluginCallResult {
+            return into_c_string(to_json(&NativePluginCallResult {
                 ok: false,
                 error: Some("Missing plugin_id".into()),
                 payload: None,
-            });
+            }));
+        };
+        let loaded = handle
+            .plugin_loader
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_loaded(&id);
+        let Some(loaded) = loaded else {
+            return into_c_string(to_json(&NativePluginCallResult {
+                ok: false,
+                error: Some(format!("Plugin {id} is not loaded")),
+                payload: None,
+            }));
         };
         let ctx = read_optional_str(context_json).unwrap_or_else(|| "{}".into());
         let ev = read_optional_str(event_json).unwrap_or_else(|| "{}".into());
-        match inner.plugin_loader.handle_event_json(&id, &ctx, &ev) {
+        let json = match loaded.invoke_handle_event(&ctx, &ev) {
             Ok(payload) => to_json(&NativePluginCallResult {
                 ok: true,
                 error: None,
@@ -1037,8 +1201,10 @@ unsafe extern "C" fn core_plugins_handle_event(
                 error: Some(err),
                 payload: None,
             }),
-        }
-    })
+        };
+        into_c_string(json)
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 unsafe extern "C" fn core_plugins_quarantined(runtime: *mut MaitilsRuntime) -> *mut c_char {
@@ -1995,6 +2161,38 @@ mod tests {
                 &mut count as *mut usize as *mut c_void,
             );
             assert_eq!(count, 1);
+
+            // Re-entrant bus topology callback calling `core_config_snapshot` must not deadlock (C-03).
+            struct ReentrantCtx {
+                rt: *mut MaitilsRuntime,
+                cfg: *const MaitilsCoreConfigV1,
+                entered: bool,
+            }
+            unsafe extern "C" fn reenter_cb(ud: *mut c_void) {
+                let rctx = &mut *(ud as *mut ReentrantCtx);
+                let snap = take_string(((*rctx.cfg).get_state_json.unwrap())(rctx.rt));
+                assert!(snap.contains("plugin_api_version"));
+                rctx.entered = true;
+            }
+            let mut rctx = ReentrantCtx {
+                rt: runtime,
+                cfg: cfg as *const MaitilsCoreConfigV1,
+                entered: false,
+            };
+            let watch_id = (bus.watch_topology.unwrap())(
+                runtime,
+                Some(reenter_cb),
+                &mut rctx as *mut ReentrantCtx as *mut c_void,
+            );
+            let id2 = CString::new("demo/p.pong").unwrap();
+            assert!((bus.advertise_contract.unwrap())(
+                runtime,
+                ct.as_ptr(),
+                id2.as_ptr(),
+                MaitilsByteSlice::from_bytes(desc)
+            ));
+            assert!(rctx.entered);
+            (bus.unwatch_topology.unwrap())(runtime, watch_id);
         }
 
         maitils_runtime_free(runtime);
