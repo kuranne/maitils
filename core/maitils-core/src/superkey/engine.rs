@@ -184,7 +184,7 @@ mod tests {
         assert!(engine.status().is_held);
         assert_eq!(
             engine.handle_event(SuperKeyEventKind::TriggerUp, 1150),
-            SuperKeyAction::emit_tap_key(53)
+            SuperKeyAction::emit_tap_action(TapAction::Escape).unwrap()
         );
         assert!(!engine.status().is_held);
 
@@ -246,7 +246,7 @@ mod tests {
         engine.handle_event(SuperKeyEventKind::TriggerDown, 0);
         assert_eq!(
             engine.handle_event(SuperKeyEventKind::TriggerUp, 200),
-            SuperKeyAction::emit_tap_key(57)
+            SuperKeyAction::emit_tap_action(TapAction::CapsLock).unwrap()
         );
 
         engine.handle_event(SuperKeyEventKind::TriggerDown, 300);
