@@ -2,8 +2,7 @@
 //! during `dlopen` or optional native UI initialization.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -134,26 +133,9 @@ impl PluginCrashGuard {
     }
 
     fn persist(&self) -> Result<(), String> {
-        if let Some(parent) = self.sentinel_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|err| format!("Failed to create crash guard directory: {err}"))?;
-        }
         let encoded = serde_json::to_vec_pretty(&self.state)
             .map_err(|err| format!("Failed to encode crash guard state: {err}"))?;
-        let tmp_path = self
-            .sentinel_path
-            .with_extension(format!("json.tmp.{}", std::process::id()));
-        {
-            let mut file = File::create(&tmp_path)
-                .map_err(|err| format!("Failed to create temporary crash guard file: {err}"))?;
-            file.write_all(&encoded)
-                .map_err(|err| format!("Failed to write crash guard file: {err}"))?;
-            file.sync_all()
-                .map_err(|err| format!("Failed to sync crash guard file: {err}"))?;
-        }
-        fs::rename(&tmp_path, &self.sentinel_path)
-            .map_err(|err| format!("Failed to commit crash guard file: {err}"))?;
-        Ok(())
+        crate::config::store::atomic_write_file(&self.sentinel_path, &encoded, false)
     }
 }
 

@@ -1,7 +1,7 @@
 //! XDG Base Directory path resolution and per-module TOML configuration persistence.
 
 mod model;
-mod store;
+pub(crate) mod store;
 mod xdg;
 
 pub use model::{
