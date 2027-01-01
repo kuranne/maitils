@@ -849,6 +849,7 @@ final class CommandPalettePanelController {
 /// Avoids wrapping `mainStageCard` in `GlassEffectContainer` so macOS 27's compositor
 /// never renders glass blur over foreground text and list rows.
 private struct CommandPaletteGlassStageView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var session: CommandPaletteSession
     @FocusState private var searchFocused: Bool
 
@@ -927,16 +928,18 @@ private struct CommandPaletteGlassStageView: View {
         }
         .frame(width: 640, height: 420)
         .background {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(.clear)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            PaletteGlassSurfaceBackground(cornerRadius: 18)
         }
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
         )
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .shadow(color: .black.opacity(0.28), radius: 26, y: 12)
+        .shadow(
+            color: .black.opacity(colorScheme == .dark ? 0.28 : 0.14),
+            radius: colorScheme == .dark ? 26 : 18,
+            y: colorScheme == .dark ? 12 : 8
+        )
     }
 
     private var searchBar: some View {
@@ -947,6 +950,7 @@ private struct CommandPaletteGlassStageView: View {
                         .foregroundStyle(Color.accentColor)
                     Text(argSession.title)
                         .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -961,6 +965,7 @@ private struct CommandPaletteGlassStageView: View {
                 )
                 .textFieldStyle(.plain)
                 .font(.title3)
+                .foregroundStyle(.primary)
                 .focused($searchFocused)
             } else {
                 Image(systemName: "magnifyingglass")
@@ -973,6 +978,7 @@ private struct CommandPaletteGlassStageView: View {
                 )
                 .textFieldStyle(.plain)
                 .font(.title3)
+                .foregroundStyle(.primary)
                 .focused($searchFocused)
                 .onChange(of: session.searchQuery) { _, _ in
                     session.handleSearchQueryChanged()
@@ -1162,7 +1168,7 @@ private struct PaletteResultRow: View {
             if let shortcutNumber {
                 Text("⌘\(shortcutNumber)")
                     .font(.system(.caption2, design: .monospaced).weight(isCommandHeld ? .semibold : .regular))
-                    .foregroundStyle(isCommandHeld ? Color.accentColor : Color.secondary.opacity(0.65))
+                    .foregroundStyle(isCommandHeld ? Color.accentColor : Color.secondary.opacity(0.75))
                     .padding(.horizontal, isCommandHeld ? 5 : 2)
                     .padding(.vertical, 1)
                     .background(
