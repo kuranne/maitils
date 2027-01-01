@@ -321,8 +321,9 @@ enum AppUninstallerExecutor {
         MANIFEST_B64="$1"
         TRASH_DIR="$2"
         HOME_DIR="$3"
-        validate_target() {
-            /usr/bin/python3 - "$1" "$2" <<'PY'
+        # Fail closed and loudly when the validator runtime is unusable (e.g. missing CLT python3 shim).
+        /usr/bin/python3 -c 'pass' >/dev/null 2>&1 || { echo MAITILS_VALIDATOR_UNAVAILABLE >&2; exit 3; }
+        VALIDATOR_BODY="$(cat <<'PY'
         import os, sys
         target, home = sys.argv[1], sys.argv[2]
         if not target.startswith("/") or any(c in target for c in "\\n\\r\\t\\0"):
@@ -389,10 +390,26 @@ enum AppUninstallerExecutor {
                 sys.exit(1)
         sys.exit(0)
         PY
-        }
-        printf '%s' "$MANIFEST_B64" | /usr/bin/base64 -D | while IFS="$(printf '\\t')" read -r mode target; do
+        )"
+        # Single interpreter run validates the whole manifest and emits only accepted lines.
+        VALIDATOR_DRIVER='import sys
+        body, home = sys.argv[1], sys.argv[2]
+        for raw in sys.stdin.read().split("\\n"):
+            if "\\t" not in raw:
+                continue
+            target = raw.split("\\t", 1)[1]
+            sys.argv = ["validator", target, home]
+            try:
+                exec(body, {"__name__": "validator"})
+            except SystemExit as e:
+                if e.code == 0:
+                    print(raw)
+            except Exception:
+                pass
+        '
+        FILTERED="$(printf '%s' "$MANIFEST_B64" | /usr/bin/base64 -D | /usr/bin/python3 -c "$VALIDATOR_DRIVER" "$VALIDATOR_BODY" "$HOME_DIR")" || { echo MAITILS_VALIDATOR_UNAVAILABLE >&2; exit 3; }
+        printf '%s\\n' "$FILTERED" | while IFS="$(printf '\\t')" read -r mode target; do
             [ -n "$target" ] || continue
-            validate_target "$target" "$HOME_DIR" || continue
             case "$target" in
                 /Library/LaunchDaemons/*.plist)
                     /bin/launchctl bootout system "$target" >/dev/null 2>&1 || true
@@ -438,6 +455,13 @@ enum AppUninstallerExecutor {
             "/usr/bin/osascript",
             arguments: ["-e", appleScript, inlineScript, manifestB64, trashDir, homeDir]
         )
+
+        if !res.succeeded && res.stderr.contains("MAITILS_VALIDATOR_UNAVAILABLE") {
+            let note = L10n.tr("Target validator unavailable (python3 missing); nothing was removed")
+            return preFailed + validItems.map {
+                ExecutionItemOutcomeDTO(path: $0.path, status: .failed, sizeBytes: $0.sizeBytes, note: note)
+            }
+        }
 
         let cancelled = !res.succeeded && (res.stderr.contains("-128") || res.stderr.lowercased().contains("cancel"))
         if cancelled {

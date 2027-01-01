@@ -22,24 +22,27 @@ use maitils_abi::{
 };
 
 use super::model::{PluginManifest, PLUGIN_API_VERSION};
-use crate::bus::{BoundConfigHooks, BoundHostContext, BusParticipant, NeutralPluginBus, UiCapsCheck};
+use crate::bus::{
+    BoundConfigHooks, BoundHostContext, BusParticipant, NeutralPluginBus, UiCapsCheck,
+    UNREGISTER_DRAIN_TIMEOUT,
+};
 
 struct PluginPointers {
     plugin_ptr: *mut MaitilsPlugin,
     ui_vtable: *const MaitilsPluginDeclarativeUiV1,
+    host_box: Option<Box<BoundHostContext>>,
+    raw_host: Option<Box<MaitilsHost>>,
+    library: Option<Library>,
 }
 
 /// Live handle owning an ABI v5 dynamic library and its stateful plugin instance.
 ///
-/// Lock ordering: ALWAYS call `self.bus.unregister_owner(&self.plugin_id)` BEFORE acquiring
-/// `self.pointers.write()`, and never hold `self.pointers` across `unregister_owner`.
+/// Lock ordering: ALWAYS call `self.bus.unregister_owner_timeout(&self.plugin_id, ...)` BEFORE
+/// acquiring `self.pointers.write()`, and never hold `self.pointers` across `unregister_owner`.
 pub struct LoadedNativePlugin {
     plugin_id: String,
     bus: Arc<NeutralPluginBus>,
     pointers: RwLock<PluginPointers>,
-    _host_box: Box<BoundHostContext>,
-    _raw_host: Box<MaitilsHost>,
-    _library: Library,
     manifest_json: String,
 }
 
@@ -118,28 +121,60 @@ impl LoadedNativePlugin {
     }
 
     /// Drains all in-flight bus callbacks, stops, unregisters any leftovers, and destroys the plugin.
-    /// `_library` (`dlclose`) is dropped only after the final `Arc<LoadedNativePlugin>` drops.
+    /// If draining times out, intentionally skips `destroy`/`dlclose` and leaks the library and host
+    /// context so any still-running callback cannot jump into unmapped code or freed memory.
     pub fn teardown(&self) {
         // 1. Drain all in-flight bus/RPC/interest callbacks FIRST (before taking write lock).
-        self.bus.unregister_owner(&self.plugin_id);
+        let drained_before_stop = self
+            .bus
+            .unregister_owner_timeout(&self.plugin_id, UNREGISTER_DRAIN_TIMEOUT);
 
         // 2. Wait for any in-flight render_ui / handle_event calls to finish.
         let mut ptrs = self.pointers.write().unwrap_or_else(|e| e.into_inner());
-        if !ptrs.plugin_ptr.is_null() {
-            unsafe {
-                if let Some(stop_fn) = (*ptrs.plugin_ptr).stop {
-                    stop_fn(ptrs.plugin_ptr);
-                }
-            }
-            // Safety pass in case `stop()` registered anything on the bus.
-            self.bus.unregister_owner(&self.plugin_id);
-            unsafe {
-                if let Some(destroy_fn) = (*ptrs.plugin_ptr).destroy {
-                    destroy_fn(ptrs.plugin_ptr);
-                }
-            }
-            ptrs.plugin_ptr = ptr::null_mut();
+        if ptrs.plugin_ptr.is_null() {
+            return;
         }
+        if !drained_before_stop {
+            eprintln!(
+                "maitils loader: timed out draining callbacks for `{}` before stop; leaking dylib to prevent UAF",
+                self.plugin_id
+            );
+            ptrs.plugin_ptr = ptr::null_mut();
+            ptrs.ui_vtable = ptr::null();
+            std::mem::forget(ptrs.host_box.take());
+            std::mem::forget(ptrs.raw_host.take());
+            std::mem::forget(ptrs.library.take());
+            return;
+        }
+
+        unsafe {
+            if let Some(stop_fn) = (*ptrs.plugin_ptr).stop {
+                stop_fn(ptrs.plugin_ptr);
+            }
+        }
+        // Safety pass in case `stop()` registered anything on the bus.
+        let drained_after_stop = self
+            .bus
+            .unregister_owner_timeout(&self.plugin_id, UNREGISTER_DRAIN_TIMEOUT);
+        if !drained_after_stop {
+            eprintln!(
+                "maitils loader: timed out draining callbacks for `{}` after stop; leaking dylib to prevent UAF",
+                self.plugin_id
+            );
+            ptrs.plugin_ptr = ptr::null_mut();
+            ptrs.ui_vtable = ptr::null();
+            std::mem::forget(ptrs.host_box.take());
+            std::mem::forget(ptrs.raw_host.take());
+            std::mem::forget(ptrs.library.take());
+            return;
+        }
+
+        unsafe {
+            if let Some(destroy_fn) = (*ptrs.plugin_ptr).destroy {
+                destroy_fn(ptrs.plugin_ptr);
+            }
+        }
+        ptrs.plugin_ptr = ptr::null_mut();
         ptrs.ui_vtable = ptr::null();
     }
 }
@@ -474,10 +509,10 @@ impl NativePluginLoader {
             pointers: RwLock::new(PluginPointers {
                 plugin_ptr,
                 ui_vtable,
+                host_box: Some(host_box),
+                raw_host: Some(raw_host),
+                library: Some(library),
             }),
-            _host_box: host_box,
-            _raw_host: raw_host,
-            _library: library,
             manifest_json: live_json,
         }))
     }

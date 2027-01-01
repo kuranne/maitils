@@ -15,6 +15,10 @@ use std::mem::size_of;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+/// Upper bound for `unregister_owner` waiting on other threads' in-flight callbacks.
+pub const UNREGISTER_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 thread_local! {
     /// Tracks active bus callback owners on the current thread so re-entrant
@@ -677,7 +681,19 @@ impl NeutralPluginBus {
     /// and topology watcher owned by `owner_id`, then blocks until all in-flight callbacks
     /// owned by `owner_id` on other threads finish (MUST be called before `destroy`/`dlclose`).
     pub fn unregister_owner(&self, owner_id: &str) {
-        let (interest_updates, topology_handlers) = {
+        if !self.unregister_owner_timeout(owner_id, UNREGISTER_DRAIN_TIMEOUT) {
+            eprintln!(
+                "maitils bus: timed out draining in-flight callbacks for `{owner_id}` (possible cross-owner wait cycle)"
+            );
+        }
+    }
+
+    /// Like `unregister_owner`, but bounds the drain wait. Returns `false` if callbacks of
+    /// `owner_id` on other threads were still running at the deadline (e.g. two owners
+    /// unregistering each other from inside their own callbacks). Callers MUST NOT `dlclose`
+    /// the owner's library when this returns `false` (leak it instead).
+    pub fn unregister_owner_timeout(&self, owner_id: &str, timeout: Duration) -> bool {
+        let (interest_updates, topology_handlers, drained) = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let prev_contracts = state.contracts.len();
             state.subscriptions.retain(|_, s| s.owner_id != owner_id);
@@ -693,13 +709,20 @@ impl NeutralPluginBus {
             };
 
             let self_depth = active_owner_depth(owner_id);
-            while state.in_flight.get(owner_id).copied().unwrap_or(0) > self_depth {
-                state = self.drain_cv.wait(state).unwrap_or_else(|e| e.into_inner());
-            }
-            (interest, topo)
+            let (guard, _res) = self
+                .drain_cv
+                .wait_timeout_while(state, timeout, |s| {
+                    s.in_flight.get(owner_id).copied().unwrap_or(0) > self_depth
+                })
+                .unwrap_or_else(|e| e.into_inner());
+            state = guard;
+            let drained = state.in_flight.get(owner_id).copied().unwrap_or(0) <= self_depth;
+            drop(state);
+            (interest, topo, drained)
         };
         self.dispatch_interest(interest_updates);
         self.dispatch_topology(topology_handlers);
+        drained
     }
 }
 
@@ -1469,5 +1492,22 @@ mod tests {
         bus.publish(&owner, "kuranne/self.go", b"", "text/plain", ptr::null())
             .unwrap();
         assert_eq!(bus.subscriber_count("kuranne/self.go"), 0);
+    }
+
+    #[test]
+    fn unregister_owner_timeout_returns_false_when_callback_exceeds_deadline() {
+        let bus = NeutralPluginBus::new();
+        {
+            let mut state = bus.state.lock().unwrap();
+            state.bump_in_flight("kuranne/stuck");
+        }
+        assert!(!bus.unregister_owner_timeout("kuranne/stuck", Duration::from_millis(50)));
+
+        // Once the stuck callback clears, unregister_owner_timeout succeeds promptly.
+        {
+            let mut state = bus.state.lock().unwrap();
+            state.in_flight.remove("kuranne/stuck");
+        }
+        assert!(bus.unregister_owner_timeout("kuranne/stuck", Duration::from_millis(50)));
     }
 }
